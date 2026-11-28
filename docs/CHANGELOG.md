@@ -280,6 +280,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- PHP 8.6: `composer.json` allows PHP below 8.7 (was below 8.6). CI adds a forward-compatibility workflow with a
+  PHP 8.6 cell and a Symfony 8.2 cell (stable Symfony 8.2.0).
+- PHP 8.6: an internal class constant named `NAMESPACE` is renamed (PHP 8.6 deprecates `namespace` as a class
+  constant name).
+
 ### Documentation
 
 - Spec Kit code inventory (`specs/001-baseline/code-inventory.md`) covers the two `src/` files added in 2.9.0 and 2.10.0 (`ChatModuleForbiddenException`, `_search_dialog.html.twig`): 385/385 production units.
