@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Support\Chat;
 
+use Closure;
 use Nowo\ChatKitBundle\Contract\ChatLinkUnfurlFetcherInterface;
 use Nowo\ChatKitBundle\Model\ChatLinkUnfurl;
 use Nowo\ChatKitBundle\Model\ChatLinkUnfurlRequest;
@@ -21,9 +22,15 @@ final class TestUnfurlFetcher implements ChatLinkUnfurlFetcherInterface
     /** @var list<ChatLinkUnfurlRequest> */
     public array $requests = [];
 
+    /** Runs during a fetch (a slow host: the message changes meanwhile). */
+    public ?Closure $during = null;
+
     public function fetch(ChatLinkUnfurlRequest $request): ?ChatLinkUnfurl
     {
         $this->requests[] = $request;
+        if ($this->during instanceof Closure) {
+            ($this->during)($request);
+        }
         if (str_contains($request->host, 'fail.example')) {
             throw new RuntimeException('guard refused');
         }

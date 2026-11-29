@@ -104,13 +104,17 @@ final readonly class ChatLinkUnfurls
         $this->queue($event->messageId());
     }
 
-    /** A deleted message loses its cards. */
+    /**
+     * A deleted message loses its cards. The statement runs in a savepoint (a host transaction around the delete is
+     * never aborted); a failure is logged, and the cards are never served anyway (deleted messages are left out).
+     */
     public function onDeleted(ChatMessageDeletedEvent $event): void
     {
         try {
+            // @igor-ignore - a delete of unfurl rows (database), not a change of the service's state.
             $this->rows->removeForMessages([$event->messageId()]);
         } catch (Throwable $exception) {
-            $this->logger?->warning('ChatKit: the link cards of a deleted message could not be removed; they are never served.', ['exception' => $exception::class]);
+            $this->logger?->warning('ChatKit: the link cards of a deleted message could not be removed; they are never served.', ['message' => $event->messageId(), 'exception' => $exception::class]);
         }
     }
 
@@ -121,7 +125,9 @@ final readonly class ChatLinkUnfurls
     }
 
     /**
-     * Fetches the cards of one message's links that have none yet.
+     * Fetches the cards of one message's links that have none yet, and drops the cards of links its text no longer
+     * holds (audit ZEU-M1: an edit that removes a link removes its card; the cards never exceed `max_per_message`).
+     * A message deleted or erased while the host fetched keeps no row (audit ZEU-L1).
      *
      * @return int Cards written (ready ones)
      */
@@ -134,21 +140,34 @@ final readonly class ChatLinkUnfurls
         $known = [];
         foreach ($this->rows->forMessages([$messageId])[$messageId] ?? [] as $row) {
             if ($row['state'] === ChatMessageUnfurl::REMOVED) {
+                // The author removed the previews: nothing is fetched again.
                 return 0;
             }
             $known[] = $row['url'];
         }
-        $written = 0;
-        foreach ($this->links($message) as $url) {
+        $links = $this->links($message);
+        // @igor-ignore - a delete of unfurl rows (database), not a change of the service's state.
+        $changed  = $this->rows->removeStale($messageId, $links) > 0;
+        $written  = 0;
+        $inserted = false;
+        foreach ($links as $url) {
             if (in_array($url, $known, true)) {
                 continue;
             }
             $card = $this->fetch(new ChatLinkUnfurlRequest($url, $this->urls->host($url), $message->getConversation()->getUuid(), $message->getUuid(), $message->getAuthor()?->getChatPublicId()));
-            if ($this->rows->insert($messageId, $url, $card === null ? ChatMessageUnfurl::NONE : ChatMessageUnfurl::READY, $card ?? [], $this->clock->now()) && $card !== null) {
-                ++$written;
-            }
+            // A key another worker or a removal took first writes nothing.
+            $stored   = $this->rows->insert($messageId, $url, $card === null ? ChatMessageUnfurl::NONE : ChatMessageUnfurl::READY, $card ?? [], $this->clock->now());
+            $inserted = $inserted || $stored;
+            $written += $stored && $card !== null ? 1 : 0;
         }
-        if ($written > 0) {
+        if ($inserted && !$this->rows->messageIsLive($messageId)) {
+            // Deleted or erased while the host fetched: its delete already ran, so these rows go now.
+            // @igor-ignore - a delete of unfurl rows (database), not a change of the service's state.
+            $this->rows->removeForMessages([$messageId]);
+
+            return 0;
+        }
+        if ($written > 0 || $changed) {
             $this->notifier?->messageUpdated($message);
         }
 
@@ -185,16 +204,19 @@ final readonly class ChatLinkUnfurls
         if ($messageUuids === []) {
             return [];
         }
-        $byId = [];
+        $byId  = [];
+        $links = [];
         foreach ($this->messages->findBy(['conversation' => $conversation, 'uuid' => $messageUuids]) as $message) {
             if (in_array($message->getUuid(), $messageUuids, true) && !$message->isDeleted()) {
-                $byId[(int) $message->getId()] = $message->getUuid();
+                $byId[(int) $message->getId()]  = $message->getUuid();
+                $links[(int) $message->getId()] = $this->links($message);
             }
         }
         $cards = [];
         foreach ($this->rows->forMessages(array_keys($byId)) as $messageId => $rows) {
             foreach ($rows as $row) {
-                if ($row['state'] !== ChatMessageUnfurl::READY || $row['title'] === null) {
+                // Only the links the text holds now (audit ZEU-M1: a card never outlives its link, even before the worker ran).
+                if ($row['state'] !== ChatMessageUnfurl::READY || $row['title'] === null || !in_array($row['url'], $links[$messageId] ?? [], true)) {
                     continue;
                 }
                 $image                      = $row['image_url'] === null ? null : ['url' => $row['image_url'], 'width' => $row['image_width'], 'height' => $row['image_height']];
@@ -222,8 +244,9 @@ final readonly class ChatLinkUnfurls
         }
         $id  = (int) $message->getId();
         $now = $this->clock->now();
-        // Markers first (a racing worker's insert then finds the key taken), then every existing card turned off.
-        foreach ($this->links($message) as $url) {
+        // Markers first (a racing worker's insert then finds the key taken), then every existing card turned off. The
+        // message-level marker keeps links added by a later edit from being fetched (audit ZEU-I5).
+        foreach ([ChatMessageUnfurl::MESSAGE_MARKER, ...$this->links($message)] as $url) {
             $this->rows->insert($id, $url, ChatMessageUnfurl::REMOVED, [], $now);
         }
         if ($this->rows->markRemoved($id) > 0) {

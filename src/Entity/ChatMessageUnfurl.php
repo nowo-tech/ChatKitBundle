@@ -24,6 +24,9 @@ class ChatMessageUnfurl
     public const string NONE    = 'none';
     public const string REMOVED = 'removed';
 
+    /** 2.12 (audit ZEU-I5): the URL of the message-level *Remove preview* marker (no link is empty). */
+    public const string MESSAGE_MARKER = '';
+
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]

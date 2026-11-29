@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
 use InvalidArgumentException;
+use Nowo\ChatKitBundle\Contract\ChatSharedFilesInterface;
 use Nowo\ChatKitBundle\Event\ChatMessageDeletedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageEditedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageSentEvent;
 use Nowo\ChatKitBundle\Link\ChatLinkUrls;
+use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
+use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
@@ -20,12 +23,14 @@ use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestScanner;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingLogger;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestUnfurlFetcher;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Nowo\ChatKitBundle\Unfurl\Message\UnfurlChatMessageLinks;
+use ReflectionProperty;
 use RuntimeException;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\Clock\Clock;
@@ -38,6 +43,8 @@ use function array_column;
 use function array_keys;
 use function array_map;
 use function assert;
+use function count;
+use function implode;
 use function json_decode;
 use function mb_strlen;
 
@@ -144,6 +151,97 @@ final class ChatLinkUnfurlsTest extends DatabaseTestCase
         $other = $chat->send($this->ana, $dm, 'https://news.example/c');
         ($unfurls)(new UnfurlChatMessageLinks((int) $other->getId()));
         self::assertArrayHasKey($other->getUuid(), $unfurls->cardsFor($this->ana, $dm->getUuid(), [$other->getUuid()]));
+    }
+
+    public function testAnEditThatRemovesALinkRemovesItsCardAndCardsNeverExceedTheCap(): void
+    {
+        $chat    = $this->get(ChatService::class);
+        $dm      = $chat->openDirect($this->ana, $this->luis);
+        $unfurls = $this->get(ChatLinkUnfurls::class);
+        $fetcher = $this->get(TestUnfurlFetcher::class);
+        $message = $chat->send($this->ana, $dm, 'oops https://secret.example/doc?key=abc');
+        self::assertSame(1, $unfurls->unfurl((int) $message->getId()));
+        self::assertCount(1, $unfurls->cardsFor($this->luis, $dm->getUuid(), [$message->getUuid()])[$message->getUuid()]);
+
+        // The edit is committed before the worker runs: the card is already gone for every reader.
+        $chat->edit($message, 'fixed: no link here');
+        self::assertSame([], $unfurls->cardsFor($this->luis, $dm->getUuid(), [$message->getUuid()]));
+        self::assertSame([], $unfurls->cardsFor($this->ana, $dm->getUuid(), [$message->getUuid()]));
+        self::assertSame(0, $unfurls->unfurl((int) $message->getId()));
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message_unfurl WHERE url = ?', ['https://secret.example/doc?key=abc']), 'the row goes with the link');
+
+        foreach ([['a', 'b', 'c'], ['d', 'e', 'f'], ['d', 'g', 'h', 'i']] as $round) {
+            $chat->edit($message, implode(' ', array_map(static fn (string $host): string => 'https://' . $host . '.example/', $round)));
+            $unfurls->unfurl((int) $message->getId());
+            $cards = $unfurls->cardsFor($this->luis, $dm->getUuid(), [$message->getUuid()])[$message->getUuid()] ?? [];
+            self::assertLessThanOrEqual(3, count($cards));
+            self::assertLessThanOrEqual(3, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message_unfurl WHERE message_id = ?', [$message->getId()]));
+        }
+        self::assertSame(['https://d.example/', 'https://g.example/', 'https://h.example/'], array_column($unfurls->cardsFor($this->luis, $dm->getUuid(), [$message->getUuid()])[$message->getUuid()], 'url'), 'the first three links of the text now');
+        self::assertCount(1 + 3 + 3 + 2, $fetcher->requests, 'a link already carded is never fetched again');
+    }
+
+    public function testAMessageDeletedOrErasedWhileTheHostFetchesKeepsNoRow(): void
+    {
+        $chat            = $this->get(ChatService::class);
+        $dm              = $chat->openDirect($this->ana, $this->luis);
+        $unfurls         = $this->get(ChatLinkUnfurls::class);
+        $fetcher         = $this->get(TestUnfurlFetcher::class);
+        $deleted         = $chat->send($this->ana, $dm, 'https://news.example/slow');
+        $fetcher->during = function () use ($chat, $deleted): void {
+            $chat->delete($this->ana, $deleted);
+        };
+        self::assertSame(0, $unfurls->unfurl((int) $deleted->getId()));
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message_unfurl'));
+
+        $erased          = $chat->send($this->luis, $dm, 'https://none.example/mine');
+        $luis            = $this->luis;
+        $fetcher->during = function () use ($luis): void {
+            $this->get(ChatPersonalData::class)->erase($luis);
+        };
+        self::assertSame(0, $unfurls->unfurl((int) $erased->getId()));
+        self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message_unfurl'), 'not even a "none" row with the URL');
+        $fetcher->during = null;
+
+        // A host transaction around a delete: the cards go in a savepoint and the host's unit stays usable.
+        $kept = $chat->send($this->ana, $dm, 'https://news.example/kept');
+        $unfurls->unfurl((int) $kept->getId());
+        $connection = $this->get(ChatMessageUnfurlRepository::class)->createQueryBuilder('u')->getEntityManager()->getConnection();
+        $connection->beginTransaction();
+        $unfurls->onDeleted(new ChatMessageDeletedEvent($kept, $this->ana, false));
+        self::assertTrue($connection->isTransactionActive());
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM nowo_chat_message_unfurl'));
+        $connection->rollBack();
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM nowo_chat_message_unfurl'), 'rolled back with the host');
+    }
+
+    public function testRemovePreviewOnAMessageWithoutLinksKeepsLaterLinksUnfetched(): void
+    {
+        $chat    = $this->get(ChatService::class);
+        $dm      = $chat->openDirect($this->ana, $this->luis);
+        $unfurls = $this->get(ChatLinkUnfurls::class);
+        $message = $chat->send($this->ana, $dm, 'no link yet');
+        $unfurls->remove($this->ana, $dm->getUuid(), $message->getUuid());
+        $chat->edit($message, 'now https://news.example/later');
+        self::assertSame(0, $unfurls->unfurl((int) $message->getId()));
+        self::assertSame([], $this->get(TestUnfurlFetcher::class)->requests);
+    }
+
+    public function testAFormerMemberGetsNothing(): void
+    {
+        $chat    = $this->get(ChatService::class);
+        $channel = $chat->openChannel($this->ana, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $chat->openChannel($this->luis, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $message = $chat->send($this->ana, $channel, 'https://news.example/team');
+        $unfurls = $this->get(ChatLinkUnfurls::class);
+        $unfurls->unfurl((int) $message->getId());
+        self::assertArrayHasKey($message->getUuid(), $unfurls->cardsFor($this->luis, $channel->getUuid(), [$message->getUuid()]));
+        self::assertSame([], $this->get(ChatSharedFilesInterface::class)->sharedFiles($this->luis, $channel->getUuid())->items);
+        // Luis leaves the project: the channel's provider no longer lets him use it.
+        (new ReflectionProperty(TestUser::class, 'name'))->setValue($this->luis, 'Stranger Luis');
+        $this->expectNotFound(fn () => $unfurls->cardsFor($this->luis, $channel->getUuid(), [$message->getUuid()]));
+        $this->expectNotFound(fn () => $this->get(ChatSharedFilesInterface::class)->sharedFiles($this->luis, $channel->getUuid()));
+        $this->expectNotFound(fn () => $unfurls->remove($this->luis, $channel->getUuid(), $message->getUuid()));
     }
 
     public function testTheWebAndClientApiRoutes(): void

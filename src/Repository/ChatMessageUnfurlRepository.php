@@ -11,8 +11,10 @@ use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageUnfurl;
 
+use function array_map;
 use function array_values;
 use function hash;
 
@@ -124,7 +126,8 @@ class ChatMessageUnfurlRepository extends ServiceEntityRepository
     }
 
     /**
-     * Drops the cards of these messages (a deleted message).
+     * Drops the cards of these messages (a deleted message). A savepoint inside an open transaction: a failure never
+     * aborts the caller's unit (PostgreSQL), it is thrown to the caller.
      *
      * @param list<int> $messageIds
      *
@@ -136,7 +139,40 @@ class ChatMessageUnfurlRepository extends ServiceEntityRepository
             return 0;
         }
 
-        return (int) $this->getEntityManager()->getConnection()->executeStatement('DELETE FROM ' . $this->table() . ' WHERE message_id IN (?)', [array_values($messageIds)], [ArrayParameterType::INTEGER]);
+        return (int) ChatKitSavepoint::write($this->getEntityManager(), fn (): int|string => $this->getEntityManager()->getConnection()->executeStatement('DELETE FROM ' . $this->table() . ' WHERE message_id IN (?)', [array_values($messageIds)], [ArrayParameterType::INTEGER]));
+    }
+
+    /**
+     * 2.12 (audit ZEU-M1): drops the rows of the message's links that its text no longer holds (any state but
+     * `removed`, which marks a *Remove preview*).
+     *
+     * @param list<string> $keep The message's current links
+     *
+     * @return int Rows removed
+     */
+    public function removeStale(int $messageId, array $keep): int
+    {
+        $sql    = 'DELETE FROM ' . $this->table() . ' WHERE message_id = ? AND state <> ?';
+        $params = [$messageId, ChatMessageUnfurl::REMOVED];
+        $types  = [ParameterType::INTEGER, ParameterType::STRING];
+        if ($keep !== []) {
+            $sql .= ' AND url_hash NOT IN (?)';
+            $params[] = array_values(array_map(self::hashOf(...), $keep));
+            $types[]  = ArrayParameterType::STRING;
+        }
+
+        return (int) ChatKitSavepoint::write($this->getEntityManager(), fn (): int|string => $this->getEntityManager()->getConnection()->executeStatement($sql, $params, $types));
+    }
+
+    /**
+     * 2.12 (audit ZEU-L1): whether the message still exists and is not deleted (a tombstone of an erased author is
+     * deleted), read from the database, not from the identity map.
+     */
+    public function messageIsLive(int $messageId): bool
+    {
+        $table = $this->getEntityManager()->getClassMetadata(ChatMessage::class)->getTableName();
+
+        return $this->getEntityManager()->getConnection()->fetchOne('SELECT 1 FROM ' . $table . ' WHERE id = ? AND deleted_at IS NULL', [$messageId], [ParameterType::INTEGER]) !== false;
     }
 
     /** The table name (with `doctrine.table_prefix`). */
