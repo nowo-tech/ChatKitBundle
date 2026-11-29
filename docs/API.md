@@ -490,8 +490,11 @@ person turns them off or pauses them, and on disconnect and sign-out. Answer: `{
   organization never suppresses pushes of another. A heartbeat **without** a context (a host without contexts) counts
   only when the question has no context either; it never counts for every context.
 - **Web Push dedupe.** With `push_desktop_dedupe: true` ChatKit's own Web Push skips a person while
-  `canShowNotifications($user)` (no context) is true — for hosts without contexts. A host with contexts asks the port in
-  its own push sender with the conversation's context. The desktop client deduplicates by message uuid otherwise.
+  `canShowNotifications($user, $contextKey)` is true, with the conversation's context from the host port
+  `Nowo\ChatKitBundle\Contract\ChatConversationContextInterface::contextKeyOf($conversation)` (default: none). A
+  conversation without a resolvable context is asked without one, so only a heartbeat without a context suppresses its
+  push (conservative). A host with its own push sender asks the port the same way. The desktop client deduplicates by
+  message uuid otherwise.
 - **Storage.** The default implementation keeps one timestamp per person and context in `presence_cache_pool` (a
   service id of a PSR-6 / Symfony cache pool; default `cache_pool`), expiring after 120 s. Every FrankenPHP worker,
   Messenger consumer and replica must share it (for example a Redis pool); the container build fails when the id is

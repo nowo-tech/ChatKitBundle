@@ -102,6 +102,24 @@ final class ConfigurationTest extends TestCase
         self::assertSame(['enabled' => false, 'priority' => 1, 'max_candidates' => 50, 'direct_scan' => 40], $config['profiles']['default']['search_kit']['channels']);
     }
 
+    public function testProfilesDefaultDeepMergesAcrossConfigFiles(): void
+    {
+        // 2.11: a host sets the push and presence options of profiles.default in a second config file.
+        $profile = $this->process([
+            ['profiles' => ['default' => ['push' => true, 'cache_pool' => 'cache.redis', 'client_api' => ['principal_resolver' => 'app.tokens', 'limits' => ['per_token_per_minute' => 120]]]]],
+            ['profiles' => ['default' => ['push_payload' => 'ids', 'push_desktop_dedupe' => true, 'presence_cache_pool' => 'cache.presence', 'client_api' => ['limits' => ['presence_per_token_per_minute' => 3]]]]],
+        ])['profiles']['default'];
+        self::assertTrue($profile['push']);
+        self::assertSame('cache.redis', $profile['cache_pool']);
+        self::assertSame('ids', $profile['push_payload']);
+        self::assertTrue($profile['push_desktop_dedupe']);
+        self::assertSame('cache.presence', $profile['presence_cache_pool']);
+        self::assertSame('app.tokens', $profile['client_api']['principal_resolver']);
+        self::assertSame(120, $profile['client_api']['limits']['per_token_per_minute']);
+        self::assertSame(3, $profile['client_api']['limits']['presence_per_token_per_minute']);
+        self::assertSame(60, $profile['client_api']['limits']['previews_per_person_per_minute']);
+    }
+
     public function testClientApiDefaultsAndValidation(): void
     {
         $profile = $this->process([[]])['profiles']['default'];

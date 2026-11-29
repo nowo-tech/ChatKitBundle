@@ -202,6 +202,7 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
 
     public function testTheHeartbeatIsPerPersonAndContext(): void
     {
+        /** @var list<ChatDesktopPresenceEvent> $events */
         $events     = [];
         $dispatcher = $this->kernel->getContainer()->get('event_dispatcher');
         assert($dispatcher instanceof EventDispatcherInterface);

@@ -293,20 +293,28 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   grapheme clusters, and `attachments` a count (never file names). `404` when the message is unknown or deleted, the
   caller may not read its conversation now, it is outside the request's context, or the conversation is muted for the
   caller. Scope `chat:read`; its own budget per person (`client_api.limits.previews_per_person_per_minute`, default 60)
-  instead of the read budget. New enum `Enum\ChatPreviewLevel`, value `Model\ChatNotificationPreview`.
+  instead of the read budget. New enum `Enum\ChatPreviewLevel`, value `Model\ChatNotificationPreview`. Fields a level
+  does not allow are present with `null` (`attachments` 0). The five 404 cases have the same body, event and lookups.
 - `Contract\ChatNotificationPreviewsInterface` (service): `preview($viewer, $messageUuid, $level, $contextKey)` with the
   same rules, for a host that builds a browser notification from an ids-only Web Push, and `canRead($viewer,
   $messageUuid)` (readable now) for a host that links one of its objects to a message.
 - **Desktop heartbeat (client API, 2.11).** `POST <prefix>/chat/v1/presence/desktop {notifications: true|false}` (scope
-  `chat:read`, every 60 s while the client's notifications are on; its own budget per token,
-  `client_api.limits.presence_per_token_per_minute`, default 5). `Contract\ChatDesktopPresenceInterface::canShowNotifications()`
-  is true while the person's last heartbeat said `true` less than 120 s ago; other calls and realtime never count.
-  Default `Realtime\ChatDesktopPresence` in ChatKit's cache pool, at most one write per 30 s per person; ids-only
-  `Event\ChatDesktopPresenceEvent` after each heartbeat. `me.features.notificationPreviews` and `me.features.desktopPresence`.
+  `chat:read`, every 60 s while the client's notifications are on). `Contract\ChatDesktopPresenceInterface::record($user,
+  $tokenId, $notifications, ?$contextKey)` / `canShowNotifications($user, ?$contextKey)`: true while the person's last
+  heartbeat **of that context** said `true` less than 120 s ago; a heartbeat without a context counts only for a
+  question without one. `false` applies at once (never throttled) and spends no heartbeat budget; a repeated `true`
+  within 30 s is not written again; a `true` spends `client_api.limits.presence_per_token_per_minute` (default 5). Other
+  calls and realtime never count. Default `Realtime\ChatDesktopPresence` in the new `presence_cache_pool` (a PSR-6 pool
+  service id, default `cache_pool`; the build fails when it is not a service or not a PSR-6 pool); ids-only
+  `Event\ChatDesktopPresenceEvent` after each heartbeat. `me.features.notificationPreviews` and
+  `me.features.desktopPresence`.
 - `push_desktop_dedupe` (default `false`): ChatKit's Web Push skips a person while their desktop client can show
-  notifications.
-- `push_payload` (default `full`): `ids` sends `{v: 1, kind: "chat.message", id: <message uuid>, url, tag}` (opaque tag,
-  no title, body or sender); the receiver fetches the preview.
+  notifications, asked with the conversation's context from the new optional host port
+  `Contract\ChatConversationContextInterface` (default `NoChatConversationContext`: none).
+- `push_payload` (default `full`): `ids` sends exactly `{v: 1, kind: "chat.message", id: <message uuid>, url, tag}`
+  (`v` an integer, opaque tag, no title, body or sender); the receiver fetches the preview.
+- **Request ids (client API).** Every answer of `<prefix>/chat/v1` carries `X-Request-Id` (a valid incoming one is
+  kept), and every error body the same id as `request_id`.
 
 ### Changed
 
@@ -314,10 +322,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   PHP 8.6 cell and a Symfony 8.2 cell (stable Symfony 8.2.0).
 - PHP 8.6: an internal class constant named `NAMESPACE` is renamed (PHP 8.6 deprecates `namespace` as a class
   constant name).
+- The client API's conversation visibility rule moved to the internal `ClientApi\ChatClientVisibility` (shared by both
+  client API controllers); `ChatPushSenderInterface`'s payload callback is documented as `array<string, int|string>`.
 
 ### Documentation
 
-- Spec Kit code inventory (`specs/001-baseline/code-inventory.md`) covers the two `src/` files added in 2.9.0 and 2.10.0 (`ChatModuleForbiddenException`, `_search_dialog.html.twig`): 385/385 production units.
+- Spec Kit code inventory (`specs/001-baseline/code-inventory.md`) covers the two `src/` files added in 2.9.0 and 2.10.0 (`ChatModuleForbiddenException`, `_search_dialog.html.twig`) and the 2.11 units.
+- docs/API.md: notification previews, the desktop heartbeat, request ids; OpenAPI 1.6.0.
 
 ## [2.10.0] - 2026-11-27
 

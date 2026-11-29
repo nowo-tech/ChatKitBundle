@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardUpdatesInterface;
 use Nowo\ChatKitBundle\Contract\ChatDigestSenderInterface;
+use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
@@ -54,6 +55,7 @@ use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
 use Nowo\ChatKitBundle\Port\ChatChannelPort;
 use Nowo\ChatKitBundle\Port\ChatCurrentUserPort;
 use Nowo\ChatKitBundle\Notification\ChatNotificationPreviews;
+use Nowo\ChatKitBundle\Notification\NoChatConversationContext;
 use Nowo\ChatKitBundle\Notification\NoChatPreviewMaximum;
 use Nowo\ChatKitBundle\Port\ChatRealtimePort;
 use Nowo\ChatKitBundle\Push\ChatPushDispatcher;
@@ -257,6 +259,7 @@ return static function (ContainerConfigurator $container): void {
     // 2.11: notification previews (the host replaces the maximum's alias) and the desktop heartbeats.
     $services->alias(ChatNotificationPreviewsInterface::class, ChatNotificationPreviews::class)->public();
     $services->alias(ChatNotificationPreviewPolicyInterface::class, NoChatPreviewMaximum::class);
+    $services->alias(ChatConversationContextInterface::class, NoChatConversationContext::class);
     $services->alias(ChatDesktopPresenceInterface::class, ChatDesktopPresence::class)->public();
     $services->get(ChatDesktopPresence::class)
         ->arg('$cache', service(PresenceCachePoolPass::ALIAS));

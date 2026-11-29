@@ -195,7 +195,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
     private function place(ChatConversation $conversation): array
     {
         return match (true) {
-            $conversation->isChannel() => ['type' => 'channel', 'name' => $this->access->channel((string) $conversation->getChannelKey())?->label ?? ''],
+            $conversation->isChannel() => ['type' => 'channel', 'name' => $this->access->channel((string) $conversation->getChannelKey())->label ?? ''],
             $conversation->isSupport() => ['type' => 'support'],
             default                    => ['type' => 'direct'],
         };

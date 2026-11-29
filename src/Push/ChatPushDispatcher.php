@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Push;
 
 use DateTimeImmutable;
+use Nowo\ChatKitBundle\ClientApi\ChatClientVisibility;
+use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -35,7 +37,8 @@ use function substr;
  * delivers the payloads.
  *
  * 2.11: `push_payload: ids` sends `{v: 1, kind: "chat.message", id, url, tag}` only; `push_desktop_dedupe` skips people
- * whose desktop client shows chat notifications now (ChatDesktopPresenceInterface, without a context).
+ * whose desktop client shows chat notifications now (ChatDesktopPresenceInterface, asked with the conversation's context
+ * from ChatConversationContextInterface; without one, only a heartbeat without a context counts).
  *
  * Messenger handler (when symfony/messenger is installed); signed (JSON + HMAC) when the application signs its messages.
  */
@@ -59,6 +62,7 @@ final readonly class ChatPushDispatcher
      * @param ChatDesktopPresenceInterface|null $desktop 2.11: whose desktop client shows chat notifications now
      * @param string $payloadMode 2.11: `full` (title, body …) or `ids` (`{v, kind, id, url, tag}`, `push_payload`)
      * @param bool $desktopDedupe 2.11: skip people whose desktop client shows notifications (`push_desktop_dedupe`)
+     * @param ChatConversationContextInterface|null $contexts 2.11: the conversation's context for the dedupe; null: none
      */
     public function __construct(
         private ChatMessageRepository $messages,
@@ -77,6 +81,7 @@ final readonly class ChatPushDispatcher
         private ?ChatDesktopPresenceInterface $desktop = null,
         private string $payloadMode = 'full',
         private bool $desktopDedupe = false,
+        private ?ChatConversationContextInterface $contexts = null,
     ) {
     }
 
@@ -113,8 +118,8 @@ final readonly class ChatPushDispatcher
             if ($this->isSilenced($participant, $message, $now) || ($message->isBuzz() && !$preferences->isBuzzEnabled())) {
                 continue;
             }
-            // 2.11: the desktop client shows it (a heartbeat without context: hosts without contexts).
-            if ($this->desktopDedupe && $this->desktop?->canShowNotifications($user) === true) {
+            // 2.11: the desktop client shows it — a heartbeat of the conversation's context (none: a heartbeat without one).
+            if ($this->desktopDedupe && $this->desktop?->canShowNotifications($user, $this->contextOf($message, $user)) === true) {
                 continue;
             }
             $recipients[] = $user;
@@ -122,6 +127,12 @@ final readonly class ChatPushDispatcher
         if ($recipients !== []) {
             $this->sender->send($recipients, fn (ChatUserInterface $user): array => $this->payload($message, $user, $settings[(string) ChatUserReferences::key($user)]->isPushPreview()));
         }
+    }
+
+    /** 2.11: the conversation's context for this recipient (the host's port); null when it has none. */
+    private function contextOf(ChatMessage $message, ChatUserInterface $recipient): ?string
+    {
+        return $this->contexts?->contextKeyOf(ChatClientVisibility::referenceOf($this->access, $message->getConversation(), $recipient));
     }
 
     private function isSilenced(ChatParticipant $participant, ChatMessage $message, DateTimeImmutable $now): bool

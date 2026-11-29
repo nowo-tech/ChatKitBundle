@@ -126,15 +126,20 @@ From **2.10.0**. Nothing to change: every addition is off or neutral by default.
   (scope `chat:read`); it comes with the existing `nowo_chat_kit_client_api` route import. To cap what a preview shows
   (for example per organization), alias `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface` to your
   implementation; the default has no maximum. Budget: `client_api.limits.previews_per_person_per_minute` (60).
-- **Desktop heartbeat.** `POST <prefix>/chat/v1/presence/desktop` records whether a desktop client can show chat
-  notifications, in ChatKit's cache pool (`cache_pool`): use a pool shared by every worker and replica (Redis) or
-  alias `Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface` to your own store. Budget:
-  `client_api.limits.presence_per_token_per_minute` (5). If your firewall lists the client API paths one by one, add
-  both new paths.
+- **Desktop heartbeat.** `POST <prefix>/chat/v1/presence/desktop` records, per person and context, whether a desktop
+  client can show chat notifications. It is kept in `presence_cache_pool` (a PSR-6 pool service id; default your
+  `cache_pool`): point it at a pool every worker, Messenger consumer and replica shares (Redis), or alias
+  `Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface` to your own store. Budget:
+  `client_api.limits.presence_per_token_per_minute` (5; a `false` is never counted). If your firewall lists the client
+  API paths one by one, add both new paths.
 - **Web Push.** `push_desktop_dedupe: true` skips ChatKit's Web Push for a person whose desktop client shows
-  notifications. `push_payload: ids` sends ids only (`{v, kind, id, url, tag}`): your `ChatPushSenderInterface` then
-  receives an integer `v` (the payload callback is documented as `array<string, int|string>`), and your service worker
-  fetches the text (for example through `ChatNotificationPreviewsInterface::preview()`).
+  notifications; with contexts, alias `Nowo\ChatKitBundle\Contract\ChatConversationContextInterface` so each
+  conversation is asked with its own context (without it only a heartbeat without a context counts). `push_payload: ids`
+  sends exactly `{v, kind, id, url, tag}`: your `ChatPushSenderInterface` then receives an integer `v` (the payload
+  callback is documented as `array<string, int|string>`), and your service worker fetches the text (for example
+  through `ChatNotificationPreviewsInterface::preview()`).
+- **Client API errors** carry `request_id` and every client API answer an `X-Request-Id` header. A client that compares
+  error bodies exactly ignores the new key.
 
 ## To 2.10.0
 

@@ -8,6 +8,7 @@ use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingPushSender;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestConversationContext;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 
@@ -63,6 +64,47 @@ final class ChatPushIdsPayloadTest extends DatabaseTestCase
         $presence->record($luis, 'tok-luis', false);
         $chat->send($ana, $dm, 'four');
         self::assertSame([$luis->getChatPublicId()], array_keys($sender->sent));
+    }
+
+    public function testTheDedupeAsksWithTheConversationsContext(): void
+    {
+        $chat     = $this->get(ChatService::class);
+        $sender   = $this->get(RecordingPushSender::class);
+        $contexts = $this->get(TestConversationContext::class);
+        $presence = $this->get(ChatDesktopPresenceInterface::class);
+        $ana      = $this->user('Ana');
+        $luis     = $this->enablePush($this->user('Luis'));
+        $dm       = $chat->openDirect($ana, $luis);
+        $contexts->key = 'org:acme';
+
+        // A heartbeat of another organization, or one without a context, never suppresses this organization's push.
+        $presence->record($luis, 'tok-luis', true, 'org:other');
+        $presence->record($luis, 'tok-luis', true);
+        $chat->send($ana, $dm, 'one');
+        self::assertSame([$luis->getChatPublicId()], array_keys($sender->sent));
+        self::assertSame($dm->getUuid(), $contexts->asked[0]->uuid);
+        self::assertSame([$luis->getChatPublicId(), $ana->getChatPublicId()], [$contexts->asked[0]->memberPublicIds[0], $contexts->asked[0]->memberPublicIds[1]]);
+
+        // A heartbeat of the conversation's organization does.
+        $presence->record($luis, 'tok-luis', true, 'org:acme');
+        $sender->sent = [];
+        $chat->send($ana, $dm, 'two');
+        self::assertSame([], $sender->sent);
+    }
+
+    public function testTheIdsPayloadHasExactlyItsKeysAndTypes(): void
+    {
+        $chat   = $this->get(ChatService::class);
+        $sender = $this->get(RecordingPushSender::class);
+        $ana    = $this->user('Ana');
+        $luis   = $this->enablePush($this->user('Luis'));
+        $chat->send($ana, $chat->openDirect($ana, $luis), 'x');
+        $payload = $sender->sent[$luis->getChatPublicId()];
+        self::assertSame(['v', 'kind', 'id', 'url', 'tag'], array_keys($payload));
+        self::assertIsInt($payload['v']);
+        foreach (['kind', 'id', 'url', 'tag'] as $key) {
+            self::assertIsString($payload[$key]);
+        }
     }
 
     private function enablePush(TestUser $user): TestUser
