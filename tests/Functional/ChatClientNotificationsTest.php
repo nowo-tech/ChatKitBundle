@@ -225,12 +225,16 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
         self::assertFalse($presence->canShowNotifications($this->ana));
         self::assertFalse($presence->canShowNotifications($this->bea, 'org:acme'));
         self::assertCount(1, $events);
-        self::assertSame([$this->ana->getChatPublicId(), true, 'org:acme'], [$events[0]->userPublicId, $events[0]->notifications, $events[0]->contextKey]);
+        $first = $events[0];
+        self::assertInstanceOf(ChatDesktopPresenceEvent::class, $first);
+        self::assertSame([$this->ana->getChatPublicId(), true, 'org:acme'], [$first->userPublicId, $first->notifications, $first->contextKey]);
 
         // `false` applies at once, within 30 s of a `true`.
         $this->ok('POST', self::API . '/presence/desktop', 'ana-token', 'org:acme', '{"notifications":false}');
         self::assertFalse($presence->canShowNotifications($this->ana, 'org:acme'));
-        self::assertFalse($events[1]->notifications);
+        $second = $events[1];
+        self::assertInstanceOf(ChatDesktopPresenceEvent::class, $second);
+        self::assertFalse($second->notifications);
     }
 
     public function testFalseIsNeverRefusedByTheHeartbeatBudget(): void
