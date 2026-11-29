@@ -510,6 +510,7 @@ final class Configuration implements ConfigurationInterface
                             ->end()
                             ->append($this->attachmentsNode())
                             ->append($this->linksNode())
+                            ->append($this->unfurlsNode())
                             ->append($this->clientApiNode())
                             ->append($this->searchNode())
                             ->append($this->searchKitNode())
@@ -578,6 +579,23 @@ final class Configuration implements ConfigurationInterface
                     ->info('Service id of a Nowo\\ChatKitBundle\\Contract\\ChatAttachmentScopeResolverInterface (bucket scope and owner of a conversation). null: the instance bucket.')
                     ->defaultNull()
                 ->end()
+                ->scalarNode('storage')
+                    ->info('2.12: service id of a Nowo\\ChatKitBundle\\Contract\\ChatAttachmentStorageInterface (the host keeps the bytes in its own storage; StorageKit is then not needed). null: StorageKit. The scan stays mandatory either way.')
+                    ->defaultNull()
+                ->end()
+                ->arrayNode('previews')
+                    ->info('2.12: previews of clean files in messages (signed per reader, framed in a sandbox). See docs/USAGE.md, "Attachment previews".')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->scalarNode('provider')
+                            ->info('Service id of a Nowo\\ChatKitBundle\\Contract\\ChatAttachmentPreviewProviderInterface (the host draws PDF pages, images, tables, text). null: built-in image thumbnails only.')
+                            ->defaultNull()
+                        ->end()
+                        ->booleanNode('builtin_images')->info('Images without a host preview show inline from the signed original (lazy, with a lightbox). false: a file card.')->defaultTrue()->end()
+                        ->integerNode('url_ttl_seconds')->info('Lifetime of a signed preview URL (bound to the reader and the file).')->defaultValue(120)->min(30)->max(600)->end()
+                    ->end()
+                ->end()
+                ->booleanNode('files_tab')->info('2.12: the "Files and links" tab of a conversation (and its client API routes).')->defaultTrue()->end()
                 ->integerNode('max_bytes')
                     ->info('Largest file (bytes); also capped by PHP upload_max_filesize / post_max_size and StorageKit upload.files.max_bytes. Per instance: %env(int:…)%.')
                     ->defaultValue(ChatAttachmentOptions::DEFAULT_MAX_BYTES)->min(1)->max(ChatAttachmentOptions::CEILING)
@@ -636,6 +654,32 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['scan']['lease_seconds'] <= $config['scan']['timeout_seconds'])
                 ->thenInvalid('attachments.scan.lease_seconds must be larger than attachments.scan.timeout_seconds.')
+            ->end();
+
+        return $node;
+    }
+
+    /**
+     * `unfurls` (2.12, spec 008): Open Graph cards of external links, fetched by the host (ChatKit never fetches a URL).
+     * Off by default; on needs a fetcher and symfony/messenger (the fetch runs in a worker after the commit).
+     */
+    private function unfurlsNode(): ArrayNodeDefinition
+    {
+        $node = (new TreeBuilder('unfurls'))->getRootNode();
+        $node
+            ->info('2.12: link unfurls (Open Graph cards of external links) through the host\'s fetcher and its outbound URL guard. See docs/USAGE.md, "Link unfurls".')
+            ->addDefaultsIfNotSet()
+            ->children()
+                ->booleanNode('enabled')->defaultFalse()->end()
+                ->scalarNode('fetcher')
+                    ->info('Service id of a Nowo\\ChatKitBundle\\Contract\\ChatLinkUnfurlFetcherInterface. Required with enabled.')
+                    ->defaultNull()
+                ->end()
+                ->integerNode('max_per_message')->info('Links of one message that get a card (the first ones).')->defaultValue(3)->min(1)->max(5)->end()
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['enabled'] === true && !is_string($config['fetcher']))
+                ->thenInvalid('unfurls.enabled needs unfurls.fetcher: ChatKit never fetches a URL itself. See docs/USAGE.md, "Link unfurls".')
             ->end();
 
         return $node;
