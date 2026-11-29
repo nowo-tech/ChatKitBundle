@@ -16,8 +16,8 @@ use function strlen;
 /**
  * 2.12 (spec 008): how a {@see ChatAttachmentStorageInterface} delivers one checked
  * download, without an HTTP type in the port (REQ-ARCH-001 rule 3). ChatKit turns it into the response and adds its own
- * headers (the allow-listed `Content-Type`, `nosniff`, `private, no-store`, the sandbox CSP, `Referrer-Policy` and the
- * `Content-Disposition`); a storage that cannot deliver throws instead (the uniform 404).
+ * headers to streamed bytes (the allow-listed `Content-Type`, `nosniff`, `private, no-store`, the sandbox CSP,
+ * `Referrer-Policy` and the `Content-Disposition`; a redirect target sends its own); a storage that cannot deliver throws instead (the uniform 404).
  *
  * - {@see self::redirect()}: a short-lived storage URL (`302`, no body).
  * - {@see self::stream()}: every byte (`200`).
@@ -43,16 +43,17 @@ final class ChatFileDelivery
 
     /**
      * A redirect to a short-lived storage URL (e.g. a pre-signed bucket URL valid for at most
-     * `ChatFileDeliveryRequest::$ttlSeconds`).
+     * `ChatFileDeliveryRequest::$ttlSeconds`). The target serves the bytes with its own headers: it must send the
+     * request's media type, `nosniff`, `Content-Disposition: attachment`, `no-store` and a sandbox CSP.
      *
      * @param string $location An absolute `https://` or `http://` URL, or a root-relative path of the host (`/…`, never
-     *                         `//…`), without white space, backslashes or control characters
+     *                         `//…`), printable ASCII only (no white space, backslash, control or non-ASCII character)
      *
      * @throws InvalidArgumentException When `$location` is not such a URL
      */
     public static function redirect(string $location): self
     {
-        if (strlen($location) > 8192 || preg_match('~^(?:https?://[^\s/?#\\\\]+(?:[/?#][^\s\\\\]*)?|/(?![/\\\\])[^\s\\\\]*)\z~i', $location) !== 1 || preg_match('/[\x00-\x20\x7f]/', $location) === 1) {
+        if (strlen($location) > 8192 || preg_match('~^(?:https?://[^\s/?#\\\\]+(?:[/?#][^\s\\\\]*)?|/(?![/\\\\])[^\s\\\\]*)\z~i', $location) !== 1 || preg_match('/[^\x21-\x7e]/', $location) === 1) {
             throw new InvalidArgumentException('ChatFileDelivery::redirect() needs an absolute http(s) URL or a root-relative path.');
         }
 

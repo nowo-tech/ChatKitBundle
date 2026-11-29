@@ -114,6 +114,8 @@ final class ChatFileDeliveryTest extends TestCase
         yield 'space' => ['https://a.example/a b'];
         yield 'relative' => ['a/b'];
         yield 'no host' => ['https:///a'];
+        yield 'line separator' => ["/a\u{2028}b"];
+        yield 'no-break space' => ["https://x.example/\u{00a0}"];
         yield 'too long' => ['https://a.example/' . str_repeat('a', 8200)];
     }
 

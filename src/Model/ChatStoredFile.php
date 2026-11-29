@@ -10,12 +10,12 @@ use function preg_match;
 
 /**
  * 2.12 (spec 008): what a storage answered for stored bytes. The key is what ChatKit keeps on the attachment row and hands
- * back in every {@see ChatStoredFileRef}: 1–36 characters of `[A-Za-z0-9._-]` (a uuid fits).
+ * back in every {@see ChatStoredFileRef}: 1–36 characters of `[A-Za-z0-9._-]`, never `.` or `..` (a uuid fits). Still never use it as a path segment unchecked.
  */
 final readonly class ChatStoredFile
 {
     /** Accepted storage keys. */
-    public const string KEY_PATTERN = '/^[A-Za-z0-9._-]{1,36}\z/';
+    public const string KEY_PATTERN = '/^(?!\.{1,2}\z)[A-Za-z0-9._-]{1,36}\z/';
 
     /**
      * @param string $key The storage's id of the bytes

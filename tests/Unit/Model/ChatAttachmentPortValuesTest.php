@@ -25,7 +25,7 @@ final class ChatAttachmentPortValuesTest extends TestCase
     {
         $file = new ChatStoredFile('0190a0a0-0000-7000-8000-000000000000', 5, hash('sha256', 'bytes'));
         self::assertSame(5, $file->size);
-        foreach ([['', 1, hash('sha256', 'x'), 'invalid_storage_key'], [str_repeat('a', 37), 1, hash('sha256', 'x'), 'invalid_storage_key'], ['a/b', 1, hash('sha256', 'x'), 'invalid_storage_key'], ['k', 0, hash('sha256', 'x'), 'invalid_size'], ['k', 1, 'ABC', 'invalid_sha256']] as [$key, $size, $sha, $error]) {
+        foreach ([['', 1, hash('sha256', 'x'), 'invalid_storage_key'], [str_repeat('a', 37), 1, hash('sha256', 'x'), 'invalid_storage_key'], ['a/b', 1, hash('sha256', 'x'), 'invalid_storage_key'], ['.', 1, hash('sha256', 'x'), 'invalid_storage_key'], ['..', 1, hash('sha256', 'x'), 'invalid_storage_key'], ['k', 0, hash('sha256', 'x'), 'invalid_size'], ['k', 1, 'ABC', 'invalid_sha256']] as [$key, $size, $sha, $error]) {
             try {
                 new ChatStoredFile($key, $size, $sha);
                 self::fail($error);
