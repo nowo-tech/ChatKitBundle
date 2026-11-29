@@ -83,7 +83,9 @@ final readonly class ChatAttachmentDownloads
             return $this->previews->respond($request, $uuid, $viewer, $tokenId, $contextKey, $this->limiter);
         }
         $thumbnail = $variant === ChatAttachmentPreviews::THUMBNAIL;
-        if (($variant !== ChatAttachments::ORIGINAL && !$thumbnail) || !$viewer instanceof ChatUserInterface
+        // 2.13 (audit ZEU-v-I3): with `previews.builtin_images: false` no thumbnail is served, not even for a URL signed
+        // before the switch, so every image view goes through the audited `original`.
+        if (($variant !== ChatAttachments::ORIGINAL && !$thumbnail) || ($thumbnail && !$this->options->builtinImagePreviews) || !$viewer instanceof ChatUserInterface
             || !$this->signer->verify($uuid, $variant, $viewer->getChatPublicId(), $contextKey, $tokenId, $request->query->get('e'), $request->query->get('s'), $this->clock->now()->getTimestamp())) {
             return self::notFound();
         }

@@ -1421,7 +1421,8 @@ Clean files of messages get a preview in the message:
 - **Built-in** (`attachments.previews.builtin_images: true`, default): images show inline from the signed original
   (lazy, with a `<dialog>` lightbox), through the `thumbnail` variant of the file routes: images of sent messages
   only, on their own per-reader budget (the download limiter, key `nowo_chat_thumbnail_*`), and never a
-  `ChatAttachmentDownloadedEvent` (`audit_downloads` counts real downloads only).
+  `ChatAttachmentDownloadedEvent` (`audit_downloads` counts real downloads only). A host that must audit every
+  image view sets `attachments.previews.builtin_images: false`: images then open only through the audited download.
 - **Host previews**: implement `Contract\ChatAttachmentPreviewProviderInterface` and set `attachments.previews.provider`.
   `previews($viewer, $subjects)` is called once per message list with the clean files the reader may see and answers
   `ChatAttachmentPreview` (`frame` or `image`, width, height) per file; `render($subject, $open)` draws one preview

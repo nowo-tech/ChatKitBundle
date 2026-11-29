@@ -46,7 +46,8 @@ Every user action that writes runs as **one unit of work** through ChatKit's own
 | 2.7 files with their message | message delete, conversation purge and GDPR erasure mark the rows `deleted` in the same unit as the change; the retention purge marks them in its own statement just before the batch's message delete (audit ZCO-I3, fails toward deletion of data already due); objects removed after the commit (Messenger), the sweep removes what a lost message left | re-run safe |
 | 2.7 sweep (`nowo:chat:attachments:sweep`) | each step its own statement or batch of 200 (fail exhausted scans, re-queue due ones, delete stale drafts, remove objects); a lock wait exits 75 (`CONFLICT_001`) | re-run safe |
 | 2.12 upload to a host storage | as 2.7 U1: `put()` runs before the unit, outside any lock (rule 9); the attachment uuid is chosen first and handed to `put()`; a failed or lost unit calls `delete()` on the stored copy (a failing delete is logged, the copy is the host's) | as 2.7 U1 |
-| 2.12 unfurl fetch (Messenger) | the host's fetch runs outside any transaction and lock; each card is a savepoint insert on the unique `(message_id, url_hash)`: a second worker, a replay or a racing *Remove preview* writes nothing (`false`) | re-run safe |
+| 2.12 unfurl fetch (Messenger) | the host's fetch runs outside any transaction and lock; each card is a savepoint insert on the unique `(message_id, url_hash)`: a second worker, a replay or a racing *Remove preview* writes nothing (`false`). 2.13 (audit ZEU-v-I1): after its inserts the worker re-reads the message (`FOR SHARE` on PostgreSQL, so it waits for a delete or erasure that already tombstoned it) and drops its cards when it is gone; the erasure tombstones the messages before it deletes their cards | re-run safe |
+| 1.24 mute / unmute (web, 2.13 client API) | one unit: the conversation row lock (`lockActivity`), then the caller's participant row claimed and changed; only the caller's row is written | idempotent target state (a retry mutes again from now) |
 | 2.12 *Remove preview* | savepoint inserts of `removed` markers for the message's links first (a racing worker then loses the key), then one statement turns every card already written into `removed` (content dropped) | idempotent |
 | 2.12 previews, shared files, link list, unfurl reads | read-only: no write unit, no lock (preview `render()` and storage `open()` outside any transaction) | — |
 | 1.36 forward | every target checked first; one unit claims the `Idempotency-Key` (savepoint insert on the unique `(user, key)`), then locks the target conversations in id order and writes the comment and the copy of each | `Idempotency-Key` (required): a replay answers the first forward |
@@ -139,6 +140,10 @@ request: the request's `CommitMark` (taken at `kernel.request` with `commit_dete
   the message table (MySQL 8.4, MariaDB 11.4, PostgreSQL 16): the command answers `CONFLICT_001` after the one-second
   lock wait, no usable index is built (PostgreSQL may keep an INVALID one until the next `--force` drops it), and the connection builds
   the index on the next try.
+
+- 2.13: `tests/Database/UnfurlErasureRaceTest` (two sessions, MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a
+  tombstone committed while the host fetches a link card leaves no card row. `ChatClientApiConversationToolsTest`
+  mutes and unmutes through the client API (the caller's row only, idempotent).
 
 - 2.7: `tests/Database/AttachmentRacesTest` (two sessions, MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a
   verdict after the file was removed is discarded, a second worker never scans a file twice, a late verdict after a

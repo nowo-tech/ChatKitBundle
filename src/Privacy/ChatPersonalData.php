@@ -362,9 +362,19 @@ final readonly class ChatPersonalData
             // 1.19 (audit FZ-L1): the links the user pinned go, in every conversation (their URL and title may be personal).
             $removedLinks = $this->removePinnedLinks($user);
 
-            // The mention rows of the messages the user wrote (they become tombstones below).
+            // The messages the user wrote become tombstones, then their mention, link, card and revision rows go.
             $authored = $this->exactIds(ChatMessage::class, 'author', $user);
             if ($authored !== []) {
+                // 2.13 (audit ZEU-v-I1): the messages become tombstones FIRST, so their rows are locked before the unfurl
+                // rows go: an unfurl worker that inserts a card meanwhile re-reads the message `FOR SHARE` on
+                // PostgreSQL, waits for this commit and then sees the tombstone (ChatMessageUnfurlRepository::messageIsLive()).
+                $qb()->update(ChatMessage::class, 'm')
+                    ->set('m.body', ':empty')->set('m.bodyHtml', ':empty')->set('m.searchText', ':empty')
+                    ->set($this->refs->field('m', 'author'), ':none')->set('m.deletedAt', ':now')
+                    ->where('m.id IN (:ids)')
+                    ->setParameter('empty', '')->setParameter('none', null)->setParameter('now', $this->clock->now())
+                    ->setParameter('ids', $authored)
+                    ->getQuery()->execute();
                 $qb()->delete(ChatMessageMention::class, 'n')->where('IDENTITY(n.message) IN (:ids)')
                     ->setParameter('ids', $authored)->getQuery()->execute();
                 // 1.19: their links leave the Links panel (the messages become tombstones).
@@ -379,15 +389,6 @@ final readonly class ChatPersonalData
                 $qb()->update(ChatMessage::class, 'f')->set('f.forwardedFrom', ':none')->set('f.forwardedFromConversation', ':none')
                     ->where('IDENTITY(f.forwardedFrom) IN (:ids)')->setParameter('none', null)
                     ->setParameter('ids', $authored)->getQuery()->execute();
-            }
-            if ($authored !== []) {
-                $qb()->update(ChatMessage::class, 'm')
-                    ->set('m.body', ':empty')->set('m.bodyHtml', ':empty')->set('m.searchText', ':empty')
-                    ->set($this->refs->field('m', 'author'), ':none')->set('m.deletedAt', ':now')
-                    ->where('m.id IN (:ids)')
-                    ->setParameter('empty', '')->setParameter('none', null)->setParameter('now', $this->clock->now())
-                    ->setParameter('ids', $authored)
-                    ->getQuery()->execute();
             }
             // 1.35: the user's read times go before their participant rows (no cascade is relied on).
             $participantIds = $this->exactIds(ChatParticipant::class, 'user', $user);
