@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
 use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
+use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Contract\ChatAccessInterface;
 use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
@@ -234,7 +235,11 @@ return static function (ContainerConfigurator $container): void {
         ]));
     // 1.34: the shared lock-conflict policy (409 by default); absent when the host did not register nowo-tech/transaction-doctrine's bundle (the listener then uses 409 + 1 s).
     $services->set(ChatApiExceptionListener::class)
-        ->arg('$policy', service('nowo_transaction_doctrine.conflict_response_policy')->nullOnInvalid());
+        ->arg('$policy', service('nowo_transaction_doctrine.conflict_response_policy')->nullOnInvalid())
+        ->arg('$requestIds', service(ChatClientRequestId::class));
+    // 2.12 (spec 008): the host's correlation provider (nowo-tech/correlation-contract), when it registers one.
+    $services->set(ChatClientRequestId::class)
+        ->arg('$correlation', service('Nowo\\CorrelationContract\\CorrelationIdProviderInterface')->nullOnInvalid());
     if (interface_exists(ConflictResponseFormatterInterface::class)) {
         $services->set(ChatConflictResponseFormatter::class)->tag(ConflictResponseFormatterInterface::TAG);
     }
