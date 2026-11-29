@@ -241,6 +241,17 @@ final class SchemaNamesTest extends TestCase
                 'FK_EF14106F537A1329' => 'message_id -> nowo_chat_message',
             ],
         ],
+        'nowo_chat_message_unfurl' => [
+            'indexes' => [
+                'IDX_423A2DD2537A1329' => 'message_id',
+            ],
+            'unique' => [
+                'uniq_nowo_chat_message_unfurl' => 'message_id,url_hash',
+            ],
+            'fk' => [
+                'FK_423A2DD2537A1329' => 'message_id -> nowo_chat_message',
+            ],
+        ],
         'nowo_chat_participant' => [
             'indexes' => [
                 'IDX_9FE7FEB9AC0396'             => 'conversation_id',
@@ -453,6 +464,17 @@ final class SchemaNamesTest extends TestCase
             'unique' => [],
             'fk'     => [
                 'FK_91290510537A1329' => 'message_id -> chat_message',
+            ],
+        ],
+        'chat_message_unfurl' => [
+            'indexes' => [
+                'IDX_F884D38C537A1329' => 'message_id',
+            ],
+            'unique' => [
+                'uniq_chat_message_unfurl' => 'message_id,url_hash',
+            ],
+            'fk' => [
+                'FK_F884D38C537A1329' => 'message_id -> chat_message',
             ],
         ],
         'chat_participant' => [

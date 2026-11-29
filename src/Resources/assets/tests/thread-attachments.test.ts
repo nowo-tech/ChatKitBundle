@@ -42,6 +42,9 @@ function setup(messages: ChatMessage[] = [], slotsAnswer: Promise<ConversationSl
     attachmentDrafts: vi.fn().mockResolvedValue([]),
     attachment: vi.fn().mockResolvedValue({ attachment: {}, url: '/chat/files/a/original?e=1&s=x' }),
     removeAttachment: vi.fn().mockResolvedValue(undefined),
+    attachmentPreviews: vi.fn().mockResolvedValue({}),
+    unfurls: vi.fn().mockResolvedValue({}),
+    removeUnfurls: vi.fn().mockResolvedValue(undefined),
   };
   const root = document.createElement('div');
   root.setAttribute('data-nowo-chat-config', '{}');
@@ -138,6 +141,34 @@ describe('ThreadView attachments and the secret hand-off (2.7)', () => {
     expect((article.querySelector('[data-part="menu-forward"]') as HTMLElement).hidden).toBe(true);
     (card.querySelector('.nowo-chat-file__download') as HTMLButtonElement).click();
     await vi.waitFor(() => expect(ctx.api.attachment).toHaveBeenCalledWith('u-a.md'));
+  });
+
+  it('2.12: previews of files, link cards with Remove for the author, and the Files tab button', async () => {
+    const file = { uuid: 'f1', name: 'a.pdf', extension: 'pdf', mediaType: 'application/pdf', kind: 'pdf', size: 3, state: 'clean' as const };
+    const mine = msg({ mine: true, html: '<p>see</p>', attachments: [file, { ...file, uuid: 'f2', name: 'b.pdf' }] });
+    const theirs = msg({ mine: false, html: '<p>link</p>' });
+    const deleted = msg({ deleted: true, html: '' });
+    const ctx = setup([mine, theirs, deleted], Promise.resolve(slots), false, false, menu, {
+      attachments: { ...attachments.attachments, previews: '/p', files: '/f/__uuid__' },
+      unfurls: { cards: '/u/__uuid__', remove: '/u/__uuid__/__message__' },
+      endpoints: { page: '/chat/__uuid__' },
+    });
+    ctx.api.attachmentPreviews.mockResolvedValue({ f1: { mode: 'frame', url: '/chat/files/f1/preview?e=1&s=x', width: 10, height: 10, expiresAt: '' } });
+    const card = { url: 'https://news.example/a', title: 'News', description: null, siteName: null, image: null };
+    ctx.api.unfurls.mockResolvedValue({ [mine.uuid]: [card], [theirs.uuid]: [card] });
+    await ctx.view.load();
+    await flush();
+    await vi.waitFor(() => expect(ctx.view.element.querySelector('iframe')).not.toBeNull());
+    expect(ctx.api.attachmentPreviews).toHaveBeenCalledTimes(1);
+    expect(ctx.view.element.querySelectorAll('iframe')).toHaveLength(1);
+    await vi.waitFor(() => expect(ctx.view.element.querySelectorAll('[data-part="unfurls"]')).toHaveLength(2));
+    expect(ctx.api.unfurls).toHaveBeenCalledTimes(1);
+    expect(ctx.api.unfurls).toHaveBeenCalledWith('c1', [mine.uuid, theirs.uuid]);
+    const removes = ctx.view.element.querySelectorAll<HTMLButtonElement>('[data-part="unfurls-remove"]');
+    expect(removes).toHaveLength(1);
+    removes[0]?.click();
+    await vi.waitFor(() => expect(ctx.api.removeUnfurls).toHaveBeenCalledWith('c1', mine.uuid));
+    expect(ctx.view.element.querySelector('[data-part="files"]')).not.toBeNull();
   });
 
   it('refuses to send a blocked file and reports a refused send', async () => {

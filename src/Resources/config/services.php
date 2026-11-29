@@ -13,6 +13,7 @@ use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
+use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
@@ -122,6 +123,8 @@ return static function (ContainerConfigurator $container): void {
             '../../{Controller,DependencyInjection,Entity,Enum,Event,Model,Contract,Resources}',
             // 2.7 (spec 259): registered by the extension only with `attachments.enabled` (they need StorageKit 2.2).
             '../../Attachment',
+            // 2.12 (spec 008): registered by the extension only with `unfurls.enabled` (they need a fetcher and Messenger).
+            '../../Unfurl',
             '../../NowoChatKitBundle.php',
             '../../Repository',
             '../../Push/DeliverChatPushMessage.php',
@@ -154,7 +157,7 @@ return static function (ContainerConfigurator $container): void {
             '../../SearchKit',
             '../../Doctrine/{ChatKitEntityManager,ChatKitManagerRegistry,ChatKitSavepoint,PrivateEntityManagerConnection,PrivateEntityManagerDriver,PrivateEntityManagerMiddleware,PrivateManagerRepositoryFactory}.php',
             // 2.4: the client API's controller and route loader are registered below; its call and cursor are values.
-            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
+            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
         ]);
     // REQ-SF-004 rule 7: controllers are NOT autoconfigured. On Symfony >= 7.3 autoconfiguration tags every #[Route]
     // class with routing.controller, and the host's default `routing.controllers` import would then register the chat
@@ -177,6 +180,10 @@ return static function (ContainerConfigurator $container): void {
         ->autoconfigure(false)
         ->tag('controller.service_arguments')
         ->arg('$events', service('event_dispatcher')->nullOnInvalid());
+    // 2.12 (spec 008): files, links and link cards (same rule: routes only through the client API import).
+    $services->set(ChatClientFilesController::class)
+        ->autoconfigure(false)
+        ->tag('controller.service_arguments');
     $services->set(ChatClientApiRouteLoader::class)
         ->autoconfigure(false)
         ->args([param('nowo_chat_kit.client_api.enabled'), param('nowo_chat_kit.client_api.prefix')])

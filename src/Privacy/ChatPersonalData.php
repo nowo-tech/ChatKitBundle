@@ -24,6 +24,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
+use Nowo\ChatKitBundle\Entity\ChatMessageUnfurl;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
 use Nowo\ChatKitBundle\Entity\ChatQuickReply;
 use Nowo\ChatKitBundle\Entity\ChatReaction;
@@ -369,6 +370,9 @@ final readonly class ChatPersonalData
                 // 1.19: their links leave the Links panel (the messages become tombstones).
                 $qb()->delete(ChatMessageLink::class, 'k')->where('IDENTITY(k.message) IN (:ids)')
                     ->setParameter('ids', $authored)->getQuery()->execute();
+                // 2.12: and their link cards (the URL is the user's text).
+                $qb()->delete(ChatMessageUnfurl::class, 'u')->where('IDENTITY(u.message) IN (:ids)')
+                    ->setParameter('ids', $authored)->getQuery()->execute();
                 // 1.36: their previous texts go, and forwards of them show the neutral "Forwarded".
                 $qb()->delete(ChatMessageRevision::class, 'v')->where('IDENTITY(v.message) IN (:ids)')
                     ->setParameter('ids', $authored)->getQuery()->execute();
@@ -403,6 +407,7 @@ final readonly class ChatPersonalData
                 if ($messageIds !== []) {
                     $qb()->delete(ChatReaction::class, 'r')->where('IDENTITY(r.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     $qb()->delete(ChatMessageLink::class, 'k')->where('IDENTITY(k.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
+                    $qb()->delete(ChatMessageUnfurl::class, 'u')->where('IDENTITY(u.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     // 1.35: other people's saved rows of the ticket's messages.
                     $qb()->delete(ChatSavedMessage::class, 'sv')->where('IDENTITY(sv.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     // 1.36: their previous texts and thread rows; forwards of them elsewhere show the neutral "Forwarded".

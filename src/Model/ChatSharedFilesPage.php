@@ -4,8 +4,10 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Model;
 
+use Nowo\ChatKitBundle\Contract\ChatSharedFilesInterface;
+
 /**
- * 2.12 (spec 008): one page of the files shared in a conversation ({@see \Nowo\ChatKitBundle\Contract\ChatSharedFilesInterface}).
+ * 2.12 (spec 008): one page of the files shared in a conversation ({@see ChatSharedFilesInterface}).
  */
 final readonly class ChatSharedFilesPage
 {

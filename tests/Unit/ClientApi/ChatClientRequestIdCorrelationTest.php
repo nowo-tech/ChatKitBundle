@@ -61,8 +61,8 @@ final class ChatClientRequestIdCorrelationTest extends TestCase
 
     public function testOtherRoutesGetNoHeader(): void
     {
-        $ids      = new ChatClientRequestId(self::provider('host-corr-3'));
-        $request  = new Request();
+        $ids     = new ChatClientRequestId(self::provider('host-corr-3'));
+        $request = new Request();
         $request->attributes->set('_route', 'nowo_chat_api_messages');
         $response = new Response();
         $ids->onResponse(new ResponseEvent($this->createStub(HttpKernelInterface::class), $request, HttpKernelInterface::MAIN_REQUEST, $response));

@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentSigner;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentsSweepCommand;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
 use Nowo\ChatKitBundle\Attachment\Message\RemoveChatAttachmentObjects;
+use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitEntityManager;
@@ -38,7 +39,6 @@ use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
-use Nowo\StorageKitBundle\Reference\FileUris;
 use Nowo\StorageKitBundle\Upload\UploadRefused;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Log\NullLogger;
@@ -195,7 +195,7 @@ final class ChatAttachmentsLifecycleTest extends DatabaseTestCase
                 return false;
             }
         };
-        $scan = new ChatAttachmentScan($lost, $this->get(TestScanner::class), $this->get(InMemoryStorage::class), $this->get(ChatAttachmentOptions::class), $this->get(ChatAttachmentCleanup::class));
+        $scan = new ChatAttachmentScan($lost, $this->get(TestScanner::class), $this->get(StorageKitChatAttachmentStorage::class), $this->get(ChatAttachmentOptions::class), $this->get(ChatAttachmentCleanup::class));
         self::assertNull($scan->scan($this->id($busy)), 'a retry whose lease was lost');
         self::assertNull($scan->scan($this->id($plain)), 'a verdict whose lease was lost');
 
@@ -311,10 +311,7 @@ final class ChatAttachmentsLifecycleTest extends DatabaseTestCase
             'options'       => $this->get(ChatAttachmentOptions::class),
             'signer'        => $this->get(ChatAttachmentSigner::class),
             'cleanup'       => $this->get(ChatAttachmentCleanup::class),
-            'uploader'      => $this->get(InMemoryStorage::class),
-            'remover'       => $this->get(InMemoryStorage::class),
-            'references'    => $this->get(InMemoryStorage::class),
-            'uris'          => $this->get(FileUris::class),
+            'storage'       => $this->get(StorageKitChatAttachmentStorage::class),
             'urls'          => $this->kernel->getContainer()->get('router'),
         ];
     }

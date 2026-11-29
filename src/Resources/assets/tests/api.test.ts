@@ -69,6 +69,31 @@ describe('chat api client', () => {
     await new ChatApi(config).attachmentDrafts('c');
   });
 
+  it('reads previews, shared files and link cards, and removes cards (2.12)', async () => {
+    const on = { ...config, attachments: { upload: '', drafts: '', attachment: '', maxBytes: 1, maxPerMessage: 1, extensions: [], previews: '/p', files: '/f/__uuid__' }, unfurls: { cards: '/u/__uuid__', remove: '/u/__uuid__/__message__' } } as unknown as ChatConfig;
+    const api = new ChatApi(on);
+    const fetchMock = respond({ previews: { a: { mode: 'image' } }, files: [], nextCursor: null, unfurls: { m: [] } });
+    vi.stubGlobal('fetch', fetchMock);
+    expect(await api.attachmentPreviews(['a', 'b c'])).toEqual({ a: { mode: 'image' } });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe('/p?uuids=a,b%20c');
+    expect(await api.attachmentPreviews([])).toEqual({});
+    await api.sharedFiles('c 1');
+    expect(fetchMock.mock.calls[1]?.[0]).toBe('/f/c%201');
+    await api.sharedFiles('c', { kind: 'image', cursor: 'x y' });
+    expect(fetchMock.mock.calls[2]?.[0]).toBe('/f/c?kind=image&cursor=x+y');
+    expect(await api.unfurls('c', ['m'])).toEqual({ m: [] });
+    expect(fetchMock.mock.calls[3]?.[0]).toBe('/u/c?messages=m');
+    expect(await api.unfurls('c', [])).toEqual({});
+    await api.removeUnfurls('c', 'm 1');
+    expect(fetchMock.mock.calls[4]?.[0]).toBe('/u/c/m%201');
+    expect((fetchMock.mock.calls[4]?.[1] as RequestInit).method).toBe('DELETE');
+    // Off: no call.
+    const off = new ChatApi(config);
+    expect(await off.attachmentPreviews(['a'])).toEqual({});
+    expect(await off.unfurls('c', ['m'])).toEqual({});
+    expect(fetchMock).toHaveBeenCalledTimes(5);
+  });
+
   it('reads the slots of a conversation and one card (2.6)', async () => {
     const off = new ChatApi(config);
     vi.stubGlobal('fetch', vi.fn());

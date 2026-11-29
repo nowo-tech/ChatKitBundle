@@ -31,6 +31,7 @@ use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
+use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\Asset\Exception\InvalidArgumentException;
 use Symfony\Component\Asset\Packages;
@@ -167,6 +168,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         private readonly ?ChatCards $cards = null,
         private readonly ?ChatAttachmentOptions $attachmentOptions = null,
         private readonly ?ChatAttachmentTypes $attachmentTypes = null,
+        private readonly ?ChatLinkUnfurls $unfurls = null,
     ) {
     }
 
@@ -352,7 +354,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             + $this->sidebarConfig()
             + $this->contextMenuConfig()
             + $this->slotsConfig()
-            + $this->attachmentsConfig();
+            + $this->attachmentsConfig()
+            + $this->unfurlsConfig();
     }
 
     /**
@@ -374,6 +377,26 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             'maxBytes'      => $this->attachmentOptions->effectiveMaxBytes(),
             'maxPerMessage' => $this->attachmentOptions->maxPerMessage,
             'extensions'    => $this->attachmentTypes->extensions(),
+            // 2.12 (spec 008): previews of a message list and the "Files and links" tab ('' while the tab is off).
+            'previews' => $this->urls->generate('nowo_chat_api_attachment_previews'),
+            'files'    => $this->attachmentOptions->filesTab ? $this->pattern('nowo_chat_api_files') : '',
+        ]];
+    }
+
+    /**
+     * 2.12 (spec 008): the link unfurl endpoints (none while `unfurls.enabled` is off).
+     *
+     * @return array{unfurls?: array{cards: string, remove: string}}
+     */
+    private function unfurlsConfig(): array
+    {
+        if (!$this->unfurls instanceof ChatLinkUnfurls) {
+            return [];
+        }
+
+        return ['unfurls' => [
+            'cards'  => $this->pattern('nowo_chat_api_unfurls'),
+            'remove' => $this->pattern('nowo_chat_api_unfurls_remove', ['messageUuid' => self::PLACEHOLDER], '__message__'),
         ]];
     }
 

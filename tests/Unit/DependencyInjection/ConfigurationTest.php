@@ -50,8 +50,9 @@ final class ConfigurationTest extends TestCase
             'max_pins'                  => 20,
             'auto_away_minutes'         => 10,
             'dock'                      => ['overlay' => 'hide', 'watch_aria_modal' => false, 'secret_handoff' => false],
-            'attachments'               => ['enabled' => false, 'scanner' => null, 'policy' => null, 'scope_resolver' => null, 'max_bytes' => 26_214_400, 'max_per_message' => 10, 'max_pending_per_user' => 20, 'pending_ttl_hours' => 24, 'types' => ['image', 'pdf', 'text', 'markdown', 'code', 'office', 'audio', 'video'], 'extra_types' => [], 'scan' => ['timeout_seconds' => 60, 'lease_seconds' => 300, 'max_attempts' => 5, 'unscannable' => 'block', 'alert_after_seconds' => 300], 'download' => ['url_ttl_seconds' => 300, 'bind_session' => true, 'storage_ttl_seconds' => 60], 'audit_downloads' => false, 'limits' => ['uploads_per_minute' => 20, 'upload_bytes_per_hour' => 524_288_000, 'downloads_per_minute' => 600]],
+            'attachments'               => ['enabled' => false, 'scanner' => null, 'policy' => null, 'scope_resolver' => null, 'storage' => null, 'previews' => ['provider' => null, 'builtin_images' => true, 'url_ttl_seconds' => 120], 'files_tab' => true, 'max_bytes' => 26_214_400, 'max_per_message' => 10, 'max_pending_per_user' => 20, 'pending_ttl_hours' => 24, 'types' => ['image', 'pdf', 'text', 'markdown', 'code', 'office', 'audio', 'video'], 'extra_types' => [], 'scan' => ['timeout_seconds' => 60, 'lease_seconds' => 300, 'max_attempts' => 5, 'unscannable' => 'block', 'alert_after_seconds' => 300], 'download' => ['url_ttl_seconds' => 300, 'bind_session' => true, 'storage_ttl_seconds' => 60], 'audit_downloads' => false, 'limits' => ['uploads_per_minute' => 20, 'upload_bytes_per_hour' => 524_288_000, 'downloads_per_minute' => 600]],
             'links'                     => ['enabled' => true, 'max_pinned' => 20, 'allow_http' => false, 'channel_managers' => 'members', 'providers' => Configuration::DEFAULT_LINK_PROVIDERS],
+            'unfurls'                   => ['enabled' => false, 'fetcher' => null, 'max_per_message' => 3],
             'client_api'                => ['principal_resolver' => null, 'context_policy' => null, 'token_revoker' => null, 'writes' => false, 'prefix' => '/api', 'context_header' => 'X-Chat-Context', 'limits' => ['per_ip_per_minute' => 300, 'per_token_per_minute' => 60, 'writes_per_token_per_minute' => 30, 'previews_per_person_per_minute' => 60, 'presence_per_token_per_minute' => 5]],
             'search'                    => ['enabled' => false, 'dock_entry' => true, 'conversation_entry' => true, 'fulltext' => true, 'postgresql_config' => 'simple', 'mysql_min_token_length' => 3, 'min_query_length' => 2, 'max_query_length' => 200, 'page_size' => 20],
             'search_kit'                => ['enabled' => false, 'priority' => 30, 'messages' => ['enabled' => true, 'max_candidates' => 100], 'channels' => ['enabled' => true, 'priority' => 35, 'max_candidates' => 100, 'direct_scan' => 200]],
@@ -236,6 +237,27 @@ final class ConfigurationTest extends TestCase
         $this->expectExceptionMessage('lowercase hostname');
 
         $this->process([['profiles' => ['default' => ['links' => ['providers' => ['x' => ['label' => 'X', 'hosts' => ['https://x.com/']]]]]]]]);
+    }
+
+    public function testUnfurlsNeedAFetcher(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('unfurls.enabled needs unfurls.fetcher');
+
+        $this->process([['profiles' => ['default' => ['unfurls' => ['enabled' => true]]]]]);
+    }
+
+    public function testUnfurlsWithAFetcherAndThePreviewOptions(): void
+    {
+        $config = $this->process([['profiles' => ['default' => [
+            'unfurls'     => ['enabled' => true, 'fetcher' => 'app.unfurls', 'max_per_message' => 5],
+            'attachments' => ['storage' => 'app.files', 'previews' => ['provider' => 'app.previews', 'builtin_images' => false, 'url_ttl_seconds' => 60], 'files_tab' => false],
+        ]]]]);
+        $profile = $config['profiles']['default'];
+        self::assertSame(['enabled' => true, 'fetcher' => 'app.unfurls', 'max_per_message' => 5], $profile['unfurls']);
+        self::assertSame('app.files', $profile['attachments']['storage']);
+        self::assertSame(['provider' => 'app.previews', 'builtin_images' => false, 'url_ttl_seconds' => 60], $profile['attachments']['previews']);
+        self::assertFalse($profile['attachments']['files_tab']);
     }
 
     public function testLinkProviderKeyOtherIsReserved(): void

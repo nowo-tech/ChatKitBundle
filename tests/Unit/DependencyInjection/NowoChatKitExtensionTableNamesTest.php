@@ -35,6 +35,7 @@ final class NowoChatKitExtensionTableNamesTest extends TestCase
             'message_link'      => 'nowo_chat_message_link',
             'message_mention'   => 'nowo_chat_message_mention',
             'message_revision'  => 'nowo_chat_message_revision',
+            'message_unfurl'    => 'nowo_chat_message_unfurl',
             'participant'       => 'nowo_chat_participant',
             'quick_reply'       => 'nowo_chat_quick_reply',
             'reaction'          => 'nowo_chat_reaction',

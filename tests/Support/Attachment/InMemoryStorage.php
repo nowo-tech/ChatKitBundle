@@ -54,6 +54,9 @@ final class InMemoryStorage implements FileUploaderInterface, FileRemoverInterfa
 
     public bool $failNextRead = false;
 
+    /** 2.12: the next reference sync fails. */
+    public bool $failNextSync = false;
+
     public bool $redirect = false;
 
     /** @var (Closure(): void)|null Runs once the bytes are stored (race tests). */
@@ -168,7 +171,12 @@ final class InMemoryStorage implements FileUploaderInterface, FileRemoverInterfa
 
     public function sync(string $type, string $id, string $text, ?array $context): void
     {
-        $this->calls[]                       = 'sync';
+        $this->calls[] = 'sync';
+        if ($this->failNextSync) {
+            $this->failNextSync = false;
+
+            throw new RuntimeException('references down');
+        }
         $this->references[$type . ':' . $id] = $text;
     }
 

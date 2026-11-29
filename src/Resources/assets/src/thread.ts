@@ -20,11 +20,14 @@ import { ThreadPanel } from './thread-panel';
 import { SupportPanel } from './support';
 import { loadDialogRuntime } from './sidebar';
 import { AttachmentTray, downloadFile, renderFiles } from './attachments';
+import { addFilesPanel } from './files-panel';
+import { PreviewBatcher, renderPreview } from './previews';
+import { renderUnfurls, UnfurlBatcher } from './unfurls';
 import { handOffSecret, secretHandoffAvailable, showSecretWarning } from './secret-handoff';
 import { beforeSend, type BeforeSendExtras, CardTray, type CardRef, type SendKind, dialogUrl, openSlotDialog, selectionIn, sendSlotPayload, setCardTarget, slashAction, slotFor, withCards } from './slots';
 import { customStatus, statusLabel } from './status';
 import { part, text, type Templates } from './templates';
-import type { AttachmentState, ChatConfig, ChatMessage, ComposerAction, ConversationSlots, ConversationSummary, MenuSlot, LinkPreview, PendingMessage, Reader, ThreadSummary } from './types';
+import type { AttachmentState, AttachmentStub, ChatConfig, ChatMessage, ComposerAction, ConversationSlots, ConversationSummary, MenuSlot, LinkPreview, PendingMessage, Reader, ThreadSummary } from './types';
 
 /** What a conversation window needs from the dock that hosts it (ChatDock). */
 export interface ThreadHost {
@@ -156,6 +159,9 @@ export class ThreadView {
   private readonly pinsBar: HTMLElement;
   /** 1.19: pinned links (bar under the header), the "Attach link" composer button and the links panel. */
   private readonly links: ConversationLinks | null;
+  /** 2.12 (spec 008): previews and link cards of the drawn messages, asked for in one call per task. */
+  private readonly previewBatcher: PreviewBatcher;
+  private readonly unfurlBatcher: UnfurlBatcher;
   private loaded = false;
   /** 1.33: a message to show once the first page is in (`?message=<uuid>`, a copied message link). */
   private pendingJump: string | null = null;
@@ -432,6 +438,17 @@ export class ThreadView {
     if (this.links !== null) {
       part(this.element, 'context').after(this.links.bar);
     }
+    // 2.12 (spec 008): the "Files and links" tab, file previews and link cards.
+    this.previewBatcher = new PreviewBatcher(host.api);
+    this.unfurlBatcher = new UnfurlBatcher(host.api);
+    addFilesPanel({
+      config: host.config,
+      api: host.api,
+      element: this.element,
+      icon: (name, size) => host.templates.icon(name, size),
+      uuid: () => this.summary.uuid,
+      notice: (message) => this.flashNotice(message),
+    });
 
     const draft = host.draft(summary.uuid);
     this.mention.load(this.reference?.decode(draft) ?? draft);
@@ -2140,9 +2157,11 @@ export class ThreadView {
     const files = message.deleted ? [] : (message.attachments ?? []);
     if (files.length > 0) {
       bubble.hidden = message.html === '';
-      bubble.after(renderFiles(files, i18n, (name, size) => templates.icon(name, size ?? 16), (uuid) => {
+      const list = renderFiles(files, i18n, (name, size) => templates.icon(name, size ?? 16), (uuid) => {
         downloadFile(this.host.api, uuid).catch(() => this.flashNotice(t(i18n, 'error')));
-      }));
+      });
+      bubble.after(list);
+      this.loadFilePreviews(list, files);
     }
     if (!message.deleted && message.forwarded !== undefined) {
       // 1.36: a forward says so; its source only when the viewer may read it (the server decides).
@@ -2165,6 +2184,7 @@ export class ThreadView {
     this.renderReactions(article, message);
     this.wireActions(article, message);
     this.loadPreviews(article, message);
+    this.loadUnfurls(article, message);
     return article;
   }
 
@@ -2189,6 +2209,46 @@ export class ThreadView {
         }
       });
     }
+  }
+
+  /**
+   * 2.12 (spec 008): the previews of a message's files (clean files the reader may see; none for the others).
+   *
+   * @param list The message's file list.
+   * @param files Its files, in order.
+   */
+  private loadFilePreviews(list: HTMLElement, files: AttachmentStub[]): void {
+    if ((this.host.config.attachments?.previews ?? '') === '') {
+      return;
+    }
+    files.forEach((file, index) => {
+      void this.previewBatcher.preview(file.uuid).then((preview) => {
+        const item = list.children.item(index);
+        if (preview !== null && item !== null) {
+          item.append(renderPreview(file, preview, this.host.config.i18n));
+        }
+      });
+    });
+  }
+
+  /**
+   * 2.12 (spec 008): the link cards of a message (external links unfurled by the host); its author may remove them.
+   *
+   * @param article Rendered line of the message.
+   * @param message The message.
+   */
+  private loadUnfurls(article: HTMLElement, message: ChatMessage): void {
+    if (this.host.config.unfurls === undefined || message.deleted || message.kind !== 'text') {
+      return;
+    }
+    const conversation = this.summary.uuid;
+    void this.unfurlBatcher.cards(conversation, message.uuid).then((cards) => {
+      const holder = renderUnfurls(cards, this.host.config.i18n, message.mine ? () => this.host.api.removeUnfurls(conversation, message.uuid) : null);
+      if (holder !== null) {
+        article.querySelector('[data-part="unfurls"]')?.remove();
+        part(article, 'previews').after(holder);
+      }
+    });
   }
 
   /**

@@ -23,6 +23,7 @@ final readonly class ChatAttachmentPreviewSubject
      * @param ChatAttachmentKind $kind What it is
      * @param int $size Bytes
      * @param string $storageKey The storage key of its bytes (a host storage finds its own file by it)
+     * @param string $sha256 SHA-256 of the stored bytes, as the storage answered on put() (a cache key for previews)
      */
     public function __construct(
         public string $uuid,
@@ -35,6 +36,7 @@ final readonly class ChatAttachmentPreviewSubject
         public ChatAttachmentKind $kind,
         public int $size,
         public string $storageKey,
+        public string $sha256 = '',
     ) {
     }
 }

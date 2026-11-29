@@ -46,9 +46,11 @@ final readonly class TablePrefixListener
         'message_link'     => 'nowo_chat_message_link',
         'message_mention'  => 'nowo_chat_message_mention',
         'message_revision' => 'nowo_chat_message_revision',
-        'participant'      => 'nowo_chat_participant',
-        'quick_reply'      => 'nowo_chat_quick_reply',
-        'reaction'         => 'nowo_chat_reaction',
+        // 2.12: link cards (spec 008).
+        'message_unfurl' => 'nowo_chat_message_unfurl',
+        'participant'    => 'nowo_chat_participant',
+        'quick_reply'    => 'nowo_chat_quick_reply',
+        'reaction'       => 'nowo_chat_reaction',
         // 1.35: read times (message info) and saved messages.
         'read_mark'     => 'nowo_chat_read_mark',
         'saved_message' => 'nowo_chat_saved_message',

@@ -11,7 +11,9 @@ use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
 use Nowo\ChatKitBundle\Attachment\Message\ScanChatAttachment;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatAttachmentScopeResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentsInterface;
+use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatAttachment;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -20,10 +22,13 @@ use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
 use Nowo\ChatKitBundle\Event\ChatAttachmentBlockedEvent;
 use Nowo\ChatKitBundle\Event\ChatAttachmentRemovedEvent;
 use Nowo\ChatKitBundle\Event\ChatAttachmentUploadedEvent;
+use Nowo\ChatKitBundle\Model\ChatAttachmentPut;
 use Nowo\ChatKitBundle\Model\ChatAttachmentUrl;
 use Nowo\ChatKitBundle\Model\ChatAttachmentView;
 use Nowo\ChatKitBundle\Model\ChatComposerScope;
 use Nowo\ChatKitBundle\Model\ChatMessageView;
+use Nowo\ChatKitBundle\Model\ChatStorageTarget;
+use Nowo\ChatKitBundle\Model\ChatStoredFileRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
@@ -36,13 +41,6 @@ use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
-use Nowo\StorageKitBundle\Lifecycle\FileRemoverInterface;
-use Nowo\StorageKitBundle\Reference\FileReferencesInterface;
-use Nowo\StorageKitBundle\Reference\FileUris;
-use Nowo\StorageKitBundle\Upload\FileUploaderInterface;
-use Nowo\StorageKitBundle\Upload\StoredFileSource;
-use Nowo\StorageKitBundle\Upload\StoredFileView;
-use Nowo\StorageKitBundle\Upload\UploadRefused;
 use Nowo\TransactionContract\TransactionRunnerInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
@@ -50,6 +48,7 @@ use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Component\Uid\Uuid;
 use Throwable;
 
 use function array_filter;
@@ -61,13 +60,15 @@ use function filesize;
 use function in_array;
 use function is_file;
 use function is_link;
+use function preg_match;
+use function str_contains;
 
 /**
  * 2.7 (spec 259 block B): the default ChatAttachmentsInterface (aliased to it). See docs/USAGE.md, "Attachments", and
  * docs/CONCURRENCY.md for every write unit:
  *
- * - **U1 upload**: the name sanitized, the type sniffed and allow-listed, the bytes streamed to StorageKit and
- *   referenced **before** any lock; then one short unit (conversation row lock, write access and the person's draft
+ * - **U1 upload**: the name sanitized, the type sniffed and allow-listed, the bytes streamed to the storage (2.12:
+ *   {@see ChatAttachmentStorageInterface}; StorageKit by default) **before** any lock; then one short unit (conversation row lock, write access and the person's draft
  *   quota re-checked, savepoint insert under the `Idempotency-Key`). A unit that fails expires the stored file.
  * - **U2 send**: ChatService's send unit with the files attached as its last statement: rows locked `FOR UPDATE` in id
  *   order after the conversation's lock, each one a clean draft of the author in this conversation, or nothing is
@@ -100,10 +101,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
      * @param ChatAttachmentOptions $options Limits
      * @param ChatAttachmentSigner $signer Download URL signatures
      * @param ChatAttachmentCleanup $cleanup Object removal after the commit
-     * @param FileUploaderInterface $uploader StorageKit's generic upload
-     * @param FileRemoverInterface $remover StorageKit's remover (a failed unit expires its file)
-     * @param FileReferencesInterface $references StorageKit's references (files are born orphaned)
-     * @param FileUris $uris StorageKit's `storage-file:` URIs
+     * @param ChatAttachmentStorageInterface $storage 2.12: where the bytes live (StorageKit by default; a failed unit deletes its copy)
      * @param UrlGeneratorInterface $urls The download route
      * @param MessageBusInterface|null $bus Queues the scans; null leaves them to the sweep
      * @param ChatNotifier|null $notifier `message_updated` after a sent file is removed or blocked
@@ -112,6 +110,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
      * @param ClockInterface $clock Every time written
      * @param LoggerInterface|null $logger Logs failed reference / scan dispatches (ids only)
      * @param ChatAttachmentPolicyInterface|null $policy FR-010: who may attach where; null: whoever may write
+     * @param ChatAttachmentScopeResolverInterface|null $scopes 2.12: the target handed to a host storage's put() (StorageKit asks the resolver through its file context)
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -127,10 +126,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         private ChatAttachmentOptions $options,
         private ChatAttachmentSigner $signer,
         private ChatAttachmentCleanup $cleanup,
-        private FileUploaderInterface $uploader,
-        private FileRemoverInterface $remover,
-        private FileReferencesInterface $references,
-        private FileUris $uris,
+        private ChatAttachmentStorageInterface $storage,
         private UrlGeneratorInterface $urls,
         private ?MessageBusInterface $bus = null,
         private ?ChatNotifier $notifier = null,
@@ -139,6 +135,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         private ClockInterface $clock = new Clock(),
         private ?LoggerInterface $logger = null,
         private ?ChatAttachmentPolicyInterface $policy = null,
+        private ?ChatAttachmentScopeResolverInterface $scopes = null,
     ) {
     }
 
@@ -151,7 +148,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         $this->assertMayAttach($uploader, $conversation, $contextKey);
         $uploaderKey        = (string) ChatUserReferences::key($uploader);
         [$name, $extension] = ChatAttachmentTypes::sanitizeName($name) ?? throw new ChatAttachmentRefused(ChatAttachmentRefused::INVALID_FILE_NAME);
-        if ($path === '' || !StoredFileSource::isLocal($path) || is_link($path) || !is_file($path)) {
+        if (!$this->isLocalPath($path) || is_link($path) || !is_file($path)) {
             throw new ChatAttachmentRefused(ChatAttachmentRefused::INVALID_FILE);
         }
         clearstatcache(true, $path);
@@ -179,11 +176,11 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         }
 
         // REQ-RUNTIME-003 rule 9: the transfer runs with no lock and no transaction of ours.
-        $stored = $this->store($uploader, $conversationUuid, $path, $size, $name, $mediaType);
-        $row    = new ChatAttachment($conversation, $uploader, $stored->uuid, $name, $extension, $mediaType, $kind->value, $stored->size, $stored->sha256, $idempotencyKey, $hash, $this->clock->now());
+        $attachmentUuid = Uuid::v7()->toRfc4122();
+        $stored         = $this->storage->put(new ChatAttachmentPut($attachmentUuid, $conversationUuid, $uploader, $path, $size, $name, $mediaType, $this->target($uploader, $conversation, $contextKey), $contextKey, $conversation->getKind()->value, $conversation->getChannelKey()));
+        $file           = new ChatStoredFileRef($stored->key, $attachmentUuid, $conversationUuid);
+        $row            = new ChatAttachment($conversation, $uploader, $stored->key, $name, $extension, $mediaType, $kind->value, $stored->size, $stored->sha256, $idempotencyKey, $hash, $this->clock->now(), $attachmentUuid);
         try {
-            // Files are born orphaned in StorageKit: the reference keeps StorageKit's purge away from it.
-            $this->references->sync(self::REFERENCE_TYPE, $row->getUuid(), '![](' . $this->uris->uri($stored->uuid) . ')', [ChatAttachmentObjects::CONTEXT, $conversationUuid]);
             $lost = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($conversation, $uploader, $uploaderKey, $row): bool {
                 $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
                 if (!$this->conversations->lockActivity($conversation) instanceof DateTimeImmutable) {
@@ -199,13 +196,13 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
                 return $this->rows->insert($row) instanceof UniqueConstraintViolationException;
             });
         } catch (Throwable $failure) {
-            $this->discard($stored, $conversationUuid);
+            $this->discard($file);
 
             throw $failure;
         }
         if ($lost) {
             // Another request with the same key wrote first: its answer, and this copy goes.
-            $this->discard($stored, $conversationUuid);
+            $this->discard($file);
 
             return $this->replay($uploaderKey, (string) $idempotencyKey, (string) $hash) ?? throw new ChatAttachmentRefused(ChatAttachmentRefused::IDEMPOTENCY_MISMATCH);
         }
@@ -525,32 +522,38 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
     }
 
     /**
-     * The bytes to StorageKit (outside any transaction), its refusals mapped to ChatKit's codes.
+     * 2.12: the target a host storage stores the conversation's files under (the scope resolver's answer; empty without
+     * one). With StorageKit the resolver is asked by its file context instead and `$scopes` is not wired.
      */
-    private function store(ChatUserInterface $uploader, string $conversationUuid, string $path, int $size, string $name, string $mediaType): StoredFileView
+    private function target(ChatUserInterface $uploader, ChatConversation $conversation, ?string $contextKey): ChatStorageTarget
     {
+        return $this->scopes?->targetFor(new ChatComposerScope($uploader->getChatPublicId(), $conversation->getUuid(), $conversation->getKind()->value, $conversation->getChannelKey(), $contextKey)) ?? new ChatStorageTarget();
+    }
+
+    /**
+     * A stored copy whose row was not written (never throws): StorageKit expires it for its purge (no bucket call); a host
+     * storage deletes it.
+     */
+    private function discard(ChatStoredFileRef $file): void
+    {
+        if ($this->storage instanceof StorageKitChatAttachmentStorage) {
+            $this->storage->expire($file);
+
+            return;
+        }
         try {
-            return $this->uploader->uploadFile($uploader, ChatAttachmentObjects::CONTEXT, $conversationUuid, new StoredFileSource($path, $size), $name, $mediaType);
-        } catch (UploadRefused $refused) {
-            throw match ($refused->reason) {
-                UploadRefused::CONTEXT                    => new ChatNotFoundException('conversation', $conversationUuid),
-                UploadRefused::TYPE                       => new ChatAttachmentRefused(ChatAttachmentRefused::TYPE_MISMATCH, $refused),
-                UploadRefused::SIZE, UploadRefused::LIMIT => new ChatAttachmentRefused(ChatAttachmentRefused::FILE_TOO_LARGE, $refused),
-                UploadRefused::EMPTY                      => new ChatAttachmentRefused(ChatAttachmentRefused::EMPTY_FILE, $refused),
-                UploadRefused::SOURCE                     => new ChatAttachmentRefused(ChatAttachmentRefused::INVALID_FILE, $refused),
-                default                                   => new ChatAttachmentRefused(ChatAttachmentRefused::STORAGE_UNAVAILABLE, $refused),
-            };
+            $this->storage->delete($file);
+        } catch (Throwable $exception) {
+            $this->logger?->warning('ChatKit: a stored attachment copy could not be deleted from the host storage.', ['attachment' => $file->attachmentUuid, 'exception' => $exception::class]);
         }
     }
 
-    /** A stored copy whose row was not written: expired for StorageKit's purge (no bucket call, never throws). */
-    private function discard(StoredFileView $stored, string $conversationUuid): void
+    /**
+     * Whether `$path` can name a local file: not empty, no NUL byte, no stream wrapper (`php://`, `phar://`, `data:`…).
+     */
+    private function isLocalPath(string $path): bool
     {
-        try {
-            $this->remover->expire($stored->uuid, ChatAttachmentObjects::CONTEXT, $conversationUuid);
-        } catch (Throwable $exception) {
-            $this->logger?->warning('ChatKit: a stored attachment copy could not be expired; StorageKit\'s purge removes orphans.', ['exception' => $exception::class]);
-        }
+        return $path !== '' && !str_contains($path, "\0") && !str_contains($path, '://') && preg_match('/^data:/i', $path) !== 1;
     }
 
     private function queueScan(int $id): void

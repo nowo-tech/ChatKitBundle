@@ -84,7 +84,7 @@ final class ChatClientApiTest extends DatabaseTestCase
         self::assertSame('personal', $me['context']);
         // The host's labels lose their control and bidirectional characters.
         self::assertSame([['key' => 'personal', 'label' => 'Personal'], ['key' => 'org:acme', 'label' => 'Acme']], $me['contexts']);
-        self::assertSame(['realtime' => true, 'realtimeEvents' => 'ids', 'send' => false, 'threadReply' => false, 'reactions' => false, 'editOwn' => false, 'deleteOwn' => false, 'search' => false, 'attachments' => false, 'cards' => false, 'serverLogout' => false, 'notificationPreviews' => true, 'desktopPresence' => true], $me['features']);
+        self::assertSame(['realtime' => true, 'realtimeEvents' => 'ids', 'send' => false, 'threadReply' => false, 'reactions' => false, 'editOwn' => false, 'deleteOwn' => false, 'search' => false, 'attachments' => false, 'cards' => false, 'serverLogout' => false, 'notificationPreviews' => true, 'desktopPresence' => true, 'previews' => false, 'filesTab' => false, 'unfurls' => false], $me['features']);
         self::assertSame(['conversationsPageMax' => 100, 'messagesPageMax' => 100, 'textMaxLength' => 4000, 'editWindowSeconds' => 900, 'idempotencyKeyMaxLength' => 80], $me['limits']);
         self::assertSame(['👍', '❤️', '😂', '😮', '😢', '🎉'], $me['reactions']['quick']);
         // The resolver saw the request without its token, and the raw context header.

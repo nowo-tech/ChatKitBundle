@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Model\ChatFileDeliveryRequest;
 use Nowo\ChatKitBundle\Model\ChatFileStream;
 use Nowo\ChatKitBundle\Model\ChatStoredFile;
 use Nowo\ChatKitBundle\Model\ChatStoredFileRef;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
@@ -33,16 +34,20 @@ interface ChatAttachmentStorageInterface
      *
      * @param ChatAttachmentPut $put The file to store (a local file ChatKit owns), its conversation, uploader and target
      *
-     * @throws ChatAttachmentRefused `storage_unavailable` (or `file_too_large`, `type_mismatch`, `empty_file`) when the storage refuses
+     * The stored bytes may differ from the upload (e.g. EXIF data stripped): ChatKit keeps the size and the SHA-256 returned
+     * here everywhere (row, client API, scan subject) and never compares them with the upload.
+     *
+     * @throws ChatAttachmentRefused `storage_full` (507: the plan's storage is full), `storage_unavailable` (503), or `file_too_large`, `type_mismatch`, `empty_file`
      *
      * @return ChatStoredFile The storage key (1–36 characters of `[A-Za-z0-9._-]`), the size and the SHA-256 of the stored bytes
      */
     public function put(ChatAttachmentPut $put): ChatStoredFile;
 
     /**
-     * A bounded read stream of the stored bytes, for the scan and for host previews. ChatKit closes it.
+     * A bounded read stream of the stored bytes, for the scan and for host previews (build it with
+     * {@see ChatFileStream::fromResource()}). ChatKit closes it.
      *
-     * @throws \RuntimeException When the file cannot be read now (the scan retries; a preview answers 404)
+     * @throws RuntimeException When the file cannot be read now (the scan retries; a preview answers 404)
      */
     public function open(ChatStoredFileRef $file): ChatFileStream;
 
@@ -52,7 +57,7 @@ interface ChatAttachmentStorageInterface
      * `Content-Range` when `$request->range` is honoured). ChatKit adds `nosniff`, `Cache-Control: private, no-store`, a
      * sandbox CSP and the `Content-Disposition` (`attachment`, `inline` only for audio and video) to whatever is returned.
      *
-     * @throws \RuntimeException When the file cannot be delivered (answered with the uniform 404)
+     * @throws RuntimeException When the file cannot be delivered (answered with the uniform 404)
      */
     public function deliver(ChatStoredFileRef $file, ChatFileDeliveryRequest $request): Response;
 

@@ -232,7 +232,7 @@ export class AttachmentTray {
     } catch (error) {
       chip.state = 'error';
       const code = typeof error === 'object' && error !== null && 'code' in error ? String((error as { code: unknown }).code) : '';
-      chip.error = t(this.host.i18n, code === 'file_too_large' ? 'attachment.too_large' : code === 'file_type_not_allowed' || code === 'type_mismatch' ? 'attachment.not_allowed' : 'attachment.error', { max: formatSize(this.host.settings.maxBytes) });
+      chip.error = t(this.host.i18n, code === 'storage_full' ? 'attachment.storage_full' : code === 'file_too_large' ? 'attachment.too_large' : code === 'file_type_not_allowed' || code === 'type_mismatch' ? 'attachment.not_allowed' : 'attachment.error', { max: formatSize(this.host.settings.maxBytes) });
       this.say(chip.error);
     }
     this.paint(chip);

@@ -25,10 +25,12 @@ final class ChatAttachmentRefused extends InvalidArgumentException
     public const string INVALID              = 'attachment_invalid';
     public const string IDEMPOTENCY_MISMATCH = 'idempotency_mismatch';
     public const string STORAGE_UNAVAILABLE  = 'storage_unavailable';
-    public const string READ_ONLY            = 'read_only';
-    public const string RATE_LIMITED         = 'rate_limited';
-    public const string CONTENT_ENCODING     = 'content_encoding_refused';
-    public const string NOT_ALLOWED          = 'attachments_not_allowed';
+    /** 2.12: the host storage refuses because the plan's file storage is full (507). */
+    public const string STORAGE_FULL     = 'storage_full';
+    public const string READ_ONLY        = 'read_only';
+    public const string RATE_LIMITED     = 'rate_limited';
+    public const string CONTENT_ENCODING = 'content_encoding_refused';
+    public const string NOT_ALLOWED      = 'attachments_not_allowed';
 
     /** Code => HTTP status. */
     public const array STATUS = [
@@ -48,6 +50,7 @@ final class ChatAttachmentRefused extends InvalidArgumentException
         self::IDEMPOTENCY_MISMATCH => 422,
         self::RATE_LIMITED         => 429,
         self::STORAGE_UNAVAILABLE  => 503,
+        self::STORAGE_FULL         => 507,
     ];
 
     public readonly int $status;

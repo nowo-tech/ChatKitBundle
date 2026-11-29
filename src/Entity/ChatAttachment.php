@@ -94,7 +94,7 @@ class ChatAttachment
      *
      * @param ChatConversation $conversation Where it was uploaded
      * @param ChatUserInterface $uploader Who uploaded it
-     * @param string $storageUuid The StorageKit file
+     * @param string $storageUuid The storage key of the bytes (2.12: StorageKit's file uuid, or the host storage's key)
      * @param string $name Sanitized name
      * @param string $extension Lower-case extension
      * @param string $mediaType Allow-listed media type
@@ -104,6 +104,7 @@ class ChatAttachment
      * @param string|null $idempotencyKey The upload's `Idempotency-Key`
      * @param string|null $requestHash What the key promised (conversation, name, size)
      * @param DateTimeImmutable $createdAt Upload time
+     * @param string|null $publicId 2.12: the public id chosen before the bytes were stored (a uuid); null: a new one
      */
     public function __construct(
         #[ORM\ManyToOne(targetEntity: ChatConversation::class)]
@@ -131,9 +132,14 @@ class ChatAttachment
         #[ORM\Column(name: 'request_hash', length: 64, nullable: true)]
         private ?string $requestHash,
         DateTimeImmutable $createdAt,
+        ?string $publicId = null,
     ) {
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->initUuid();
+        if ($publicId !== null) {
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->uuid = $publicId;
+        }
         $this->conversationUuid = (string) $conversation?->getUuid();
         $this->uploaderRef      = ChatUserReferences::reference($uploader);
         $this->state            = ChatAttachmentState::Uploaded->value;
