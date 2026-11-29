@@ -66,6 +66,9 @@ final readonly class ChatAttachmentPreviews
     /** The variant of a preview URL. */
     public const string VARIANT = 'preview';
 
+    /** 2.12 (audit ZEU-I3): the built-in thumbnail of an image (its original, on its own budget, never audited as a download). */
+    public const string THUMBNAIL = 'thumbnail';
+
     /** Files per batch at most. */
     public const int MAX_BATCH = 50;
 
@@ -128,7 +131,7 @@ final readonly class ChatAttachmentPreviews
         if ($this->options->builtinImagePreviews) {
             foreach ($subjects as $uuid => $subject) {
                 if (!isset($out[$uuid]) && $subject->kind === ChatAttachmentKind::Image) {
-                    $out[$uuid] = $this->entry(new ChatAttachmentPreview(ChatAttachmentPreview::IMAGE), $this->url($uuid, ChatAttachments::ORIGINAL, $viewer, $tokenId, $contextKey, $expires), $expires);
+                    $out[$uuid] = $this->entry(new ChatAttachmentPreview(ChatAttachmentPreview::IMAGE), $this->url($uuid, self::THUMBNAIL, $viewer, $tokenId, $contextKey, $expires), $expires);
                 }
             }
         }

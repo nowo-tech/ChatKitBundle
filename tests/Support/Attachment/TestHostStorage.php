@@ -68,6 +68,12 @@ final class TestHostStorage implements ChatAttachmentStorageInterface, ChatAttac
     /** Honours a `bytes=a-b` range with a 206. */
     public bool $ranges = false;
 
+    /** A buggy adapter: answers the first 3 bytes as a 206 whatever was asked. */
+    public bool $alwaysPartial = false;
+
+    /** A buggy adapter: the total of its 206 (null: the real size). */
+    public ?int $partialTotal = null;
+
     /** @var (Closure(): void)|null Runs once the bytes are stored (race tests). */
     public ?Closure $afterPut = null;
 
@@ -126,10 +132,13 @@ final class TestHostStorage implements ChatAttachmentStorageInterface, ChatAttac
             return ChatFileDelivery::redirect('https://bucket.example/' . $object['bucket'] . '/' . $file->key);
         }
         $bytes = $object['bytes'];
+        if ($this->alwaysPartial) {
+            return ChatFileDelivery::partial(self::stream(substr($bytes, 0, 3)), 0, 2, $this->partialTotal ?? strlen($bytes));
+        }
         if ($this->ranges && $request->range !== null && preg_match('/^bytes=(\d+)-(\d+)$/', $request->range, $match) === 1) {
             [$first, $last] = [(int) $match[1], (int) $match[2]];
 
-            return ChatFileDelivery::partial(self::stream(substr($bytes, $first, $last - $first + 1)), $first, $last, strlen($bytes));
+            return ChatFileDelivery::partial(self::stream(substr($bytes, $first, $last - $first + 1)), $first, $last, $this->partialTotal ?? strlen($bytes));
         }
 
         return ChatFileDelivery::stream(self::stream($bytes));

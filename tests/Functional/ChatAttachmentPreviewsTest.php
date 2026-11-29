@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
+use ArrayObject;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentDownloads;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentOptions;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentPreviews;
@@ -11,6 +12,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentScan;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentSigner;
 use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
+use Nowo\ChatKitBundle\Event\ChatAttachmentDownloadedEvent;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -23,6 +25,7 @@ use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\RateLimiter\RateLimiterFactory;
 use Symfony\Component\RateLimiter\Storage\InMemoryStorage as LimiterStorage;
@@ -104,7 +107,7 @@ final class ChatAttachmentPreviewsTest extends DatabaseTestCase
         self::assertStringStartsWith('/chat/files/' . $pdf . '/preview?e=', $answer[$pdf]['url']);
         self::assertSame('image', $answer[$png]['mode']);
         // No host preview for this image: the built-in thumbnail is the signed original.
-        self::assertStringStartsWith('/chat/files/' . $builtin . '/original?e=', $answer[$builtin]['url']);
+        self::assertStringStartsWith('/chat/files/' . $builtin . '/thumbnail?e=', $answer[$builtin]['url']);
         self::assertNull($answer[$builtin]['width']);
         self::assertSame([], $previews->forViewer($this->eve, [$pdf, $png]), 'a stranger gets nothing');
         self::assertSame([], $previews->forViewer($this->luis, []));
@@ -170,6 +173,27 @@ final class ChatAttachmentPreviewsTest extends DatabaseTestCase
         $service = $this->get(ChatAttachmentPreviews::class);
         self::assertSame(200, $service->respond($this->signed($url), $pdf, $this->luis, null, null, $limiter)->getStatusCode());
         self::assertSame(429, $service->respond($this->signed($url), $pdf, $this->luis, null, null, $limiter)->getStatusCode());
+
+        // Audit ZEU-I3: the built-in thumbnail has its own budget and is never audited as a download; images only.
+        $events = new EventDispatcher();
+        $seen   = new ArrayObject();
+        $events->addListener(ChatAttachmentDownloadedEvent::class, static function (ChatAttachmentDownloadedEvent $event) use ($seen): void {
+            $seen->append($event);
+        });
+        $budget                 = new RateLimiterFactory(['id' => 't', 'policy' => 'fixed_window', 'limit' => 1, 'interval' => '1 minute'], new LimiterStorage());
+        $downloads              = new ChatAttachmentDownloads($this->get(ChatAttachments::class), $this->get(ChatAttachmentSigner::class), new ChatAttachmentOptions(auditDownloads: true), $this->get(StorageKitChatAttachmentStorage::class), $budget, $events);
+        $provider->failPreviews = true;
+        $thumb                  = $this->get(ChatAttachmentPreviews::class)->forViewer($this->luis, [$png])[$png]['url'];
+        $provider->failPreviews = false;
+        self::assertStringContainsString('/thumbnail?e=', $thumb);
+        self::assertSame(200, $downloads->respond($this->signed($thumb), $png, 'thumbnail', $this->luis)->getStatusCode());
+        self::assertCount(0, $seen, 'not a download');
+        self::assertSame(429, $downloads->respond($this->signed($thumb), $png, 'thumbnail', $this->luis)->getStatusCode(), 'its own budget');
+        $original = $this->get(ChatAttachments::class)->downloadUrl($this->luis, $png)->url;
+        self::assertSame(200, $downloads->respond($this->signed($original), $png, 'original', $this->luis)->getStatusCode(), 'the download budget is untouched');
+        self::assertCount(1, $seen, 'a download is audited');
+        $textThumb = $this->get(ChatAttachmentSigner::class)->sign($pdf, 'thumbnail', $this->luis->getChatPublicId(), null, null, 4_102_444_800);
+        self::assertSame(404, $this->get(ChatAttachmentDownloads::class)->respond(new Request(['e' => '4102444800', 's' => $textThumb]), $pdf, 'thumbnail', $this->luis)->getStatusCode(), 'not an image');
     }
 
     public function testTheWebRouteAndTheClientApiCarryPreviews(): void

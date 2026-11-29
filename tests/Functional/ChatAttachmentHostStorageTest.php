@@ -132,8 +132,15 @@ final class ChatAttachmentHostStorageTest extends DatabaseTestCase
         self::assertSame(206, $partial->getStatusCode());
         self::assertSame('bytes 0-8/17', $partial->headers->get('Content-Range'));
         self::assertSame('quarterly', self::body($partial));
-        $host->ranges      = false;
-        $host->failDeliver = true;
+        // Audit ZEU-I2: a 206 nobody asked for, or for another size, is an adapter bug: the uniform 404.
+        $host->partialTotal = 99;
+        self::assertSame(404, $downloads->respond($this->signed($url, 'bytes=0-8'), $uuid, 'original', $this->luis)->getStatusCode());
+        $host->partialTotal  = null;
+        $host->ranges        = false;
+        $host->alwaysPartial = true;
+        self::assertSame(404, $downloads->respond($this->signed($url), $uuid, 'original', $this->luis)->getStatusCode());
+        $host->alwaysPartial = false;
+        $host->failDeliver   = true;
         self::assertSame(404, $downloads->respond($this->signed($url), $uuid, 'original', $this->luis)->getStatusCode());
         $host->failDeliver = false;
         $host->objects     = [];

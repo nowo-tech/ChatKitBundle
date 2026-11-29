@@ -27,6 +27,7 @@ use Throwable;
 use function flush;
 use function in_array;
 use function is_string;
+use function preg_match;
 use function preg_replace;
 
 /**
@@ -81,19 +82,22 @@ final readonly class ChatAttachmentDownloads
             // 2.12: same checks, then the host renders it in a sandbox.
             return $this->previews->respond($request, $uuid, $viewer, $tokenId, $contextKey, $this->limiter);
         }
-        if ($variant !== ChatAttachments::ORIGINAL || !$viewer instanceof ChatUserInterface
+        $thumbnail = $variant === ChatAttachmentPreviews::THUMBNAIL;
+        if (($variant !== ChatAttachments::ORIGINAL && !$thumbnail) || !$viewer instanceof ChatUserInterface
             || !$this->signer->verify($uuid, $variant, $viewer->getChatPublicId(), $contextKey, $tokenId, $request->query->get('e'), $request->query->get('s'), $this->clock->now()->getTimestamp())) {
             return self::notFound();
         }
         try {
-            [$row] = $this->attachments->visible($viewer, $uuid);
+            [$row, $message] = $this->attachments->visible($viewer, $uuid);
         } catch (ChatNotFoundException) {
             return self::notFound();
         }
-        if ($row['state'] !== ChatAttachmentState::Clean->value) {
+        // 2.12 (audit ZEU-I3): a built-in thumbnail is the original of a sent image, on its own budget and never audited
+        // as a download (every message list shows it).
+        if ($row['state'] !== ChatAttachmentState::Clean->value || ($thumbnail && ($message === null || $row['kind'] !== ChatAttachmentKind::Image->value))) {
             return self::notFound();
         }
-        if ($this->limiter instanceof RateLimiterFactoryInterface && !$this->limiter->create('nowo_chat_download_' . $viewer->getChatPublicId())->consume()->isAccepted()) {
+        if ($this->limiter instanceof RateLimiterFactoryInterface && !$this->limiter->create(($thumbnail ? 'nowo_chat_thumbnail_' : 'nowo_chat_download_') . $viewer->getChatPublicId())->consume()->isAccepted()) {
             return new Response('', Response::HTTP_TOO_MANY_REQUESTS, ['Cache-Control' => 'no-store', 'Retry-After' => '60']);
         }
         $range = $request->headers->has('If-Range') ? null : $request->headers->get('Range');
@@ -106,8 +110,12 @@ final readonly class ChatAttachmentDownloads
         } catch (Throwable) {
             return self::notFound();
         }
+        // Audit ZEU-I2: a range answer only for a range request, and for the stored file's size.
+        if ($delivery->status === 206 && (!is_string($range) || preg_match('~/(\d+)\z~', (string) $delivery->contentRange, $total) !== 1 || (int) $total[1] !== $row['size_bytes'])) {
+            return self::notFound();
+        }
         $response = self::toResponse($delivery, $row['media_type']);
-        if ($this->options->auditDownloads) {
+        if ($this->options->auditDownloads && !$thumbnail) {
             $this->events?->dispatch(new ChatAttachmentDownloadedEvent($row['uuid'], $row['conversation_uuid'], $viewer->getChatPublicId(), $tokenId !== null));
         }
 
