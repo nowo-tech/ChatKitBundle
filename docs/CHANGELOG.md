@@ -284,6 +284,47 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Client API request id from the host (spec 008).** With nowo-tech/correlation-contract installed and a
+  `CorrelationIdProviderInterface` service registered by the host, `X-Request-Id` and the error bodies' `request_id`
+  are the host's current correlation id; ChatKit's own id (a valid client header, else random) only without one.
+- **Your own attachment storage (spec 008, Beacon spec 259).** `Contract\ChatAttachmentStorageInterface` (`put`,
+  `open`, `deliver`, `delete`, `exists`) and `attachments.storage`: hosts keep chat files in their own storage (per
+  organization) instead of StorageKit, which then is not needed. The StorageKit path is the default adapter
+  (`Attachment\StorageKitChatAttachmentStorage`). The scan stays mandatory; downloads stay signed per reader. Bytes ChatKit
+  streams get ChatKit's headers; a `redirect()` target serves the bytes itself and must send them (see USAGE).
+- **Attachment previews (spec 008, Beacon spec 259 FR-006).** `Contract\ChatAttachmentPreviewProviderInterface`
+  (`attachments.previews.provider`): the host draws previews, batched per message list; the `preview` variant of the
+  file routes is signed per reader and file (`previews.url_ttl_seconds`), checked like a download and served with a
+  sandbox CSP; the dock frames it in `<iframe sandbox="">`. Built-in image thumbnails with a `<dialog>` lightbox
+  (`previews.builtin_images`), served by the `thumbnail` variant: on their own budget, never a download audit event. Web `GET api/attachments/previews`; client API `urls.preview` and `preview`.
+- **Files and links tab (spec 008, FR-008).** `Contract\ChatSharedFilesInterface`, `attachments.files_tab`, a dock panel
+  (files by kind and links), web `GET api/conversations/{uuid}/files`, client API `GET conversations/{uuid}/files` and
+  `/links`.
+- **Link unfurls (spec 008, FR-007).** `Contract\ChatLinkUnfurlFetcherInterface` and `unfurls.*`: the host fetches Open
+  Graph data through its outbound URL guard in a Messenger worker (ChatKit never fetches a URL); cards cached per message
+  and link (`nowo_chat_message_unfurl`), plain text, host-proxied images only; a card goes with its link when an edit removes it,
+  at most `max_per_message` per message; *Remove preview* by the author (also before any link). Web and
+  client API routes; `me.features.previews`, `filesTab`, `unfurls`.
+- `ChatFileStream::fromResource($stream, $size)` (BC promise) for host storages: bounded reads, the resource closed with
+  the stream. `ChatAttachmentRefused::STORAGE_FULL` (`storage_full`, 507; dock string in 7 locales).
+  `ChatAttachmentPut` carries the conversation kind and channel key; `ChatAttachmentPreviewSubject` the stored SHA-256.
+  The ports carry no HTTP type (REQ-ARCH-001 rule 3): `deliver()` returns `Model\ChatFileDelivery` (`redirect()` to an
+  http(s) URL or a root-relative path, `stream()`, `partial()`), the preview provider's `render()` returns
+  `Model\ChatPreviewDocument` (`html($page, $policy)` or `image($bytes, $type)`, at most 8 MiB); ChatKit builds the
+  answers and serves the bytes as the attachment's allow-listed media type.
+  A provider's preview CSP that is at least as strict (bare `sandbox`, `default-src 'none'`, local sources only) is kept
+  (with `frame-ancestors 'self'`).
+
+### Changed
+
+- Downloads ChatKit streams always carry `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer` and
+  ChatKit's `Content-Disposition` (whatever the storage set). A `206` that was not asked for, or for another size than the
+  stored file, is the uniform 404. Storage keys `.` and `..` are refused; redirect locations are printable ASCII only.
+- Attachment uuids are chosen before the bytes are stored (the storage gets them in `put()`); the StorageKit reference is
+  written by the adapter.
+
 ## [2.11.0] - 2026-11-29
 
 ### Added

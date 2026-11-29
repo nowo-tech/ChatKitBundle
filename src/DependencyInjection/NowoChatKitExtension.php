@@ -10,21 +10,26 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentDownloads;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentFileContext;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentObjects;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentOptions;
+use Nowo\ChatKitBundle\Attachment\ChatAttachmentPreviews;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentScan;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentSigner;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentsSweepCommand;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
+use Nowo\ChatKitBundle\Attachment\ChatSharedFiles;
 use Nowo\ChatKitBundle\Attachment\Message\RemoveChatAttachmentObjects;
 use Nowo\ChatKitBundle\Attachment\Message\ScanChatAttachment;
+use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentsInterface;
+use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatReferenceProviderInterface;
+use Nowo\ChatKitBundle\Contract\ChatSharedFilesInterface;
 use Nowo\ChatKitBundle\Contract\ChatSidebarSectionProviderInterface;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
@@ -36,6 +41,9 @@ use Nowo\ChatKitBundle\Doctrine\PrivateEntityManagerMiddleware;
 use Nowo\ChatKitBundle\Doctrine\StringReferenceSchemaGuard;
 use Nowo\ChatKitBundle\Doctrine\TablePrefixListener;
 use Nowo\ChatKitBundle\Doctrine\UserReferenceListener;
+use Nowo\ChatKitBundle\Event\ChatMessageDeletedEvent;
+use Nowo\ChatKitBundle\Event\ChatMessageEditedEvent;
+use Nowo\ChatKitBundle\Event\ChatMessageSentEvent;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\ChatUserReferenceInterface;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
@@ -49,6 +57,8 @@ use Nowo\ChatKitBundle\SearchKit\ChatSearchKitViewer;
 use Nowo\ChatKitBundle\Support\ChatEmojiCatalog;
 use Nowo\ChatKitBundle\Support\ChatRetention;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
+use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
+use Nowo\ChatKitBundle\Unfurl\Message\UnfurlChatMessageLinks;
 use Nowo\ChatKitBundle\Worker\ChatRequestBoundaryListener;
 use Nowo\RuntimeSettingContract\Bridge\Symfony\DependencyInjection\RuntimeSettingsConfiguration;
 use Nowo\RuntimeSettingContract\Contract\Exception\InvalidRuntimeSettingId;
@@ -120,6 +130,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
 
     /** 2.7: the build error of attachments without StorageKit 2.2. */
     public const string ATTACHMENTS_NEED_STORAGE_KIT = 'nowo_chat_kit: attachments.enabled needs nowo-tech/storage-kit-bundle ^2.2 (composer require nowo-tech/storage-kit-bundle:^2.2) with its bundle registered. See docs/UPGRADING.md, "To 2.7.0".';
+
+    /** 2.12: the build error of unfurls without Messenger. */
+    public const string UNFURLS_NEED_MESSENGER = 'nowo_chat_kit: unfurls.enabled needs symfony/messenger (composer require symfony/messenger) and an asynchronous transport for Nowo\\ChatKitBundle\\Unfurl\\Message\\UnfurlChatMessageLinks. See docs/USAGE.md, "Link unfurls".';
 
     /** 2.7: the build error of attachments without Messenger. */
     public const string ATTACHMENTS_NEED_MESSENGER = 'nowo_chat_kit: attachments.enabled needs symfony/messenger (composer require symfony/messenger) and an asynchronous transport for the scan (Nowo\\ChatKitBundle\\Attachment\\Message\\ScanChatAttachment). See docs/USAGE.md, "Attachments".';
@@ -343,13 +356,44 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setParameter(Configuration::ALIAS . '.web_ui.message_context_menu', $profile['web_ui']['message_context_menu']);
         $this->registerClientApi($container, $profile['client_api'], $profile['realtime_events']);
         $this->registerAttachments($container, $profile['attachments']);
+        $this->registerUnfurls($container, $profile['unfurls']);
+    }
+
+    /**
+     * 2.12 (spec 008): link unfurls, only with `unfurls.enabled` (the `Unfurl` namespace is never autoloaded). The host's
+     * fetcher does every fetch; the build fails without symfony/messenger (the fetch runs in a worker after the commit).
+     *
+     * @param array{enabled: bool, fetcher: string|null, max_per_message: int} $unfurls
+     *
+     * @throws InvalidConfigurationException When Messenger is missing
+     */
+    private function registerUnfurls(ContainerBuilder $container, array $unfurls): void
+    {
+        $container->setParameter(Configuration::ALIAS . '.unfurls.enabled', $unfurls['enabled']);
+        if (!$unfurls['enabled']) {
+            return;
+        }
+        if (!interface_exists(MessageBusInterface::class)) {
+            throw new InvalidConfigurationException(self::UNFURLS_NEED_MESSENGER); // @codeCoverageIgnore
+        }
+        $container->register(ChatLinkUnfurls::class, ChatLinkUnfurls::class)
+            ->setAutowired(true)->setAutoconfigured(false)->setPublic(false)
+            ->setArgument('$fetcher', new Reference($unfurls['fetcher'] ?? ''))
+            ->setArgument('$maxPerMessage', $unfurls['max_per_message'])
+            ->setArgument('$bus', new Reference('messenger.default_bus', ContainerInterface::NULL_ON_INVALID_REFERENCE))
+            ->setArgument('$logger', new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE))
+            ->addTag('kernel.event_listener', ['event' => ChatMessageSentEvent::class, 'method' => 'onSent'])
+            ->addTag('kernel.event_listener', ['event' => ChatMessageEditedEvent::class, 'method' => 'onEdited'])
+            ->addTag('kernel.event_listener', ['event' => ChatMessageDeletedEvent::class, 'method' => 'onDeleted'])
+            ->addTag('messenger.message_handler', ['handles' => UnfurlChatMessageLinks::class]);
     }
 
     /**
      * 2.7 (spec 259 block B): the attachment services, only with `attachments.enabled` (the `Attachment` namespace is
-     * never autoloaded). The build fails without nowo-tech/storage-kit-bundle ^2.2, symfony/messenger or a scanner.
+     * never autoloaded). The build fails without symfony/messenger, a scanner, or (2.12: without `attachments.storage`)
+     * nowo-tech/storage-kit-bundle ^2.2.
      *
-     * @param array{enabled: bool, scanner: string|null, policy: string|null, scope_resolver: string|null, max_bytes: int, max_per_message: int, max_pending_per_user: int, pending_ttl_hours: int, types: list<string>, extra_types: array<string, string>, scan: array{timeout_seconds: int, lease_seconds: int, max_attempts: int, unscannable: string, alert_after_seconds: int}, download: array{url_ttl_seconds: int, bind_session: bool, storage_ttl_seconds: int}, audit_downloads: bool, limits: array<string, int>} $attachments
+     * @param array{enabled: bool, scanner: string|null, policy: string|null, scope_resolver: string|null, storage: string|null, previews: array{provider: string|null, builtin_images: bool, url_ttl_seconds: int}, files_tab: bool, max_bytes: int, max_per_message: int, max_pending_per_user: int, pending_ttl_hours: int, types: list<string>, extra_types: array<string, string>, scan: array{timeout_seconds: int, lease_seconds: int, max_attempts: int, unscannable: string, alert_after_seconds: int}, download: array{url_ttl_seconds: int, bind_session: bool, storage_ttl_seconds: int}, audit_downloads: bool, limits: array<string, int>} $attachments
      *
      * @throws InvalidConfigurationException When a requirement is missing
      */
@@ -359,8 +403,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         if (!$attachments['enabled']) {
             return;
         }
-        // Both are dev dependencies of the bundle: the refusals cannot run in its own test suite.
-        if (!interface_exists(GenericFileContextInterface::class) || !interface_exists(FileRangeDeliveryInterface::class)) {
+        // 2.12: StorageKit only for the default storage. Both are dev dependencies of the bundle: the refusals cannot run in its own test suite.
+        $hostStorage = $attachments['storage'];
+        if ($hostStorage === null && (!interface_exists(GenericFileContextInterface::class) || !interface_exists(FileRangeDeliveryInterface::class))) {
             throw new InvalidConfigurationException(self::ATTACHMENTS_NEED_STORAGE_KIT); // @codeCoverageIgnore
         }
         if (!interface_exists(MessageBusInterface::class)) {
@@ -372,6 +417,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             MessageBusInterface::class        => new BoundArgument(new Reference('messenger.default_bus', ContainerInterface::NULL_ON_INVALID_REFERENCE), false),
             LoggerInterface::class            => new BoundArgument(new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE), false),
             EventDispatcherInterface::class   => new BoundArgument(new Reference('event_dispatcher', ContainerInterface::NULL_ON_INVALID_REFERENCE), false),
+            // 2.12 (spec 008): the host's storage, or StorageKit's adapter.
+            ChatAttachmentStorageInterface::class => new BoundArgument(new Reference($hostStorage ?? StorageKitChatAttachmentStorage::class), false),
         ];
         $define = static function (string $class) use ($container, $bindings): Definition {
             return $container->register($class, $class)->setAutowired(true)->setAutoconfigured(false)->setPublic(false)->setBindings($bindings);
@@ -390,6 +437,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             $attachments['download']['bind_session'],
             $attachments['download']['storage_ttl_seconds'],
             $attachments['audit_downloads'],
+            $attachments['previews']['url_ttl_seconds'],
+            $attachments['previews']['builtin_images'],
+            $attachments['files_tab'],
         ]);
         $define(ChatAttachmentTypes::class)->setAutowired(false)->setArguments([array_values($attachments['types']), $attachments['extra_types']]);
         $define(ChatAttachmentSigner::class)->setAutowired(false)->setArguments([new Parameter('kernel.secret')]);
@@ -399,11 +449,23 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $define(ChatAttachmentScan::class)
             ->setArgument('$scanner', new Reference($attachments['scanner'] ?? ''))
             ->addTag('messenger.message_handler', ['handles' => ScanChatAttachment::class]);
-        $define(ChatAttachmentFileContext::class)
-            ->setArgument('$scopes', $attachments['scope_resolver'] === null ? null : new Reference($attachments['scope_resolver']))
-            ->addTag(FileContextInterface::TAG);
-        $define(ChatAttachments::class)->setArgument('$policy', $attachments['policy'] === null ? null : new Reference($attachments['policy']));
+        $scopes = $attachments['scope_resolver'] === null ? null : new Reference($attachments['scope_resolver']);
+        if ($hostStorage === null) {
+            // StorageKit asks the scope resolver through ChatKit's file context.
+            $define(StorageKitChatAttachmentStorage::class);
+            $define(ChatAttachmentFileContext::class)
+                ->setArgument('$scopes', $scopes)
+                ->addTag(FileContextInterface::TAG);
+        }
+        $define(ChatAttachments::class)
+            ->setArgument('$policy', $attachments['policy'] === null ? null : new Reference($attachments['policy']))
+            // 2.12: a host storage gets the resolver's target in put().
+            ->setArgument('$scopes', $hostStorage === null ? null : $scopes);
         $container->setAlias(ChatAttachmentsInterface::class, ChatAttachments::class)->setPublic(true);
+        // 2.12 (spec 008): previews (the host's provider, built-in image thumbnails) and the shared files of the tab.
+        $define(ChatAttachmentPreviews::class)->setArgument('$provider', $attachments['previews']['provider'] === null ? null : new Reference($attachments['previews']['provider']));
+        $define(ChatSharedFiles::class);
+        $container->setAlias(ChatSharedFilesInterface::class, ChatSharedFiles::class)->setPublic(true);
         $define(ChatAttachmentDownloads::class)->setArgument('$limiter', new Reference('limiter.nowo_chat_attachment_download', ContainerInterface::NULL_ON_INVALID_REFERENCE));
         $define(ChatAttachmentsSweepCommand::class)->addTag('console.command');
     }

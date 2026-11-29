@@ -4,10 +4,14 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Controller;
 
+use InvalidArgumentException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentOptions;
+use Nowo\ChatKitBundle\Attachment\ChatAttachmentPreviews;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentRefused;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
+use Nowo\ChatKitBundle\Contract\ChatSharedFilesInterface;
+use Nowo\ChatKitBundle\Enum\ChatAttachmentKind;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Model\ChatAttachmentView;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -25,9 +29,11 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use Symfony\Component\Routing\Attribute\Route;
 
 use function array_map;
+use function array_slice;
 use function assert;
 use function in_array;
 use function intdiv;
+use function is_string;
 use function max;
 
 use const DATE_ATOM;
@@ -42,6 +48,8 @@ use const UPLOAD_ERR_INI_SIZE;
  * - `GET /api/conversations/{uuid}/attachments/drafts`: the caller's drafts there (states for the composer).
  * - `GET /api/attachments/{uuid}`: one file as the caller may see it, with a fresh signed download URL when clean.
  * - `DELETE /api/attachments/{uuid}`: removes a draft, or a file of a message the caller may delete.
+ * - 2.12 `GET /api/attachments/previews?uuids=…`: previews of clean files the caller may see (signed per reader).
+ * - 2.12 `GET /api/conversations/{uuid}/files?kind=…&cursor=…`: the "Files and links" tab's files (keyset paged).
  *
  * Uploads are rate limited per person (`attachments.limits.uploads_per_minute` and `upload_bytes_per_hour`: StorageKit
  * does not limit its generic ports). Refusals are `{ok: false, error}` with the codes of ChatAttachmentRefused.
@@ -59,6 +67,8 @@ final class ChatAttachmentController extends AbstractController
      * @param ChatAttachmentTypes|null $types The allowed extensions (the picker's `accept`)
      * @param ChatCurrentUserPort|null $currentUser Who the signed-in user is in the chat
      * @param RateLimiterFactoryInterface|null $actionLimiter Audit ZCO-L2: the person's action budget (shared with the dock's other writes)
+     * @param ChatAttachmentPreviews|null $previews 2.12: the previews of a message list
+     * @param ChatSharedFilesInterface|null $sharedFiles 2.12: the files of the "Files and links" tab
      */
     public function __construct(
         private readonly ChatAccess $access,
@@ -74,6 +84,8 @@ final class ChatAttachmentController extends AbstractController
         private readonly ?ChatCurrentUserPort $currentUser = null,
         #[Autowire(service: 'limiter.nowo_chat_action')]
         private readonly ?RateLimiterFactoryInterface $actionLimiter = null,
+        private readonly ?ChatAttachmentPreviews $previews = null,
+        private readonly ?ChatSharedFilesInterface $sharedFiles = null,
     ) {
     }
 
@@ -168,6 +180,68 @@ final class ChatAttachmentController extends AbstractController
         }
 
         return $this->json(['ok' => true]);
+    }
+
+    /**
+     * 2.12 (spec 008): the previews of up to 50 files (`uuids`, comma separated) as the caller may see them now. Files
+     * without a preview, not visible, not clean or unknown are left out (no oracle).
+     *
+     * @return JsonResponse `{previews: {uuid: {mode, url, width, height, expiresAt}}}`
+     */
+    #[Route('/attachments/previews', name: 'attachment_previews', methods: ['GET'])]
+    public function previews(Request $request): JsonResponse
+    {
+        $this->on();
+        $previews = $this->previews ?? throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND);
+        $user     = $this->reader();
+        $uuids    = ChatUnfurlsController::uuids((string) $request->query->get('uuids', ''));
+
+        return $this->json(['previews' => (object) $previews->forViewer($user, array_slice($uuids, 0, ChatAttachmentPreviews::MAX_BATCH))]);
+    }
+
+    /**
+     * 2.12 (spec 008): one page of the files shared in the conversation (`kind` filters, `cursor` is the previous page's
+     * `nextCursor`), with the timeline's per-reader rules. 404 while the tab is off.
+     *
+     * @return JsonResponse `{files, nextCursor}`
+     */
+    #[Route('/conversations/{uuid}/files', name: 'files', requirements: ['uuid' => ChatApiController::UUID], methods: ['GET'])]
+    public function files(string $uuid, Request $request): JsonResponse
+    {
+        $this->on();
+        $shared = $this->sharedFiles;
+        if (!$shared instanceof ChatSharedFilesInterface || $this->options?->filesTab !== true) {
+            throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND);
+        }
+        $user = $this->reader();
+
+        return $this->json(self::filesPage($shared, $user, $uuid, $request));
+    }
+
+    /**
+     * The JSON of one page of shared files (shared with the client API).
+     *
+     * @throws ChatApiException `not_found`, `invalid_kind`, `invalid_cursor`
+     *
+     * @return array{files: list<array<string, mixed>>, nextCursor: string|null}
+     */
+    public static function filesPage(ChatSharedFilesInterface $shared, ChatUserInterface $user, string $uuid, Request $request): array
+    {
+        $kind   = $request->query->get('kind');
+        $kind   = is_string($kind) && $kind !== '' ? ChatAttachmentKind::tryFrom($kind) ?? throw new ChatApiException('invalid_kind', Response::HTTP_BAD_REQUEST) : null;
+        $cursor = $request->query->get('cursor');
+        try {
+            $page = $shared->sharedFiles($user, $uuid, $kind, is_string($cursor) && $cursor !== '' ? $cursor : null, $request->query->getInt('limit', 30));
+        } catch (ChatNotFoundException $notFound) {
+            throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND, $notFound);
+        } catch (InvalidArgumentException $invalid) {
+            throw new ChatApiException('invalid_cursor', Response::HTTP_BAD_REQUEST, $invalid);
+        }
+
+        return [
+            'files'      => array_map(static fn (ChatAttachmentView $view): array => $view->toArray() + ['messageUuid' => $view->messageUuid, 'createdAt' => $view->createdAt->format(DATE_ATOM)], $page->items),
+            'nextCursor' => $page->nextCursor,
+        ];
     }
 
     /**

@@ -417,6 +417,47 @@ export interface AttachmentSettings {
   maxBytes: number;
   maxPerMessage: number;
   extensions: string[];
+  /** 2.12 (spec 008): previews of a message list (absent before 2.12). */
+  previews?: string;
+  /** 2.12: the "Files and links" tab (`__uuid__`: conversation; '' or absent while it is off). */
+  files?: string;
+}
+
+/** 2.12 (spec 008): how a file's preview is shown — a sandboxed frame, or an image with a lightbox. */
+export interface AttachmentPreview {
+  mode: 'frame' | 'image';
+  /** Root-relative URL signed for this reader (short-lived). */
+  url: string;
+  width: number | null;
+  height: number | null;
+  expiresAt: string;
+}
+
+/** 2.12: a file of the "Files and links" tab. */
+export interface SharedFile extends AttachmentStub {
+  messageUuid: string | null;
+  createdAt: string;
+}
+
+/** 2.12: one page of the tab's files. */
+export interface SharedFilesPage {
+  files: SharedFile[];
+  nextCursor: string | null;
+}
+
+/** 2.12 (spec 008): the link card of an external link (plain text; the image is a root-relative host URL). */
+export interface LinkUnfurl {
+  url: string;
+  title: string;
+  description: string | null;
+  siteName: string | null;
+  image: { url: string; width: number | null; height: number | null } | null;
+}
+
+/** 2.12: the unfurl endpoints (`__uuid__`: conversation, `__message__`: message). */
+export interface UnfurlSettings {
+  cards: string;
+  remove: string;
 }
 
 /** 1.17: `hide` (invisible and inert), `inert` (painted, inert) or `none` (1.16 behaviour). */
@@ -543,6 +584,8 @@ export interface ChatConfig {
   dock?: { overlay?: DockOverlayMode; watchAriaModal?: boolean; secretHandoff?: boolean };
   /** 2.7 (spec 259): attachments (absent while they are off). */
   attachments?: AttachmentSettings;
+  /** 2.12 (spec 008): link unfurls (absent while they are off). */
+  unfurls?: UnfurlSettings;
   /** 1.19: pinned links and the links panel (absent or `enabled: false`: no links UI). */
   links?: LinksSettings;
   /** 1.25: the full-page chat opens the most recent conversation (`web_ui.page.open_recent`; absent = no). */

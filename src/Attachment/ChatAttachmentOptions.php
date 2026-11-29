@@ -41,6 +41,9 @@ final readonly class ChatAttachmentOptions
      * @param bool $bindSession Web URLs also need the signed-in viewer's session (`download.bind_session`, Q-259-5)
      * @param int $storageTtlSeconds Lifetime of StorageKit's pre-signed bucket URL behind a download (`download.storage_ttl_seconds`)
      * @param bool $auditDownloads Dispatch ChatAttachmentDownloadedEvent (`audit_downloads`)
+     * @param int $previewUrlTtlSeconds 2.12: lifetime of a signed preview URL (`previews.url_ttl_seconds`)
+     * @param bool $builtinImagePreviews 2.12: images without a host preview show inline (`previews.builtin_images`)
+     * @param bool $filesTab 2.12: the "Files and links" tab and its routes (`files_tab`)
      */
     public function __construct(
         public int $maxBytes = self::DEFAULT_MAX_BYTES,
@@ -56,6 +59,9 @@ final readonly class ChatAttachmentOptions
         public bool $bindSession = true,
         public int $storageTtlSeconds = 60,
         public bool $auditDownloads = false,
+        public int $previewUrlTtlSeconds = 120,
+        public bool $builtinImagePreviews = true,
+        public bool $filesTab = true,
     ) {
     }
 

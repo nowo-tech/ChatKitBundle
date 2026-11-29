@@ -1,6 +1,6 @@
 /** Chat JSON API client. Every call stays on the page (fetch) — nothing navigates or reloads. */
 import { clearChatStorage } from './state';
-import type { AttachmentStub, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadSummary } from './types';
+import type { AttachmentPreview, AttachmentStub, LinkUnfurl, SharedFilesPage, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadSummary } from './types';
 
 /** Error of a chat API call that answered with a non-2xx status (the HTTP status and the JSON `error` code). */
 export class ChatApiError extends Error {
@@ -605,6 +605,67 @@ export class ChatApi {
    */
   async removeAttachment(uuid: string): Promise<void> {
     await this.request('DELETE', this.attachmentUrl('attachment', uuid), {});
+  }
+
+  /**
+   * 2.12: the previews of files of a message list, signed for the caller (files without one are absent).
+   *
+   * @param uuids Attachment uuids (at most 50).
+   * @returns Previews keyed by attachment uuid.
+   */
+  async attachmentPreviews(uuids: string[]): Promise<Record<string, AttachmentPreview>> {
+    const endpoint = this.config.attachments?.previews ?? '';
+    if (endpoint === '' || uuids.length === 0) {
+      return {};
+    }
+    const { previews } = await this.get<{ previews: Record<string, AttachmentPreview> }>(`${endpoint}?uuids=${uuids.slice(0, 50).map(encodeURIComponent).join(',')}`);
+    return previews;
+  }
+
+  /**
+   * 2.12: one page of the files shared in a conversation.
+   *
+   * @param uuid Conversation uuid.
+   * @param filter Kind and the previous page's cursor.
+   * @returns The page.
+   */
+  async sharedFiles(uuid: string, filter: { kind?: string; cursor?: string | null } = {}): Promise<SharedFilesPage> {
+    const params = new URLSearchParams();
+    if ((filter.kind ?? '') !== '') {
+      params.set('kind', filter.kind ?? '');
+    }
+    if ((filter.cursor ?? null) !== null) {
+      params.set('cursor', filter.cursor ?? '');
+    }
+    const query = params.toString();
+    const url = (this.config.attachments?.files ?? '').replace('__uuid__', encodeURIComponent(uuid));
+    return this.get(`${url}${query === '' ? '' : `?${query}`}`);
+  }
+
+  /**
+   * 2.12: the link cards of messages of a conversation.
+   *
+   * @param uuid Conversation uuid.
+   * @param messageUuids Message uuids (at most 50).
+   * @returns Cards keyed by message uuid.
+   */
+  async unfurls(uuid: string, messageUuids: string[]): Promise<Record<string, LinkUnfurl[]>> {
+    const endpoint = (this.config.unfurls?.cards ?? '').replace('__uuid__', encodeURIComponent(uuid));
+    if (endpoint === '' || messageUuids.length === 0) {
+      return {};
+    }
+    const { unfurls } = await this.get<{ unfurls: Record<string, LinkUnfurl[]> }>(`${endpoint}?messages=${messageUuids.slice(0, 50).map(encodeURIComponent).join(',')}`);
+    return unfurls;
+  }
+
+  /**
+   * 2.12: *Remove preview* of the caller's message.
+   *
+   * @param uuid Conversation uuid.
+   * @param messageUuid Message uuid.
+   */
+  async removeUnfurls(uuid: string, messageUuid: string): Promise<void> {
+    await this.request('DELETE', (this.config.unfurls?.remove ?? '').replace('__uuid__', encodeURIComponent(uuid)).replace('__message__', encodeURIComponent(messageUuid)), {});
   }
 
   /** 2.7: an attachment endpoint with `__uuid__` replaced ('' while attachments are off). */

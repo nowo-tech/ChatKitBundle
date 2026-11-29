@@ -1,8 +1,8 @@
 # Chat Kit Bundle — baseline code inventory
 
 **Package**: `nowo-tech/chat-kit-bundle`  
-**Last audited**: 2026-11-28 (2.10.0: 385 production files, +2 units of 2.9.0 and 2.10.0, see the last section; 2.7.0: 381 production files; 2.6.0: 342 production files, `git ls-files src` minus the Vitest suite, `assets/README.md` and the build output `nowo-chat.js`; the 5 rows of files removed in 2.0.0 are gone)  
-**Production units**: **400/400** units below (2.11.0: +15 notification preview, desktop heartbeat and request id units, see the last section; 2.7.0: +39 attachment and secret hand-off units, see the last section; `ChatService`, `ChatPresenter`, `ChatNotifier`, `ChatForwarder`, `ChatConversationPurger`, `ChatPersonalData`, `ChatPurgeCommand`, `ChatMessageRepository`, `ChatDigestDispatcher`, `ChatPushDispatcher`, `ChatApiController`, `ChatPageController`, `ChatClientApiController`, `ChatDockExtension`, `UserReferenceListener`, `TablePrefixListener`, `Configuration`, `NowoChatKitExtension`, `services.php`, the templates, `thread.ts`, `thread-panel.ts`, `slots.ts`, `dock.ts`, `api.ts`, `types.ts`, `dom.ts`, `nowo-chat.css` and the translations extended, `specs/006-attachments/`; 2.6.0: +17 typed card and host slot units, see the last section; `ChatReferences`, `ChatReference`, `ChatService`, `ChatForwarder`, `ChatPresenter`, `ChatIdempotency`, `ChatMessageMenu`, `ChatPushDispatcher`, `ChatDigestDispatcher`, `ChatMessageSearch`, `ChatMessageTokens`, `ChatApiController`, `ChatClientApiController`, `ChatDockExtension`, `Configuration`, `NowoChatKitExtension`, the templates, `thread.ts`, `api.ts`, `index.ts`, `types.ts`, `dom.ts`, `message-menu.ts`, `nowo-chat.css` and the translations extended, `specs/005-secret-cards-slots/`; 2.5.0: +1 client API writes unit, `ChatClientApiWriteEvent`; `ChatClientApiController`, `ChatClientApiGuard`, `ChatService`, `ChatClientPrincipal`, `Configuration`, `NowoChatKitExtension` and `services.php` extended, `specs/004-client-api-writes/`; 2.4.1: +2 logout units, `ChatClientTokenRevokerInterface` and `ChatClientLoggedOutEvent`; 2.4: +13 client API units; `ChatNotifier`, `ChatReferences`, `ChatConversationRepository`, `ChatApiException`, `Configuration`, `NowoChatKitExtension`, `services.php`, `dock.ts` and `types.ts` extended); **all 385 files** the audit command returns (2026-11-28) are named in this file (some rows group several files or repeat one file under two sections)  
+**Last audited**: 2026-11-29 (2.12.0: 428 production files; 2.10.0: 385 production files, +2 units of 2.9.0 and 2.10.0, see the last section; 2.7.0: 381 production files; 2.6.0: 342 production files, `git ls-files src` minus the Vitest suite, `assets/README.md` and the build output `nowo-chat.js`; the 5 rows of files removed in 2.0.0 are gone)  
+**Production units**: **428/428** units below (2.12.0: +28 storage, preview, shared-file and unfurl units, see the last section; `ChatAttachments`, `ChatAttachmentScan`, `ChatAttachmentObjects`, `ChatAttachmentDownloads`, `ChatFileStream`, `ChatClientApiController`, `ChatDockExtension`, `NowoChatKitExtension`, `thread.ts`, `api.ts`, `types.ts`, `nowo-chat.css` and the translations extended, `specs/008-files-previews-unfurls/`; 2.11.0: +15 notification preview, desktop heartbeat and request id units, see the last section; 2.7.0: +39 attachment and secret hand-off units, see the last section; `ChatService`, `ChatPresenter`, `ChatNotifier`, `ChatForwarder`, `ChatConversationPurger`, `ChatPersonalData`, `ChatPurgeCommand`, `ChatMessageRepository`, `ChatDigestDispatcher`, `ChatPushDispatcher`, `ChatApiController`, `ChatPageController`, `ChatClientApiController`, `ChatDockExtension`, `UserReferenceListener`, `TablePrefixListener`, `Configuration`, `NowoChatKitExtension`, `services.php`, the templates, `thread.ts`, `thread-panel.ts`, `slots.ts`, `dock.ts`, `api.ts`, `types.ts`, `dom.ts`, `nowo-chat.css` and the translations extended, `specs/006-attachments/`; 2.6.0: +17 typed card and host slot units, see the last section; `ChatReferences`, `ChatReference`, `ChatService`, `ChatForwarder`, `ChatPresenter`, `ChatIdempotency`, `ChatMessageMenu`, `ChatPushDispatcher`, `ChatDigestDispatcher`, `ChatMessageSearch`, `ChatMessageTokens`, `ChatApiController`, `ChatClientApiController`, `ChatDockExtension`, `Configuration`, `NowoChatKitExtension`, the templates, `thread.ts`, `api.ts`, `index.ts`, `types.ts`, `dom.ts`, `message-menu.ts`, `nowo-chat.css` and the translations extended, `specs/005-secret-cards-slots/`; 2.5.0: +1 client API writes unit, `ChatClientApiWriteEvent`; `ChatClientApiController`, `ChatClientApiGuard`, `ChatService`, `ChatClientPrincipal`, `Configuration`, `NowoChatKitExtension` and `services.php` extended, `specs/004-client-api-writes/`; 2.4.1: +2 logout units, `ChatClientTokenRevokerInterface` and `ChatClientLoggedOutEvent`; 2.4: +13 client API units; `ChatNotifier`, `ChatReferences`, `ChatConversationRepository`, `ChatApiException`, `Configuration`, `NowoChatKitExtension`, `services.php`, `dock.ts` and `types.ts` extended); **all 385 files** the audit command returns (2026-11-28) are named in this file (some rows group several files or repeat one file under two sections)  
 **Audit command**: `find src -type f \( -name '*.php' -o -name '*.twig' -o -name '*.yaml' -o -name '*.ts' -o -name '*.css' \) -not -path 'src/Resources/assets/tests/*' | wc -l`
 
 ## Scope notes
@@ -49,7 +49,9 @@
 | Attachments and the secret hand-off (2.7) | 39 |
 | Typed card updates (2.8) | 2 |
 | Client API module gate and on-demand dialog (2.9, 2.10) | 2 |
-| **Total** | **385** |
+| Notification previews, desktop heartbeat, request ids (2.11) | 15 |
+| Files, previews and link unfurls (2.12) | 28 |
+| **Total** | **428** |
 
 ## Bundle, configuration & DI
 
@@ -599,3 +601,36 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/Notification/NoChatConversationContext.php` | 2.11: default conversation context (none) | FR-CAPI-001 |
 | `src/Realtime/ChatDesktopPresence.php` | 2.11: default heartbeat store in `presence_cache_pool` | FR-CAPI-001 |
 | `src/DependencyInjection/Compiler/PresenceCachePoolPass.php` | 2.11: `presence_cache_pool` must be a PSR-6 pool | FR-CAPI-001 |
+
+## Files, previews and link unfurls (2.12)
+
+| File | Role | Spec |
+| --- | --- | --- |
+| `src/Contract/ChatAttachmentStorageInterface.php` | 2.12: host port of where chat file bytes live (`put`, `open`, `deliver`, `delete`, `exists`) | FR-STORE-001 (008-files-previews-unfurls) |
+| `src/Contract/ChatAttachmentPreviewProviderInterface.php` | 2.12: host port of attachment previews (batched `previews()`, `render()`) | FR-PREV-001 (008-files-previews-unfurls) |
+| `src/Contract/ChatSharedFilesInterface.php` | 2.12: ChatKit's service of the files shared in a conversation (not a host port) | FR-FILES-001 (008-files-previews-unfurls) |
+| `src/Contract/ChatLinkUnfurlFetcherInterface.php` | 2.12: host port that fetches Open Graph data through its outbound URL guard | FR-UNF-001 (008-files-previews-unfurls) |
+| `src/Model/ChatAttachmentPut.php` | 2.12: the bytes handed to `put()` (conversation kind, channel key, target) | FR-STORE-001 (008-files-previews-unfurls) |
+| `src/Model/ChatStoredFile.php` | 2.12: `put()`'s answer: key, stored size and SHA-256 | FR-STORE-001 (008-files-previews-unfurls) |
+| `src/Model/ChatStoredFileRef.php` | 2.12: a stored file by key, attachment and conversation | FR-STORE-001 (008-files-previews-unfurls) |
+| `src/Model/ChatFileDeliveryRequest.php` | 2.12: how ChatKit wants a checked download delivered (range, inline, TTL) | FR-STORE-002 (008-files-previews-unfurls) |
+| `src/Model/ChatFileDelivery.php` | 2.12: `deliver()`'s answer without an HTTP type: redirect, stream or partial | FR-STORE-002 (008-files-previews-unfurls) |
+| `src/Model/ChatAttachmentPreview.php` | 2.12: how a preview is framed (`frame` / `image`, size) | FR-PREV-001 (008-files-previews-unfurls) |
+| `src/Model/ChatAttachmentPreviewSubject.php` | 2.12: a clean file a preview is asked for (with the stored SHA-256) | FR-PREV-001 (008-files-previews-unfurls) |
+| `src/Model/ChatPreviewDocument.php` | 2.12: `render()`'s answer without an HTTP type: an HTML page (own policy) or an image | FR-PREV-002 (008-files-previews-unfurls) |
+| `src/Model/ChatSharedFilesPage.php` | 2.12: one page of shared files and its cursor | FR-FILES-001 (008-files-previews-unfurls) |
+| `src/Model/ChatLinkUnfurl.php` | 2.12: the fetcher's Open Graph answer | FR-UNF-001 (008-files-previews-unfurls) |
+| `src/Model/ChatLinkUnfurlRequest.php` | 2.12: one link to fetch (url, host, conversation, message, author) | FR-UNF-001 (008-files-previews-unfurls) |
+| `src/Attachment/StorageKitChatAttachmentStorage.php` | 2.12: the default storage adapter over StorageKit's generic-file ports | FR-STORE-001 (008-files-previews-unfurls) |
+| `src/Attachment/ChatAttachmentPreviews.php` | 2.12: batched signed previews, built-in image thumbnails, the `preview` variant and its CSP | FR-PREV-002 (008-files-previews-unfurls) |
+| `src/Attachment/ChatSharedFiles.php` | 2.12: the Files and links tab's files (per-reader rules, keyset cursor) | FR-FILES-001 (008-files-previews-unfurls) |
+| `src/ClientApi/ChatClientFilesController.php` | 2.12: client API `files`, `links`, `unfurls` and *Remove preview* | FR-FILES-002, FR-UNF-003 (008-files-previews-unfurls) |
+| `src/Controller/ChatUnfurlsController.php` | 2.12: web unfurl cards and *Remove preview* | FR-UNF-003 (008-files-previews-unfurls) |
+| `src/Entity/ChatMessageUnfurl.php` | 2.12: cached card per message and link (`nowo_chat_message_unfurl`) | FR-UNF-002 (008-files-previews-unfurls) |
+| `src/Repository/ChatMessageUnfurlRepository.php` | 2.12: unfurl rows (insert-once, removal, per-message reads) | FR-UNF-002 (008-files-previews-unfurls) |
+| `src/Unfurl/ChatLinkUnfurls.php` | 2.12: queues and stores unfurls after send / edit, cards for readers, removal | FR-UNF-002 (008-files-previews-unfurls) |
+| `src/Unfurl/ChatUnfurlText.php` | 2.12: plain-text sanitizer of cards; root-relative images only | FR-UNF-004 (008-files-previews-unfurls) |
+| `src/Unfurl/Message/UnfurlChatMessageLinks.php` | 2.12: Messenger message of one message's unfurl fetch | FR-UNF-002 (008-files-previews-unfurls) |
+| `src/Resources/assets/src/previews.ts` | 2.12: dock previews (sandboxed frames, thumbnails, `<dialog>` lightbox) | FR-PREV-004 (008-files-previews-unfurls) |
+| `src/Resources/assets/src/files-panel.ts` | 2.12: the Files and links panel (kinds, links, paging) | FR-FILES-003 (008-files-previews-unfurls) |
+| `src/Resources/assets/src/unfurls.ts` | 2.12: link cards (http(s) only, local images), *Remove preview* | FR-UNF-004 (008-files-previews-unfurls) |

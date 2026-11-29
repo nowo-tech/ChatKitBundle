@@ -7,18 +7,18 @@ namespace Nowo\ChatKitBundle\Attachment;
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Attachment\Message\ScanChatAttachment;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentScannerInterface;
+use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
 use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
 use Nowo\ChatKitBundle\Enum\ChatScanOutcome;
 use Nowo\ChatKitBundle\Event\ChatAttachmentBlockedEvent;
 use Nowo\ChatKitBundle\Event\ChatAttachmentScannedEvent;
-use Nowo\ChatKitBundle\Model\ChatFileStream;
 use Nowo\ChatKitBundle\Model\ChatScanSubject;
 use Nowo\ChatKitBundle\Model\ChatScanVerdict;
+use Nowo\ChatKitBundle\Model\ChatStoredFileRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
-use Nowo\StorageKitBundle\Download\FileReaderInterface;
 use Psr\EventDispatcher\EventDispatcherInterface;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
@@ -37,7 +37,8 @@ use function random_bytes;
  *
  * 1. **C1 claim**: a compare-and-set takes the file's lease under a fresh token (one worker per file; a Messenger replay
  *    or a second worker changes nothing).
- * 2. **Scan**, outside any transaction and lock: StorageKit's bounded read stream goes to the host's scanner, closed in
+ * 2. **Scan**, outside any transaction and lock: the storage's bounded read stream (2.12: any storage, the scan stays
+ *    mandatory) goes to the host's scanner, closed in
  *    a `finally`.
  * 3. **C2 verdict**, guarded by the token: clean → `clean`; infected → `blocked`; unscannable → `blocked` (or `clean`
  *    with `scan.unscannable: allow`); retry or an exception → back to `uploaded` with a backoff, `failed` after
@@ -55,7 +56,7 @@ final readonly class ChatAttachmentScan
     /**
      * @param ChatAttachmentRepository $rows The attachment rows
      * @param ChatAttachmentScannerInterface $scanner The host's scanner
-     * @param FileReaderInterface $reader StorageKit's server-side reader
+     * @param ChatAttachmentStorageInterface $storage 2.12: where the bytes live (its bounded read stream)
      * @param ChatAttachmentOptions $options Lease, attempts, unscannable policy
      * @param ChatAttachmentCleanup $cleanup Queues the removal of a blocked file's objects
      * @param MessageBusInterface|null $bus Schedules the retries (DelayStamp); null leaves them to the sweep
@@ -68,7 +69,7 @@ final readonly class ChatAttachmentScan
     public function __construct(
         private ChatAttachmentRepository $rows,
         private ChatAttachmentScannerInterface $scanner,
-        private FileReaderInterface $reader,
+        private ChatAttachmentStorageInterface $storage,
         private ChatAttachmentOptions $options,
         private ChatAttachmentCleanup $cleanup,
         private ?MessageBusInterface $bus = null,
@@ -108,8 +109,7 @@ final readonly class ChatAttachmentScan
         $verdict = null;
         $stream  = null;
         try {
-            $source  = $this->reader->open($row['storage_uuid'], ChatAttachmentObjects::CONTEXT, $row['conversation_uuid'], 'original');
-            $stream  = new ChatFileStream($source->size, $source->read(...), $source->eof(...), $source->close(...));
+            $stream  = $this->storage->open(new ChatStoredFileRef($row['storage_uuid'], $row['uuid'], $row['conversation_uuid']));
             $verdict = $this->scanner->scan(new ChatScanSubject($row['uuid'], $row['conversation_uuid'], $row['media_type'], $row['size_bytes'], $row['sha256'], $stream, $this->options->scanTimeoutSeconds, $attempt));
         } catch (Throwable $exception) {
             // Never fail open: an error is a retry, and the file stays quarantined.

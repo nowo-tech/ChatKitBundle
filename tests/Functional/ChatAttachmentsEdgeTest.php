@@ -21,6 +21,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
 use Nowo\ChatKitBundle\Attachment\Message\RemoveChatAttachmentObjects;
 use Nowo\ChatKitBundle\Attachment\Message\ScanChatAttachment;
+use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentScopeResolverInterface;
 use Nowo\ChatKitBundle\Digest\ChatDigestDispatcher;
 use Nowo\ChatKitBundle\Digest\SendChatDigestMessage;
@@ -56,8 +57,6 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestDirectory;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
-use Nowo\StorageKitBundle\Download\FileDeliveryResponder;
-use Nowo\StorageKitBundle\Reference\FileUris;
 use Nowo\StorageKitBundle\Upload\UploadRefused;
 use Psr\Log\NullLogger;
 use RuntimeException;
@@ -350,7 +349,7 @@ final class ChatAttachmentsEdgeTest extends DatabaseTestCase
                 return $envelope;
             }
         };
-        $withBus = new ChatAttachmentScan($this->get(ChatAttachmentRepository::class), $this->get(TestScanner::class), $storage, $this->get(ChatAttachmentOptions::class), $this->get(ChatAttachmentCleanup::class), $bus, null, null, null, new MockClock(), new NullLogger());
+        $withBus = new ChatAttachmentScan($this->get(ChatAttachmentRepository::class), $this->get(TestScanner::class), $this->get(StorageKitChatAttachmentStorage::class), $this->get(ChatAttachmentOptions::class), $this->get(ChatAttachmentCleanup::class), $bus, null, null, null, new MockClock(), new NullLogger());
         self::assertSame(ChatAttachmentState::Uploaded, $withBus->scan($busy));
         self::assertInstanceOf(ScanChatAttachment::class, $bus->sent[0]->getMessage());
         self::assertNull($withBus->scan($busy), 'not due before its backoff');
@@ -467,7 +466,7 @@ final class ChatAttachmentsEdgeTest extends DatabaseTestCase
             $seen[] = $event;
         });
         $limiter           = new RateLimiterFactory(['id' => 'd', 'policy' => 'fixed_window', 'limit' => 1, 'interval' => '1 minute'], new LimiterStorage());
-        $downloads         = new ChatAttachmentDownloads($this->get(ChatAttachments::class), $this->get(ChatAttachmentSigner::class), new ChatAttachmentOptions(auditDownloads: true), $storage, new FileDeliveryResponder(), $limiter, $events);
+        $downloads         = new ChatAttachmentDownloads($this->get(ChatAttachments::class), $this->get(ChatAttachmentSigner::class), new ChatAttachmentOptions(auditDownloads: true), $this->get(StorageKitChatAttachmentStorage::class), $limiter, $events);
         $request           = $this->signed($this->get(ChatAttachments::class)->downloadUrl($this->luis, $file)->url);
         $storage->redirect = true;
         $first             = $downloads->respond($request, $file, 'original', $this->luis);
@@ -481,7 +480,7 @@ final class ChatAttachmentsEdgeTest extends DatabaseTestCase
         $signer       = $this->get(ChatAttachmentSigner::class);
         $draftRequest = new Request(['e' => '4102444800', 's' => $signer->sign($draft, 'original', $this->ana->getChatPublicId(), null, null, 4_102_444_800)]);
         self::assertSame(404, $downloads->respond($draftRequest, $draft, 'original', $this->ana)->getStatusCode());
-        $plain            = new ChatAttachmentDownloads($this->get(ChatAttachments::class), $signer, new ChatAttachmentOptions(), $storage, new FileDeliveryResponder());
+        $plain            = new ChatAttachmentDownloads($this->get(ChatAttachments::class), $signer, new ChatAttachmentOptions(), $this->get(StorageKitChatAttachmentStorage::class));
         $storage->objects = [];
         self::assertSame(404, $plain->respond($this->signed($this->get(ChatAttachments::class)->downloadUrl($this->luis, $file)->url), $file, 'original', $this->luis)->getStatusCode());
         self::assertSame('', $sent->body);
@@ -541,10 +540,7 @@ final class ChatAttachmentsEdgeTest extends DatabaseTestCase
             'options'       => $this->get(ChatAttachmentOptions::class),
             'signer'        => $this->get(ChatAttachmentSigner::class),
             'cleanup'       => $this->get(ChatAttachmentCleanup::class),
-            'uploader'      => $this->get(InMemoryStorage::class),
-            'remover'       => $this->get(InMemoryStorage::class),
-            'references'    => $this->get(InMemoryStorage::class),
-            'uris'          => $this->get(FileUris::class),
+            'storage'       => $this->get(StorageKitChatAttachmentStorage::class),
             'urls'          => $this->kernel->getContainer()->get('router'),
         ];
     }

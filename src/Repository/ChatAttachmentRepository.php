@@ -163,6 +163,66 @@ class ChatAttachmentRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.12 (spec 008): the clean, sent files among these uuids whose message is not deleted, with the message's uuid, in
+     * one query (previews of a message list: Beacon SC-003). Uuids are compared byte for byte; who may read them is the
+     * caller's check.
+     *
+     * @param list<string> $uuids
+     *
+     * @return list<array{0: AttachmentRow, 1: string}> row and message uuid
+     */
+    public function sentRows(array $uuids): array
+    {
+        if ($uuids === []) {
+            return [];
+        }
+        $rows = $this->connection()->fetchAllAssociative(
+            'SELECT ' . self::COLUMNS . ', m.uuid AS message_uuid, m.conversation_id AS message_conversation_id FROM ' . $this->table() . ' a INNER JOIN ' . $this->messageTable() . ' m ON m.id = a.message_id'
+            . ' WHERE a.uuid IN (?) AND a.state = ? AND m.deleted_at IS NULL ORDER BY a.message_id, a.position, a.id',
+            [array_values($uuids), ChatAttachmentState::Clean->value],
+            [ArrayParameterType::STRING, ParameterType::STRING],
+        );
+        $found = [];
+        foreach ($rows as $row) {
+            if (in_array($row['uuid'], $uuids, true) && $row['conversation_id'] !== null && (int) $row['message_conversation_id'] === (int) $row['conversation_id']) {
+                $found[] = [$this->normalize($row), (string) $row['message_uuid']];
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * 2.12 (spec 008): one page of the files shared in a conversation — clean, sent, of messages that are not deleted —
+     * newest message first, files in their message order (keyset: after message id `$after[0]`, position `$after[1]`).
+     *
+     * @param array{0: int, 1: int}|null $after The last file of the previous page (message id, position)
+     *
+     * @return list<array{0: AttachmentRow, 1: string}> row and message uuid
+     */
+    public function sharedPage(int $conversationId, ?string $kind, ?array $after, int $limit): array
+    {
+        $sql = 'SELECT ' . self::COLUMNS . ', m.uuid AS message_uuid FROM ' . $this->table() . ' a INNER JOIN ' . $this->messageTable() . ' m ON m.id = a.message_id'
+            . ' WHERE a.conversation_id = ? AND m.conversation_id = ? AND a.state = ? AND m.deleted_at IS NULL';
+        $params = [$conversationId, $conversationId, ChatAttachmentState::Clean->value];
+        $types  = [ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::STRING];
+        if ($kind !== null) {
+            $sql .= ' AND a.kind = ?';
+            $params[] = $kind;
+            $types[]  = ParameterType::STRING;
+        }
+        if ($after !== null) {
+            $sql .= ' AND (a.message_id < ? OR (a.message_id = ? AND a.position > ?))';
+            $params = [...$params, $after[0], $after[0], $after[1]];
+            $types  = [...$types, ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::INTEGER];
+        }
+        $sql .= ' ORDER BY a.message_id DESC, a.position ASC, a.id ASC';
+        $rows = $this->connection()->fetchAllAssociative($this->connection()->getDatabasePlatform()->modifyLimitQuery($sql, $limit), $params, $types);
+
+        return array_values(array_map(fn (array $row): array => [$this->normalize($row), (string) $row['message_uuid']], $rows));
+    }
+
+    /**
      * C1 (claim): takes the scan lease of a file that waits for it (`uploaded` and due, or `scanning` with an expired
      * lease) while attempts are left. One row changed: this worker owns the scan under `$token`.
      */
@@ -495,6 +555,12 @@ class ChatAttachmentRepository extends ServiceEntityRepository
     public function connection(): Connection
     {
         return $this->getEntityManager()->getConnection();
+    }
+
+    /** 2.12: the message table name (with `doctrine.table_prefix`). */
+    private function messageTable(): string
+    {
+        return $this->getEntityManager()->getClassMetadata(ChatMessage::class)->getTableName();
     }
 
     /** The table name (with `doctrine.table_prefix`). */

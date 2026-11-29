@@ -10,6 +10,7 @@ use InvalidArgumentException;
 use JsonException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentDownloads;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentOptions;
+use Nowo\ChatKitBundle\Attachment\ChatAttachmentPreviews;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentRefused;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
@@ -49,6 +50,7 @@ use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
+use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -174,6 +176,8 @@ final readonly class ChatClientApiController
      * @param ChatAttachmentTypes|null $attachmentTypes 2.7: the allowed kinds and extensions
      * @param RateLimiterFactoryInterface|null $uploadLimiter 2.7: uploads per person and minute (shared with the dock)
      * @param RateLimiterFactoryInterface|null $bytesLimiter 2.7: uploaded KiB per person and hour (shared with the dock)
+     * @param ChatAttachmentPreviews|null $previews 2.12: `urls.preview` and `preview` of the files (one batch per page)
+     * @param ChatLinkUnfurls|null $unfurls 2.12: link cards (`features.unfurls`)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -209,6 +213,8 @@ final readonly class ChatClientApiController
         private ?RateLimiterFactoryInterface $uploadLimiter = null,
         #[Autowire(service: 'limiter.nowo_chat_attachment_bytes')]
         private ?RateLimiterFactoryInterface $bytesLimiter = null,
+        private ?ChatAttachmentPreviews $previews = null,
+        private ?ChatLinkUnfurls $unfurls = null,
     ) {
     }
 
@@ -262,6 +268,10 @@ final readonly class ChatClientApiController
                 // 2.11: GET notifications/preview/{messageUuid} and POST presence/desktop.
                 'notificationPreviews' => true,
                 'desktopPresence'      => true,
+                // 2.12 (spec 008): `urls.preview` on files, GET conversations/{uuid}/files and /links, link cards.
+                'previews' => $this->previews instanceof ChatAttachmentPreviews,
+                'filesTab' => $this->attachments instanceof ChatAttachments && $this->attachmentOptions?->filesTab === true,
+                'unfurls'  => $this->unfurls instanceof ChatLinkUnfurls,
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -892,7 +902,8 @@ final readonly class ChatClientApiController
     }
 
     /**
-     * 2.7: file stubs with their URLs signed for this token and context (`urls.original`, `expiresAt`).
+     * 2.7: file stubs with their URLs signed for this token and context (`urls.original`, `expiresAt`; 2.12: `urls.preview`
+     * and `preview` when the file has a preview).
      *
      * @param list<array<string, mixed>> $files
      *
@@ -900,7 +911,8 @@ final readonly class ChatClientApiController
      */
     private function signedFiles(ChatUserInterface $user, array $files, ?string $tokenId, ?string $contextKey): array
     {
-        $signed = [];
+        $signed   = [];
+        $previews = $this->previews?->forViewer($user, array_map(static fn (array $file): string => (string) $file['uuid'], $files), $tokenId ?? '', $contextKey) ?? [];
         foreach ($files as $file) {
             try {
                 $url = $this->attachments?->downloadUrl($user, (string) $file['uuid'], $tokenId ?? '', $contextKey);
@@ -909,7 +921,8 @@ final readonly class ChatClientApiController
                 continue; // @codeCoverageIgnore
             }
             if ($url instanceof ChatAttachmentUrl) {
-                $signed[] = $file + ['urls' => ['original' => $url->url], 'expiresAt' => $url->expiresAt->format(DATE_ATOM)];
+                // 2.12: `urls.preview` and `preview` when the file has one (signed for the same token and context).
+                $signed[] = $file + ChatClientFilesController::urls(['url' => $url->url, 'expiresAt' => $url->expiresAt->format(DATE_ATOM)], $previews[(string) $file['uuid']] ?? null);
             }
         }
 

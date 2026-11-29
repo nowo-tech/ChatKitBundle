@@ -18,6 +18,7 @@ const i18n: Record<string, string> = {
   'attachment.remove': 'Remove',
   'attachment.download': 'Download',
   'attachment.waiting': 'Waiting',
+  'attachment.storage_full': 'Storage full',
 };
 const stub = (over: Partial<AttachmentStub> = {}): AttachmentStub => ({ uuid: 'a1', name: 'notes.md', extension: 'md', mediaType: 'text/markdown', kind: 'markdown', size: 10, state: 'uploaded', ...over });
 const icon = (name: string): Element => {
@@ -114,7 +115,7 @@ describe('attachments (2.7)', () => {
   });
 
   it('shows the server refusals and treats a failed upload as rejected', async () => {
-    for (const [code, text] of [['file_too_large', 'Larger than 100 B'], ['type_mismatch', 'Not allowed'], ['storage_unavailable', 'Upload failed'], ['', 'Upload failed']]) {
+    for (const [code, text] of [['storage_full', 'Storage full'], ['file_too_large', 'Larger than 100 B'], ['type_mismatch', 'Not allowed'], ['storage_unavailable', 'Upload failed'], ['', 'Upload failed']]) {
       const { instance } = tray({ uploadAttachment: vi.fn().mockRejectedValue(code === '' ? new Error('net') : { code }) });
       await instance.addFiles([file('a.md')]);
       expect(instance.rejected).toBe(true);

@@ -64,8 +64,9 @@ final class ChatApiExceptionListener
      * Builds the listener (nowo-tech/transaction-doctrine's classifier recognises the transient storage errors).
      *
      * @param ConflictResponsePolicy|null $policy The shared lock-conflict policy; 409 + 1 s when the host did not register nowo-tech/transaction-doctrine's bundle
+     * @param ChatClientRequestId|null $requestIds 2.12: the client API request ids (the host's correlation id first); null: ChatKit's own ids
      */
-    public function __construct(?ConflictResponsePolicy $policy = null)
+    public function __construct(?ConflictResponsePolicy $policy = null, private readonly ?ChatClientRequestId $requestIds = null)
     {
         $this->classifier = new TransientFailureClassifier();
         $this->policy     = $policy ?? new ConflictResponsePolicy();
@@ -139,7 +140,11 @@ final class ChatApiExceptionListener
      */
     private function requestId(Request $request): array
     {
-        return ChatClientRequestId::isClientApi($request) ? ['request_id' => ChatClientRequestId::of($request)] : [];
+        if (!ChatClientRequestId::isClientApi($request)) {
+            return [];
+        }
+
+        return ['request_id' => $this->requestIds instanceof ChatClientRequestId ? $this->requestIds->idOf($request) : ChatClientRequestId::of($request)];
     }
 
     /** Whether the chain holds a {@see ConcurrencyConflict} whose attempt already committed (no safe retry). */

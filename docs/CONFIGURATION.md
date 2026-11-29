@@ -282,6 +282,12 @@ nowo_chat_kit:
         scanner: ~                     # ChatAttachmentScannerInterface service id; required with enabled
         policy: ~                      # ChatAttachmentPolicyInterface service id (FR-010): deny unless it allows; null: writers may attach
         scope_resolver: ~              # ChatAttachmentScopeResolverInterface service id (bucket scope and owner)
+        storage: ~                     # 2.12: ChatAttachmentStorageInterface service id (your own storage); null: StorageKit
+        previews:
+          provider: ~                  # 2.12: ChatAttachmentPreviewProviderInterface service id (host previews in a sandbox)
+          builtin_images: true         # 2.12: images without a host preview show inline (lightbox)
+          url_ttl_seconds: 120         # 2.12: signed preview URL lifetime (30–600)
+        files_tab: true                # 2.12: the "Files and links" tab and its routes
         max_bytes: 26214400            # 25 MiB; ceiling 100 MiB; also capped by PHP and StorageKit
         max_per_message: 10            # 1..20
         max_pending_per_user: 20       # drafts per person
@@ -302,7 +308,11 @@ nowo_chat_kit:
         limits:
           uploads_per_minute: 20       # limiter nowo_chat_attachment_upload
           upload_bytes_per_hour: 524288000   # limiter nowo_chat_attachment_bytes (counted in KiB)
-          downloads_per_minute: 600    # limiter nowo_chat_attachment_download
+          downloads_per_minute: 600    # limiter nowo_chat_attachment_download (previews share it)
+      unfurls:                         # 2.12: link cards fetched by the host (ChatKit never fetches a URL)
+        enabled: false
+        fetcher: ~                     # ChatLinkUnfurlFetcherInterface service id; required with enabled (needs Messenger)
+        max_per_message: 3             # 1..5
       web_ui:
         dock:
           secret_handoff: false        # 2.7: "Send as a secret" (also needs the host's probe listener)
@@ -312,7 +322,8 @@ With `download.bind_session: false` (audit ZCO-L3) a web URL needs no session: i
 
 The size limit is the smallest of `max_bytes`, PHP `upload_max_filesize` / `post_max_size` and StorageKit
 `upload.files.max_bytes`; keep the web server's request body limit (Caddy / FrankenPHP `request_body max_size`) at or
-above it. Needs nowo-tech/storage-kit-bundle ^2.2 and symfony/messenger (the build fails without them).
+above it. Needs symfony/messenger and, unless `storage` names your own `ChatAttachmentStorageInterface` (2.12),
+nowo-tech/storage-kit-bundle ^2.2 (the build fails without them).
 
 ## Client API (2.4)
 

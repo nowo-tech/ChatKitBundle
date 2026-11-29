@@ -4,10 +4,12 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\ClientApi;
 
+use Nowo\CorrelationContract\CorrelationIdProviderInterface;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
 use Symfony\Component\HttpKernel\KernelEvents;
+use Throwable;
 
 use function bin2hex;
 use function is_string;
@@ -24,8 +26,13 @@ use function str_starts_with;
  * otherwise a new random id (32 hex characters) is made. A client can pick its own id, so ids are correlation hints, not
  * unique keys: the host's proxy should set or overwrite the header. Kept in the request attributes only (FrankenPHP
  * worker mode).
+ *
+ * 2.12 (spec 008): when the host registers nowo-tech/correlation-contract's `CorrelationIdProviderInterface` service, its
+ * current id is the request id (header and error bodies), so the client's `request_id` is the id of the host's logs. A
+ * provider without an id, or one that fails, falls back to ChatKit's own id above. The provider is asked once per request
+ * (the answer is kept in the request attributes, never in the service).
  */
-final class ChatClientRequestId
+final readonly class ChatClientRequestId
 {
     /** The response header (and the incoming header that is kept when valid). */
     public const string HEADER = 'X-Request-Id';
@@ -40,7 +47,38 @@ final class ChatClientRequestId
     public const string PATTERN = '/^[A-Za-z0-9._-]{8,128}$/D';
 
     /**
-     * The request id of the request, made on first use.
+     * @param CorrelationIdProviderInterface|null $correlation 2.12: the host's correlation provider; null: ChatKit's own ids
+     */
+    public function __construct(private ?CorrelationIdProviderInterface $correlation = null)
+    {
+    }
+
+    /**
+     * 2.12: the request id of the request, made on first use: the host's correlation id when it has one, else
+     * {@see self::of()}.
+     *
+     * @param Request $request The request
+     *
+     * @return string The id
+     */
+    public function idOf(Request $request): string
+    {
+        if (!is_string($request->attributes->get(self::ATTRIBUTE)) && $this->correlation instanceof CorrelationIdProviderInterface) {
+            try {
+                $id = $this->correlation->current()?->value;
+            } catch (Throwable) {
+                $id = null; // a failing host provider never turns an answer into a failure
+            }
+            if (is_string($id) && $id !== '') {
+                $request->attributes->set(self::ATTRIBUTE, $id);
+            }
+        }
+
+        return self::of($request);
+    }
+
+    /**
+     * The request id of the request, made on first use (ChatKit's own id; {@see self::idOf()} asks the host first).
      *
      * @param Request $request The request
      *
@@ -83,7 +121,7 @@ final class ChatClientRequestId
     {
         $request = $event->getRequest();
         if (self::isClientApi($request)) {
-            $event->getResponse()->headers->set(self::HEADER, self::of($request));
+            $event->getResponse()->headers->set(self::HEADER, $this->idOf($request));
         }
     }
 }

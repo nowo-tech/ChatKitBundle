@@ -23,6 +23,8 @@ use Nowo\ChatKitBundle\Doctrine\ChatKitEntityManager;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\InMemoryStorage;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestAttachmentPolicy;
+use Nowo\ChatKitBundle\Tests\Support\Attachment\TestHostStorage;
+use Nowo\ChatKitBundle\Tests\Support\Attachment\TestPreviewProvider;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestScanner;
 use Nowo\ChatKitBundle\Tests\Support\Card\TestComposerActionProvider;
 use Nowo\ChatKitBundle\Tests\Support\Card\TestMenuSlotProvider;
@@ -46,6 +48,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestPreviewPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestReferenceProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestSecondSidebarProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestSidebarProvider;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestUnfurlFetcher;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCountingMiddleware;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\TestKindFilter;
@@ -54,6 +57,7 @@ use Nowo\ChatKitBundle\Tests\Support\Transaction\HostEntityManagerRunner;
 use Nowo\ChatKitBundle\Tests\Support\TwinPorts\TwinChannelSource;
 use Nowo\ChatKitBundle\Tests\Support\TwinPorts\TwinParticipantResolver;
 use Nowo\ChatKitBundle\Tests\Support\TwinPorts\TwinRealtime;
+use Nowo\ChatKitBundle\Unfurl\Message\UnfurlChatMessageLinks;
 use Nowo\FormKitBundle\NowoFormKitBundle;
 use Nowo\RuntimeSettingContract\Bridge\Symfony\NowoRuntimeSettingBundle;
 use Nowo\RuntimeSettingContract\InMemory\InMemoryRuntimeSettingStore;
@@ -320,9 +324,13 @@ final class TestKernel extends Kernel
             $services->set(FileDeliveryResponder::class);
             $services->set(TestScanner::class);
             $services->set(TestAttachmentPolicy::class);
+            // 2.12: a host storage (attachments.storage) and its scope resolver.
+            $services->set(TestHostStorage::class);
+            $services->set(TestPreviewProvider::class);
+            $services->set(TestUnfurlFetcher::class);
             $container->extension('framework', ['messenger' => [
                 'transports' => ['chat_attachments' => 'in-memory://'],
-                'routing'    => [ScanChatAttachment::class => 'chat_attachments', RemoveChatAttachmentObjects::class => 'chat_attachments'],
+                'routing'    => [ScanChatAttachment::class => 'chat_attachments', RemoveChatAttachmentObjects::class => 'chat_attachments', UnfurlChatMessageLinks::class => 'chat_attachments'],
             ]]);
         }
         if ($this->sidebarProviders) {

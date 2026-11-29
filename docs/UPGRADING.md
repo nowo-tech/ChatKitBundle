@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.12.0](#to-2120)
 - [To 2.11.0](#to-2110)
 - [To 2.10.0](#to-2100)
 - [To 2.9.0](#to-290)
@@ -117,6 +118,36 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.12.0
+
+From **2.11.0**. Every addition is off or neutral by default; one schema change.
+
+- **Schema.** A new table `nowo_chat_message_unfurl` (link cards, with `doctrine.table_prefix`). Generate and run a
+  migration (or `doctrine:schema:update`) for ChatKit's manager even if you leave unfurls off.
+- **Client API request id.** If you register nowo-tech/correlation-contract's
+  `Nowo\CorrelationContract\CorrelationIdProviderInterface` service (`composer require nowo-tech/correlation-contract:^0.1`),
+  `X-Request-Id` and `request_id` become your correlation id; a client's own `X-Request-Id` is then ignored.
+- **Attachment downloads** now always answer `Cache-Control: private, no-store` and `Referrer-Policy: no-referrer`
+  (previously StorageKit's private max-age). Nothing to change unless you cached downloads on purpose.
+- **Your own storage (optional).** Implement `Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface` and set
+  `attachments.storage: <service id>`; with it StorageKit is not required. Files already stored through StorageKit keep
+  their StorageKit uuid as storage key: switch storages only for a new installation or after moving the bytes and keys.
+  The scope resolver's target is passed to `put()`. `deliver()` returns a `Model\ChatFileDelivery`
+  (`redirect()`, `stream()` or `partial()`), never an HTTP response; `open()` builds its stream with
+  `ChatFileStream::fromResource()`.
+- **Previews.** On by default for images (`attachments.previews.builtin_images: true`): set it to `false` to keep 2.11's
+  file cards. For PDF / text / office previews implement `ChatAttachmentPreviewProviderInterface` (its `render()` returns a
+  `Model\ChatPreviewDocument`: `html()` or `image()`) and set `attachments.previews.provider`. If your firewall or CSP lists ChatKit's paths one by one, add
+  `<prefix>/api/attachments/previews` and the `preview` variant of `<prefix>/files/{uuid}/{variant}`; your page CSP must
+  allow same-origin frames (`frame-src 'self'`) for framed previews.
+- **Files and links tab** (`attachments.files_tab: true`): new routes `<prefix>/api/conversations/{uuid}/files` and, on
+  the client API, `conversations/{uuid}/files` and `/links`. Set `files_tab: false` to hide it.
+- **Link unfurls** (`unfurls.enabled: false`): to turn them on implement `ChatLinkUnfurlFetcherInterface` over your
+  outbound URL guard, set `unfurls.fetcher`, and route `Nowo\ChatKitBundle\Unfurl\Message\UnfurlChatMessageLinks` to an
+  asynchronous Messenger transport. Image URLs must be root-relative paths of your image proxy.
+- **Client API `me.features`** gains `previews`, `filesTab` and `unfurls`. Rebuild `nowo-chat.js` if you build your own
+  copy.
 
 ## To 2.11.0
 

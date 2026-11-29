@@ -19,6 +19,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
+use Nowo\ChatKitBundle\Entity\ChatMessageUnfurl;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
 use Nowo\ChatKitBundle\Entity\ChatReaction;
 use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
@@ -347,6 +348,13 @@ class ChatMessageRepository extends ServiceEntityRepository
         ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->getEntityManager()->createQueryBuilder()
             ->delete(ChatMessageLink::class, 'ml')
             ->where('IDENTITY(ml.message) IN (:ids)')
+            ->setParameter('ids', $ids)
+            ->getQuery()
+            ->execute());
+        // 2.12: and their link cards.
+        ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->getEntityManager()->createQueryBuilder()
+            ->delete(ChatMessageUnfurl::class, 'mu')
+            ->where('IDENTITY(mu.message) IN (:ids)')
             ->setParameter('ids', $ids)
             ->getQuery()
             ->execute());
