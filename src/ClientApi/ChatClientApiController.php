@@ -28,7 +28,6 @@ use Nowo\ChatKitBundle\Model\ChatAttachmentUrl;
 use Nowo\ChatKitBundle\Model\ChatAttachmentView;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientContext;
-use Nowo\ChatKitBundle\Model\ChatClientConversationRef;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Model\ChatLinkPreview;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -71,7 +70,6 @@ use function array_keys;
 use function array_map;
 use function array_slice;
 use function array_sum;
-use function array_unique;
 use function array_values;
 use function assert;
 use function count;
@@ -261,6 +259,9 @@ final readonly class ChatClientApiController
                 'cards' => $this->cardsEnabled(),
                 // 2.4.1: whether `POST logout` revokes the token on the server (else the client only forgets it).
                 'serverLogout' => $this->guard->revokes(),
+                // 2.11: GET notifications/preview/{messageUuid} and POST presence/desktop.
+                'notificationPreviews' => true,
+                'desktopPresence'      => true,
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -1087,26 +1088,8 @@ final readonly class ChatClientApiController
 
     private function isVisible(ChatClientCall $call, ChatConversation $conversation): bool
     {
-        $user = $call->principal->user;
-        if (!$this->voter->decide(ChatVoter::VIEW, $conversation, $user)) {
-            return false;
-        }
-        $policy = $this->guard->contexts();
-        if (!$policy instanceof ChatClientContextPolicyInterface || $call->contextKey === null) {
-            return true;
-        }
-        $members = [];
-        if ($conversation->isDirect()) {
-            $peer    = $this->access->directPeer($conversation, $user);
-            $members = array_values(array_unique([$user->getChatPublicId(), ...($peer instanceof ChatUserInterface ? [$peer->getChatPublicId()] : [])]));
-        }
-
-        return $policy->includes($call->principal, $call->contextKey, new ChatClientConversationRef(
-            $conversation->getUuid(),
-            $conversation->getKind()->value,
-            $conversation->getChannelKey(),
-            $members,
-        ));
+        // 2.11: one rule for every client API controller.
+        return (new ChatClientVisibility($this->voter, $this->access, $this->guard))->isVisible($call, $conversation);
     }
 
     /** The conversation of exactly this uuid the caller may see in the request's context; anything else 404 (audited). */

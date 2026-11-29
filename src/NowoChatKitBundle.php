@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle;
 
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\ChatKitPortsPass;
+use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerReferencesPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\RealtimeTransportPass;
@@ -59,6 +60,8 @@ final class NowoChatKitBundle extends Bundle
         $container->addCompilerPass(new RuntimeRetentionPass());
         // 1.37 (audit VA-3): the SearchKit provider only when SearchKit keeps no message text in the browser.
         $container->addCompilerPass(new SearchKitRecentsPass());
+        // 2.11: `presence_cache_pool` must be a PSR-6 pool.
+        $container->addCompilerPass(new PresenceCachePoolPass());
     }
 
     /**

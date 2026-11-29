@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Http;
 
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
 use Doctrine\ORM\OptimisticLockException;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Nowo\TransactionDoctrine\ConflictCode;
@@ -13,6 +14,7 @@ use Nowo\TransactionDoctrine\TransientFailureClassifier;
 use Nowo\TransactionDoctrine\WriteUnit\ConcurrencyConflict;
 use Symfony\Component\EventDispatcher\Attribute\AsEventListener;
 use Symfony\Component\HttpFoundation\JsonResponse;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\ExceptionEvent;
 use Symfony\Component\HttpKernel\Exception\ConflictHttpException;
@@ -25,7 +27,8 @@ use function is_string;
 use function str_starts_with;
 
 /**
- * Renders ChatApiException as the API's JSON error shape, never cached.
+ * Renders ChatApiException as the API's JSON error shape, never cached. 2.11: client API v1 errors also carry
+ * `request_id` (ChatClientRequestId).
  *
  * 1.30 (Beacon spec 239): a storage failure that reaches one of ChatKit's own routes is never a 500. A transient one
  * (TransientStorageFailure from the transaction runner, or a deadlock / lock wait / serialization failure the runner did
@@ -80,7 +83,7 @@ final class ChatApiExceptionListener
         if (!$exception instanceof ChatApiException) {
             return;
         }
-        $response = new JsonResponse(['ok' => false, 'error' => $exception->getMessage()] + ($exception->reason === '' ? [] : ['message' => mb_scrub($exception->reason, 'UTF-8')]) + $exception->details, $exception->getCode(), $exception->headers);
+        $response = new JsonResponse(['ok' => false, 'error' => $exception->getMessage()] + ($exception->reason === '' ? [] : ['message' => mb_scrub($exception->reason, 'UTF-8')]) + $exception->details + self::requestId($event->getRequest()), $exception->getCode(), $exception->headers);
         $response->headers->set('Cache-Control', 'no-store, private');
         $event->setResponse($response);
     }
@@ -123,9 +126,20 @@ final class ChatApiExceptionListener
         if ($committed) {
             $body['message'] = self::PARTIAL_MESSAGE;
         }
+        $body += self::requestId($event->getRequest());
         $response = new JsonResponse($body, $conflict ? Response::HTTP_CONFLICT : $this->policy->status, $headers);
         $response->headers->set('Cache-Control', 'no-store, private');
         $event->setResponse($response);
+    }
+
+    /**
+     * 2.11: `request_id` of a client API v1 error body (the same id as its `X-Request-Id` header); nothing elsewhere.
+     *
+     * @return array{request_id?: string}
+     */
+    private static function requestId(Request $request): array
+    {
+        return ChatClientRequestId::isClientApi($request) ? ['request_id' => ChatClientRequestId::of($request)] : [];
     }
 
     /** Whether the chain holds a {@see ConcurrencyConflict} whose attempt already committed (no safe retry). */

@@ -746,7 +746,7 @@ components:
         token and active account, but the host's resolver says the chat is closed to the person, a permission lost after
         pairing: message and module=chat, no WWW-Authenticate; the client hides the chat and keeps its token), read_only, edit_forbidden,
         delete_forbidden (403, writes); not_found (404, audited; also every write route while client_api.writes is
-        off); invalid_message_id (422).
+        off); invalid_message_id, 2.11 invalid_notifications (422).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -802,10 +802,11 @@ components:
         attachments: { type: integer, minimum: 0, description: How many files (text; 0 otherwise) }
     Error:
       type: object
-      required: [ok, error]
+      required: [ok, error, request_id]
       properties:
         ok: { type: boolean, const: false }
         error: { type: string }
+        request_id: { type: string, description: '2.11: the id of the request, also in the X-Request-Id header of every answer.' }
         code: { type: string }
         message: { type: string, description: '2.9: module_forbidden only.' }
         module: { type: string, description: '2.9: module_forbidden only: chat.' }
@@ -843,6 +844,8 @@ components:
               description: >-
                 2.4.1: true when POST /logout revokes the token on the server; false when the host configured no token
                 revoker (logout then only tells the client to forget the token, which stays valid until it expires).
+            notificationPreviews: { type: boolean, description: '2.11: GET /notifications/preview/{messageUuid} is offered.' }
+            desktopPresence: { type: boolean, description: '2.11: POST /presence/desktop is offered.' }
         limits:
           type: object
           properties:

@@ -118,6 +118,11 @@ trait ClientApiCalls
     protected static function assertError(Response $response, int $status, string $error, array $extra = []): void
     {
         self::assertSame($status, $response->getStatusCode(), (string) $response->getContent());
-        self::assertSame(['ok' => false, 'error' => $error] + $extra, self::decode($response));
+        $body = self::decode($response);
+        // 2.11: every client API error carries the request id of its X-Request-Id header.
+        self::assertIsString($body['request_id'] ?? null);
+        self::assertSame($response->headers->get('X-Request-Id'), $body['request_id']);
+        unset($body['request_id']);
+        self::assertSame(['ok' => false, 'error' => $error] + $extra, $body);
     }
 }

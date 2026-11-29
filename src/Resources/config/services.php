@@ -13,24 +13,29 @@ use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
+use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Contract\ChatAccessInterface;
 use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardUpdatesInterface;
 use Nowo\ChatKitBundle\Contract\ChatDigestSenderInterface;
+use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMentionInboxInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageActionsInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
+use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface;
 use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatQueryInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Contract\ChatSupportInboxInterface;
 use Nowo\ChatKitBundle\Contract\ChatSupportTopicProviderInterface;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
+use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerReferencesPass;
 use Nowo\ChatKitBundle\Digest\ChatDigestDispatcher;
 use Nowo\ChatKitBundle\Digest\ChatDigestScheduler;
@@ -48,10 +53,13 @@ use Nowo\ChatKitBundle\Link\ChatLinkUrls;
 use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
 use Nowo\ChatKitBundle\Port\ChatChannelPort;
 use Nowo\ChatKitBundle\Port\ChatCurrentUserPort;
+use Nowo\ChatKitBundle\Notification\ChatNotificationPreviews;
+use Nowo\ChatKitBundle\Notification\NoChatPreviewMaximum;
 use Nowo\ChatKitBundle\Port\ChatRealtimePort;
 use Nowo\ChatKitBundle\Push\ChatPushDispatcher;
 use Nowo\ChatKitBundle\Push\NullChatPushSender;
 use Nowo\ChatKitBundle\Query\ChatQuery;
+use Nowo\ChatKitBundle\Realtime\ChatDesktopPresence;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Realtime\ChatPresence;
 use Nowo\ChatKitBundle\Realtime\ChatRecipients;
@@ -143,7 +151,7 @@ return static function (ContainerConfigurator $container): void {
             '../../SearchKit',
             '../../Doctrine/{ChatKitEntityManager,ChatKitManagerRegistry,ChatKitSavepoint,PrivateEntityManagerConnection,PrivateEntityManagerDriver,PrivateEntityManagerMiddleware,PrivateManagerRepositoryFactory}.php',
             // 2.4: the client API's controller and route loader are registered below; its call and cursor are values.
-            '../../ClientApi/{ChatClientApiController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
+            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
         ]);
     // REQ-SF-004 rule 7: controllers are NOT autoconfigured. On Symfony >= 7.3 autoconfiguration tags every #[Route]
     // class with routing.controller, and the host's default `routing.controllers` import would then register the chat
@@ -161,6 +169,11 @@ return static function (ContainerConfigurator $container): void {
         // 2.5: what `me` lists as reactions (the accepted ones; the configured ones are the quick row).
         ->arg('$acceptedReactions', param('nowo_chat_kit.accepted_reactions'))
         ->arg('$quickReactions', param('nowo_chat_kit.reactions'));
+    // 2.11: notification previews and the desktop heartbeat (same rule: routes only through the client API import).
+    $services->set(ChatClientNotificationsController::class)
+        ->autoconfigure(false)
+        ->tag('controller.service_arguments')
+        ->arg('$events', service('event_dispatcher')->nullOnInvalid());
     $services->set(ChatClientApiRouteLoader::class)
         ->autoconfigure(false)
         ->args([param('nowo_chat_kit.client_api.enabled'), param('nowo_chat_kit.client_api.prefix')])
@@ -176,7 +189,10 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$events', service('event_dispatcher')->nullOnInvalid())
         // 2.5: the write routes' budgets: per token, and the person's send budget shared with the web UI.
         ->arg('$writeLimiter', service('limiter.nowo_chat_client_write'))
-        ->arg('$sendLimiter', service('limiter.nowo_chat_send'));
+        ->arg('$sendLimiter', service('limiter.nowo_chat_send'))
+        // 2.11: budgets of their own for notification previews (per person) and desktop heartbeats (per token).
+        ->arg('$previewLimiter', service('limiter.nowo_chat_client_preview'))
+        ->arg('$presenceLimiter', service('limiter.nowo_chat_client_presence'));
     $services->load('Nowo\\ChatKitBundle\\Repository\\', '../../Repository/')
         ->tag('doctrine.repository_service');
 
@@ -238,6 +254,12 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$logger', service('logger')->nullOnInvalid());
     // 2.0: the host's Mentions page (list, count, mark read) through ChatKit's own manager.
     $services->alias(ChatMentionInboxInterface::class, ChatMentionInbox::class);
+    // 2.11: notification previews (the host replaces the maximum's alias) and the desktop heartbeats.
+    $services->alias(ChatNotificationPreviewsInterface::class, ChatNotificationPreviews::class)->public();
+    $services->alias(ChatNotificationPreviewPolicyInterface::class, NoChatPreviewMaximum::class);
+    $services->alias(ChatDesktopPresenceInterface::class, ChatDesktopPresence::class)->public();
+    $services->get(ChatDesktopPresence::class)
+        ->arg('$cache', service(PresenceCachePoolPass::ALIAS));
     // 1.35: the message menu by public uuid (DDD hosts).
     $services->alias(ChatMessageActionsInterface::class, ChatMessageMenu::class);
     // 2.8 (spec 260): the host tells open clients that a typed card changed (`message_updated`, after its commit).
@@ -279,7 +301,10 @@ return static function (ContainerConfigurator $container): void {
         ->autoconfigure($messenger)
         ->arg('$urlTemplate', param('nowo_chat_kit.push_url'))
         ->arg('$icon', param('nowo_chat_kit.push_icon'))
-        ->arg('$preview', param('nowo_chat_kit.push_preview'));
+        ->arg('$preview', param('nowo_chat_kit.push_preview'))
+        // 2.11: ids-only payloads, and no Web Push while the person's desktop client shows notifications.
+        ->arg('$payloadMode', param('nowo_chat_kit.push_payload'))
+        ->arg('$desktopDedupe', param('nowo_chat_kit.push_desktop_dedupe'));
     $bus = $messenger ? service('messenger.default_bus')->nullOnInvalid() : null;
     $services->get(ChatNotifier::class)
         ->arg('$pushEnabled', param('nowo_chat_kit.push'))

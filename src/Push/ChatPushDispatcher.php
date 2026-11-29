@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Push;
 
 use DateTimeImmutable;
+use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
@@ -22,7 +23,9 @@ use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
+use function hash;
 use function in_array;
+use function substr;
 
 /**
  * Picks who gets a Web Push for a message, checked at delivery time: participants only (never everyone who
@@ -31,11 +34,20 @@ use function in_array;
  * `push_preview` and the recipient keeps their own "message preview" on. The application's ChatPushSenderInterface
  * delivers the payloads.
  *
+ * 2.11: `push_payload: ids` sends `{v: 1, kind: "chat.message", id, url, tag}` only; `push_desktop_dedupe` skips people
+ * whose desktop client shows chat notifications now (ChatDesktopPresenceInterface, without a context).
+ *
  * Messenger handler (when symfony/messenger is installed); signed (JSON + HMAC) when the application signs its messages.
  */
 #[AsMessageHandler(sign: true)]
 final readonly class ChatPushDispatcher
 {
+    /** 2.11: the `v` of an ids-only payload. */
+    public const int PAYLOAD_VERSION = 1;
+
+    /** 2.11: the `kind` of an ids-only payload. */
+    public const string KIND = 'chat.message';
+
     /**
      * Builds the dispatcher from the repositories, presence, access checks and the application's push sender.
      *
@@ -44,6 +56,9 @@ final readonly class ChatPushDispatcher
      * @param ClockInterface $clock Clock used for the mute check
      * @param bool $preview Whether the body carries the message text (`push_preview`); otherwise a generic "New message"
      * @param ChatReferences|null $references Shows #references as each recipient may see them
+     * @param ChatDesktopPresenceInterface|null $desktop 2.11: whose desktop client shows chat notifications now
+     * @param string $payloadMode 2.11: `full` (title, body …) or `ids` (`{v, kind, id, url, tag}`, `push_payload`)
+     * @param bool $desktopDedupe 2.11: skip people whose desktop client shows notifications (`push_desktop_dedupe`)
      */
     public function __construct(
         private ChatMessageRepository $messages,
@@ -59,6 +74,9 @@ final readonly class ChatPushDispatcher
         private ClockInterface $clock = new Clock(),
         private bool $preview = false,
         private ?ChatReferences $references = null,
+        private ?ChatDesktopPresenceInterface $desktop = null,
+        private string $payloadMode = 'full',
+        private bool $desktopDedupe = false,
     ) {
     }
 
@@ -95,6 +113,10 @@ final readonly class ChatPushDispatcher
             if ($this->isSilenced($participant, $message, $now) || ($message->isBuzz() && !$preferences->isBuzzEnabled())) {
                 continue;
             }
+            // 2.11: the desktop client shows it (a heartbeat without context: hosts without contexts).
+            if ($this->desktopDedupe && $this->desktop?->canShowNotifications($user) === true) {
+                continue;
+            }
             $recipients[] = $user;
         }
         if ($recipients !== []) {
@@ -108,11 +130,21 @@ final readonly class ChatPushDispatcher
     }
 
     /**
-     * @return array<string, string>
+     * @return array<string, int|string>
      */
     private function payload(ChatMessage $message, ChatUserInterface $recipient, bool $recipientPreview): array
     {
         $conversation = $message->getConversation();
+        if ($this->payloadMode === 'ids') {
+            // 2.11 (`push_payload: ids`): ids only; the receiver fetches the preview. The tag is opaque.
+            return [
+                'v'    => self::PAYLOAD_VERSION,
+                'kind' => self::KIND,
+                'id'   => $message->getUuid(),
+                'url'  => str_replace('{uuid}', $conversation->getUuid(), $this->urlTemplate),
+                'tag'  => 'c' . substr(hash('sha256', 'nowo-chat:' . $conversation->getUuid()), 0, 32),
+            ];
+        }
         $locale       = $recipient->getChatLocale();
         $author       = $message->getAuthor();
         $authorName   = $author?->getChatDisplayName() ?? $this->translator->trans('chat.deleted_user', [], 'NowoChatKitBundle', $locale);

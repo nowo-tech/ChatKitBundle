@@ -12,11 +12,16 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
  * are on and not paused). Only that heartbeat counts: other client API calls and a realtime subscription never do.
  *
  * A person "can be notified on the desktop" while their last heartbeat said `notifications: true` less than
- * {@see self::TTL_SECONDS} seconds ago; a heartbeat with `false` ends it at once. A host uses it to skip the browser's
+ * {@see self::TTL_SECONDS} seconds ago; a heartbeat with `false` ends it at once (never throttled).
+ *
+ * **Per person and per context.** The marker is kept per person **and** per context key (the client API context of the
+ * heartbeat, such as an organization): a heartbeat in one context never answers for another. A heartbeat without a
+ * context (a host without contexts) counts only for a question without a context — never for every context. A host uses it to skip the browser's
  * Web Push while the desktop client shows the notification (`push_desktop_dedupe` does it in ChatKit's own Web Push).
  *
- * Default: `Realtime\ChatDesktopPresence`, kept in ChatKit's cache pool (`cache_pool`; use a pool shared by every
- * worker and replica, such as Redis), writing at most once per {@see self::WRITE_INTERVAL_SECONDS} seconds per person.
+ * Default: `Realtime\ChatDesktopPresence`, kept in `presence_cache_pool` (default: ChatKit's `cache_pool`; use a pool
+ * shared by every worker, Messenger consumer and replica, such as Redis); a repeated `true` within
+ * {@see self::WRITE_INTERVAL_SECONDS} seconds of the last write is not written again.
  * Replace the alias of this interface to keep it elsewhere. Implementations keep nothing in memory between requests
  * (FrankenPHP worker mode, kernel reset false).
  */
@@ -36,16 +41,20 @@ interface ChatDesktopPresenceInterface
      *
      * @param ChatUserInterface $user The token's person
      * @param string $tokenId The token's id (never the secret)
-     * @param bool $notifications Whether the client can show chat notifications now
+     * @param bool $notifications Whether the client can show chat notifications now (`false` applies at once)
+     * @param string|null $contextKey The context of the heartbeat; null for a host without contexts
      */
-    public function record(ChatUserInterface $user, string $tokenId, bool $notifications): void;
+    public function record(ChatUserInterface $user, string $tokenId, bool $notifications, ?string $contextKey = null): void;
 
     /**
      * Whether the person's desktop client can show chat notifications now.
      *
      * @param ChatUserInterface|string $user The person, or their chat public id
+     * @param string|null $contextKey The context the notification belongs to (the conversation's organization); null
+     *                                for a host without contexts
      *
-     * @return bool True while a `notifications: true` heartbeat is less than {@see self::TTL_SECONDS} seconds old
+     * @return bool True while a `notifications: true` heartbeat of that context is less than {@see self::TTL_SECONDS}
+     *              seconds old
      */
-    public function canShowNotifications(ChatUserInterface|string $user): bool;
+    public function canShowNotifications(ChatUserInterface|string $user, ?string $contextKey = null): bool;
 }

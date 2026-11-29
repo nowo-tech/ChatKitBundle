@@ -371,7 +371,7 @@ rate-limiter cache pool. Share it across workers (for example in Redis).
 
 ## Errors
 
-Errors have the shape `{ok: false, error: <code>}`.
+Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every answer of the client API (errors included) carries an `X-Request-Id` header, and every error body the same id as `request_id`: an incoming `X-Request-Id` of 8–128 characters `[A-Za-z0-9._-]` (from the host's proxy) is kept, otherwise a random one is made. `429` always carries `Retry-After` (seconds).
 
 | Status | Codes |
 |---|---|
@@ -457,9 +457,15 @@ access **now** and applies the host's maximum.
   conversation, from `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface::maximumFor($viewer,
   $conversation, $contextKey)` (default: no maximum). A client asking `text` where the maximum is `none` gets no sender,
   place or text.
+- **Fields a level does not allow are present with `null`** (`attachments`: `0`), never absent: the shape of the answer
+  is the same at every level.
 - **`404`** when the message is unknown or deleted, the caller may not read its conversation now (membership and access
   checked at request time), the conversation is outside the request's context, or it is muted for the caller now (a
-  muted conversation never previews).
+  muted conversation never previews). The five cases are indistinguishable: the same status and body
+  (`{ok: false, error: "not_found", request_id}`), the same audit event (reason `not_found`), and no early exit that tells
+  them apart: the message is looked up by uuid, its conversation's access and context are checked for every message
+  that exists (deleted ones too), and the caller's participant row (the mute) is read in every case, with a conversation
+  id that matches nothing for an unknown uuid. Only a preview that is shown reads more (the host's maximum, the files).
 - Scope `chat:read`. It spends a budget of its own per person (`client_api.limits.previews_per_person_per_minute`,
   default 60) instead of the person's read budget; the per-IP and per-token budgets apply as on every route.
 - The same rules are a service, `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface`: `preview($viewer,
@@ -469,22 +475,31 @@ access **now** and applies the host's maximum.
 
 ### `POST presence/desktop` `{notifications: true|false}`
 
-A desktop client sends it every 60 s while its chat notifications are on and not paused, and once with `false` when the
-person turns them off or pauses them. Answer: `{ok: true, notifications, ttlSeconds: 120, intervalSeconds: 60}`.
+A desktop client sends it every 60 s while its chat notifications are on and not paused, and `false` at once when the
+person turns them off or pauses them, and on disconnect and sign-out. Answer: `{ok: true, notifications, ttlSeconds:
+120, intervalSeconds: 60}`.
 
 - **Only this heartbeat counts.** Other client API calls and a realtime subscription never mark the desktop as
-  notifying. `Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface::canShowNotifications($user)` is true while the
-  person's last heartbeat said `true` less than 120 s ago; `false` ends it at once.
-- **Web Push dedupe.** With `push_desktop_dedupe: true` ChatKit's own Web Push skips a person while their desktop can
-  show notifications (the desktop client deduplicates by message uuid otherwise). A host with its own push sender asks
-  the port.
-- **Storage.** The default implementation keeps one timestamp per person in ChatKit's cache pool (`cache_pool`; share
-  it across workers and replicas, for example Redis), and writes at most once per 30 s per person. Replace the alias of
-  the interface to keep it elsewhere, or listen to `Nowo\ChatKitBundle\Event\ChatDesktopPresenceEvent` (token id,
-  person, flag and context; never the token).
-- Scope `chat:read`. Body exactly `{notifications: <bool>}` (anything else `422 invalid_notifications`). It spends a
-  budget of its own per token (`client_api.limits.presence_per_token_per_minute`, default 5; one call a minute is
-  expected) instead of the person's read budget.
+  notifying. `Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface::canShowNotifications($user, $contextKey)` is
+  true while the person's last heartbeat **of that context** said `true` less than 120 s ago.
+- **`false` always applies at once**, also a second after a `true`: it is never throttled into a no-op, and it spends no
+  heartbeat budget (only the per-IP and per-token budgets of every route), so Web Push resumes immediately. A repeated
+  `true` within 30 s of the last write answers the same `200` without writing.
+- **Per person and per context.** The marker is kept per person and per context key (the request's context: the
+  context header, or a bound token's context). A heartbeat in one context never answers for another, so presence in one
+  organization never suppresses pushes of another. A heartbeat **without** a context (a host without contexts) counts
+  only when the question has no context either; it never counts for every context.
+- **Web Push dedupe.** With `push_desktop_dedupe: true` ChatKit's own Web Push skips a person while
+  `canShowNotifications($user)` (no context) is true — for hosts without contexts. A host with contexts asks the port in
+  its own push sender with the conversation's context. The desktop client deduplicates by message uuid otherwise.
+- **Storage.** The default implementation keeps one timestamp per person and context in `presence_cache_pool` (a
+  service id of a PSR-6 / Symfony cache pool; default `cache_pool`), expiring after 120 s. Every FrankenPHP worker,
+  Messenger consumer and replica must share it (for example a Redis pool); the container build fails when the id is
+  not a service or not a PSR-6 pool. Replace the alias of the interface to keep it elsewhere, or listen to
+  `Nowo\ChatKitBundle\Event\ChatDesktopPresenceEvent` (token id, person, flag and context; never the token).
+- Scope `chat:read`. Body exactly `{notifications: <bool>}` (anything else `422 invalid_notifications`, after the
+  authentication checks). A `true` spends a budget of its own per token (`client_api.limits.presence_per_token_per_minute`,
+  default 5; one a minute is expected) instead of the person's read budget.
 
 ### Web Push without text
 

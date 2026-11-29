@@ -180,6 +180,12 @@ final class Configuration implements ConfigurationInterface
     /** 2.4: `realtime_events` values (Q-BD-13). */
     public const array REALTIME_EVENTS = ['full', 'ids'];
 
+    /** 2.11: `push_payload` values. */
+    public const array PUSH_PAYLOADS = ['full', 'ids'];
+
+    /** 2.11: `presence_cache_pool`: a service id (no `@`, no spaces). */
+    public const string SERVICE_ID_PATTERN = '/^[A-Za-z0-9_.\\\\-]{1,255}$/D';
+
     /** 2.4: `client_api.prefix`: empty, or a path of lowercase segments without a trailing slash (`/api`). */
     public const string CLIENT_API_PREFIX_PATTERN = '#^(/[a-z0-9][a-z0-9._-]*)*$#D';
 
@@ -313,6 +319,23 @@ final class Configuration implements ConfigurationInterface
                             ->booleanNode('push_preview')
                                 ->info('Put the first 140 characters of the message in the Web Push body (shown on lock screens). Off: a generic "New message".')
                                 ->defaultFalse()
+                            ->end()
+                            ->enumNode('push_payload')
+                                ->info('2.11: what a Web Push payload carries. "full": title, body, tag, url, icon (push_preview decides the body). "ids": {v: 1, kind: "chat.message", id: <message uuid>, url, tag} only; the receiver fetches the preview (ChatNotificationPreviewsInterface).')
+                                ->values(self::PUSH_PAYLOADS)
+                                ->defaultValue('full')
+                            ->end()
+                            ->booleanNode('push_desktop_dedupe')
+                                ->info('2.11: skip the Web Push of a person whose desktop client can show chat notifications now (its heartbeat POST <prefix>/chat/v1/presence/desktop). Hosts without contexts only: with contexts the push sender asks ChatDesktopPresenceInterface with the conversation\'s context.')
+                                ->defaultFalse()
+                            ->end()
+                            ->scalarNode('presence_cache_pool')
+                                ->info('2.11: service id of the PSR-6 cache pool of the desktop heartbeats (shared by every worker, Messenger consumer and replica, e.g. a Redis pool). null: cache_pool.')
+                                ->defaultNull()
+                                ->validate()
+                                    ->ifTrue(static fn (mixed $value): bool => $value !== null && (!is_string($value) || preg_match(self::SERVICE_ID_PATTERN, $value) !== 1))
+                                    ->thenInvalid('presence_cache_pool must be a service id such as cache.redis_presence.')
+                                ->end()
                             ->end()
                             ->arrayNode('doctrine')
                                 ->addDefaultsIfNotSet()
@@ -668,6 +691,8 @@ final class Configuration implements ConfigurationInterface
                         ->integerNode('per_ip_per_minute')->defaultValue(300)->min(1)->info('Requests per client IP (IPv6: per /64) and minute, checked before the token.')->end()
                         ->integerNode('per_token_per_minute')->defaultValue(60)->min(1)->info('Requests per token and minute.')->end()
                         ->integerNode('writes_per_token_per_minute')->defaultValue(30)->min(1)->info('2.5: write requests per token and minute (on top of per_token_per_minute and the person\'s send and action budgets).')->end()
+                        ->integerNode('previews_per_person_per_minute')->defaultValue(60)->min(1)->info('2.11: notification previews per person and minute (instead of the person\'s read budget).')->end()
+                        ->integerNode('presence_per_token_per_minute')->defaultValue(5)->min(1)->info('2.11: desktop heartbeats with notifications true per token and minute (one a minute is expected; false is never counted).')->end()
                     ->end()
                 ->end()
             ->end()

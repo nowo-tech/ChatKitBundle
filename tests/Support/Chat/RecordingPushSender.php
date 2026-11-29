@@ -8,7 +8,7 @@ use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 
 final class RecordingPushSender implements ChatPushSenderInterface
 {
-    /** @var array<string, array<string, string>> public id => payload */
+    /** @var array<string, array<string, int|string>> public id => payload */
     public array $sent = [];
 
     public function send(array $recipients, callable $payloadFor): void

@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Contract\ChatChannelSourceInterface;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatParticipantResolverInterface;
+use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatRealtimeTransportInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitEntityManager;
@@ -34,6 +35,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestAccessPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestAuthorBadgeProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientContextPolicy;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestPreviewPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientPrincipalResolver;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientTokenRevoker;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestDirectory;
@@ -274,7 +276,7 @@ final class TestKernel extends Kernel
         ));
 
         $services = $container->services()->defaults()->autowire()->public();
-        foreach ([TestDirectory::class, TestAccessPolicy::class, TestChannelProvider::class, RecordingRealtime::class, RecordingPushSender::class, TestLinkPreviewProvider::class, CountingAvatarResolver::class, TestClientPrincipalResolver::class, TestClientContextPolicy::class, TestClientTokenRevoker::class] as $class) {
+        foreach ([TestDirectory::class, TestAccessPolicy::class, TestChannelProvider::class, RecordingRealtime::class, RecordingPushSender::class, TestLinkPreviewProvider::class, CountingAvatarResolver::class, TestClientPrincipalResolver::class, TestClientContextPolicy::class, TestClientTokenRevoker::class, TestPreviewPolicy::class] as $class) {
             $services->set($class);
         }
         // #references: one provider, autoconfigured through the interface's tag.
@@ -344,6 +346,8 @@ final class TestKernel extends Kernel
         $services->alias(ChatChannelSourceInterface::class, TwinChannelSource::class);
         $services->alias(ChatRealtimeTransportInterface::class, TwinRealtime::class);
         $services->alias(ChatPushSenderInterface::class, RecordingPushSender::class);
+        // 2.11: the preview maximum the tests set.
+        $services->alias(ChatNotificationPreviewPolicyInterface::class, TestPreviewPolicy::class);
         $services->alias(ChatLinkPreviewProviderInterface::class, TestLinkPreviewProvider::class);
         // 1.16: records the picture batches; answers nothing (like the null default) until a test fills `urls`.
         $services->alias(ChatAvatarUrlResolverInterface::class, CountingAvatarResolver::class);
