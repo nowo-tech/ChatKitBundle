@@ -27,6 +27,7 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use function filter_var;
 use function hash;
 use function implode;
+use function in_array;
 use function max;
 use function preg_match;
 use function sprintf;
@@ -70,6 +71,10 @@ use const FILTER_VALIDATE_IP;
  * action or send budget is spent), then the token's write budget (`writes_per_token_per_minute`, own key)
  * and, at step 6, the person's action budget (plus the send budget for new messages, as the web UI). A write token must
  * hold `chat:read` as well (it reads back what it wrote).
+ *
+ * 2.11: notification previews spend the person's preview budget (`previews_per_person_per_minute`) and the desktop
+ * heartbeat the token's heartbeat budget (`presence_per_token_per_minute`) instead of the read budget at step 6; a
+ * heartbeat `false` spends neither (it must always apply). Every refusal body carries `request_id`.
  */
 final readonly class ChatClientApiGuard
 {
@@ -95,6 +100,18 @@ final readonly class ChatClientApiGuard
     /** 2.5: a new message (send, thread reply): the person's action and send budgets, as the web UI. */
     public const string BUDGET_SEND = 'send';
 
+    /** 2.11: a notification preview: the person's preview budget instead of the read budget. */
+    public const string BUDGET_PREVIEW = 'preview';
+
+    /** 2.11: a desktop heartbeat `true`: the token's heartbeat budget instead of the read budget. */
+    public const string BUDGET_PRESENCE = 'presence';
+
+    /**
+     * 2.11: a desktop heartbeat `false`: no budget of its own (only the per-IP and per-token budgets), so turning the
+     * notifications off is never refused by the heartbeat budget.
+     */
+    public const string BUDGET_PRESENCE_OFF = 'presence_off';
+
     /**
      * @param ChatAccess $access Reachability of the token's person
      * @param RateLimiterFactoryInterface $ipLimiter Per-IP budget of the client API
@@ -111,6 +128,8 @@ final readonly class ChatClientApiGuard
      * @param bool $writes 2.5: whether the write routes are on (`client_api.writes`)
      * @param RateLimiterFactoryInterface|null $writeLimiter 2.5: per-token write budget; null: the per-token budget only
      * @param RateLimiterFactoryInterface|null $sendLimiter 2.5: the person's send budget (shared with the web UI)
+     * @param RateLimiterFactoryInterface|null $previewLimiter 2.11: the person's notification preview budget; null: none
+     * @param RateLimiterFactoryInterface|null $presenceLimiter 2.11: the token's desktop heartbeat budget; null: none
      */
     public function __construct(
         private ChatAccess $access,
@@ -127,6 +146,8 @@ final readonly class ChatClientApiGuard
         private bool $writes = false,
         private ?RateLimiterFactoryInterface $writeLimiter = null,
         private ?RateLimiterFactoryInterface $sendLimiter = null,
+        private ?RateLimiterFactoryInterface $previewLimiter = null,
+        private ?RateLimiterFactoryInterface $presenceLimiter = null,
     ) {
     }
 
@@ -250,7 +271,10 @@ final readonly class ChatClientApiGuard
             $this->consume($this->writeLimiter, 'nowo_chat_client_write_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);
         }
         $person = $principal->user->getChatPublicId();
-        if ($budget === self::BUDGET_READ) {
+        if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF], true)) {
+            // 2.11: budgets of their own, outside the person's read budget (a heartbeat `false` spends none).
+            $this->ownBudget($budget, $principal, $ipPrefix);
+        } elseif ($budget === self::BUDGET_READ) {
             $this->consume($this->readLimiter, 'nowo_chat_read_' . $person, $principal, $ipPrefix);
         } else {
             $this->consume($this->actionLimiter, 'nowo_chat_action_' . $person, $principal, $ipPrefix);
@@ -453,6 +477,19 @@ final readonly class ChatClientApiGuard
             if (!$principal->hasScope($one)) {
                 $this->deny('insufficient_scope', Response::HTTP_FORBIDDEN, $principal, $ipPrefix, ['WWW-Authenticate' => sprintf('Bearer error="insufficient_scope", scope="%s"', implode(' ', $needed))]);
             }
+        }
+    }
+
+    /**
+     * 2.11: the preview budget (per person) or the heartbeat budget (per token); nothing for a heartbeat `false`.
+     */
+    private function ownBudget(string $budget, ChatClientPrincipal $principal, ?string $ipPrefix): void
+    {
+        if ($budget === self::BUDGET_PREVIEW && $this->previewLimiter instanceof RateLimiterFactoryInterface) {
+            $this->consume($this->previewLimiter, 'nowo_chat_preview_' . $principal->user->getChatPublicId(), $principal, $ipPrefix);
+        }
+        if ($budget === self::BUDGET_PRESENCE && $this->presenceLimiter instanceof RateLimiterFactoryInterface) {
+            $this->consume($this->presenceLimiter, 'nowo_chat_client_presence_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);
         }
     }
 

@@ -52,6 +52,21 @@ class ChatMessageRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.11: a message by its public uuid, in any conversation; null unless the stored uuid is exactly this one (a
+     * folding collation may match a look-alike).
+     *
+     * @param string $uuid Public message id
+     *
+     * @return ChatMessage|null The message
+     */
+    public function findOneByUuid(string $uuid): ?ChatMessage
+    {
+        $message = $this->findOneBy(['uuid' => $uuid]);
+
+        return $message instanceof ChatMessage && $message->getUuid() === $uuid ? $message : null;
+    }
+
+    /**
      * Finds a message by its public uuid within the given conversation.
      *
      * @param ChatConversation $conversation The conversation the message must belong to

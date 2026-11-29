@@ -26,6 +26,7 @@ use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatReferenceProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatSidebarSectionProviderInterface;
+use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerReferencesPass;
 use Nowo\ChatKitBundle\Doctrine\ChatKitEntityManager;
@@ -140,7 +141,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      */
     public function prepend(ContainerBuilder $container): void
     {
-        /** @var array{default_profile: string, profiles: array<string, array{user_class: ?string, limits: array<string, int>, doctrine: array{user_reference: string}, client_api: array{limits: array{per_ip_per_minute: int, per_token_per_minute: int, writes_per_token_per_minute: int}}, attachments: array{limits: array{uploads_per_minute: int, upload_bytes_per_hour: int, downloads_per_minute: int}}}>} $config */
+        /** @var array{default_profile: string, profiles: array<string, array{user_class: ?string, limits: array<string, int>, doctrine: array{user_reference: string}, client_api: array{limits: array{per_ip_per_minute: int, per_token_per_minute: int, writes_per_token_per_minute: int, previews_per_person_per_minute: int, presence_per_token_per_minute: int}}, attachments: array{limits: array{uploads_per_minute: int, upload_bytes_per_hour: int, downloads_per_minute: int}}}>} $config */
         $config  = (new Processor())->processConfiguration(new Configuration(), $this->prependableConfigs($container));
         $profile = $config['profiles'][$config['default_profile']];
         $this->prependDoctrine($container, $config['default_profile'], $profile['user_class'], $profile['doctrine']['user_reference']);
@@ -169,6 +170,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
                 'nowo_chat_client_token' => $limiter($profile['client_api']['limits']['per_token_per_minute'], '1 minute'),
                 // 2.5: the client API's write budget per token.
                 'nowo_chat_client_write' => $limiter($profile['client_api']['limits']['writes_per_token_per_minute'], '1 minute'),
+                // 2.11: notification previews per person, desktop heartbeats per token.
+                'nowo_chat_client_preview'  => $limiter($profile['client_api']['limits']['previews_per_person_per_minute'], '1 minute'),
+                'nowo_chat_client_presence' => $limiter($profile['client_api']['limits']['presence_per_token_per_minute'], '1 minute'),
                 // 2.7 (spec 259): uploads per person (count and KiB, StorageKit does not limit its generic ports) and downloads.
                 'nowo_chat_attachment_upload'   => $limiter($profile['attachments']['limits']['uploads_per_minute'], '1 minute'),
                 'nowo_chat_attachment_bytes'    => $limiter(max(1, intdiv($profile['attachments']['limits']['upload_bytes_per_hour'], 1024)), '1 hour'),
@@ -254,7 +258,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
                 $profile['icons']['provider_' . $key] ??= $provider['icon'];
             }
         }
-        foreach (['user_class', 'retention_days', 'realtime', 'realtime_events', 'push', 'push_url', 'push_icon', 'push_preview', 'cache_pool', 'web_ui', 'reactions', 'icon_set', 'icons', 'presence_ttl', 'auto_away_minutes', 'status_presets', 'max_pins', 'auto_reply_interval_hours', 'limits', 'digest', 'doctrine', 'support', 'dock', 'links'] as $key) {
+        foreach (['user_class', 'retention_days', 'realtime', 'realtime_events', 'push', 'push_url', 'push_icon', 'push_preview', 'push_payload', 'push_desktop_dedupe', 'cache_pool', 'web_ui', 'reactions', 'icon_set', 'icons', 'presence_ttl', 'auto_away_minutes', 'status_presets', 'max_pins', 'auto_reply_interval_hours', 'limits', 'digest', 'doctrine', 'support', 'dock', 'links'] as $key) {
             $container->setParameter(Configuration::ALIAS . '.' . $key, $profile[$key]);
         }
         // 1.35: the message menu; the quick reactions must be ones the server accepts.
@@ -324,6 +328,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             $container->setParameter(Configuration::ALIAS . '.support.' . $key, $value);
         }
         $container->setAlias('nowo_chat_kit.cache', $profile['cache_pool']);
+        // 2.11: the desktop heartbeats' pool (PresenceCachePoolPass checks it is a PSR-6 pool).
+        $container->setAlias(PresenceCachePoolPass::ALIAS, $profile['presence_cache_pool'] ?? $profile['cache_pool']);
         $container->setParameter(Configuration::ALIAS . '.web_ui.layout_template', $profile['web_ui']['layout_template']);
         $container->setParameter(Configuration::ALIAS . '.web_ui.templates.page', $profile['web_ui']['templates']['page']);
         $container->setParameter(Configuration::ALIAS . '.web_ui.assets', $profile['web_ui']['assets']);

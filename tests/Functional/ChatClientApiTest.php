@@ -84,7 +84,7 @@ final class ChatClientApiTest extends DatabaseTestCase
         self::assertSame('personal', $me['context']);
         // The host's labels lose their control and bidirectional characters.
         self::assertSame([['key' => 'personal', 'label' => 'Personal'], ['key' => 'org:acme', 'label' => 'Acme']], $me['contexts']);
-        self::assertSame(['realtime' => true, 'realtimeEvents' => 'ids', 'send' => false, 'threadReply' => false, 'reactions' => false, 'editOwn' => false, 'deleteOwn' => false, 'search' => false, 'attachments' => false, 'cards' => false, 'serverLogout' => false], $me['features']);
+        self::assertSame(['realtime' => true, 'realtimeEvents' => 'ids', 'send' => false, 'threadReply' => false, 'reactions' => false, 'editOwn' => false, 'deleteOwn' => false, 'search' => false, 'attachments' => false, 'cards' => false, 'serverLogout' => false, 'notificationPreviews' => true, 'desktopPresence' => true], $me['features']);
         self::assertSame(['conversationsPageMax' => 100, 'messagesPageMax' => 100, 'textMaxLength' => 4000, 'editWindowSeconds' => 900, 'idempotencyKeyMaxLength' => 80], $me['limits']);
         self::assertSame(['👍', '❤️', '😂', '😮', '😢', '🎉'], $me['reactions']['quick']);
         // The resolver saw the request without its token, and the raw context header.
@@ -142,7 +142,7 @@ final class ChatClientApiTest extends DatabaseTestCase
         self::assertError($closed, 403, 'module_forbidden', ['message' => 'Chat is not available for this account.', 'module' => 'chat']);
         self::assertNull($closed->headers->get('WWW-Authenticate'));
         self::assertSame('no-store, private', $closed->headers->get('Cache-Control'));
-        self::assertSame(['ok' => false, 'error' => 'module_forbidden', 'message' => 'Chat is not available for this account.', 'module' => 'chat'], json_decode((string) $closed->getContent(), true));
+        self::assertSame(['ok' => false, 'error' => 'module_forbidden', 'message' => 'Chat is not available for this account.', 'module' => 'chat', 'request_id' => $closed->headers->get('X-Request-Id')], json_decode((string) $closed->getContent(), true));
         // No oracle: an unknown token for the same person still answers 401, never the module refusal.
         self::assertError($this->call('GET', self::API . '/me', 'luis-token-x'), 401, 'invalid_token');
 

@@ -23,6 +23,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Errors](#errors)
 - [Worker mode and concurrency](#worker-mode-and-concurrency)
 - [Attachments (2.7)](#attachments-27)
+- [Notification previews and the desktop heartbeat (2.11)](#notification-previews-and-the-desktop-heartbeat-211)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -137,6 +138,8 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `PUT` / `DELETE conversations/{uuid}/messages/{messageUuid}/reactions/{emoji}` (2.5) | `200 {reactions, replayed}` |
 | `PATCH conversations/{uuid}/messages/{messageUuid}` `{text}` (2.5) | `200 {message, replayed}` |
 | `DELETE conversations/{uuid}/messages/{messageUuid}` (2.5) | `200 {message, replayed}` (the tombstone) |
+| `GET notifications/preview/{messageUuid}?level=none\|sender\|text` (2.11) | `{ok, level, messageUuid, conversationUuid, sender, place, text, attachments}`. See [Notification previews](#notification-previews-and-the-desktop-heartbeat-211) |
+| `POST presence/desktop` `{notifications}` (2.11) | `{ok, notifications, ttlSeconds, intervalSeconds}` |
 
 How the routes behave:
 
@@ -350,6 +353,8 @@ These budgets come on top of the person's own budgets, which are shared with the
 | the person's actions (read marks; 2.5: every write) | 240/min | `limits.actions_per_minute` |
 | per token, writes only (2.5) | 30/min | `client_api.limits.writes_per_token_per_minute` |
 | the person's sends (2.5: messages and thread replies, shared with the dock) | 30/min | `limits.send_per_minute` |
+| the person's notification previews (2.11; instead of the read budget) | 60/min | `client_api.limits.previews_per_person_per_minute` |
+| per token, the desktop heartbeat (2.11; instead of the read budget) | 5/min | `client_api.limits.presence_per_token_per_minute` |
 
 When a budget is spent, the API answers `429 rate_limited` with `Retry-After`. Limiters live in the framework's
 rate-limiter cache pool. Share it across workers (for example in Redis).
@@ -366,7 +371,7 @@ rate-limiter cache pool. Share it across workers (for example in Redis).
 
 ## Errors
 
-Errors have the shape `{ok: false, error: <code>}`.
+Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every answer of the client API (errors included) carries an `X-Request-Id` header, and every error body the same id as `request_id`: an incoming `X-Request-Id` of 8–128 characters `[A-Za-z0-9._-]` is kept, otherwise a random one is made. A client can send its own, so ids are correlation hints, not unique keys: the host's proxy should set or overwrite the header. `429` always carries `Retry-After` (seconds).
 
 | Status | Codes |
 |---|---|
@@ -428,6 +433,87 @@ While `me.features.attachments` is true (the host turned `attachments.enabled` o
   too_many_pending|idempotency_mismatch`, `429 rate_limited`, `503 storage_unavailable`.
 - `DELETE attachments/{uuid}` removes a draft or a file of the caller's own message (edit window); 204, idempotent.
 - A message with files cannot be forwarded in v1.
+
+## Notification previews and the desktop heartbeat (2.11)
+
+Push and realtime hints name a message by its ids only; a client fetches what it may show from the server, which checks
+access **now** and applies the host's maximum.
+
+### `GET notifications/preview/{messageUuid}?level=none|sender|text`
+
+```json
+{ "ok": true, "level": "sender", "messageUuid": "…", "conversationUuid": "…",
+  "sender": "Ana García", "place": { "type": "channel", "name": "ops" },
+  "text": null, "attachments": 0 }
+```
+
+- **Levels.** `none` < `sender` < `text`. `none` (the default, and any unknown value: never `400`) answers ids only:
+  `sender`, `place`, `text` null and `attachments` 0. `sender` adds the author's display name and the place
+  (`{type: "channel", name}`, `{type: "direct"}`, `{type: "support"}`). `text` adds the text as the caller may read it —
+  at most 100 characters (grapheme clusters, the 100th an ellipsis when cut), #references the caller may not open as
+  the neutral "not visible" placeholder, `null` for a message of files only — and `attachments`, the number of files
+  (never their names).
+- **The effective level.** `level` in the answer is the stricter of the requested level and the host's maximum for the
+  conversation, from `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface::maximumFor($viewer,
+  $conversation, $contextKey)` (default: no maximum). A client asking `text` where the maximum is `none` gets no sender,
+  place or text.
+- **The person's own choice.** When the caller turned their "message preview" setting off (the dock's notification
+  settings, the same one the Web Push body honours), `text` is capped at `sender`: never their message text on a lock
+  screen. The app-level `push_preview` switch is for ChatKit's Web Push body only and does not cap desktop previews;
+  the host's maximum governs them.
+- **Fields a level does not allow are present with `null`** (`attachments`: `0`), never absent: the shape of the answer
+  is the same at every level.
+- **`404`** when the message is unknown or deleted, the caller may not read its conversation now (membership and access
+  checked at request time), the conversation is outside the request's context, or it is muted for the caller now (a
+  muted conversation never previews). The five cases are indistinguishable: the same status and body
+  (`{ok: false, error: "not_found", request_id}`), the same headers and the same audit event (reason `not_found`). For
+  every message that exists (deleted ones too) the conversation's access and context are checked, and the caller's
+  participant row (the mute) is read in every case. The queries are not identical for an unknown uuid, which skips the
+  conversation checks. Only a preview that is shown reads more (the host's maximum, the caller's preview choice, the
+  files).
+- Scope `chat:read`. It spends a budget of its own per person (`client_api.limits.previews_per_person_per_minute`,
+  default 60) instead of the person's read budget; the per-IP and per-token budgets apply as on every route.
+- The same rules are a service, `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface`: `preview($viewer,
+  $messageUuid, $level, $contextKey)` (null = not shown) for a host that builds a browser notification from an ids-only
+  Web Push, and `canRead($viewer, $messageUuid)` (readable now; mute does not matter) for a host that links one of its
+  objects to a message.
+
+### `POST presence/desktop` `{notifications: true|false}`
+
+A desktop client sends it every 60 s while its chat notifications are on and not paused, and `false` at once when the
+person turns them off or pauses them, and on disconnect and sign-out. Answer: `{ok: true, notifications, ttlSeconds:
+120, intervalSeconds: 60}`.
+
+- **Only this heartbeat counts.** Other client API calls and a realtime subscription never mark the desktop as
+  notifying. `Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface::canShowNotifications($user, $contextKey)` is
+  true while the person's last heartbeat **of that context** said `true` less than 120 s ago.
+- **`false` always applies at once**, also a second after a `true`: it is never throttled into a no-op, and it spends no
+  heartbeat budget (only the per-IP and per-token budgets of every route), so Web Push resumes immediately. A repeated
+  `true` within 30 s of the last write answers the same `200` without writing.
+- **Per person and per context.** The marker is kept per person and per context key (the request's context: the
+  context header, or a bound token's context). A heartbeat in one context never answers for another, so presence in one
+  organization never suppresses pushes of another. A heartbeat **without** a context (a host without contexts) counts
+  only when the question has no context either; it never counts for every context.
+- **Web Push dedupe.** With `push_desktop_dedupe: true` ChatKit's own Web Push skips a person while
+  `canShowNotifications($user, $contextKey)` is true, with the conversation's context from the host port
+  `Nowo\ChatKitBundle\Contract\ChatConversationContextInterface::contextKeyOf($conversation)` (default: none). A
+  conversation without a resolvable context is asked without one, so only a heartbeat without a context suppresses its
+  push (conservative). A host with its own push sender asks the port the same way. The desktop client deduplicates by
+  message uuid otherwise.
+- **Storage.** The default implementation keeps one timestamp per person and context in `presence_cache_pool` (a
+  service id of a PSR-6 / Symfony cache pool; default `cache_pool`), expiring after 120 s. Every FrankenPHP worker,
+  Messenger consumer and replica must share it (for example a Redis pool); the container build fails when the id is
+  not a service or not a PSR-6 pool. Replace the alias of the interface to keep it elsewhere, or listen to
+  `Nowo\ChatKitBundle\Event\ChatDesktopPresenceEvent` (token id, person, flag and context; never the token).
+- Scope `chat:read`. Body exactly `{notifications: <bool>}` (anything else `422 invalid_notifications`, after the
+  authentication checks). A `true` spends a budget of its own per token (`client_api.limits.presence_per_token_per_minute`,
+  default 5; one a minute is expected) instead of the person's read budget.
+
+### Web Push without text
+
+`push_payload: ids` makes ChatKit's Web Push payload `{v: 1, kind: "chat.message", id: <message uuid>, url, tag}` (an
+opaque `tag`, no title, body, sender or file name); the receiver fetches the preview. The default `full` keeps the
+title and body payload.
 
 ## Implementing the ports (Beacon)
 

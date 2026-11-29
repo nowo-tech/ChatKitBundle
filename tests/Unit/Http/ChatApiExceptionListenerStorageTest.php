@@ -112,6 +112,15 @@ final class ChatApiExceptionListenerStorageTest extends TestCase
         self::assertSame(409, $event->getResponse()?->getStatusCode());
     }
 
+    public function testAClientApiConflictCarriesTheRequestId(): void
+    {
+        // 2.11: client API v1 errors carry request_id (the X-Request-Id of the answer).
+        $event = $this->event('nowo_chat_api_v1_send', new TransientStorageFailure());
+        $event->getRequest()->headers->set('X-Request-Id', 'proxy-req-0001');
+        (new ChatApiExceptionListener())->onStorageFailure($event);
+        self::assertSame(['ok' => false, 'error' => 'unavailable', 'code' => 'CONFLICT_001', 'request_id' => 'proxy-req-0001'], json_decode((string) $event->getResponse()?->getContent(), true));
+    }
+
     public function testThePolicysRetryAfterIsTheFallbackHint(): void
     {
         $event = $this->event('nowo_chat_api_send', new TransientStorageFailure());

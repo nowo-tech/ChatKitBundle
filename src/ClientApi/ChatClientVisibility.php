@@ -1,0 +1,92 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\ClientApi;
+
+use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Model\ChatClientConversationRef;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Security\ChatAccess;
+use Nowo\ChatKitBundle\Security\ChatVoter;
+
+use function array_unique;
+use function array_values;
+
+/**
+ * 2.11: whether a client API caller may see a conversation now, in the request's context: the web UI's rule
+ * (ChatVoter::VIEW for the token's person), then the host's context policy. Shared by the client API controllers.
+ * Stateless (FrankenPHP worker mode).
+ *
+ * @internal
+ */
+final readonly class ChatClientVisibility
+{
+    /**
+     * @param ChatVoter $voter The web UI's rules
+     * @param ChatAccess $access The peer of a direct conversation
+     * @param ChatClientApiGuard $guard The host's context policy
+     */
+    public function __construct(
+        private ChatVoter $voter,
+        private ChatAccess $access,
+        private ChatClientApiGuard $guard,
+    ) {
+    }
+
+    /**
+     * Whether the caller may see the conversation now, in the request's context.
+     *
+     * @param ChatClientCall $call The call
+     * @param ChatConversation $conversation The conversation
+     *
+     * @return bool True when visible
+     */
+    public function isVisible(ChatClientCall $call, ChatConversation $conversation): bool
+    {
+        $user = $call->principal->user;
+        if (!$this->voter->decide(ChatVoter::VIEW, $conversation, $user)) {
+            return false;
+        }
+        $policy = $this->guard->contexts();
+        if (!$policy instanceof ChatClientContextPolicyInterface || $call->contextKey === null) {
+            return true;
+        }
+
+        return $policy->includes($call->principal, $call->contextKey, $this->reference($conversation, $user));
+    }
+
+    /**
+     * The conversation as the host's ports see it (the two people of a direct conversation).
+     *
+     * @param ChatConversation $conversation The conversation
+     * @param ChatUserInterface $viewer The viewer (one of the two people of a direct conversation)
+     *
+     * @return ChatClientConversationRef The reference
+     */
+    public function reference(ChatConversation $conversation, ChatUserInterface $viewer): ChatClientConversationRef
+    {
+        return self::referenceOf($this->access, $conversation, $viewer);
+    }
+
+    /**
+     * {@see self::reference()} with a given ChatAccess.
+     *
+     * @param ChatAccess $access The peer of a direct conversation
+     * @param ChatConversation $conversation The conversation
+     * @param ChatUserInterface $viewer The viewer
+     *
+     * @return ChatClientConversationRef The reference
+     */
+    public static function referenceOf(ChatAccess $access, ChatConversation $conversation, ChatUserInterface $viewer): ChatClientConversationRef
+    {
+        $members = [];
+        if ($conversation->isDirect()) {
+            $peer    = $access->directPeer($conversation, $viewer);
+            $members = array_values(array_unique([$viewer->getChatPublicId(), ...($peer instanceof ChatUserInterface ? [$peer->getChatPublicId()] : [])]));
+        }
+
+        return new ChatClientConversationRef($conversation->getUuid(), $conversation->getKind()->value, $conversation->getChannelKey(), $members);
+    }
+}
