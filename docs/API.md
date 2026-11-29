@@ -24,6 +24,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Worker mode and concurrency](#worker-mode-and-concurrency)
 - [Attachments (2.7)](#attachments-27)
 - [Notification previews and the desktop heartbeat (2.11)](#notification-previews-and-the-desktop-heartbeat-211)
+- [Files, previews and link cards (2.12)](#files-previews-and-link-cards-212)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -140,6 +141,10 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `DELETE conversations/{uuid}/messages/{messageUuid}` (2.5) | `200 {message, replayed}` (the tombstone) |
 | `GET notifications/preview/{messageUuid}?level=none\|sender\|text` (2.11) | `{ok, level, messageUuid, conversationUuid, sender, place, text, attachments}`. See [Notification previews](#notification-previews-and-the-desktop-heartbeat-211) |
 | `POST presence/desktop` `{notifications}` (2.11) | `{ok, notifications, ttlSeconds, intervalSeconds}` |
+| `GET conversations/{uuid}/files?kind=&cursor=&limit=` (2.12) | `{files, nextCursor}`. See [Files, previews and link cards](#files-previews-and-link-cards-212) |
+| `GET conversations/{uuid}/links?before=&limit=` (2.12) | `{links, hasMore, next}` |
+| `GET conversations/{uuid}/unfurls?messages=<uuid,…>` (2.12) | `{unfurls: {messageUuid: [card]}}` |
+| `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` (2.12, `chat:write`) | `{ok: true}` |
 
 How the routes behave:
 
@@ -371,7 +376,7 @@ rate-limiter cache pool. Share it across workers (for example in Redis).
 
 ## Errors
 
-Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every answer of the client API (errors included) carries an `X-Request-Id` header, and every error body the same id as `request_id`: an incoming `X-Request-Id` of 8–128 characters `[A-Za-z0-9._-]` is kept, otherwise a random one is made. A client can send its own, so ids are correlation hints, not unique keys: the host's proxy should set or overwrite the header. `429` always carries `Retry-After` (seconds).
+Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every answer of the client API (errors included) carries an `X-Request-Id` header, and every error body the same id as `request_id`: an incoming `X-Request-Id` of 8–128 characters `[A-Za-z0-9._-]` is kept, otherwise a random one is made. A client can send its own, so ids are correlation hints, not unique keys: the host's proxy should set or overwrite the header. 2.12: when the host registers nowo-tech/correlation-contract's `CorrelationIdProviderInterface` service, its current id is used instead (the client's header is then ignored), so `request_id` is the id of the host's own logs. `429` always carries `Retry-After` (seconds).
 
 | Status | Codes |
 |---|---|
@@ -430,7 +435,7 @@ While `me.features.attachments` is true (the host turned `attachments.enabled` o
   Refusals: `403 attachments_not_allowed` (the host's attach policy, on upload and on send),
   `400 invalid_file|empty_file|invalid_file_name|content_encoding_refused`, `409 attachment_not_ready`,
   `413 file_too_large`, `415 file_type_not_allowed|type_mismatch`, `422 attachment_invalid|too_many_attachments|
-  too_many_pending|idempotency_mismatch`, `429 rate_limited`, `503 storage_unavailable`.
+  too_many_pending|idempotency_mismatch`, `429 rate_limited`, `503 storage_unavailable`, (2.12) `507 storage_full` (the host's plan storage is full).
 - `DELETE attachments/{uuid}` removes a draft or a file of the caller's own message (edit window); 204, idempotent.
 - A message with files cannot be forwarded in v1.
 
@@ -514,6 +519,24 @@ person turns them off or pauses them, and on disconnect and sign-out. Answer: `{
 `push_payload: ids` makes ChatKit's Web Push payload `{v: 1, kind: "chat.message", id: <message uuid>, url, tag}` (an
 opaque `tag`, no title, body, sender or file name); the receiver fetches the preview. The default `full` keeps the
 title and body payload.
+
+## Files, previews and link cards (2.12)
+
+`me.features` says what the server offers: `previews`, `filesTab`, `unfurls`.
+
+- **Previews.** A file may carry `urls.preview` and `preview: {mode, width, height}`. `mode: frame` is a page without
+  scripts: show it in a web view or `<iframe sandbox="">` (empty sandbox, no referrer); `mode: image` is an image.
+  Download it like the original (Bearer token and context header; the URL is bound to them); every refusal is an empty
+  404. Never offered for drafts or files that are not clean.
+- **Files and links.** `GET conversations/{uuid}/files` lists the clean files of messages that are not deleted, newest
+  message first, each with signed `urls` (and `messageUuid`, `createdAt`); `kind` filters, follow `nextCursor` until
+  null (`400 invalid_cursor` / `invalid_kind`). `GET conversations/{uuid}/links` lists the links written in messages
+  (`before` = the previous page's `next`). Same context checks as every route.
+- **Link cards.** `GET conversations/{uuid}/unfurls?messages=a,b` answers the cards of up to 50 messages: `{url, title,
+  description, siteName, image: {url, width, height} | null}`. Render everything as text, open `url` only when it is
+  http(s); `image.url` is a path of the host (download it with the token like any other host URL). The author removes
+  a message's cards with `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` (`403 unfurl_forbidden` for
+  anyone else); a `message_updated` hint follows new or removed cards.
 
 ## Implementing the ports (Beacon)
 

@@ -96,7 +96,7 @@
         "nowo-tech/correlation-contract": "^0.1 — (2.12) the client API's request_id and X-Request-Id are the host's correlation id when it registers a CorrelationIdProviderInterface service",
         "nowo-tech/runtime-setting-contract": "^1.0 — for runtime.retention_days (1.32): the retention read from a runtime setting (.env or database, changed live with nowo:runtime-setting:set)",
         "nowo-tech/search-kit-bundle": "^1.10 — for search_kit.enabled: chat messages (1.37) and conversations (1.38) as groups of the Ctrl/⌘+K palette and its results page",
-        "nowo-tech/storage-kit-bundle": "^2.2 — for attachments.enabled (2.7): chat files stored through its generic-file ports, with a mandatory scan (also needs symfony/messenger)"
+        "nowo-tech/storage-kit-bundle": "^2.2 — for attachments.enabled (2.7) without attachments.storage: chat files stored through its generic-file ports (2.12: or the host's own ChatAttachmentStorageInterface), with a mandatory scan (also needs symfony/messenger)"
     },
     "conflict": {
         "nowo-tech/correlation-contract": "<0.1 || >=1.0",

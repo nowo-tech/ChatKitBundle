@@ -1,7 +1,7 @@
 # Feature specification: host storage, attachment previews, Files and links tab, link unfurls (2.12.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Contract (2.12.0, unreleased)
+**Status**: Implemented (2.12.0, unreleased)
 **Request**: Beacon `docs/ops/BUNDLES-REQUESTS/2026-11-29-chatkit-previews-unfurls-files-tab.md` (spec 259 blocks B and
 C), plus the client API `request_id` from the host's correlation provider. Follows the 2.7 attachments (spec 006) and the
 roadmap decisions of 2026-11-18 (StorageKit by default, mandatory scan).
@@ -68,7 +68,7 @@ roadmap decisions of 2026-11-18 (StorageKit by default, mandatory scan).
   `Content-Security-Policy: default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:; frame-ancestors 'self'; sandbox`,
   `nosniff`, `Cache-Control: private, no-store`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`,
   `Content-Disposition: inline`. Any failure is the uniform 404.
-- **FR-PREV-003**: web `POST <prefix>/api/attachments/previews` (`nowo_chat_api_attachment_previews`, CSRF, read budget,
+- **FR-PREV-003**: web `GET <prefix>/api/attachments/previews?uuids=` (`nowo_chat_api_attachment_previews`, read budget,
   at most 50 uuids) answers `{previews: {uuid: {mode, url, width, height, expiresAt}}}` for files the reader may see;
   others are left out. Built-in image previews (`builtin_images`) use the signed `original` URL in `image` mode.
 - **FR-PREV-004**: the dock draws `frame` previews as `<iframe sandbox="" referrerpolicy="no-referrer" loading="lazy">`

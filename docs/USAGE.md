@@ -1369,10 +1369,85 @@ commit, ids and scalars only, never a file name.
 `upload.files.max_bytes` wins), `max_per_message` (10), `max_pending_per_user` (20 drafts), `pending_ttl_hours` (24),
 `limits.uploads_per_minute` (20), `limits.upload_bytes_per_hour` (500 MiB), `limits.downloads_per_minute` (600).
 
-### Not in 2.7
+### Your own storage (2.12)
 
-Previews (image thumbnails and lightbox, PDF thumbnail and viewer, Markdown / text / code cards), link unfurls, the
-*Files and links* tab and file names in push are 2.8. Forwarding a message with files is refused (`has_attachments`).
+By default the bytes go through StorageKit (`nowo-tech/storage-kit-bundle`, context `chat`). A host that keeps files in
+its own storage (for example one bucket per organization) implements `Contract\ChatAttachmentStorageInterface` and sets
+`attachments.storage`; StorageKit is then not needed:
+
+```yaml
+nowo_chat_kit:
+    profiles:
+        default:
+            attachments:
+                enabled: true
+                scanner: App\Chat\ClamdScanner
+                storage: App\Chat\FilesModuleChatStorage
+                scope_resolver: App\Chat\OrganizationScopes   # its target is passed to put()
+```
+
+| Method | Called | Contract |
+|---|---|---|
+| `put(ChatAttachmentPut)` | on upload, before the row is written, outside any lock | store the local file; return `ChatStoredFile` (key 1–36 of `[A-Za-z0-9._-]`, size, SHA-256); throw `ChatAttachmentRefused` (`storage_unavailable`…) to refuse |
+| `open(ChatStoredFileRef)` | by the scan and by host previews | a bounded `ChatFileStream` (ChatKit closes it) |
+| `deliver(ChatStoredFileRef, ChatFileDeliveryRequest)` | after ChatKit checked the signed URL and the reader | a `Response`: a redirect to a short-lived storage URL or the bytes (`206` for a range); ChatKit adds `nosniff`, `private, no-store`, the sandbox CSP and `Content-Disposition` |
+| `delete(ChatStoredFileRef)` | after a removal or a block commits, and for a copy whose row was never written | idempotent; throw to have the sweep try again |
+| `exists(ChatStoredFileRef)` | after `delete()` | the sweep keeps the row waiting while the bytes are still there |
+
+The scan stays mandatory, downloads stay signed per reader and checked live, and the port never decides who may read
+a file. Implementations keep no per-request state (FrankenPHP worker mode).
+
+- **Streams.** Build the `open()` answer with `ChatFileStream::fromResource($stream, $size)` (BC-promised): reads are
+  bounded to `$size` and the resource is closed with the stream (for example over a filesystem `readStream()`).
+- **Transformed bytes.** `put()` may store other bytes than the upload (for example an image with its EXIF data
+  stripped): ChatKit keeps the size and SHA-256 `put()` returns (the row, the client API, the scan subject) and never
+  compares them with the upload.
+- **Full storage.** Throw `ChatAttachmentRefused::STORAGE_FULL` (`storage_full`, HTTP 507; the dock says "Your plan's
+  file storage is full") when the plan's storage is full; `storage_unavailable` (503) for anything transient.
+- `ChatAttachmentPut` also carries the conversation's kind and channel key, and the scope resolver's target.
+
+### Attachment previews (2.12)
+
+Clean files of messages get a preview in the message:
+
+- **Built-in** (`attachments.previews.builtin_images: true`, default): images show inline from the signed original
+  (lazy, with a `<dialog>` lightbox).
+- **Host previews**: implement `Contract\ChatAttachmentPreviewProviderInterface` and set `attachments.previews.provider`.
+  `previews($viewer, $subjects)` is called once per message list with the clean files the reader may see and answers
+  `ChatAttachmentPreview` (`frame` or `image`, width, height) per file; `render($subject, $open)` draws one preview
+  (an HTML page without scripts, or an image) from the stored bytes (`$open()`), after ChatKit checked the request. The
+subject carries the stored SHA-256 (a cache key). A provider answer whose CSP is at least as strict keeps its policy, with
+`frame-ancestors 'self'`: `default-src 'none'`, a bare `sandbox` (no `allow-*` token), only `img-src`, `style-src`,
+`font-src`, `media-src`, `base-uri` and `form-action` besides, and only local sources (`'none'`, `data:`, `blob:`,
+`'sha256-…'` / `'nonce-…'`, `'unsafe-inline'` for `style-src`; never a host, a scheme such as `https:`, `'self'` or
+`*`, and no `report-uri`). Any other answer gets the default policy below.
+
+The preview URL is the `preview` variant of the file routes (`<prefix>/files/{uuid}/preview`, and on the client API
+`/chat/v1/files/{uuid}/preview`), signed for the reader and the file (`previews.url_ttl_seconds`, default 120; on the
+client API also for the token and the context) and checked on every request like a download: live membership, never a
+draft, never a file that is not clean, the download budget. The answer is served with
+`Content-Security-Policy: default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; font-src data:;
+frame-ancestors 'self'; base-uri 'none'; form-action 'none'; sandbox`, `nosniff`, `no-store`, `no-referrer`,
+`Cross-Origin-Resource-Policy: same-origin` and `inline`, whatever the provider set. The dock frames it in an
+`<iframe sandbox="">` with `referrerpolicy="no-referrer"` and `loading="lazy"`, so nothing of a file runs in your
+origin. Any failure is the uniform 404.
+
+The dock asks `GET <prefix>/api/attachments/previews?uuids=…` once per drawn message list; the client API adds
+`urls.preview` and `preview` to files.
+
+### Files and links tab (2.12)
+
+With `attachments.files_tab: true` (default) each conversation window gets a *Files and links* button: the files shared
+in it (newest message first, filtered by kind, paged by a keyset cursor) and, with `links.enabled`, the links shared in
+its messages. The rules are the timeline's for that reader: only conversations they may read now, only clean files of
+messages that are not deleted; `#references` are not links and never appear. `Contract\ChatSharedFilesInterface` is
+ChatKit's own service (autowire it to read the same list), **not a port to implement**: hosts only turn on `files_tab`; routes: `GET <prefix>/api/conversations/{uuid}/files` and, on the
+client API, `GET /chat/v1/conversations/{uuid}/files` and `/links`.
+
+### Not in 2.12
+
+Built-in PDF, Markdown, text and office previews (use a host preview provider), editing files in chat and file names in
+push. Forwarding a message with files is refused (`has_attachments`).
 
 ### "Send as a secret" (2.7, D-20261126-11)
 
@@ -1394,6 +1469,37 @@ A host whose before-send detector flags a secret may let the person hand the dra
 
 The text never leaves the browser through ChatKit. This is the one deliberate exception to "a host dialog never
 receives the draft" ([SECURITY.md](SECURITY.md)). Without the opt-in the dock behaves exactly as in 2.6.
+
+## Link unfurls (2.12)
+
+External links of a message can get an Open Graph card (title, description, site name, image). **ChatKit never fetches
+a URL**: the host implements `Contract\ChatLinkUnfurlFetcherInterface` and runs the request through its outbound URL
+guard (no private or loopback addresses, size and time caps).
+
+```yaml
+nowo_chat_kit:
+    profiles:
+        default:
+            unfurls:
+                enabled: true
+                fetcher: App\Chat\OpenGraphFetcher
+                max_per_message: 3
+```
+
+Needs symfony/messenger: after a send or an edit commits, `Unfurl\Message\UnfurlChatMessageLinks` is queued (route it
+to an asynchronous transport); its handler asks the fetcher for the first `max_per_message` plain links that have no
+card yet and caches the answer per message and link (table `nowo_chat_message_unfurl`), then sends `message_updated`.
+A fetcher that throws or answers null means "no card".
+
+What is kept: plain text only (control and format characters removed, title ≤ 200, description ≤ 300, site name ≤ 80
+characters) and the image only when it is a **root-relative** URL of your host (its image proxy or a signed URL); any
+other image URL is dropped, so a reader's browser never loads a third-party image. Clients render the card as text, the
+link only when it is http(s), with `rel="noopener noreferrer nofollow"` and no referrer.
+
+The author can *Remove preview* (`DELETE <prefix>/api/conversations/{uuid}/messages/{messageUuid}/unfurls`, CSRF; client
+API with `chat:write`): the cards become `removed` and the message is never fetched again. A deleted message loses its
+cards. Reads: `GET <prefix>/api/conversations/{uuid}/unfurls?messages=…` (one call per drawn list) and
+`GET /chat/v1/conversations/{uuid}/unfurls`.
 
 ## Link previews
 

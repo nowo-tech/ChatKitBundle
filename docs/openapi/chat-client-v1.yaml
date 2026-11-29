@@ -501,6 +501,116 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/files:
+    get:
+      operationId: sharedFiles
+      summary: The files shared in the conversation, newest message first (2.12, Files and links tab)
+      description: >-
+        Clean files of messages that are not deleted, in a conversation the caller may read in the request's context.
+        Each file carries urls.original (and urls.preview with preview when it has one), signed for this token and
+        context. `kind` filters; `cursor` is the previous page's nextCursor.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - { name: kind, in: query, required: false, schema: { type: string, enum: [image, pdf, text, markdown, code, office, audio, video, archive, other] } }
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 50, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [files, nextCursor]
+                properties:
+                  files: { type: array, items: { $ref: '#/components/schemas/Attachment' } }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/links:
+    get:
+      operationId: sharedLinks
+      summary: The links shared in messages of the conversation, newest first (2.12, Files and links tab)
+      description: Links written in messages that are not deleted (references are not links). `before` is the previous page's next.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - { name: before, in: query, required: false, schema: { type: integer, minimum: 1 } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [links, hasMore, next]
+                properties:
+                  links:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, url, label, host, kind, messageId, messageUuid, createdAt]
+                      properties:
+                        id: { type: integer }
+                        url: { type: string }
+                        title: { type: [string, 'null'] }
+                        label: { type: string }
+                        host: { type: string }
+                        kind: { type: string, enum: [card, link] }
+                        messageId: { type: integer }
+                        messageUuid: { type: string, format: uuid }
+                        createdAt: { type: string, format: date-time }
+                  hasMore: { type: boolean }
+                  next: { type: [integer, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/unfurls:
+    get:
+      operationId: unfurls
+      summary: The link cards of up to 50 messages of the conversation (2.12)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - { name: messages, in: query, required: false, schema: { type: string }, description: Comma-separated message uuids. }
+      responses:
+        '200':
+          description: OK (messages without cards are absent)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [unfurls]
+                properties:
+                  unfurls:
+                    type: object
+                    additionalProperties: { type: array, items: { $ref: '#/components/schemas/LinkUnfurl' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/unfurls:
+    delete:
+      operationId: removeUnfurls
+      summary: Remove preview — the author drops the link cards of their message (2.12, scope chat:write)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+      responses:
+        '200':
+          description: Removed (idempotent)
+          content:
+            application/json:
+              schema: { type: object, required: [ok], properties: { ok: { type: boolean } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /attachments/{uuid}:
     get:
       operationId: attachment
@@ -546,7 +656,9 @@ paths:
         The URL (from `urls.original`) is signed for this person, token and context and expires after 5 minutes; the
         request carries the Bearer token too, and access is checked again. 302 to a bucket URL valid 60 seconds, or the
         bytes (206 for a single Range). Always nosniff and a sandbox CSP; a download, except audio and video. Every
-        refusal (bad or expired signature, unknown, foreign, removed) is an empty 404.
+        refusal (bad or expired signature, unknown, foreign, removed) is an empty 404. 2.12: variant preview (from
+        `urls.preview`) answers the host's preview (an HTML page without scripts, or an image) with the same checks, a
+        sandbox CSP and Content-Disposition inline; show it in an iframe with an empty sandbox attribute.
       parameters:
         - $ref: '#/components/parameters/Context'
         - name: uuid
@@ -556,7 +668,7 @@ paths:
         - name: variant
           in: path
           required: true
-          schema: { type: string, enum: [original] }
+          schema: { type: string, enum: [original, preview] }
         - { name: e, in: query, required: true, schema: { type: string } }
         - { name: s, in: query, required: true, schema: { type: string } }
       responses:
@@ -579,7 +691,7 @@ paths:
         - name: variant
           in: path
           required: true
-          schema: { type: string, enum: [original] }
+          schema: { type: string, enum: [original, preview] }
       responses:
         '200': { description: The headers }
         '404': { description: Not found }
@@ -846,6 +958,9 @@ components:
                 revoker (logout then only tells the client to forget the token, which stays valid until it expires).
             notificationPreviews: { type: boolean, description: '2.11: GET /notifications/preview/{messageUuid} is offered.' }
             desktopPresence: { type: boolean, description: '2.11: POST /presence/desktop is offered.' }
+            previews: { type: boolean, description: '2.12: files may carry urls.preview and preview.' }
+            filesTab: { type: boolean, description: '2.12: GET /conversations/{uuid}/files and /links are offered.' }
+            unfurls: { type: boolean, description: '2.12: GET /conversations/{uuid}/unfurls and DELETE .../messages/{messageUuid}/unfurls are offered.' }
         limits:
           type: object
           properties:
@@ -935,7 +1050,35 @@ components:
           type: object
           properties:
             original: { type: string }
+            preview: { type: string, description: '2.12: the preview URL (signed like original; served in a sandbox), when the file has one.' }
+        preview:
+          type: object
+          description: '2.12: how to show the preview: frame (an iframe with an empty sandbox attribute) or image.'
+          required: [mode, width, height]
+          properties:
+            mode: { type: string, enum: [frame, image] }
+            width: { type: [integer, 'null'] }
+            height: { type: [integer, 'null'] }
+        messageUuid: { type: string, format: uuid, description: '2.12: in GET /conversations/{uuid}/files only.' }
+        createdAt: { type: string, format: date-time, description: '2.12: in GET /conversations/{uuid}/files only.' }
         expiresAt: { type: string, format: date-time }
+    LinkUnfurl:
+      type: object
+      description: >-
+        2.12 (spec 008): the Open Graph card of an external link, fetched by the host through its outbound URL guard and
+        cached per message. Plain text (render as text); url is http(s); image.url is a root-relative host URL.
+      required: [url, title, description, siteName, image]
+      properties:
+        url: { type: string }
+        title: { type: string }
+        description: { type: [string, 'null'] }
+        siteName: { type: [string, 'null'] }
+        image:
+          type: [object, 'null']
+          properties:
+            url: { type: string }
+            width: { type: [integer, 'null'] }
+            height: { type: [integer, 'null'] }
     CardView:
       type: object
       description: 2.6 (spec 259) — what a typed card adds to its reference token. Plain text; same-origin paths.
