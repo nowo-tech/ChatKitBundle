@@ -97,16 +97,17 @@ final class ChatApiController extends AbstractController
     private const int LIST_LIMIT          = 50;
     private const int PAGE_SIZE           = 30;
     private const int CONTACTS_LIMIT      = 30;
-    private const int MEMBERS_LIMIT       = 20;
+    /** 2.13: public, the client API's member search answers the same number of people. */
+    public const int MEMBERS_LIMIT = 20;
 
     /** 1.36: rows of the forward picker. */
     private const int FORWARD_TARGETS_LIMIT = 30;
 
     /** 1.24: longest timed mute (one year); a mute without `minutes` lasts until the user unmutes. */
-    private const int MAX_MUTE_MINUTES = 525_600;
+    public const int MAX_MUTE_MINUTES = 525_600;
 
     /** 1.24: end of a mute "until I unmute". */
-    private const string MUTED_FOREVER = '9999-12-31T23:59:59+00:00';
+    public const string MUTED_FOREVER = '9999-12-31T23:59:59+00:00';
 
     /**
      * Builds the API controller from the chat services, repositories, realtime helpers and the rate limiters

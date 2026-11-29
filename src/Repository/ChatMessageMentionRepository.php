@@ -221,6 +221,58 @@ class ChatMessageMentionRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.13 (client API mentions feed): one keyset page of the user's mentions, newest first (mention time, then id),
+     * after the position `($beforeAt, $beforeId)` of the previous page's last row, with message, conversation and author
+     * fetched in the same query. The SQL scope is findForUser()'s (direct threads, the given channels, the user's support
+     * threads or any for an agent, deleted messages left out); the rows are returned as scanned: the caller keeps those
+     * that pass isExactlyFor() and its own access check, and continues after the last scanned row.
+     *
+     * @param ChatUserInterface $user The mentioned user
+     * @param list<string> $channelKeys Channels the user may use today (ChatChannelPort::channelsFor())
+     * @param bool $supportAgent Whether the user answers the support inbox
+     * @param int $limit Rows to scan (at least 1)
+     * @param DateTimeImmutable|null $beforeAt Mention time of the previous page's last row (null: the newest page)
+     * @param int|null $beforeId Mention id of the previous page's last row
+     * @param bool $unreadOnly Only unread mentions
+     *
+     * @return list<ChatMessageMention> Newest first, at most `$limit`
+     */
+    public function findPageForUser(ChatUserInterface $user, array $channelKeys, bool $supportAgent, int $limit, ?DateTimeImmutable $beforeAt = null, ?int $beforeId = null, bool $unreadOnly = false): array
+    {
+        $qb = $this->visibleTo($user, $channelKeys, $supportAgent, $unreadOnly, null, false, true)
+            ->addSelect('m', 'c')
+            ->orderBy('mm.createdAt', 'DESC')
+            ->addOrderBy('mm.id', 'DESC')
+            ->setMaxResults($limit);
+        if ($beforeAt instanceof DateTimeImmutable && $beforeId !== null) {
+            // @igor-ignore - A query builder created in this call, not shared state.
+            $qb->andWhere('(mm.createdAt < :beforeAt OR (mm.createdAt = :beforeAt AND mm.id < :beforeId))')
+                ->setParameter('beforeAt', $beforeAt)
+                ->setParameter('beforeId', $beforeId);
+        }
+
+        /** @var list<ChatMessageMention> $rows */
+        $rows = $qb->getQuery()->getResult();
+
+        return $rows;
+    }
+
+    /**
+     * 2.13: the PHP re-check of findPageForUser() rows (house rule LQ, REQ-SEC-006 item 2): exactly this user's row, in a
+     * conversation that is not a channel or whose channel key is exactly one of the given keys.
+     *
+     * @param ChatMessageMention $mention A row of findPageForUser()
+     * @param ChatUserInterface $user The mentioned user
+     * @param list<string> $channelKeys The keys given to findPageForUser()
+     *
+     * @return bool True when the row is kept
+     */
+    public function isExactlyFor(ChatMessageMention $mention, ChatUserInterface $user, array $channelKeys): bool
+    {
+        return $this->exactChannel($mention->getMessage()->getConversation(), $channelKeys) && ChatUserReferences::same($mention->getUser(), $user);
+    }
+
+    /**
      * Counts the mentions findForUser() would list (same arguments, no limit).
      *
      * @param ChatUserInterface $user The mentioned user

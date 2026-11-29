@@ -25,6 +25,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Attachments (2.7)](#attachments-27)
 - [Notification previews and the desktop heartbeat (2.11)](#notification-previews-and-the-desktop-heartbeat-211)
 - [Files, previews and link cards (2.12)](#files-previews-and-link-cards-212)
+- [Mute, members, references and mentions (2.13)](#mute-members-references-and-mentions-213)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -145,6 +146,10 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `GET conversations/{uuid}/links?before=&limit=` (2.12) | `{links, hasMore, next}` |
 | `GET conversations/{uuid}/unfurls?messages=<uuid,…>` (2.12) | `{unfurls: {messageUuid: [card]}}` |
 | `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` (2.12, `chat:write`) | `{ok: true}` |
+| `POST` / `DELETE conversations/{uuid}/mute` `{minutes?}` (2.13, `chat:write`) | `{ok, mutedUntil}`. See [Mute, members, references and mentions](#mute-members-references-and-mentions-213) |
+| `GET conversations/{uuid}/members?q=` (2.13) | `{ok, members}` |
+| `GET conversations/{uuid}/references?type=&q=` (2.13) | `{ok, types, references}` |
+| `GET mentions?unread=&cursor=&limit=` (2.13) | `{ok, mentions, nextCursor}` (newest first) |
 
 How the routes behave:
 
@@ -537,6 +542,40 @@ title and body payload.
   http(s); `image.url` is a path of the host (download it with the token like any other host URL). The author removes
   a message's cards with `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` (`403 unfurl_forbidden` for
   anyone else); a `message_updated` hint follows new or removed cards.
+
+## Mute, members, references and mentions (2.13)
+
+The web UI's mute, member search and #reference search, and a mentions feed, for Beacon Desktop. `me.features` says
+what the server offers: `mute` (writes on), `members`, `references` (the host has reference providers), `mentions`.
+Every route checks the conversation as the others do (ChatVoter::VIEW for the token's person, then the context policy's
+`includes()`; anything else `404`), and none answers more than the web UI does.
+
+| Route | Route name | Scope | Rule (same as the web UI) |
+|---|---|---|---|
+| `POST conversations/{uuid}/mute` `{minutes?}` | `nowo_chat_api_v1_mute` | `chat:write` | Mutes for the caller only: `minutes` 1–`limits.muteMaxMinutes` (525600), or until they unmute without it (`mutedUntil` `9999-12-31T23:59:59+00:00`). Another field: `422 unsupported_field`; a bad `minutes`: `422 invalid_mute` |
+| `DELETE conversations/{uuid}/mute` | `nowo_chat_api_v1_mute` | `chat:write` | Unmutes (`mutedUntil: null`); unmuting a conversation one never joined writes nothing |
+| `GET conversations/{uuid}/members?q=` | `nowo_chat_api_v1_members` | `chat:read` | The people who may read it now, without the caller, whose name contains `q` (at most 80 characters, case insensitive), sorted by name, at most `limits.membersMax` (20). Presence follows the caller's own presence setting |
+| `GET conversations/{uuid}/references?type=&q=` | `nowo_chat_api_v1_references` | `chat:read` | Without `type`: the commands offered here. With `type` (a key, or `*`) and `q`: the items every person of the audience may open (the caller, and the other person of a direct conversation; a project channel keeps its project's items). Spends the person's reference budget (`limits.references_per_minute`, the web UI's key): `429` + `Retry-After`. `url` is a same-origin path or an `http(s)` URL, else `null`. `404` without reference providers |
+| `GET mentions?unread=&cursor=&limit=` | `nowo_chat_api_v1_mentions` | `chat:read` | See below |
+
+- **Mute is a write.** It needs `chat:write` and `client_api.writes` (`404` otherwise), and spends the per-token write
+  budget and the person's action budget. It is idempotent by itself, so it takes no `Idempotency-Key`: a retry mutes
+  again from now. One transaction under the conversation's row lock, as the web UI (REQ-RUNTIME-003): a lock conflict
+  answers `409 CONFLICT_001` with `Retry-After` and wrote nothing. After the commit the caller's other tabs and
+  devices get a `list` hint, and `ChatClientApiWriteEvent` is dispatched with the action `mute` or `unmute` (no message
+  uuid). A muted conversation keeps its own unread count, leaves `unreadTotal`, gets no Web Push and is left out of
+  group mentions (a direct @mention still counts).
+- **Mentions feed.** The messages that mention the caller (their @mention, and a `@channel` / `@here` they received),
+  newest first by mention time. Each row is `{id, unread, createdAt, readAt, conversation, message}`: `conversation` is
+  the row of `GET conversations` (its `archived` and `mutedUntil` included) and `message` the row of the timeline
+  (tokens, references and previews for the reader, signed file URLs). The rules are those of `GET conversations`: the
+  conversations the person may read now that the request's context includes. Deleted messages are left out, and thread
+  replies while threads are off. `?unread=1` lists unread mentions only. `limit` is 1–100, 30 by default; follow
+  `nextCursor` until it is `null`. A page may hold fewer rows than `limit`, or none, when the rows it scanned were not
+  visible; the cursor is the feed's own (`400 invalid_cursor` for a conversation cursor). Mentions are read when the
+  conversation is read past them (`POST conversations/{uuid}/read`).
+- Attachment metadata in message payloads (name, size, mime, signed link) exists since 2.7 (`attachments` on every
+  message row); nothing was needed for it.
 
 ## Implementing the ports (Beacon)
 

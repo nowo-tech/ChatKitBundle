@@ -22,6 +22,10 @@ final class ChatClientApiWriteEvent extends Event
     public const string EDIT            = 'edit';
     public const string DELETE          = 'delete';
 
+    /** 2.13: `POST` / `DELETE conversations/{uuid}/mute` (no message: `messageUuid` is null). */
+    public const string MUTE   = 'mute';
+    public const string UNMUTE = 'unmute';
+
     /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)
