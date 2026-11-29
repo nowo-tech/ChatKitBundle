@@ -11,7 +11,7 @@ use Nowo\ChatKitBundle\Enum\ChatPreviewLevel;
  * holding only the fields its level allows:
  *
  * - `none`: ids only (`sender`, `place` and `text` null, `attachments` 0);
- * - `sender`: `sender` (the author's display name) and `place` (`{type: channel, name}`, `{type: direct}` or
+ * - `sender`: `sender` (the author's display name; null for a system line, "Deleted user" for a deleted account) and `place` (`{type: channel, name}`, `{type: direct}` or
  *   `{type: support}`);
  * - `text`: also `text` (at most {@see self::TEXT_MAX_LENGTH} characters, #references the viewer may not open as the
  *   neutral "not visible", null for a message of files only) and `attachments` (how many files, never their names).

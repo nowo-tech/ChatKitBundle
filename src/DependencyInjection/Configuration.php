@@ -326,7 +326,7 @@ final class Configuration implements ConfigurationInterface
                                 ->defaultValue('full')
                             ->end()
                             ->booleanNode('push_desktop_dedupe')
-                                ->info('2.11: skip the Web Push of a person whose desktop client can show chat notifications now (its heartbeat POST <prefix>/chat/v1/presence/desktop). Hosts without contexts only: with contexts the push sender asks ChatDesktopPresenceInterface with the conversation\'s context.')
+                                ->info('2.11: skip the Web Push of a person whose desktop client can show chat notifications now (its heartbeat POST <prefix>/chat/v1/presence/desktop), asked with the conversation\'s context from ChatConversationContextInterface (none by default: then only a heartbeat without a context counts).')
                                 ->defaultFalse()
                             ->end()
                             ->scalarNode('presence_cache_pool')

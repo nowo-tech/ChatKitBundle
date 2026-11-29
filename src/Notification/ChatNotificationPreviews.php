@@ -18,6 +18,7 @@ use Nowo\ChatKitBundle\Model\ChatNotificationPreview;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
+use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
@@ -38,9 +39,10 @@ use function trim;
  * 2.11: the notification preview of a message for one viewer, checked at call time (ChatNotificationPreviewsInterface).
  *
  * Every refusal (unknown or deleted message, conversation not readable now or outside the request's context, muted for
- * the viewer) answers the same null, after the same lookups: the message by uuid, then the viewer's participant row by
- * conversation id (an id that matches nothing for an unknown message), whatever the case — no early exit tells the
- * cases apart. Only a shown preview reads the files of the message (`text`).
+ * the viewer) answers the same null, and the client API the same 404 (status, body, headers, audit reason). There is no
+ * early exit between the cases that exist: the viewer's participant row (the mute) is read in every case. The queries
+ * are not identical for an unknown uuid, which skips the conversation checks. Only a preview that is shown reads more:
+ * the host's maximum, the viewer's own "message preview" choice (off caps the level at `sender`) and the files.
  *
  * Stateless (FrankenPHP worker mode, kernel reset false).
  */
@@ -59,6 +61,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
      * @param ChatMarkdownRenderer $markdown Plain text
      * @param TranslatorInterface $translator The deleted-user, support and buzz texts
      * @param ChatReferences $references #references as the viewer may see them
+     * @param ChatUserSettingsRepository $settings The viewer's own "message preview" choice
      * @param ChatAttachmentViews|null $attachments The files of a message (null while attachments are off)
      * @param ClockInterface $clock Clock of the mute check
      */
@@ -72,6 +75,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
         private ChatMarkdownRenderer $markdown,
         private TranslatorInterface $translator,
         private ChatReferences $references,
+        private ChatUserSettingsRepository $settings,
         private ?ChatAttachmentViews $attachments = null,
         private ClockInterface $clock = new Clock(),
     ) {
@@ -120,12 +124,17 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
         }
         $conversation = $message->getConversation();
         $level        = $requested->clamp($this->policy->maximumFor($viewer, $this->reference($conversation, $viewer), $contextKey));
+        if ($level === ChatPreviewLevel::Text && !$this->settings->forUser($viewer)->isPushPreview()) {
+            // The person's own "message preview" choice (off: no text on lock screens), read on the shown path only.
+            $level = ChatPreviewLevel::Sender;
+        }
         $preview      = new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid());
         if ($level === ChatPreviewLevel::None) {
             return $preview;
         }
         $locale = $viewer->getChatLocale();
-        $sender = $this->sender($message, $conversation, $locale);
+        // A system line has no actor: no sender (never "Deleted user").
+        $sender = $message->isSystem() ? null : $this->sender($message, $conversation, $locale);
         $place  = $this->place($conversation);
         if ($level === ChatPreviewLevel::Sender) {
             return new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid(), $sender, $place);
@@ -201,7 +210,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
         };
     }
 
-    private function text(ChatMessage $message, ChatConversation $conversation, ChatUserInterface $viewer, string $sender, ?string $locale, ?string $contextKey): ?string
+    private function text(ChatMessage $message, ChatConversation $conversation, ChatUserInterface $viewer, ?string $sender, ?string $locale, ?string $contextKey): ?string
     {
         if ($message->isSystem()) {
             return null;

@@ -34,7 +34,7 @@ use const JSON_THROW_ON_ERROR;
  * ChatClientApiController (same guard, same 404 rules, `Cache-Control: no-store, private`, `X-Request-Id`).
  *
  * - `GET notifications/preview/{messageUuid}?level=none|sender|text`: the preview at the effective level (the requested
- *   one clamped to the host's maximum); every refusal is the same audited 404 after the same lookups.
+ *   one clamped to the host's maximum and the viewer's own preview choice); every refusal is the same audited 404.
  * - `POST presence/desktop {notifications}`: the desktop client's heartbeat (ChatDesktopPresenceInterface), per person
  *   and context; `false` always applies at once and spends no heartbeat budget.
  *
@@ -78,7 +78,7 @@ final readonly class ChatClientNotificationsController
         $call    = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_READ, ChatClientApiGuard::BUDGET_PREVIEW);
         $user    = $call->principal->user;
         $message = $this->messages->findOneByUuid($messageUuid);
-        // Same lookups for every refusal: visibility on the message's conversation (deleted ones too), then the mute.
+        // One 404 for every refusal; visibility runs for every existing message (deleted ones too), the mute read always.
         $visible = $message instanceof ChatMessage && $this->visibility->isVisible($call, $message->getConversation());
         $preview = $this->previews->previewOf($user, $message, $visible, ChatPreviewLevel::fromQuery($request->query->all()['level'] ?? null), $call->contextKey);
         if (!$preview instanceof ChatNotificationPreview) {

@@ -9,9 +9,12 @@ use DateTimeImmutable;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Enum\ChatPreviewLevel;
 use Nowo\ChatKitBundle\Event\ChatDesktopPresenceEvent;
 use Nowo\ChatKitBundle\Model\ChatChannel;
+use Nowo\ChatKitBundle\Notification\ChatNotificationPreviews;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestPreviewPolicy;
@@ -133,7 +136,8 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
         $buzz = $this->chat()->buzz($this->ana, $dm);
         self::assertSame('Ana sent you a buzz', $this->ok('GET', self::API . '/notifications/preview/' . $buzz->getUuid() . '?level=text', 'bea-token')['text']);
         $line = $this->chat()->postSystemLine($dm, 'chat.buzz_received', 'NowoChatKitBundle', ['name' => 'X']);
-        self::assertNull($this->ok('GET', self::API . '/notifications/preview/' . $line->getUuid() . '?level=text', 'bea-token')['text']);
+        $system = $this->ok('GET', self::API . '/notifications/preview/' . $line->getUuid() . '?level=text', 'bea-token');
+        self::assertSame(['sender' => null, 'place' => ['type' => 'direct'], 'text' => null, 'attachments' => 0], self::fields($system));
         // A message without text (files only): no text, never a file name.
         $empty = $this->chat()->sendWith($this->ana, $dm, '', null, null, null, false, true);
         self::assertNull($this->ok('GET', self::API . '/notifications/preview/' . $empty->getUuid() . '?level=text', 'bea-token')['text']);
@@ -144,6 +148,40 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
         $reply  = $this->chat()->send($agent, $ticket, 'We are on it');
         // The support team answers as the team, never as the agent.
         self::assertSame(['sender' => 'Support', 'place' => ['type' => 'support'], 'text' => 'We are on it', 'attachments' => 0], self::fields($this->ok('GET', self::API . '/notifications/preview/' . $reply->getUuid() . '?level=text', 'ana-token')));
+    }
+
+    public function testThePersonsOwnPreviewChoiceCapsTextAtSender(): void
+    {
+        $dm      = $this->chat()->openDirect($this->ana, $this->bea);
+        $message = $this->chat()->send($this->ana, $dm, 'Private words');
+        $url     = self::API . '/notifications/preview/' . $message->getUuid() . '?level=text';
+
+        $settings = $this->em->getRepository(ChatUserSettings::class)->forUser($this->bea);
+        $settings->setPushPreview(false);
+        $this->em->persist($settings);
+        $this->em->flush();
+
+        $capped = $this->ok('GET', $url, 'bea-token');
+        self::assertSame('sender', $capped['level']);
+        self::assertSame(['sender' => 'Ana', 'place' => ['type' => 'direct'], 'text' => null, 'attachments' => 0], self::fields($capped));
+        self::assertStringNotContainsString('Private', json_encode($capped, JSON_THROW_ON_ERROR));
+        // Ana keeps her own choice (on): her previews still show text.
+        $reply = $this->chat()->send($this->bea, $dm, 'Reply words');
+        self::assertSame('Reply words', $this->ok('GET', self::API . '/notifications/preview/' . $reply->getUuid() . '?level=text', 'ana-token')['text']);
+        // The choice never turns a refusal into something else: a muted conversation is still the same 404.
+        $this->chat()->mute($this->bea, $dm, new DateTimeImmutable('+1 hour'));
+        self::assertError($this->call('GET', $url, 'bea-token'), 404, 'not_found');
+    }
+
+    public function testADeletedAuthorIsTheDeletedUser(): void
+    {
+        $dm       = $this->chat()->openDirect($this->ana, $this->bea);
+        $orphan   = new ChatMessage($dm, null, 'left', '<p>left</p>');
+        $previews = $this->get(ChatNotificationPreviewsInterface::class);
+        self::assertInstanceOf(ChatNotificationPreviews::class, $previews);
+        $preview = $previews->previewOf($this->bea, $orphan, true, ChatPreviewLevel::Sender);
+        self::assertNotNull($preview);
+        self::assertSame('Deleted user', $preview->sender);
     }
 
     public function testEveryRefusalIsTheSameNotFound(): void

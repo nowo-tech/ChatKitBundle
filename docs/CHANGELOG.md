@@ -294,7 +294,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   caller may not read its conversation now, it is outside the request's context, or the conversation is muted for the
   caller. Scope `chat:read`; its own budget per person (`client_api.limits.previews_per_person_per_minute`, default 60)
   instead of the read budget. New enum `Enum\ChatPreviewLevel`, value `Model\ChatNotificationPreview`. Fields a level
-  does not allow are present with `null` (`attachments` 0). The five 404 cases have the same body, event and lookups.
+  does not allow are present with `null` (`attachments` 0). The five 404 cases have the same status, body, headers and
+  audit event. A person who turned their own "message preview" setting off gets at most `sender` (never text); the
+  app-level `push_preview` stays a Web Push switch. A system line has no `sender`.
 - `Contract\ChatNotificationPreviewsInterface` (service): `preview($viewer, $messageUuid, $level, $contextKey)` with the
   same rules, for a host that builds a browser notification from an ids-only Web Push, and `canRead($viewer,
   $messageUuid)` (readable now) for a host that links one of its objects to a message.

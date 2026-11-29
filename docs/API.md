@@ -371,7 +371,7 @@ rate-limiter cache pool. Share it across workers (for example in Redis).
 
 ## Errors
 
-Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every answer of the client API (errors included) carries an `X-Request-Id` header, and every error body the same id as `request_id`: an incoming `X-Request-Id` of 8–128 characters `[A-Za-z0-9._-]` (from the host's proxy) is kept, otherwise a random one is made. `429` always carries `Retry-After` (seconds).
+Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every answer of the client API (errors included) carries an `X-Request-Id` header, and every error body the same id as `request_id`: an incoming `X-Request-Id` of 8–128 characters `[A-Za-z0-9._-]` is kept, otherwise a random one is made. A client can send its own, so ids are correlation hints, not unique keys: the host's proxy should set or overwrite the header. `429` always carries `Retry-After` (seconds).
 
 | Status | Codes |
 |---|---|
@@ -457,15 +457,20 @@ access **now** and applies the host's maximum.
   conversation, from `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface::maximumFor($viewer,
   $conversation, $contextKey)` (default: no maximum). A client asking `text` where the maximum is `none` gets no sender,
   place or text.
+- **The person's own choice.** When the caller turned their "message preview" setting off (the dock's notification
+  settings, the same one the Web Push body honours), `text` is capped at `sender`: never their message text on a lock
+  screen. The app-level `push_preview` switch is for ChatKit's Web Push body only and does not cap desktop previews;
+  the host's maximum governs them.
 - **Fields a level does not allow are present with `null`** (`attachments`: `0`), never absent: the shape of the answer
   is the same at every level.
 - **`404`** when the message is unknown or deleted, the caller may not read its conversation now (membership and access
   checked at request time), the conversation is outside the request's context, or it is muted for the caller now (a
   muted conversation never previews). The five cases are indistinguishable: the same status and body
-  (`{ok: false, error: "not_found", request_id}`), the same audit event (reason `not_found`), and no early exit that tells
-  them apart: the message is looked up by uuid, its conversation's access and context are checked for every message
-  that exists (deleted ones too), and the caller's participant row (the mute) is read in every case, with a conversation
-  id that matches nothing for an unknown uuid. Only a preview that is shown reads more (the host's maximum, the files).
+  (`{ok: false, error: "not_found", request_id}`), the same headers and the same audit event (reason `not_found`). For
+  every message that exists (deleted ones too) the conversation's access and context are checked, and the caller's
+  participant row (the mute) is read in every case. The queries are not identical for an unknown uuid, which skips the
+  conversation checks. Only a preview that is shown reads more (the host's maximum, the caller's preview choice, the
+  files).
 - Scope `chat:read`. It spends a budget of its own per person (`client_api.limits.previews_per_person_per_minute`,
   default 60) instead of the person's read budget; the per-IP and per-token budgets apply as on every route.
 - The same rules are a service, `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface`: `preview($viewer,

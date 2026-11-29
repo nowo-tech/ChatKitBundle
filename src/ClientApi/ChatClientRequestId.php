@@ -21,7 +21,9 @@ use function str_starts_with;
  * support ticket and the host can find the request in its logs.
  *
  * An incoming `X-Request-Id` (set by the host's proxy) is kept when it is 8–128 characters of `[A-Za-z0-9._-]`;
- * otherwise a new random id (32 hex characters) is made. Kept in the request attributes only (FrankenPHP worker mode).
+ * otherwise a new random id (32 hex characters) is made. A client can pick its own id, so ids are correlation hints, not
+ * unique keys: the host's proxy should set or overwrite the header. Kept in the request attributes only (FrankenPHP
+ * worker mode).
  */
 final class ChatClientRequestId
 {
