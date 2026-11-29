@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
+use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
@@ -197,6 +198,18 @@ final class ChatClientApiConversationToolsTest extends DatabaseTestCase
         // Out of context and strangers: the uniform 404 (no budget spent).
         self::assertError($this->call('GET', $url, 'luis-read', 'org:acme'), 403, 'context_forbidden');
         self::assertError($this->call('GET', $url, 'ana-read', 'personal'), 404, 'not_found');
+    }
+
+    public function testWithoutReferenceProvidersTheSearchAnswers404(): void
+    {
+        // Audit ZEY-I1: no provider means no search: `me.features.references` is false and the route answers 404 before
+        // it spends any reference budget (5 per minute here).
+        $channel = $this->channel($this->ana);
+        (new ReflectionProperty(ChatReferences::class, 'byKey'))->setValue($this->get(ChatReferences::class), []);
+        self::assertFalse($this->ok('GET', self::API . '/me', 'ana-read')['features']['references']);
+        for ($i = 0; $i < 6; ++$i) {
+            self::assertError($this->call('GET', self::API . '/conversations/' . $channel->getUuid() . '/references?type=task&q=', 'ana-read', 'org:acme'), 404, 'not_found');
+        }
     }
 
     public function testTheMentionsFeedFollowsTheConversationRules(): void

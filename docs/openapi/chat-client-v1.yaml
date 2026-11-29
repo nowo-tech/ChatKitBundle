@@ -524,7 +524,8 @@ paths:
       description: >-
         Without `type`: the commands offered here. With `type` (a key, or `*`) and `q`: the items every person of the
         conversation's audience may open. An empty result says nothing about what exists. Spends the person's
-        reference budget, shared with the web UI. 404 without reference providers.
+        reference budget, shared with the web UI. 404 (no budget spent) while the host has no reference provider
+        (me.features.references is false then).
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -1143,7 +1144,7 @@ components:
             unfurls: { type: boolean, description: '2.12: GET /conversations/{uuid}/unfurls and DELETE .../messages/{messageUuid}/unfurls are offered.' }
             mute: { type: boolean, description: '2.13: POST|DELETE /conversations/{uuid}/mute is offered (needs chat:write).' }
             members: { type: boolean, description: '2.13: GET /conversations/{uuid}/members is offered.' }
-            references: { type: boolean, description: '2.13: GET /conversations/{uuid}/references is offered (the host has reference providers).' }
+            references: { type: boolean, description: '2.13: GET /conversations/{uuid}/references is offered: the host has at least one reference provider (false: the route answers 404).' }
             mentions: { type: boolean, description: '2.13: GET /mentions is offered.' }
         limits:
           type: object

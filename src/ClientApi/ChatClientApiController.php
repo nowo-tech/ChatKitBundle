@@ -302,9 +302,10 @@ final readonly class ChatClientApiController
                 'unfurls'  => $this->unfurls instanceof ChatLinkUnfurls,
                 // 2.13: POST|DELETE conversations/{uuid}/mute (chat:write), GET conversations/{uuid}/members and
                 // /references, GET mentions.
-                'mute'       => $this->guard->writes(),
-                'members'    => true,
-                'references' => $this->references instanceof ChatReferences,
+                'mute'    => $this->guard->writes(),
+                'members' => true,
+                // Audit ZEY-I1: true only while the host has at least one reference provider.
+                'references' => $this->references?->isEnabled() === true,
                 'mentions'   => $this->mentions instanceof ChatMessageMentionRepository,
             ],
             'limits' => [
@@ -623,7 +624,8 @@ final readonly class ChatClientApiController
      * surface: the person's reference budget, shared with the web UI, applies; 429 + Retry-After). Without `type`: the
      * commands offered here. With `type` (a key, or `*`) and `q` (at most 80 characters): the items every person of the
      * conversation's audience may open (the caller, and the other person of a direct conversation). An empty result says
-     * nothing about what exists. `url` is null unless it is a safe link. 404 without reference providers.
+     * nothing about what exists. `url` is null unless it is a safe link. 404 while the host has no reference provider
+     * (`me.features.references` false).
      *
      * @param string $uuid Conversation uuid
      * @param Request $request The request (query `type`, `q`)
@@ -635,9 +637,9 @@ final readonly class ChatClientApiController
     {
         $call       = $this->guard->authenticate($request);
         $references = $this->references;
-        if (!$references instanceof ChatReferences) { // @codeCoverageIgnore
-            // Defensive: the bundle always wires it; a controller built by hand without it serves no search.
-            $this->guard->notFound($request, $call); // @codeCoverageIgnore
+        // Audit ZEY-I1: 404 while the host has no reference provider (`me.features.references` is false then).
+        if (!$references instanceof ChatReferences || !$references->isEnabled()) {
+            $this->guard->notFound($request, $call);
         }
         $user         = $call->principal->user;
         $conversation = $this->find($request, $call, $uuid);

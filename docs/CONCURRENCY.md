@@ -143,7 +143,9 @@ request: the request's `CommitMark` (taken at `kernel.request` with `commit_dete
 
 - 2.13: `tests/Database/UnfurlErasureRaceTest` (two sessions, MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a
   tombstone committed while the host fetches a link card leaves no card row. `ChatClientApiConversationToolsTest`
-  mutes and unmutes through the client API (the caller's row only, idempotent).
+  mutes and unmutes through the client API (the caller's row only, idempotent). `tests/Database/ClientApiMuteLockTest`
+  holds the conversation lock from a second session: the client API mute answers `409 CONFLICT_001` and writes nothing
+  (audit ZEY-I3).
 
 - 2.7: `tests/Database/AttachmentRacesTest` (two sessions, MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a
   verdict after the file was removed is discarded, a second worker never scans a file twice, a late verdict after a
