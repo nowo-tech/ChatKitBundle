@@ -6,12 +6,12 @@ namespace Nowo\ChatKitBundle\Contract;
 
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentRefused;
 use Nowo\ChatKitBundle\Model\ChatAttachmentPut;
+use Nowo\ChatKitBundle\Model\ChatFileDelivery;
 use Nowo\ChatKitBundle\Model\ChatFileDeliveryRequest;
 use Nowo\ChatKitBundle\Model\ChatFileStream;
 use Nowo\ChatKitBundle\Model\ChatStoredFile;
 use Nowo\ChatKitBundle\Model\ChatStoredFileRef;
 use RuntimeException;
-use Symfony\Component\HttpFoundation\Response;
 
 /**
  * 2.12 (spec 008, Beacon spec 259 block B follow-up): where the bytes of chat attachments live. Optional
@@ -52,14 +52,15 @@ interface ChatAttachmentStorageInterface
     public function open(ChatStoredFileRef $file): ChatFileStream;
 
     /**
-     * The HTTP answer that delivers the bytes, after ChatKit checked the signed URL and the reader. Either a redirect to
-     * a short-lived storage URL (pre-signed for at most `$request->ttlSeconds`) or the bytes themselves (a `206` with
-     * `Content-Range` when `$request->range` is honoured). ChatKit adds `nosniff`, `Cache-Control: private, no-store`, a
-     * sandbox CSP and the `Content-Disposition` (`attachment`, `inline` only for audio and video) to whatever is returned.
+     * How to deliver the bytes, after ChatKit checked the signed URL and the reader: {@see ChatFileDelivery::redirect()}
+     * to a short-lived storage URL (pre-signed for at most `$request->ttlSeconds`), {@see ChatFileDelivery::stream()} with
+     * every byte, or {@see ChatFileDelivery::partial()} when `$request->range` is honoured. ChatKit builds the answer:
+     * the allow-listed `Content-Type`, `nosniff`, `Cache-Control: private, no-store`, a sandbox CSP, `Referrer-Policy` and
+     * the `Content-Disposition` (`attachment`, `inline` only for audio and video).
      *
      * @throws RuntimeException When the file cannot be delivered (answered with the uniform 404)
      */
-    public function deliver(ChatStoredFileRef $file, ChatFileDeliveryRequest $request): Response;
+    public function deliver(ChatStoredFileRef $file, ChatFileDeliveryRequest $request): ChatFileDelivery;
 
     /**
      * Removes the stored bytes. Idempotent: an unknown key is not an error. A storage that cannot remove now throws; the

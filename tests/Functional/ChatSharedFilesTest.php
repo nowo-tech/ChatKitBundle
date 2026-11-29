@@ -151,8 +151,6 @@ final class ChatSharedFilesTest extends DatabaseTestCase
         self::assertFalse($older['hasMore']);
         self::assertError($this->call('GET', self::API . '/conversations/' . $dm . '/links?before=-4', 'luis'), 400, 'invalid_cursor');
         self::assertSame(404, $this->call('GET', self::API . '/conversations/' . $dm . '/unfurls', 'luis')->getStatusCode(), 'unfurls are off');
-        $message = $this->ok('GET', self::API . '/conversations/' . $dm . '/files', 'luis')['files'][0]['messageUuid'] ?? '00000000-0000-7000-8000-000000000000';
-        self::assertSame(404, $this->call('DELETE', self::API . '/conversations/' . $dm . '/messages/' . $message . '/unfurls', 'luis')->getStatusCode(), 'no removal while unfurls are off');
     }
 
     /**

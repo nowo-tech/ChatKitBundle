@@ -28,6 +28,7 @@ use Nowo\ChatKitBundle\Unfurl\Message\UnfurlChatMessageLinks;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Throwable;
 
@@ -55,6 +56,7 @@ use function in_array;
  *
  * @internal
  */
+#[AsMessageHandler]
 final readonly class ChatLinkUnfurls
 {
     /** Messages per {@see self::cardsFor()} call at most. */

@@ -190,7 +190,7 @@ final readonly class ChatAttachmentPreviews
             return $stream = $this->storage->open($file);
         };
         try {
-            $response = $provider->render($this->subject($row, $message->getUuid(), $viewer), $open);
+            $document = $provider->render($this->subject($row, $message->getUuid(), $viewer), $open);
         } catch (Throwable $exception) {
             $this->logger?->warning('ChatKit: the attachment preview provider failed; the preview answers 404.', ['provider' => $provider::class, 'exception' => $exception::class]);
 
@@ -200,13 +200,9 @@ final readonly class ChatAttachmentPreviews
                 $stream->close();
             }
         }
-        if (!$response->isSuccessful()) {
-            return ChatAttachmentDownloads::notFound();
-        }
-        // @igor-ignore - the provider's per-request Response (a value built for this call), not shared service state.
-        $response->headers->set('Cross-Origin-Resource-Policy', 'same-origin');
+        $response = new Response($document->body, Response::HTTP_OK, ['Content-Type' => $document->mediaType, 'Cross-Origin-Resource-Policy' => 'same-origin']);
 
-        return ChatAttachmentDownloads::harden($response, HeaderUtils::DISPOSITION_INLINE, $row['name'], self::policyFor($response->headers->get('Content-Security-Policy')));
+        return ChatAttachmentDownloads::harden($response, HeaderUtils::DISPOSITION_INLINE, $row['name'], $document->mediaType === 'text/html; charset=UTF-8' ? self::policyFor($document->policy) : self::POLICY);
     }
 
     /** Directives a kept provider policy may use (anything else, e.g. `report-uri` or `connect-src`, falls back). */

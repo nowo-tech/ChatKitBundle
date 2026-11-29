@@ -59,6 +59,9 @@ final class InMemoryStorage implements FileUploaderInterface, FileRemoverInterfa
 
     public bool $redirect = false;
 
+    /** 2.12: answers every range as unsatisfiable (416). */
+    public bool $unsatisfiable = false;
+
     /** @var (Closure(): void)|null Runs once the bytes are stored (race tests). */
     public ?Closure $afterUpload = null;
 
@@ -165,6 +168,9 @@ final class InMemoryStorage implements FileUploaderInterface, FileRemoverInterfa
             return DeliverableFile::redirect('https://bucket.test/' . $uuid . '?X-Amz-Expires=' . (string) $ttl, (int) $ttl);
         }
         $bytes = $object['bytes'];
+        if ($this->unsatisfiable) {
+            return DeliverableFile::unsatisfiable(strlen($bytes), (int) $ttl);
+        }
 
         return DeliverableFile::stream(static fn (): iterable => [$bytes], strlen($bytes), (int) $ttl, ['Content-Type' => $object['type'], 'Content-Disposition' => 'attachment; filename="file"', 'X-Content-Type-Options' => 'nosniff']);
     }

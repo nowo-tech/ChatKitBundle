@@ -39,7 +39,7 @@ final class ChatClientApiAttachmentsOffTest extends DatabaseTestCase
         self::assertArrayNotHasKey('attachments', $me['limits']);
         $this->get(ChatService::class)->send($ana, $dm, 'hi');
         self::assertArrayNotHasKey('attachments', $this->ok('GET', $api . '/conversations/' . $dm->getUuid() . '/messages', 'ana')['messages'][0]);
-        foreach ([['GET', '/attachments/01a1f09f-0000-7000-8000-00000000beef'], ['DELETE', '/attachments/01a1f09f-0000-7000-8000-00000000beef'], ['GET', '/conversations/' . $dm->getUuid() . '/attachments/drafts'], ['POST', '/conversations/' . $dm->getUuid() . '/attachments'], ['GET', '/files/01a1f09f-0000-7000-8000-00000000beef/original?e=1&s=x']] as [$method, $path]) {
+        foreach ([['GET', '/attachments/01a1f09f-0000-7000-8000-00000000beef'], ['DELETE', '/attachments/01a1f09f-0000-7000-8000-00000000beef'], ['GET', '/conversations/' . $dm->getUuid() . '/attachments/drafts'], ['POST', '/conversations/' . $dm->getUuid() . '/attachments'], ['GET', '/files/01a1f09f-0000-7000-8000-00000000beef/original?e=1&s=x'], ['DELETE', '/conversations/' . $dm->getUuid() . '/messages/01a1f09f-0000-7000-8000-00000000beef/unfurls'], ['GET', '/conversations/' . $dm->getUuid() . '/unfurls']] as [$method, $path]) {
             self::assertSame(404, $this->call($method, $api . $path, 'ana', 'personal', null, ['Idempotency-Key' => 'k'])->getStatusCode(), $path);
         }
         self::assertError($this->call('POST', $api . '/conversations/' . $dm->getUuid() . '/messages', 'ana', 'personal', json_encode(['text' => 'x', 'attachments' => []], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'k2']), 422, 'unsupported_field');

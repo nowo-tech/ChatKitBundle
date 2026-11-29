@@ -8,6 +8,7 @@ use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
 use Nowo\ChatKitBundle\Enum\ChatAttachmentKind;
 use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
 use Nowo\ChatKitBundle\Event\ChatAttachmentDownloadedEvent;
+use Nowo\ChatKitBundle\Model\ChatFileDelivery;
 use Nowo\ChatKitBundle\Model\ChatFileDeliveryRequest;
 use Nowo\ChatKitBundle\Model\ChatStoredFileRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -16,11 +17,14 @@ use Psr\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\HttpFoundation\HeaderUtils;
+use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use Throwable;
 
+use function flush;
 use function in_array;
 use function is_string;
 use function preg_replace;
@@ -95,21 +99,41 @@ final readonly class ChatAttachmentDownloads
         $range = $request->headers->has('If-Range') ? null : $request->headers->get('Range');
         $media = in_array($row['kind'], [ChatAttachmentKind::Audio->value, ChatAttachmentKind::Video->value], true);
         try {
-            $response = $this->storage->deliver(
+            $delivery = $this->storage->deliver(
                 new ChatStoredFileRef($row['storage_uuid'], $row['uuid'], $row['conversation_uuid']),
                 new ChatFileDeliveryRequest(is_string($range) ? $range : null, $media, $this->options->storageTtlSeconds, $row['name'], $row['media_type'], $row['size_bytes']),
             );
         } catch (Throwable) {
             return self::notFound();
         }
-        if ($response->getStatusCode() >= 400) {
-            return self::notFound();
-        }
+        $response = self::toResponse($delivery, $row['media_type']);
         if ($this->options->auditDownloads) {
             $this->events?->dispatch(new ChatAttachmentDownloadedEvent($row['uuid'], $row['conversation_uuid'], $viewer->getChatPublicId(), $tokenId !== null));
         }
 
         return self::harden($response, $media ? HeaderUtils::DISPOSITION_INLINE : HeaderUtils::DISPOSITION_ATTACHMENT, $row['name'], "default-src 'none'; sandbox");
+    }
+
+    /**
+     * 2.12: the answer of a storage's delivery: a `302` to its URL, or the bytes (`200` / `206`) served as the
+     * allow-listed media type of the attachment (never a type the storage chose).
+     */
+    public static function toResponse(ChatFileDelivery $delivery, string $mediaType): Response
+    {
+        if ($delivery->isRedirect()) {
+            return new RedirectResponse((string) $delivery->location, Response::HTTP_FOUND);
+        }
+        $headers = ['Content-Type' => $mediaType, 'Content-Length' => (string) $delivery->length, 'Accept-Ranges' => 'bytes'];
+        if ($delivery->contentRange !== null) {
+            $headers['Content-Range'] = $delivery->contentRange;
+        }
+
+        return new StreamedResponse(static function () use ($delivery): void {
+            $delivery->writeTo(static function (string $chunk): void {
+                echo $chunk;
+                flush();
+            });
+        }, $delivery->status, $headers);
     }
 
     /**

@@ -24,10 +24,14 @@ use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\Response;
 
+use function array_key_first;
 use function assert;
 use function file_put_contents;
 use function hash;
+use function ob_get_clean;
+use function ob_start;
 use function parse_str;
 use function parse_url;
 use function strlen;
@@ -99,7 +103,9 @@ final class ChatAttachmentHostStorageTest extends DatabaseTestCase
         $url       = $this->get(ChatAttachments::class)->downloadUrl($this->luis, $uuid)->url;
         $response  = $downloads->respond($this->signed($url), $uuid, 'original', $this->luis);
         self::assertSame(200, $response->getStatusCode());
-        self::assertSame('quarterly numbers', $response->getContent());
+        self::assertSame('quarterly numbers', self::body($response));
+        self::assertSame('text/plain', $response->headers->get('Content-Type'), 'the allow-listed type, never the storage\'s');
+        self::assertSame('17', $response->headers->get('Content-Length'));
         // Whatever the storage set, ChatKit's headers win.
         self::assertSame('attachment; filename=report.txt', $response->headers->get('Content-Disposition'));
         self::assertSame('nosniff', $response->headers->get('X-Content-Type-Options'));
@@ -118,11 +124,19 @@ final class ChatAttachmentHostStorageTest extends DatabaseTestCase
         $redirect       = $downloads->respond($this->signed($url), $uuid, 'original', $this->luis);
         self::assertSame(302, $redirect->getStatusCode());
         self::assertNull($redirect->headers->get('Content-Disposition'));
+        self::assertSame('https://bucket.example/' . $host->objects[array_key_first($host->objects)]['bucket'] . '/' . array_key_first($host->objects), $redirect->headers->get('Location'));
         $host->redirect = false;
-        $host->status   = 410;
+        // A range the storage honours is a 206 with its Content-Range.
+        $host->ranges = true;
+        $partial      = $downloads->respond($this->signed($url, 'bytes=0-8'), $uuid, 'original', $this->luis);
+        self::assertSame(206, $partial->getStatusCode());
+        self::assertSame('bytes 0-8/17', $partial->headers->get('Content-Range'));
+        self::assertSame('quarterly', self::body($partial));
+        $host->ranges      = false;
+        $host->failDeliver = true;
         self::assertSame(404, $downloads->respond($this->signed($url), $uuid, 'original', $this->luis)->getStatusCode());
-        $host->status  = 200;
-        $host->objects = [];
+        $host->failDeliver = false;
+        $host->objects     = [];
         self::assertSame(404, $downloads->respond($this->signed($url), $uuid, 'original', $this->luis)->getStatusCode());
     }
 
@@ -235,11 +249,20 @@ final class ChatAttachmentHostStorageTest extends DatabaseTestCase
         return (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_attachment');
     }
 
-    private function signed(string $url): Request
+    private function signed(string $url, ?string $range = null): Request
     {
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
 
-        return new Request($query);
+        return new Request($query, server: $range === null ? [] : ['HTTP_RANGE' => $range]);
+    }
+
+    /** The bytes of a streamed answer. */
+    private static function body(Response $response): string
+    {
+        ob_start();
+        $response->sendContent();
+
+        return (string) ob_get_clean();
     }
 
     private function expectNotFound(callable $call): void

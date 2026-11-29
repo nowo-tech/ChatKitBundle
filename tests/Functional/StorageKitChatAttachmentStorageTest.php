@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Functional;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
 use Nowo\ChatKitBundle\Model\ChatChannel;
+use Nowo\ChatKitBundle\Model\ChatFileDeliveryRequest;
 use Nowo\ChatKitBundle\Model\ChatStoredFileRef;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\InMemoryStorage;
@@ -55,6 +56,23 @@ final class StorageKitChatAttachmentStorageTest extends DatabaseTestCase
         $adapter = $this->get(StorageKitChatAttachmentStorage::class);
         self::assertTrue($adapter->exists(new ChatStoredFileRef($key, $view->uuid, $channel->getUuid())));
         self::assertFalse($adapter->exists(new ChatStoredFileRef('0190a0a0-0000-7000-8000-000000000000', $view->uuid, $channel->getUuid())));
+
+        // StorageKit's answers become ChatKit's delivery values: the bytes, a redirect, and a refusal for a 416.
+        $ref      = new ChatStoredFileRef($key, $view->uuid, $channel->getUuid());
+        $request  = new ChatFileDeliveryRequest(null, false, 60, 'b.txt', 'text/plain', 4);
+        $delivery = $adapter->deliver($ref, $request);
+        self::assertSame([200, 4, null], [$delivery->status, $delivery->length, $delivery->contentRange]);
+        $bytes = '';
+        $delivery->writeTo(static function (string $chunk) use (&$bytes): void {
+            $bytes .= $chunk;
+        });
+        self::assertSame('kept', $bytes);
+        $storage->redirect = true;
+        self::assertTrue($adapter->deliver($ref, $request)->isRedirect());
+        $storage->redirect      = false;
+        $storage->unsatisfiable = true;
+        $this->expectException(RuntimeException::class);
+        $adapter->deliver($ref, new ChatFileDeliveryRequest('bytes=9-12', false, 60, 'b.txt', 'text/plain', 4));
     }
 
     private function file(string $bytes): string

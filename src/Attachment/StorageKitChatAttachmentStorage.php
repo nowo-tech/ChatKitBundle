@@ -4,14 +4,15 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Attachment;
 
+use Closure;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
 use Nowo\ChatKitBundle\Model\ChatAttachmentPut;
+use Nowo\ChatKitBundle\Model\ChatFileDelivery;
 use Nowo\ChatKitBundle\Model\ChatFileDeliveryRequest;
 use Nowo\ChatKitBundle\Model\ChatFileStream;
 use Nowo\ChatKitBundle\Model\ChatStoredFile;
 use Nowo\ChatKitBundle\Model\ChatStoredFileRef;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
-use Nowo\StorageKitBundle\Download\FileDeliveryResponder;
 use Nowo\StorageKitBundle\Download\FileRangeDeliveryInterface;
 use Nowo\StorageKitBundle\Download\FileReaderInterface;
 use Nowo\StorageKitBundle\Lifecycle\FileRemoverInterface;
@@ -21,8 +22,10 @@ use Nowo\StorageKitBundle\Upload\FileUploaderInterface;
 use Nowo\StorageKitBundle\Upload\StoredFileSource;
 use Nowo\StorageKitBundle\Upload\UploadRefused;
 use Psr\Log\LoggerInterface;
-use Symfony\Component\HttpFoundation\Response;
+use RuntimeException;
 use Throwable;
+
+use function is_string;
 
 /**
  * 2.12 (spec 008): the default {@see ChatAttachmentStorageInterface}, StorageKit's generic-file ports in the file context
@@ -50,7 +53,6 @@ final readonly class StorageKitChatAttachmentStorage implements ChatAttachmentSt
      * @param FileUris $uris StorageKit's `storage-file:` URIs
      * @param FileReaderInterface $reader StorageKit's server-side reader
      * @param FileRangeDeliveryInterface $delivery StorageKit's delivery port
-     * @param FileDeliveryResponder $responder StorageKit's HttpFoundation adapter
      * @param LoggerInterface|null $logger Logs a bucket refusal (ids only)
      */
     public function __construct(
@@ -60,7 +62,6 @@ final readonly class StorageKitChatAttachmentStorage implements ChatAttachmentSt
         private FileUris $uris,
         private FileReaderInterface $reader,
         private FileRangeDeliveryInterface $delivery,
-        private FileDeliveryResponder $responder,
         private ?LoggerInterface $logger = null,
     ) {
     }
@@ -107,9 +108,26 @@ final readonly class StorageKitChatAttachmentStorage implements ChatAttachmentSt
     /**
      * {@inheritDoc}
      */
-    public function deliver(ChatStoredFileRef $file, ChatFileDeliveryRequest $request): Response
+    public function deliver(ChatStoredFileRef $file, ChatFileDeliveryRequest $request): ChatFileDelivery
     {
-        return $this->responder->toResponse($this->delivery->deliverInContext($file->key, ChatAttachmentObjects::CONTEXT, $file->conversationUuid, self::VARIANT, $request->range, $request->inline, $request->ttlSeconds));
+        $delivery = $this->delivery->deliverInContext($file->key, ChatAttachmentObjects::CONTEXT, $file->conversationUuid, self::VARIANT, $request->range, $request->inline, $request->ttlSeconds);
+        if ($delivery->isRedirect()) {
+            return ChatFileDelivery::redirect($delivery->location());
+        }
+        if ($delivery->statusCode !== 200 && $delivery->statusCode !== 206) {
+            // An unsatisfiable range: the uniform 404, as before.
+            throw new RuntimeException('The chat file cannot be delivered for this request.');
+        }
+        $range = $delivery->headers['Content-Range'] ?? null;
+
+        return ChatFileDelivery::written(
+            static function (Closure $write) use ($delivery): void {
+                $delivery->writeTo($write);
+            },
+            $delivery->statusCode,
+            (int) $delivery->size,
+            $delivery->statusCode === 206 && is_string($range) ? $range : null,
+        );
     }
 
     /**

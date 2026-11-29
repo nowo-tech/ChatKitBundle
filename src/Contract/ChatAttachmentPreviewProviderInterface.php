@@ -8,8 +8,8 @@ use Closure;
 use Nowo\ChatKitBundle\Model\ChatAttachmentPreview;
 use Nowo\ChatKitBundle\Model\ChatAttachmentPreviewSubject;
 use Nowo\ChatKitBundle\Model\ChatFileStream;
+use Nowo\ChatKitBundle\Model\ChatPreviewDocument;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
-use Symfony\Component\HttpFoundation\Response;
 
 /**
  * 2.12 (spec 008, Beacon spec 259 FR-006): previews of attachments drawn by the host (PDF pages, images, tables, text).
@@ -37,12 +37,12 @@ interface ChatAttachmentPreviewProviderInterface
     public function previews(ChatUserInterface $viewer, array $subjects): array;
 
     /**
-     * The preview of one file (an HTML page drawn without scripts, or an image), after ChatKit checked the signed URL,
-     * the reader's live access and the clean state. Throw, or answer a non-2xx response, for "no preview" (the reader
-     * gets the uniform 404).
+     * The preview of one file ({@see ChatPreviewDocument::html()}, a page drawn without scripts, or
+     * {@see ChatPreviewDocument::image()}), after ChatKit checked the signed URL, the reader's live access and the clean
+     * state. Throw for "no preview" (the reader gets the uniform 404).
      *
      * @param ChatAttachmentPreviewSubject $subject The file
      * @param Closure(): ChatFileStream $open Opens the stored bytes (bounded; closed by ChatKit after the call)
      */
-    public function render(ChatAttachmentPreviewSubject $subject, Closure $open): Response;
+    public function render(ChatAttachmentPreviewSubject $subject, Closure $open): ChatPreviewDocument;
 }

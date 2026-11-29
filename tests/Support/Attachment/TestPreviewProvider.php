@@ -10,10 +10,10 @@ use Nowo\ChatKitBundle\Enum\ChatAttachmentKind;
 use Nowo\ChatKitBundle\Model\ChatAttachmentPreview;
 use Nowo\ChatKitBundle\Model\ChatAttachmentPreviewSubject;
 use Nowo\ChatKitBundle\Model\ChatFileStream;
+use Nowo\ChatKitBundle\Model\ChatPreviewDocument;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use RuntimeException;
 use stdClass;
-use Symfony\Component\HttpFoundation\Response;
 
 use function array_map;
 use function assert;
@@ -22,8 +22,8 @@ use function in_array;
 
 /**
  * 2.12: the test preview provider. PDF and text files get a framed page (text drawn escaped from the stored bytes);
- * images an image preview with dimensions. Records every batch; `fail*` flags make it throw, `status` answers a render
- * status, `junk` adds a wrong answer.
+ * images an image preview with dimensions. Records every batch; `fail*` flags make it throw, `policy` is the page's
+ * own CSP, `image` draws a PNG instead of a page, `junk` adds a wrong answer.
  */
 final class TestPreviewProvider implements ChatAttachmentPreviewProviderInterface
 {
@@ -39,7 +39,9 @@ final class TestPreviewProvider implements ChatAttachmentPreviewProviderInterfac
 
     public bool $junk = false;
 
-    public int $status = 200;
+    public ?string $policy = 'host-policy';
+
+    public bool $image = false;
 
     public function previews(ChatUserInterface $viewer, array $subjects): array
     {
@@ -63,7 +65,7 @@ final class TestPreviewProvider implements ChatAttachmentPreviewProviderInterfac
         return $out;
     }
 
-    public function render(ChatAttachmentPreviewSubject $subject, Closure $open): Response
+    public function render(ChatAttachmentPreviewSubject $subject, Closure $open): ChatPreviewDocument
     {
         $this->rendered[] = $subject;
         if ($this->failRender) {
@@ -78,6 +80,10 @@ final class TestPreviewProvider implements ChatAttachmentPreviewProviderInterfac
         // Opening twice closes the first stream.
         $open();
 
-        return new Response('<pre>' . htmlspecialchars($bytes) . '</pre>', $this->status, ['Content-Type' => 'text/html; charset=UTF-8', 'Content-Security-Policy' => 'host-policy']);
+        if ($this->image) {
+            return ChatPreviewDocument::image("\x89PNG\r\n\x1a\n" . $bytes, 'image/png');
+        }
+
+        return ChatPreviewDocument::html('<pre>' . htmlspecialchars($bytes) . '</pre>', $this->policy);
     }
 }

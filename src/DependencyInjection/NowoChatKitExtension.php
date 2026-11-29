@@ -390,7 +390,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
 
     /**
      * 2.7 (spec 259 block B): the attachment services, only with `attachments.enabled` (the `Attachment` namespace is
-     * never autoloaded). The build fails without nowo-tech/storage-kit-bundle ^2.2, symfony/messenger or a scanner.
+     * never autoloaded). The build fails without symfony/messenger, a scanner, or (2.12: without `attachments.storage`)
+     * nowo-tech/storage-kit-bundle ^2.2.
      *
      * @param array{enabled: bool, scanner: string|null, policy: string|null, scope_resolver: string|null, storage: string|null, previews: array{provider: string|null, builtin_images: bool, url_ttl_seconds: int}, files_tab: bool, max_bytes: int, max_per_message: int, max_pending_per_user: int, pending_ttl_hours: int, types: list<string>, extra_types: array<string, string>, scan: array{timeout_seconds: int, lease_seconds: int, max_attempts: int, unscannable: string, alert_after_seconds: int}, download: array{url_ttl_seconds: int, bind_session: bool, storage_ttl_seconds: int}, audit_downloads: bool, limits: array<string, int>} $attachments
      *

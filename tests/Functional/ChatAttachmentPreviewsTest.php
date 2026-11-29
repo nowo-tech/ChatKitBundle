@@ -128,11 +128,16 @@ final class ChatAttachmentPreviewsTest extends DatabaseTestCase
         // A draft (even validly signed for its uploader) and a removed file: the uniform 404.
         $draftUrl = $this->get(ChatAttachmentSigner::class)->sign($draft, 'preview', $this->ana->getChatPublicId(), null, null, 4_102_444_800);
         self::assertSame(404, $downloads->respond(new Request(['e' => '4102444800', 's' => $draftUrl]), $draft, 'preview', $this->ana)->getStatusCode());
-        $provider->status = 204;
-        self::assertSame(204, $downloads->respond($request, $pdf, 'preview', $this->luis)->getStatusCode(), 'any 2xx is the host\'s answer');
-        $provider->status = 404;
-        self::assertSame(404, $downloads->respond($request, $pdf, 'preview', $this->luis)->getStatusCode());
-        $provider->status     = 200;
+        // A page whose own policy is at least as strict keeps it (framed by this origin only); an image gets ours.
+        $provider->policy = "default-src 'none'; style-src 'sha256-AbC='; sandbox";
+        $strict           = $downloads->respond($request, $pdf, 'preview', $this->luis);
+        self::assertSame("default-src 'none'; style-src 'sha256-AbC='; sandbox; frame-ancestors 'self'", $strict->headers->get('Content-Security-Policy'));
+        $provider->policy = null;
+        self::assertSame(ChatAttachmentPreviews::POLICY, $downloads->respond($request, $pdf, 'preview', $this->luis)->headers->get('Content-Security-Policy'));
+        $provider->image = true;
+        $image           = $downloads->respond($request, $pdf, 'preview', $this->luis);
+        self::assertSame(['image/png', ChatAttachmentPreviews::POLICY], [$image->headers->get('Content-Type'), $image->headers->get('Content-Security-Policy')]);
+        $provider->image      = false;
         $provider->failRender = true;
         self::assertSame(404, $downloads->respond($request, $pdf, 'preview', $this->luis)->getStatusCode());
         $provider->failRender = false;
