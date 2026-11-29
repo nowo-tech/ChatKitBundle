@@ -27,6 +27,7 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use function filter_var;
 use function hash;
 use function implode;
+use function in_array;
 use function max;
 use function preg_match;
 use function sprintf;
@@ -270,7 +271,7 @@ final readonly class ChatClientApiGuard
             $this->consume($this->writeLimiter, 'nowo_chat_client_write_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);
         }
         $person = $principal->user->getChatPublicId();
-        if ($budget === self::BUDGET_PREVIEW || $budget === self::BUDGET_PRESENCE || $budget === self::BUDGET_PRESENCE_OFF) {
+        if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF], true)) {
             // 2.11: budgets of their own, outside the person's read budget (a heartbeat `false` spends none).
             $this->ownBudget($budget, $principal, $ipPrefix);
         } elseif ($budget === self::BUDGET_READ) {

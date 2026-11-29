@@ -75,6 +75,7 @@ final class ChatPushIdsPayloadTest extends DatabaseTestCase
         $ana      = $this->user('Ana');
         $luis     = $this->enablePush($this->user('Luis'));
         $dm       = $chat->openDirect($ana, $luis);
+
         $contexts->key = 'org:acme';
 
         // A heartbeat of another organization, or one without a context, never suppresses this organization's push.

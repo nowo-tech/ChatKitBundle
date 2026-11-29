@@ -16,8 +16,7 @@ interface ChatPushSenderInterface
      * Sends one Web Push notification to each recipient.
      *
      * @param list<ChatUserInterface> $recipients Already filtered recipients
-     * @param callable(ChatUserInterface): array<string, int|string> $payloadFor title, body, tag, url, icon …; 2.11 with
-     *                                                                 `push_payload: ids`: `v` (int 1), kind, id, url, tag
+     * @param callable(ChatUserInterface): array<string, int|string> $payloadFor title, body, tag, url, icon … (2.11 ids: v, kind, id, url, tag)
      */
     public function send(array $recipients, callable $payloadFor): void;
 }

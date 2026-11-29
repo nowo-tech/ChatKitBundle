@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
+use ArrayObject;
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface;
@@ -116,7 +117,7 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
         $this->channel($this->bea);
         $secret = $this->chat()->send($this->ana, $channel, 'See #[Secret plan](task:2) now');
         $text   = $this->ok('GET', self::API . '/notifications/preview/' . $secret->getUuid() . '?level=text', 'bea-token', 'org:acme')['text'];
-        self::assertSame('See Content not visible now', $text);
+        self::assertSame('See [Content not visible] now', $text);
 
         $long = $this->chat()->send($this->ana, $channel, str_repeat('👍🏽', 150));
         $cut  = $this->ok('GET', self::API . '/notifications/preview/' . $long->getUuid() . '?level=text', 'bea-token', 'org:acme')['text'];
@@ -133,6 +134,9 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
         self::assertSame('Ana sent you a buzz', $this->ok('GET', self::API . '/notifications/preview/' . $buzz->getUuid() . '?level=text', 'bea-token')['text']);
         $line = $this->chat()->postSystemLine($dm, 'chat.buzz_received', 'NowoChatKitBundle', ['name' => 'X']);
         self::assertNull($this->ok('GET', self::API . '/notifications/preview/' . $line->getUuid() . '?level=text', 'bea-token')['text']);
+        // A message without text (files only): no text, never a file name.
+        $empty = $this->chat()->sendWith($this->ana, $dm, '', null, null, null, false, true);
+        self::assertNull($this->ok('GET', self::API . '/notifications/preview/' . $empty->getUuid() . '?level=text', 'bea-token')['text']);
 
         $agent = $this->user('Agent Smith');
         $this->tokens()->grant('agent-token', $agent);
@@ -148,11 +152,13 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
         $message = $this->chat()->send($this->ana, $dm, 'hello');
         $deleted = $this->chat()->send($this->ana, $dm, 'oops');
         $this->chat()->delete($this->ana, $deleted);
-        $hidden = $this->chat()->openDirect($this->ana, $this->luis);
+        $hidden   = $this->chat()->openDirect($this->ana, $this->luis);
         $inHidden = $this->chat()->send($this->luis, $hidden, 'hidden');
+
         $this->contexts()->hidden = [$hidden->getUuid()];
-        $muted     = $this->chat()->openDirect($this->luis, $this->bea);
-        $inMuted   = $this->chat()->send($this->luis, $muted, 'muted');
+
+        $muted   = $this->chat()->openDirect($this->luis, $this->bea);
+        $inMuted = $this->chat()->send($this->luis, $muted, 'muted');
         $this->chat()->mute($this->bea, $muted, new DateTimeImmutable('+1 hour'));
 
         $cases = [
@@ -202,12 +208,12 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
 
     public function testTheHeartbeatIsPerPersonAndContext(): void
     {
-        /** @var list<ChatDesktopPresenceEvent> $events */
-        $events     = [];
+        /** @var ArrayObject<int, ChatDesktopPresenceEvent> $events */
+        $events     = new ArrayObject();
         $dispatcher = $this->kernel->getContainer()->get('event_dispatcher');
         assert($dispatcher instanceof EventDispatcherInterface);
-        $dispatcher->addListener(ChatDesktopPresenceEvent::class, static function (ChatDesktopPresenceEvent $event) use (&$events): void {
-            $events[] = $event;
+        $dispatcher->addListener(ChatDesktopPresenceEvent::class, static function (ChatDesktopPresenceEvent $event) use ($events): void {
+            $events->append($event);
         });
         $presence = $this->get(ChatDesktopPresenceInterface::class);
 
@@ -245,8 +251,10 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
     public function testTheHeartbeatBodyIsExactlyOneFlag(): void
     {
         $url = self::API . '/presence/desktop';
-        foreach (['', 'nope', '[]', '{"notifications":1}', '{"notifications":"true"}', '{"notifications":true,"x":1}', '{"other":true}', '{"notifications":' . str_repeat(' ', 300) . 'true}'] as $body) {
-            self::assertError($this->call('POST', $url, 'ana-token', 'personal', $body), 422, 'invalid_notifications');
+        foreach (['', 'nope', '[]', '{"notifications":1}', '{"notifications":"true"}', '{"notifications":true,"x":1}', '{"other":true}', '{"notifications":' . str_repeat(' ', 300) . 'true}'] as $i => $body) {
+            // A malformed body spends the heartbeat budget like a `true` (only a well-formed `false` is free): one token each.
+            $this->tokens()->grant('body-' . $i, $this->ana, ['chat:read'], null, 'tok-body-' . $i);
+            self::assertError($this->call('POST', $url, 'body-' . $i, 'personal', $body), 422, 'invalid_notifications');
         }
         // The guard comes first: no token is 401, whatever the body.
         self::assertError($this->call('POST', $url, null, 'personal', 'nope'), 401, 'invalid_token');

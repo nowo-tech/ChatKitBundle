@@ -58,7 +58,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
      * @param ChatNotificationPreviewPolicyInterface $policy The host's maximum
      * @param ChatMarkdownRenderer $markdown Plain text
      * @param TranslatorInterface $translator The deleted-user, support and buzz texts
-     * @param ChatReferences|null $references #references as the viewer may see them
+     * @param ChatReferences $references #references as the viewer may see them
      * @param ChatAttachmentViews|null $attachments The files of a message (null while attachments are off)
      * @param ClockInterface $clock Clock of the mute check
      */
@@ -71,7 +71,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
         private ChatNotificationPreviewPolicyInterface $policy,
         private ChatMarkdownRenderer $markdown,
         private TranslatorInterface $translator,
-        private ?ChatReferences $references = null,
+        private ChatReferences $references,
         private ?ChatAttachmentViews $attachments = null,
         private ClockInterface $clock = new Clock(),
     ) {
@@ -214,8 +214,6 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
             return null;
         }
 
-        return self::cut($this->references instanceof ChatReferences
-            ? $this->references->plainText($this->markdown, $body, $viewer, self::RENDER_LENGTH, $locale, $conversation, $contextKey, true)
-            : $this->markdown->plainText($body, self::RENDER_LENGTH));
+        return self::cut($this->references->plainText($this->markdown, $body, $viewer, self::RENDER_LENGTH, $locale, $conversation, $contextKey, true));
     }
 }

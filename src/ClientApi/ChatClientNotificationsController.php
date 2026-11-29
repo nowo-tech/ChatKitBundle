@@ -11,6 +11,7 @@ use Nowo\ChatKitBundle\Enum\ChatPreviewLevel;
 use Nowo\ChatKitBundle\Event\ChatDesktopPresenceEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
+use Nowo\ChatKitBundle\Model\ChatNotificationPreview;
 use Nowo\ChatKitBundle\Notification\ChatNotificationPreviews;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -80,11 +81,11 @@ final readonly class ChatClientNotificationsController
         // Same lookups for every refusal: visibility on the message's conversation (deleted ones too), then the mute.
         $visible = $message instanceof ChatMessage && $this->visibility->isVisible($call, $message->getConversation());
         $preview = $this->previews->previewOf($user, $message, $visible, ChatPreviewLevel::fromQuery($request->query->all()['level'] ?? null), $call->contextKey);
-        if ($preview === null) {
+        if (!$preview instanceof ChatNotificationPreview) {
             $this->guard->notFound($request, $call);
         }
 
-        return self::json(['ok' => true] + $preview->toArray());
+        return $this->json(['ok' => true] + $preview->toArray());
     }
 
     /**
@@ -98,7 +99,7 @@ final readonly class ChatClientNotificationsController
     public function desktopPresence(Request $request): JsonResponse
     {
         // The flag is read before the budgets only to pick one: `false` never spends the heartbeat budget.
-        $notifications = self::flag($request);
+        $notifications = $this->flag($request);
         $call          = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_READ, $notifications === false ? ChatClientApiGuard::BUDGET_PRESENCE_OFF : ChatClientApiGuard::BUDGET_PRESENCE);
         if ($notifications === null) {
             throw new ChatApiException('invalid_notifications', Response::HTTP_UNPROCESSABLE_ENTITY);
@@ -107,7 +108,7 @@ final readonly class ChatClientNotificationsController
         $this->presence->record($principal->user, $principal->tokenId, $notifications, $call->contextKey);
         $this->events?->dispatch(new ChatDesktopPresenceEvent($principal->tokenId, $principal->user->getChatPublicId(), $notifications, $call->contextKey));
 
-        return self::json([
+        return $this->json([
             'ok'              => true,
             'notifications'   => $notifications,
             'ttlSeconds'      => ChatDesktopPresenceInterface::TTL_SECONDS,
@@ -116,7 +117,7 @@ final readonly class ChatClientNotificationsController
     }
 
     /** The `notifications` flag of a body that is exactly `{notifications: <bool>}`; null otherwise. */
-    private static function flag(Request $request): ?bool
+    private function flag(Request $request): ?bool
     {
         $content = $request->getContent();
         if (strlen($content) > self::MAX_BODY_BYTES) {
@@ -134,7 +135,7 @@ final readonly class ChatClientNotificationsController
     /**
      * @param array<string, mixed> $data
      */
-    private static function json(array $data): JsonResponse
+    private function json(array $data): JsonResponse
     {
         return new JsonResponse($data, Response::HTTP_OK, ['Cache-Control' => 'no-store, private', 'X-Content-Type-Options' => 'nosniff']);
     }

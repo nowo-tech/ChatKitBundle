@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Http;
 
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
-use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
 use Doctrine\ORM\OptimisticLockException;
+use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Nowo\TransactionDoctrine\ConflictCode;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
@@ -83,7 +83,7 @@ final class ChatApiExceptionListener
         if (!$exception instanceof ChatApiException) {
             return;
         }
-        $response = new JsonResponse(['ok' => false, 'error' => $exception->getMessage()] + ($exception->reason === '' ? [] : ['message' => mb_scrub($exception->reason, 'UTF-8')]) + $exception->details + self::requestId($event->getRequest()), $exception->getCode(), $exception->headers);
+        $response = new JsonResponse(['ok' => false, 'error' => $exception->getMessage()] + ($exception->reason === '' ? [] : ['message' => mb_scrub($exception->reason, 'UTF-8')]) + $exception->details + $this->requestId($event->getRequest()), $exception->getCode(), $exception->headers);
         $response->headers->set('Cache-Control', 'no-store, private');
         $event->setResponse($response);
     }
@@ -126,7 +126,7 @@ final class ChatApiExceptionListener
         if ($committed) {
             $body['message'] = self::PARTIAL_MESSAGE;
         }
-        $body += self::requestId($event->getRequest());
+        $body += $this->requestId($event->getRequest());
         $response = new JsonResponse($body, $conflict ? Response::HTTP_CONFLICT : $this->policy->status, $headers);
         $response->headers->set('Cache-Control', 'no-store, private');
         $event->setResponse($response);
@@ -137,7 +137,7 @@ final class ChatApiExceptionListener
      *
      * @return array{request_id?: string}
      */
-    private static function requestId(Request $request): array
+    private function requestId(Request $request): array
     {
         return ChatClientRequestId::isClientApi($request) ? ['request_id' => ChatClientRequestId::of($request)] : [];
     }

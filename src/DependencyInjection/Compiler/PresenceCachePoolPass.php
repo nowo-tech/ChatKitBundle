@@ -42,14 +42,14 @@ final class PresenceCachePoolPass implements CompilerPassInterface
         if (!$container->has($id)) {
             throw new InvalidConfigurationException(sprintf('nowo_chat_kit: presence_cache_pool "%s" is not a service of the container.', $id));
         }
-        $class = self::classOf($container, $container->findDefinition($id));
+        $class = $this->classOf($container, $container->findDefinition($id));
         if ($class !== null && class_exists($class) && !is_a($class, CacheItemPoolInterface::class, true)) {
             throw new InvalidConfigurationException(sprintf('nowo_chat_kit: presence_cache_pool "%s" is a %s, not a PSR-6 cache pool (Psr\Cache\CacheItemPoolInterface).', $id, $class));
         }
     }
 
     /** The class of a definition, through the parents of a child definition; null when not known at build time. */
-    private static function classOf(ContainerBuilder $container, Definition $definition): ?string
+    private function classOf(ContainerBuilder $container, Definition $definition): ?string
     {
         $class = $container->getParameterBag()->resolveValue($definition->getClass());
         while ($class === null && $definition instanceof ChildDefinition && $container->has($definition->getParent())) {
