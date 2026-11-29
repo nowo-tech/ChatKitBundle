@@ -133,10 +133,12 @@ From **2.11.0**. Every addition is off or neutral by default; one schema change.
 - **Your own storage (optional).** Implement `Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface` and set
   `attachments.storage: <service id>`; with it StorageKit is not required. Files already stored through StorageKit keep
   their StorageKit uuid as storage key: switch storages only for a new installation or after moving the bytes and keys.
-  The scope resolver's target is passed to `put()`.
+  The scope resolver's target is passed to `put()`. `deliver()` returns a `Model\ChatFileDelivery`
+  (`redirect()`, `stream()` or `partial()`), never an HTTP response; `open()` builds its stream with
+  `ChatFileStream::fromResource()`.
 - **Previews.** On by default for images (`attachments.previews.builtin_images: true`): set it to `false` to keep 2.11's
-  file cards. For PDF / text / office previews implement `ChatAttachmentPreviewProviderInterface` and set
-  `attachments.previews.provider`. If your firewall or CSP lists ChatKit's paths one by one, add
+  file cards. For PDF / text / office previews implement `ChatAttachmentPreviewProviderInterface` (its `render()` returns a
+  `Model\ChatPreviewDocument`: `html()` or `image()`) and set `attachments.previews.provider`. If your firewall or CSP lists ChatKit's paths one by one, add
   `<prefix>/api/attachments/previews` and the `preview` variant of `<prefix>/files/{uuid}/{variant}`; your page CSP must
   allow same-origin frames (`frame-src 'self'`) for framed previews.
 - **Files and links tab** (`attachments.files_tab: true`): new routes `<prefix>/api/conversations/{uuid}/files` and, on

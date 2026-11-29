@@ -52,14 +52,17 @@ roadmap decisions of 2026-11-18 (StorageKit by default, mandatory scan).
   `Attachment\StorageKitChatAttachmentStorage`, which needs StorageKit ^2.2 as in 2.7).
 - **FR-STORE-002**: with a host storage, StorageKit is not required and ChatKit's StorageKit file context is not
   registered. The bytes move before any lock (rule 9); a failed row write deletes the stored copy; the scan reads through
-  `open()`; downloads go through `deliver()` after the same checks as 2.7, and ChatKit forces `nosniff`,
+  `open()`; downloads go through `deliver()` after the same checks as 2.7; it answers a `Model\ChatFileDelivery` (redirect,
+  stream or partial; no HTTP type in the port, REQ-ARCH-001 rule 3) and ChatKit builds the answer with the allow-listed
+  `Content-Type`, `nosniff`,
   `Cache-Control: private, no-store`, the sandbox CSP and the `Content-Disposition` on the answer.
 - **FR-STORE-003**: the scope resolver's target (`ChatStorageTarget`) is passed to `put()` (per-tenant buckets).
 
 ### 2. Previews
 
 - **FR-PREV-001**: `Contract\ChatAttachmentPreviewProviderInterface::previews()` (batched, clean files the reader may
-  see) and `render()`; `Model\ChatAttachmentPreview` (`frame` | `image`, width, height),
+  see) and `render()` (answers `Model\ChatPreviewDocument`: an HTML page with an optional own policy, or an image);
+  `Model\ChatAttachmentPreview` (`frame` | `image`, width, height),
   `ChatAttachmentPreviewSubject`. Config `attachments.previews.provider`, `builtin_images` (default true),
   `url_ttl_seconds` (default 120).
 - **FR-PREV-002**: preview URL = the existing file routes with variant `preview` (`nowo_chat_file`,

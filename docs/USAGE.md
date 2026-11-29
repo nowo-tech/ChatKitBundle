@@ -1390,7 +1390,7 @@ nowo_chat_kit:
 |---|---|---|
 | `put(ChatAttachmentPut)` | on upload, before the row is written, outside any lock | store the local file; return `ChatStoredFile` (key 1–36 of `[A-Za-z0-9._-]`, size, SHA-256); throw `ChatAttachmentRefused` (`storage_unavailable`…) to refuse |
 | `open(ChatStoredFileRef)` | by the scan and by host previews | a bounded `ChatFileStream` (ChatKit closes it) |
-| `deliver(ChatStoredFileRef, ChatFileDeliveryRequest)` | after ChatKit checked the signed URL and the reader | a `Response`: a redirect to a short-lived storage URL or the bytes (`206` for a range); ChatKit adds `nosniff`, `private, no-store`, the sandbox CSP and `Content-Disposition` |
+| `deliver(ChatStoredFileRef, ChatFileDeliveryRequest)` | after ChatKit checked the signed URL and the reader | a `ChatFileDelivery` (no HTTP type in the port): `redirect($url)` to a short-lived storage URL, `stream($fileStream)` with every byte, or `partial($fileStream, $first, $last, $total)` for a range (`206`); ChatKit builds the answer with the allow-listed `Content-Type`, `nosniff`, `private, no-store`, the sandbox CSP and `Content-Disposition`; throw for "not deliverable" (404) |
 | `delete(ChatStoredFileRef)` | after a removal or a block commits, and for a copy whose row was never written | idempotent; throw to have the sweep try again |
 | `exists(ChatStoredFileRef)` | after `delete()` | the sweep keeps the row waiting while the bytes are still there |
 
@@ -1415,8 +1415,10 @@ Clean files of messages get a preview in the message:
 - **Host previews**: implement `Contract\ChatAttachmentPreviewProviderInterface` and set `attachments.previews.provider`.
   `previews($viewer, $subjects)` is called once per message list with the clean files the reader may see and answers
   `ChatAttachmentPreview` (`frame` or `image`, width, height) per file; `render($subject, $open)` draws one preview
-  (an HTML page without scripts, or an image) from the stored bytes (`$open()`), after ChatKit checked the request. The
-subject carries the stored SHA-256 (a cache key). A provider answer whose CSP is at least as strict keeps its policy, with
+  from the stored bytes (`$open()`), after ChatKit checked the request, and returns a `ChatPreviewDocument`:
+  `ChatPreviewDocument::html($page, $policy = null)` (a page without scripts) or `::image($bytes, $mediaType)` (PNG,
+  JPEG, WebP, GIF or AVIF), at most 8 MiB; throw for "no preview". The
+subject carries the stored SHA-256 (a cache key). A page whose `$policy` is at least as strict keeps it, with
 `frame-ancestors 'self'`: `default-src 'none'`, a bare `sandbox` (no `allow-*` token), only `img-src`, `style-src`,
 `font-src`, `media-src`, `base-uri` and `form-action` besides, and only local sources (`'none'`, `data:`, `blob:`,
 `'sha256-…'` / `'nonce-…'`, `'unsafe-inline'` for `style-src`; never a host, a scheme such as `https:`, `'self'` or
@@ -1489,7 +1491,9 @@ nowo_chat_kit:
 Needs symfony/messenger: after a send or an edit commits, `Unfurl\Message\UnfurlChatMessageLinks` is queued (route it
 to an asynchronous transport); its handler asks the fetcher for the first `max_per_message` plain links that have no
 card yet and caches the answer per message and link (table `nowo_chat_message_unfurl`), then sends `message_updated`.
-A fetcher that throws or answers null means "no card".
+A fetcher that throws or answers null means "no card" (logged by class name, never the URL, and not retried). A
+database failure in the handler is left to Messenger's retry strategy and failure transport: the handler is safe to run
+again (one row per message and link, a second write is a no-op).
 
 What is kept: plain text only (control and format characters removed, title ≤ 200, description ≤ 300, site name ≤ 80
 characters) and the image only when it is a **root-relative** URL of your host (its image proxy or a signed URL); any

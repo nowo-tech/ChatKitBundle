@@ -309,6 +309,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ChatFileStream::fromResource($stream, $size)` (BC promise) for host storages: bounded reads, the resource closed with
   the stream. `ChatAttachmentRefused::STORAGE_FULL` (`storage_full`, 507; dock string in 7 locales).
   `ChatAttachmentPut` carries the conversation kind and channel key; `ChatAttachmentPreviewSubject` the stored SHA-256.
+  The ports carry no HTTP type (REQ-ARCH-001 rule 3): `deliver()` returns `Model\ChatFileDelivery` (`redirect()` to an
+  http(s) URL or a root-relative path, `stream()`, `partial()`), the preview provider's `render()` returns
+  `Model\ChatPreviewDocument` (`html($page, $policy)` or `image($bytes, $type)`, at most 8 MiB); ChatKit builds the
+  answers and serves the bytes as the attachment's allow-listed media type.
   A provider's preview CSP that is at least as strict (bare `sandbox`, `default-src 'none'`, local sources only) is kept
   (with `frame-ancestors 'self'`).
 
