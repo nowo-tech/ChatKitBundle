@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.11.0](#to-2110)
 - [To 2.10.0](#to-2100)
 - [To 2.9.0](#to-290)
 - [To 2.8.0](#to-280)
@@ -116,6 +117,24 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.11.0
+
+From **2.10.0**. Nothing to change: every addition is off or neutral by default.
+
+- **Notification previews.** `GET <prefix>/chat/v1/notifications/preview/{messageUuid}` is a new client API route
+  (scope `chat:read`); it comes with the existing `nowo_chat_kit_client_api` route import. To cap what a preview shows
+  (for example per organization), alias `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface` to your
+  implementation; the default has no maximum. Budget: `client_api.limits.previews_per_person_per_minute` (60).
+- **Desktop heartbeat.** `POST <prefix>/chat/v1/presence/desktop` records whether a desktop client can show chat
+  notifications, in ChatKit's cache pool (`cache_pool`): use a pool shared by every worker and replica (Redis) or
+  alias `Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface` to your own store. Budget:
+  `client_api.limits.presence_per_token_per_minute` (5). If your firewall lists the client API paths one by one, add
+  both new paths.
+- **Web Push.** `push_desktop_dedupe: true` skips ChatKit's Web Push for a person whose desktop client shows
+  notifications. `push_payload: ids` sends ids only (`{v, kind, id, url, tag}`): your `ChatPushSenderInterface` then
+  receives an integer `v` (the payload callback is documented as `array<string, int|string>`), and your service worker
+  fetches the text (for example through `ChatNotificationPreviewsInterface::preview()`).
 
 ## To 2.10.0
 

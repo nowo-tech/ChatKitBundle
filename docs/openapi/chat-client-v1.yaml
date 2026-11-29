@@ -2,12 +2,12 @@
 openapi: 3.1.0
 info:
   title: ChatKitBundle client API
-  version: 1.5.0
+  version: 1.6.0
   description: >-
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -601,6 +601,77 @@ paths:
           description: Signed out (or nothing to sign out). No body.
         '401': { $ref: '#/components/responses/Unauthorized' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /notifications/preview/{messageUuid}:
+    get:
+      operationId: notificationPreview
+      summary: The notification preview of one message (2.11), at the requested level clamped to the host's maximum
+      description: >-
+        Ids-only push and realtime hints name a message; the client fetches what it may show here. `level` is
+        none (default), sender or text; an unknown value is none (never 400). The answer's `level` is the effective
+        one: the stricter of the requested level and the host's maximum for the conversation. none: sender, place and
+        text null, attachments 0. sender: the author's display name and where (channel name, direct, support). text:
+        also the text as the caller may read it (at most 100 characters, #references the caller may not open as the
+        neutral "not visible") and the number of files (never their names). 404 when the message is unknown or
+        deleted, the caller may not read its conversation now, the conversation is outside the request's context, or
+        it is muted for the caller now. Scope chat:read; a budget of its own per person (previews_per_person_per_minute)
+        instead of the person's read budget.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/MessageUuid'
+        - name: level
+          in: query
+          required: false
+          schema: { type: string, enum: [none, sender, text], default: none }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NotificationPreview' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /presence/desktop:
+    post:
+      operationId: desktopPresence
+      summary: The desktop client's heartbeat (2.11), every 60 s while its notifications are on and not paused
+      description: >-
+        Tells the server whether this desktop client can show chat notifications now. Only this heartbeat counts (other
+        calls and a realtime subscription never do): while the person's last heartbeat said true less than 120 s ago,
+        the host may skip the browser's Web Push. false ends it at once. Scope chat:read; a budget of its own per token
+        (presence_per_token_per_minute, default 5) instead of the person's read budget; the server writes at most once
+        per 30 s per person.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [notifications]
+              properties:
+                notifications: { type: boolean }
+      responses:
+        '200':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, notifications, ttlSeconds, intervalSeconds]
+                properties:
+                  ok: { type: boolean, const: true }
+                  notifications: { type: boolean }
+                  ttlSeconds: { type: integer, const: 120 }
+                  intervalSeconds: { type: integer, const: 60 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -711,6 +782,24 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    NotificationPreview:
+      type: object
+      required: [ok, level, messageUuid, conversationUuid, sender, place, text, attachments]
+      properties:
+        ok: { type: boolean, const: true }
+        level: { type: string, enum: [none, sender, text], description: The effective level }
+        messageUuid: { type: string, format: uuid }
+        conversationUuid: { type: string, format: uuid }
+        sender: { type: [string, 'null'], description: "The author's display name (sender, text)" }
+        place:
+          type: [object, 'null']
+          description: Where it was written (sender, text)
+          required: [type]
+          properties:
+            type: { type: string, enum: [channel, direct, support] }
+            name: { type: string, description: The channel's name (channel only) }
+        text: { type: [string, 'null'], maxLength: 100, description: The text as the caller may read it (text; null for files only) }
+        attachments: { type: integer, minimum: 0, description: How many files (text; 0 otherwise) }
     Error:
       type: object
       required: [ok, error]

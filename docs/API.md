@@ -23,6 +23,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Errors](#errors)
 - [Worker mode and concurrency](#worker-mode-and-concurrency)
 - [Attachments (2.7)](#attachments-27)
+- [Notification previews and the desktop heartbeat (2.11)](#notification-previews-and-the-desktop-heartbeat-211)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -137,6 +138,8 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `PUT` / `DELETE conversations/{uuid}/messages/{messageUuid}/reactions/{emoji}` (2.5) | `200 {reactions, replayed}` |
 | `PATCH conversations/{uuid}/messages/{messageUuid}` `{text}` (2.5) | `200 {message, replayed}` |
 | `DELETE conversations/{uuid}/messages/{messageUuid}` (2.5) | `200 {message, replayed}` (the tombstone) |
+| `GET notifications/preview/{messageUuid}?level=none\|sender\|text` (2.11) | `{ok, level, messageUuid, conversationUuid, sender, place, text, attachments}`. See [Notification previews](#notification-previews-and-the-desktop-heartbeat-211) |
+| `POST presence/desktop` `{notifications}` (2.11) | `{ok, notifications, ttlSeconds, intervalSeconds}` |
 
 How the routes behave:
 
@@ -350,6 +353,8 @@ These budgets come on top of the person's own budgets, which are shared with the
 | the person's actions (read marks; 2.5: every write) | 240/min | `limits.actions_per_minute` |
 | per token, writes only (2.5) | 30/min | `client_api.limits.writes_per_token_per_minute` |
 | the person's sends (2.5: messages and thread replies, shared with the dock) | 30/min | `limits.send_per_minute` |
+| the person's notification previews (2.11; instead of the read budget) | 60/min | `client_api.limits.previews_per_person_per_minute` |
+| per token, the desktop heartbeat (2.11; instead of the read budget) | 5/min | `client_api.limits.presence_per_token_per_minute` |
 
 When a budget is spent, the API answers `429 rate_limited` with `Retry-After`. Limiters live in the framework's
 rate-limiter cache pool. Share it across workers (for example in Redis).
@@ -428,6 +433,64 @@ While `me.features.attachments` is true (the host turned `attachments.enabled` o
   too_many_pending|idempotency_mismatch`, `429 rate_limited`, `503 storage_unavailable`.
 - `DELETE attachments/{uuid}` removes a draft or a file of the caller's own message (edit window); 204, idempotent.
 - A message with files cannot be forwarded in v1.
+
+## Notification previews and the desktop heartbeat (2.11)
+
+Push and realtime hints name a message by its ids only; a client fetches what it may show from the server, which checks
+access **now** and applies the host's maximum.
+
+### `GET notifications/preview/{messageUuid}?level=none|sender|text`
+
+```json
+{ "ok": true, "level": "sender", "messageUuid": "…", "conversationUuid": "…",
+  "sender": "Ana García", "place": { "type": "channel", "name": "ops" },
+  "text": null, "attachments": 0 }
+```
+
+- **Levels.** `none` < `sender` < `text`. `none` (the default, and any unknown value: never `400`) answers ids only:
+  `sender`, `place`, `text` null and `attachments` 0. `sender` adds the author's display name and the place
+  (`{type: "channel", name}`, `{type: "direct"}`, `{type: "support"}`). `text` adds the text as the caller may read it —
+  at most 100 characters (grapheme clusters, the 100th an ellipsis when cut), #references the caller may not open as
+  the neutral "not visible" placeholder, `null` for a message of files only — and `attachments`, the number of files
+  (never their names).
+- **The effective level.** `level` in the answer is the stricter of the requested level and the host's maximum for the
+  conversation, from `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface::maximumFor($viewer,
+  $conversation, $contextKey)` (default: no maximum). A client asking `text` where the maximum is `none` gets no sender,
+  place or text.
+- **`404`** when the message is unknown or deleted, the caller may not read its conversation now (membership and access
+  checked at request time), the conversation is outside the request's context, or it is muted for the caller now (a
+  muted conversation never previews).
+- Scope `chat:read`. It spends a budget of its own per person (`client_api.limits.previews_per_person_per_minute`,
+  default 60) instead of the person's read budget; the per-IP and per-token budgets apply as on every route.
+- The same rules are a service, `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface`: `preview($viewer,
+  $messageUuid, $level, $contextKey)` (null = not shown) for a host that builds a browser notification from an ids-only
+  Web Push, and `canRead($viewer, $messageUuid)` (readable now; mute does not matter) for a host that links one of its
+  objects to a message.
+
+### `POST presence/desktop` `{notifications: true|false}`
+
+A desktop client sends it every 60 s while its chat notifications are on and not paused, and once with `false` when the
+person turns them off or pauses them. Answer: `{ok: true, notifications, ttlSeconds: 120, intervalSeconds: 60}`.
+
+- **Only this heartbeat counts.** Other client API calls and a realtime subscription never mark the desktop as
+  notifying. `Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface::canShowNotifications($user)` is true while the
+  person's last heartbeat said `true` less than 120 s ago; `false` ends it at once.
+- **Web Push dedupe.** With `push_desktop_dedupe: true` ChatKit's own Web Push skips a person while their desktop can
+  show notifications (the desktop client deduplicates by message uuid otherwise). A host with its own push sender asks
+  the port.
+- **Storage.** The default implementation keeps one timestamp per person in ChatKit's cache pool (`cache_pool`; share
+  it across workers and replicas, for example Redis), and writes at most once per 30 s per person. Replace the alias of
+  the interface to keep it elsewhere, or listen to `Nowo\ChatKitBundle\Event\ChatDesktopPresenceEvent` (token id,
+  person, flag and context; never the token).
+- Scope `chat:read`. Body exactly `{notifications: <bool>}` (anything else `422 invalid_notifications`). It spends a
+  budget of its own per token (`client_api.limits.presence_per_token_per_minute`, default 5; one call a minute is
+  expected) instead of the person's read budget.
+
+### Web Push without text
+
+`push_payload: ids` makes ChatKit's Web Push payload `{v: 1, kind: "chat.message", id: <message uuid>, url, tag}` (an
+opaque `tag`, no title, body, sender or file name); the receiver fetches the preview. The default `full` keeps the
+title and body payload.
 
 ## Implementing the ports (Beacon)
 
