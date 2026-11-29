@@ -1390,7 +1390,7 @@ nowo_chat_kit:
 |---|---|---|
 | `put(ChatAttachmentPut)` | on upload, before the row is written, outside any lock | store the local file; return `ChatStoredFile` (key 1–36 of `[A-Za-z0-9._-]`, size, SHA-256); throw `ChatAttachmentRefused` (`storage_unavailable`…) to refuse |
 | `open(ChatStoredFileRef)` | by the scan and by host previews | a bounded `ChatFileStream` (ChatKit closes it) |
-| `deliver(ChatStoredFileRef, ChatFileDeliveryRequest)` | after ChatKit checked the signed URL and the reader | a `ChatFileDelivery` (no HTTP type in the port): `redirect($url)` to a short-lived storage URL, `stream($fileStream)` with every byte, or `partial($fileStream, $first, $last, $total)` for a range (`206`); ChatKit builds the answer with the allow-listed `Content-Type`, `nosniff`, `private, no-store`, the sandbox CSP and `Content-Disposition`; throw for "not deliverable" (404) |
+| `deliver(ChatStoredFileRef, ChatFileDeliveryRequest)` | after ChatKit checked the signed URL and the reader | a `ChatFileDelivery` (no HTTP type in the port): `redirect($url)` to a short-lived storage URL, `stream($fileStream)` with every byte, or `partial($fileStream, $first, $last, $total)` for a range (`206`); ChatKit builds the answer: streamed bytes get the allow-listed `Content-Type`, `nosniff`, `private, no-store`, the sandbox CSP and `Content-Disposition`; **a redirect target serves the bytes itself** and must send those headers (see below); throw for "not deliverable" (404) |
 | `delete(ChatStoredFileRef)` | after a removal or a block commits, and for a copy whose row was never written | idempotent; throw to have the sweep try again |
 | `exists(ChatStoredFileRef)` | after `delete()` | the sweep keeps the row waiting while the bytes are still there |
 
@@ -1405,13 +1405,23 @@ a file. Implementations keep no per-request state (FrankenPHP worker mode).
 - **Full storage.** Throw `ChatAttachmentRefused::STORAGE_FULL` (`storage_full`, HTTP 507; the dock says "Your plan's
   file storage is full") when the plan's storage is full; `storage_unavailable` (503) for anything transient.
 - `ChatAttachmentPut` also carries the conversation's kind and channel key, and the scope resolver's target.
+- **Redirects.** After `ChatFileDelivery::redirect($url)` the browser fetches the bytes from your target, with your
+  target's headers: ChatKit's only reach the `302`. The target must answer with `ChatFileDeliveryRequest::$mediaType`,
+  `X-Content-Type-Options: nosniff`, `Content-Disposition: attachment` (`inline` only when `$request->inline`, audio and
+  video), `Cache-Control: private, no-store` and a sandbox CSP (`default-src 'none'; sandbox`). For a pre-signed bucket
+  URL, set them as response-header overrides of the signature. A root-relative target is served by your own origin:
+  never serve stored bytes inline there.
+- **Ranges.** Answer `partial()` only when `$request->range` is set, with the stored file's size as the total; anything
+  else is the uniform 404.
 
 ### Attachment previews (2.12)
 
 Clean files of messages get a preview in the message:
 
 - **Built-in** (`attachments.previews.builtin_images: true`, default): images show inline from the signed original
-  (lazy, with a `<dialog>` lightbox).
+  (lazy, with a `<dialog>` lightbox), through the `thumbnail` variant of the file routes: images of sent messages
+  only, on their own per-reader budget (the download limiter, key `nowo_chat_thumbnail_*`), and never a
+  `ChatAttachmentDownloadedEvent` (`audit_downloads` counts real downloads only).
 - **Host previews**: implement `Contract\ChatAttachmentPreviewProviderInterface` and set `attachments.previews.provider`.
   `previews($viewer, $subjects)` is called once per message list with the clean files the reader may see and answers
   `ChatAttachmentPreview` (`frame` or `image`, width, height) per file; `render($subject, $open)` draws one preview
@@ -1501,8 +1511,11 @@ other image URL is dropped, so a reader's browser never loads a third-party imag
 link only when it is http(s), with `rel="noopener noreferrer nofollow"` and no referrer.
 
 The author can *Remove preview* (`DELETE <prefix>/api/conversations/{uuid}/messages/{messageUuid}/unfurls`, CSRF; client
-API with `chat:write`): the cards become `removed` and the message is never fetched again. A deleted message loses its
-cards. Reads: `GET <prefix>/api/conversations/{uuid}/unfurls?messages=…` (one call per drawn list) and
+API with `chat:write`): the cards become `removed` and the message is never fetched again, also when it had no link yet
+and a later edit adds one. An edit that removes a link removes its card for every reader at once (cards are only
+served for links the text holds now, and the worker drops the row); a message never has more than `max_per_message`
+cards, and a link already carded is not fetched again. A deleted message loses its cards, also when it is deleted or
+its author erased while your fetcher runs. Reads: `GET <prefix>/api/conversations/{uuid}/unfurls?messages=…` (one call per drawn list) and
 `GET /chat/v1/conversations/{uuid}/unfurls`.
 
 ## Link previews

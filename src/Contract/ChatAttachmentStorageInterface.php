@@ -54,9 +54,13 @@ interface ChatAttachmentStorageInterface
     /**
      * How to deliver the bytes, after ChatKit checked the signed URL and the reader: {@see ChatFileDelivery::redirect()}
      * to a short-lived storage URL (pre-signed for at most `$request->ttlSeconds`), {@see ChatFileDelivery::stream()} with
-     * every byte, or {@see ChatFileDelivery::partial()} when `$request->range` is honoured. ChatKit builds the answer:
-     * the allow-listed `Content-Type`, `nosniff`, `Cache-Control: private, no-store`, a sandbox CSP, `Referrer-Policy` and
-     * the `Content-Disposition` (`attachment`, `inline` only for audio and video).
+     * every byte, or {@see ChatFileDelivery::partial()} only when `$request->range` is set (total = the stored size; else
+     * the uniform 404). For streamed bytes ChatKit builds the answer: the allow-listed `Content-Type`, `nosniff`,
+     * `Cache-Control: private, no-store`, a sandbox CSP, `Referrer-Policy` and the `Content-Disposition` (`attachment`,
+     * `inline` only for audio and video). A redirect target serves the bytes with its own headers, so it must send
+     * `$request->mediaType`, `nosniff`, `Content-Disposition: attachment` (`inline` only when `$request->inline`),
+     * `no-store` and a sandbox CSP itself (response-header overrides of a pre-signed URL); a root-relative target on the
+     * host's origin must never serve stored bytes inline.
      *
      * @throws RuntimeException When the file cannot be delivered (answered with the uniform 404)
      */
