@@ -128,7 +128,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
             // The person's own "message preview" choice (off: no text on lock screens), read on the shown path only.
             $level = ChatPreviewLevel::Sender;
         }
-        $preview      = new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid());
+        $preview = new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid());
         if ($level === ChatPreviewLevel::None) {
             return $preview;
         }

@@ -135,7 +135,7 @@ final class ChatClientNotificationsTest extends DatabaseTestCase
         $dm   = $this->chat()->openDirect($this->ana, $this->bea);
         $buzz = $this->chat()->buzz($this->ana, $dm);
         self::assertSame('Ana sent you a buzz', $this->ok('GET', self::API . '/notifications/preview/' . $buzz->getUuid() . '?level=text', 'bea-token')['text']);
-        $line = $this->chat()->postSystemLine($dm, 'chat.buzz_received', 'NowoChatKitBundle', ['name' => 'X']);
+        $line   = $this->chat()->postSystemLine($dm, 'chat.buzz_received', 'NowoChatKitBundle', ['name' => 'X']);
         $system = $this->ok('GET', self::API . '/notifications/preview/' . $line->getUuid() . '?level=text', 'bea-token');
         self::assertSame(['sender' => null, 'place' => ['type' => 'direct'], 'text' => null, 'attachments' => 0], self::fields($system));
         // A message without text (files only): no text, never a file name.
