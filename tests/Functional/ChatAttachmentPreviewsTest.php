@@ -13,6 +13,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentScan;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentSigner;
 use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
 use Nowo\ChatKitBundle\Event\ChatAttachmentDownloadedEvent;
+use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -21,9 +22,11 @@ use Nowo\ChatKitBundle\Security\ChatVoter;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestPreviewProvider;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestScanner;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use ReflectionProperty;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\EventDispatcher\EventDispatcher;
 use Symfony\Component\HttpFoundation\Request;
@@ -194,6 +197,53 @@ final class ChatAttachmentPreviewsTest extends DatabaseTestCase
         self::assertCount(1, $seen, 'a download is audited');
         $textThumb = $this->get(ChatAttachmentSigner::class)->sign($pdf, 'thumbnail', $this->luis->getChatPublicId(), null, null, 4_102_444_800);
         self::assertSame(404, $this->get(ChatAttachmentDownloads::class)->respond(new Request(['e' => '4102444800', 's' => $textThumb]), $pdf, 'thumbnail', $this->luis)->getStatusCode(), 'not an image');
+    }
+
+    public function testAFormerMemberGetsNoPreviewNoThumbnailAndNoUrlSignedBefore(): void
+    {
+        // Audit ZEU-v-I2 (ZEU-I4 remainder): forViewer() and the `preview` / `thumbnail` variants for a former member.
+        $chat    = $this->get(ChatService::class);
+        $channel = $chat->openChannel($this->ana, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $chat->openChannel($this->luis, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $pdf = $this->clean($channel->getUuid(), 'a.txt', 'aaa');
+        $png = $this->clean($channel->getUuid(), 'b.png', (string) base64_decode(self::PNG, true));
+        $this->get(ChatAttachments::class)->send($this->ana, $channel->getUuid(), 'x', [$pdf, $png]);
+        $previews               = $this->get(ChatAttachmentPreviews::class);
+        $downloads              = $this->get(ChatAttachmentDownloads::class);
+        $provider               = $this->get(TestPreviewProvider::class);
+        $preview                = $previews->forViewer($this->luis, [$pdf])[$pdf]['url'];
+        $provider->failPreviews = true;
+        $thumb                  = $previews->forViewer($this->luis, [$png])[$png]['url'];
+        $provider->failPreviews = false;
+        self::assertStringContainsString('/thumbnail?e=', $thumb);
+        self::assertSame(200, $downloads->respond($this->signed($preview), $pdf, 'preview', $this->luis)->getStatusCode());
+        self::assertSame(200, $downloads->respond($this->signed($thumb), $png, 'thumbnail', $this->luis)->getStatusCode());
+
+        // Luis leaves the project: the channel's provider no longer lets him use it.
+        (new ReflectionProperty(TestUser::class, 'name'))->setValue($this->luis, 'Stranger Luis');
+        self::assertSame([], $previews->forViewer($this->luis, [$pdf, $png]));
+        self::assertSame([], $previews->originals($this->luis, [$pdf, $png]));
+        self::assertSame(404, $downloads->respond($this->signed($preview), $pdf, 'preview', $this->luis)->getStatusCode(), 'a URL signed while a member');
+        self::assertSame(404, $downloads->respond($this->signed($thumb), $png, 'thumbnail', $this->luis)->getStatusCode(), 'a URL signed while a member');
+        self::assertSame(200, $downloads->respond($this->signed($previews->forViewer($this->ana, [$pdf])[$pdf]['url']), $pdf, 'preview', $this->ana)->getStatusCode(), 'members keep theirs');
+    }
+
+    public function testWithoutBuiltinImagesNoThumbnailIsServed(): void
+    {
+        // Audit ZEU-v-I3: `previews.builtin_images: false` serves no thumbnail, not even for a URL signed before.
+        $dm  = $this->get(ChatService::class)->openDirect($this->ana, $this->luis);
+        $png = $this->clean($dm->getUuid(), 'b.png', (string) base64_decode(self::PNG, true));
+        $this->get(ChatAttachments::class)->send($this->ana, $dm->getUuid(), 'x', [$png]);
+        $provider               = $this->get(TestPreviewProvider::class);
+        $provider->failPreviews = true;
+        $thumb                  = $this->get(ChatAttachmentPreviews::class)->forViewer($this->luis, [$png])[$png]['url'];
+        $off                    = new ChatAttachmentPreviews($this->get(ChatAttachmentRepository::class), $this->get(ChatConversationRepository::class), $this->get(ChatVoter::class), $this->get(ChatAccess::class), $this->get(ChatAttachments::class), $this->get(ChatAttachmentSigner::class), new ChatAttachmentOptions(builtinImagePreviews: false), $this->get(StorageKitChatAttachmentStorage::class), $this->router());
+        self::assertSame([], $off->forViewer($this->luis, [$png]), 'no built-in preview is offered');
+        $provider->failPreviews = false;
+        $downloads              = new ChatAttachmentDownloads($this->get(ChatAttachments::class), $this->get(ChatAttachmentSigner::class), new ChatAttachmentOptions(builtinImagePreviews: false), $this->get(StorageKitChatAttachmentStorage::class));
+        self::assertSame(404, $downloads->respond($this->signed($thumb), $png, 'thumbnail', $this->luis)->getStatusCode());
+        $original = $this->get(ChatAttachments::class)->downloadUrl($this->luis, $png)->url;
+        self::assertSame(200, $downloads->respond($this->signed($original), $png, 'original', $this->luis)->getStatusCode(), 'the audited download still works');
     }
 
     public function testTheWebRouteAndTheClientApiCarryPreviews(): void

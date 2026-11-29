@@ -1,13 +1,13 @@
-# ChatKitBundle client API v1 (2.4; 2.5 writes; 2.6 typed cards; 2.7 attachments). Kept in step with the routes by ChatClientApiOpenApiTest. See docs/API.md.
+# ChatKitBundle client API v1 (2.4; 2.5 writes; 2.6 typed cards; 2.7 attachments; 2.13 mute, members, references, mentions). Kept in step with the routes by ChatClientApiOpenApiTest. See docs/API.md.
 openapi: 3.1.0
 info:
   title: ChatKitBundle client API
-  version: 1.6.0
+  version: 1.7.0
   description: >-
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send; (2.13) mute / unmute, the member and #reference searches and the mentions feed. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -439,6 +439,177 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/mute:
+    post:
+      operationId: mute
+      summary: Mutes the conversation for the caller (2.13, scope chat:write, as the web UI)
+      description: >-
+        Only the caller's own participant row changes. Without `minutes` (or with an empty body) the mute lasts until
+        the caller unmutes. Idempotent by itself (no Idempotency-Key). 404 while client_api.writes is off.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                minutes: { type: integer, minimum: 1, maximum: 525600 }
+      responses:
+        '200': { $ref: '#/components/responses/Muted' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: unmute
+      summary: Unmutes the conversation for the caller (2.13, scope chat:write)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+      responses:
+        '200': { $ref: '#/components/responses/Muted' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/members:
+    get:
+      operationId: members
+      summary: The members the caller may @mention, filtered by name (2.13, as the web UI)
+      description: The people who may read the conversation now, without the caller, sorted by name, at most limits.membersMax (20).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 80 }, description: Part of the name (case insensitive). }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, members]
+                properties:
+                  ok: { type: boolean, const: true }
+                  members:
+                    type: array
+                    items:
+                      type: object
+                      required: [uuid, name, initials, avatarUrl, status, statusText, statusEmoji]
+                      properties:
+                        uuid: { type: string }
+                        name: { type: string }
+                        initials: { type: string }
+                        avatarUrl: { type: [string, 'null'] }
+                        status: { type: string, description: 'online, away, busy or offline (offline when the caller hides their own presence)' }
+                        statusText: { type: [string, 'null'] }
+                        statusEmoji: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/references:
+    get:
+      operationId: references
+      summary: The #references the caller may insert in the conversation (2.13, as the web UI)
+      description: >-
+        Without `type`: the commands offered here. With `type` (a key, or `*`) and `q`: the items every person of the
+        conversation's audience may open. An empty result says nothing about what exists. Spends the person's
+        reference budget, shared with the web UI. 404 (no budget spent) while the host has no reference provider
+        (me.features.references is false then).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - { name: type, in: query, required: false, schema: { type: string } }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 80 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, types, references]
+                properties:
+                  ok: { type: boolean, const: true }
+                  types:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, label, icon]
+                      properties:
+                        key: { type: string }
+                        label: { type: string }
+                        icon: { type: string }
+                  references:
+                    type: array
+                    items:
+                      type: object
+                      required: [type, id, title, url, subtitle, badge, tone]
+                      properties:
+                        type: { type: string }
+                        id: { type: string }
+                        title: { type: string }
+                        url: { type: [string, 'null'], description: A same-origin path or an http(s) URL; null otherwise. }
+                        subtitle: { type: string }
+                        badge: { type: string }
+                        tone: { type: string }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /mentions:
+    get:
+      operationId: mentions
+      summary: The messages that mention the caller, newest first, a page at a time (2.13)
+      description: >-
+        Same visibility and context rules as /conversations: conversations the caller may read now that the request's
+        context includes; deleted messages are left out, and thread replies while threads are off. Follow nextCursor
+        until it is null; a page may hold fewer rows than limit, or none. Mentions are read with the conversation
+        (POST conversations/{uuid}/read).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: unread, in: query, required: false, description: 1 lists unread mentions only., schema: { type: boolean, default: false } }
+        - { name: cursor, in: query, required: false, description: The nextCursor of the previous page., schema: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$' } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 30 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, mentions, nextCursor]
+                properties:
+                  ok: { type: boolean, const: true }
+                  mentions:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, unread, createdAt, readAt, conversation, message]
+                      properties:
+                        id: { type: integer }
+                        unread: { type: boolean }
+                        createdAt: { type: string, format: date-time }
+                        readAt: { type: [string, 'null'], format: date-time }
+                        conversation: { $ref: '#/components/schemas/Conversation' }
+                        message: { $ref: '#/components/schemas/Message' }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /conversations/{uuid}/attachments:
     post:
       operationId: uploadAttachment
@@ -858,7 +1029,7 @@ components:
         token and active account, but the host's resolver says the chat is closed to the person, a permission lost after
         pairing: message and module=chat, no WWW-Authenticate; the client hides the chat and keeps its token), read_only, edit_forbidden,
         delete_forbidden (403, writes); not_found (404, audited; also every write route while client_api.writes is
-        off); invalid_message_id, 2.11 invalid_notifications (422).
+        off); invalid_message_id, 2.11 invalid_notifications, 2.13 invalid_mute and unsupported_field of a mute body (422).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -888,6 +1059,16 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    Muted:
+      description: 2.13 — the caller's mute after the change.
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [ok, mutedUntil]
+            properties:
+              ok: { type: boolean, const: true }
+              mutedUntil: { type: [string, 'null'], format: date-time, description: 'The mute end (9999-12-31T23:59:59+00:00: until unmuted); null when not muted.' }
     Conflict:
       description: A lock conflict (code CONFLICT_001, Retry-After); retry.
       content:
@@ -961,6 +1142,10 @@ components:
             previews: { type: boolean, description: '2.12: files may carry urls.preview and preview.' }
             filesTab: { type: boolean, description: '2.12: GET /conversations/{uuid}/files and /links are offered.' }
             unfurls: { type: boolean, description: '2.12: GET /conversations/{uuid}/unfurls and DELETE .../messages/{messageUuid}/unfurls are offered.' }
+            mute: { type: boolean, description: '2.13: POST|DELETE /conversations/{uuid}/mute is offered (needs chat:write).' }
+            members: { type: boolean, description: '2.13: GET /conversations/{uuid}/members is offered.' }
+            references: { type: boolean, description: '2.13: GET /conversations/{uuid}/references is offered: the host has at least one reference provider (false: the route answers 404).' }
+            mentions: { type: boolean, description: '2.13: GET /mentions is offered.' }
         limits:
           type: object
           properties:
@@ -969,6 +1154,9 @@ components:
             textMaxLength: { type: integer, description: '2.5: longest text of a write, in characters.' }
             editWindowSeconds: { type: integer, description: '2.5: one may edit or delete one''s own message this long after sending it.' }
             idempotencyKeyMaxLength: { type: integer }
+            muteMaxMinutes: { type: integer, description: '2.13: the longest timed mute.' }
+            membersMax: { type: integer, description: '2.13: the most people GET …/members answers.' }
+            mentionsPageMax: { type: integer, description: '2.13: the largest limit of GET /mentions.' }
             attachments:
               type: object
               description: 2.7 — present while me.features.attachments is true.

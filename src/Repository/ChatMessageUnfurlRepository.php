@@ -9,6 +9,7 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\ParameterType;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
@@ -167,12 +168,20 @@ class ChatMessageUnfurlRepository extends ServiceEntityRepository
     /**
      * 2.12 (audit ZEU-L1): whether the message still exists and is not deleted (a tombstone of an erased author is
      * deleted), read from the database, not from the identity map.
+     *
+     * 2.13 (audit ZEU-v-I1): on PostgreSQL the read is `FOR SHARE`. Under READ COMMITTED a plain read does not wait for a
+     * delete or an erasure that already tombstoned the row but has not committed (and the card's foreign key check only
+     * takes `KEY SHARE`, which the tombstone `UPDATE` does not block), so the card could survive. `FOR SHARE` waits for
+     * that transaction and then reads the committed tombstone. MySQL and MariaDB are not affected (the erasure's locks
+     * hold the card's insert until it commits) and SQLite serialises writers, so they keep the plain read.
      */
     public function messageIsLive(int $messageId): bool
     {
-        $table = $this->getEntityManager()->getClassMetadata(ChatMessage::class)->getTableName();
+        $table      = $this->getEntityManager()->getClassMetadata(ChatMessage::class)->getTableName();
+        $connection = $this->getEntityManager()->getConnection();
+        $lock       = $connection->getDatabasePlatform() instanceof PostgreSQLPlatform ? ' FOR SHARE' : '';
 
-        return $this->getEntityManager()->getConnection()->fetchOne('SELECT 1 FROM ' . $table . ' WHERE id = ? AND deleted_at IS NULL', [$messageId], [ParameterType::INTEGER]) !== false;
+        return $connection->fetchOne('SELECT 1 FROM ' . $table . ' WHERE id = ? AND deleted_at IS NULL' . $lock, [$messageId], [ParameterType::INTEGER]) !== false;
     }
 
     /** The table name (with `doctrine.table_prefix`). */

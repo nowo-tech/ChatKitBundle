@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\ClientApi;
 
 use Closure;
+use DateInterval;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use JsonException;
@@ -19,10 +20,12 @@ use Nowo\ChatKitBundle\Card\ChatCards;
 use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
+use Nowo\ChatKitBundle\Controller\ChatApiController;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatIdempotencyKey;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Model\ChatAttachmentUrl;
@@ -31,13 +34,16 @@ use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientContext;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Model\ChatLinkPreview;
+use Nowo\ChatKitBundle\Model\ChatReference;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Port\ChatChannelPort;
 use Nowo\ChatKitBundle\Port\ChatRealtimePort;
+use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Realtime\ChatPresence;
 use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Realtime\ChatTopics;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
+use Nowo\ChatKitBundle\Repository\ChatMessageMentionRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
@@ -58,6 +64,7 @@ use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\RateLimiter\RateLimit;
 use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use Symfony\Component\Routing\Attribute\Route;
 
@@ -81,10 +88,17 @@ use function is_array;
 use function is_int;
 use function is_string;
 use function json_decode;
+use function max;
 use function mb_check_encoding;
+use function mb_strtolower;
+use function mb_substr;
 use function min;
 use function preg_match;
+use function str_contains;
 use function strlen;
+use function strnatcasecmp;
+use function trim;
+use function usort;
 
 use const DATE_ATOM;
 use const JSON_THROW_ON_ERROR;
@@ -127,6 +141,13 @@ final readonly class ChatClientApiController
     /** Link previews per message (as the dock) and per response; the provider takes 10 URLs per call. */
     public const int PREVIEWS_PER_MESSAGE = 3;
     public const int PREVIEWS_MAX         = 30;
+
+    /** 2.13: mentions per page by default, and at most. */
+    public const int MENTIONS_PAGE     = 30;
+    public const int MENTIONS_PAGE_MAX = 100;
+
+    /** 2.13: the only field of a mute body (`POST conversations/{uuid}/mute`). */
+    public const array MUTE_FIELDS = ['minutes'];
 
     /** Lifetime of a realtime subscriber token, as the web UI's. */
     public const string REALTIME_TTL = '+15 minutes';
@@ -178,6 +199,9 @@ final readonly class ChatClientApiController
      * @param RateLimiterFactoryInterface|null $bytesLimiter 2.7: uploaded KiB per person and hour (shared with the dock)
      * @param ChatAttachmentPreviews|null $previews 2.12: `urls.preview` and `preview` of the files (one batch per page)
      * @param ChatLinkUnfurls|null $unfurls 2.12: link cards (`features.unfurls`)
+     * @param RateLimiterFactoryInterface|null $referenceLimiter 2.13: #reference searches per person (shared with the web UI)
+     * @param ChatMessageMentionRepository|null $mentions 2.13: the mentions feed (`features.mentions`)
+     * @param ChatNotifier|null $notifier 2.13: the caller's other tabs and devices refresh their list after a mute
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -215,6 +239,10 @@ final readonly class ChatClientApiController
         private ?RateLimiterFactoryInterface $bytesLimiter = null,
         private ?ChatAttachmentPreviews $previews = null,
         private ?ChatLinkUnfurls $unfurls = null,
+        #[Autowire(service: 'limiter.nowo_chat_reference')]
+        private ?RateLimiterFactoryInterface $referenceLimiter = null,
+        private ?ChatMessageMentionRepository $mentions = null,
+        private ?ChatNotifier $notifier = null,
     ) {
     }
 
@@ -272,6 +300,13 @@ final readonly class ChatClientApiController
                 'previews' => $this->previews instanceof ChatAttachmentPreviews,
                 'filesTab' => $this->attachments instanceof ChatAttachments && $this->attachmentOptions?->filesTab === true,
                 'unfurls'  => $this->unfurls instanceof ChatLinkUnfurls,
+                // 2.13: POST|DELETE conversations/{uuid}/mute (chat:write), GET conversations/{uuid}/members and
+                // /references, GET mentions.
+                'mute'    => $this->guard->writes(),
+                'members' => true,
+                // Audit ZEY-I1: true only while the host has at least one reference provider.
+                'references' => $this->references?->isEnabled() === true,
+                'mentions'   => $this->mentions instanceof ChatMessageMentionRepository,
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -280,6 +315,10 @@ final readonly class ChatClientApiController
                 'textMaxLength'           => ChatMessage::MAX_LENGTH,
                 'editWindowSeconds'       => ChatMessage::EDIT_WINDOW_SECONDS,
                 'idempotencyKeyMaxLength' => ChatIdempotencyKey::MAX_KEY_LENGTH,
+                // 2.13: the longest timed mute, the people a member search answers and the mentions page.
+                'muteMaxMinutes'  => ChatApiController::MAX_MUTE_MINUTES,
+                'membersMax'      => ChatApiController::MEMBERS_LIMIT,
+                'mentionsPageMax' => self::MENTIONS_PAGE_MAX,
             ] + ($this->attachmentOptions instanceof ChatAttachmentOptions && $this->attachments instanceof ChatAttachments ? ['attachments' => [
                 'maxBytes'      => $this->attachmentOptions->effectiveMaxBytes(),
                 'maxPerMessage' => $this->attachmentOptions->maxPerMessage,
@@ -497,6 +536,206 @@ final readonly class ChatClientApiController
             'replyCount' => $root->getThreadReplyCount(),
             'readUpTo'   => $page['readUpTo'],
             'following'  => $page['following'],
+        ]);
+    }
+
+    /**
+     * 2.13: mutes the conversation for the caller (`POST`, JSON `{minutes}`: 1 to `limits.muteMaxMinutes`; without it,
+     * or with an empty body, until they unmute) or unmutes it (`DELETE`), exactly as the web UI's
+     * `POST|DELETE conversations/{uuid}/mute`: only the caller's own participant row changes, in one transaction under
+     * the conversation's lock (REQ-RUNTIME-003; a lock conflict answers 409 `CONFLICT_001` + Retry-After, nothing
+     * written). Same access as reading the conversation in the request's context (anything else 404). Needs `chat:write`
+     * and `client_api.writes` (404 otherwise); idempotent by itself, so no `Idempotency-Key`. The caller's other tabs and
+     * devices refresh their list; ChatClientApiWriteEvent `mute` / `unmute` is dispatched after the commit.
+     *
+     * @param string $uuid Conversation uuid
+     * @param Request $request JSON body `{minutes?}` (POST)
+     *
+     * @return JsonResponse `{ok, mutedUntil}` (ISO 8601, or null when not muted)
+     */
+    #[Route('/conversations/{uuid}/mute', name: 'mute', requirements: ['uuid' => self::UUID], methods: ['POST', 'DELETE'])]
+    public function mute(string $uuid, Request $request): JsonResponse
+    {
+        // The guard answers 404 for a `chat:write` route while `client_api.writes` is off.
+        $call         = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_WRITE, ChatClientApiGuard::BUDGET_ACTION);
+        $user         = $call->principal->user;
+        $conversation = $this->find($request, $call, $uuid);
+        $until        = null;
+        if ($request->getMethod() === Request::METHOD_POST) {
+            $data = $request->getContent() === '' ? [] : $this->payload($request);
+            $this->deny(array_diff_key($data, array_flip(self::MUTE_FIELDS)) !== [], 'unsupported_field', Response::HTTP_UNPROCESSABLE_ENTITY);
+            $minutes = $data['minutes'] ?? null;
+            $this->deny($minutes !== null && (!is_int($minutes) || $minutes < 1 || $minutes > ChatApiController::MAX_MUTE_MINUTES), 'invalid_mute', Response::HTTP_UNPROCESSABLE_ENTITY);
+            $until = is_int($minutes) ? $this->clock->now()->add(new DateInterval('PT' . $minutes . 'M')) : new DateTimeImmutable(ChatApiController::MUTED_FOREVER);
+        }
+        $chat = $this->chat;
+        $this->writing(static fn (): mixed => $chat->mute($user, $conversation, $until));
+        $this->notifier?->listChanged($user);
+        $this->guard->written($request, $call, $until instanceof DateTimeImmutable ? ChatClientApiWriteEvent::MUTE : ChatClientApiWriteEvent::UNMUTE, $conversation->getUuid(), null, false);
+
+        return $this->json(['ok' => true, 'mutedUntil' => $until?->format(DATE_ATOM)]);
+    }
+
+    /**
+     * 2.13: the members of the conversation the caller may @mention, as the web UI's `GET conversations/{uuid}/members`:
+     * the people who may read it now, without the caller, filtered by name (`?q=`, at most 80 characters, case
+     * insensitive), sorted by name, at most `limits.membersMax`. Presence follows the caller's own presence setting.
+     *
+     * @param string $uuid Conversation uuid
+     * @param Request $request The request (query `q`)
+     *
+     * @return JsonResponse `{ok, members: list<{uuid, name, initials, avatarUrl, status, statusText, statusEmoji}>}`
+     */
+    #[Route('/conversations/{uuid}/members', name: 'members', requirements: ['uuid' => self::UUID], methods: ['GET'])]
+    public function members(string $uuid, Request $request): JsonResponse
+    {
+        $call         = $this->guard->authenticate($request);
+        $user         = $call->principal->user;
+        $conversation = $this->find($request, $call, $uuid);
+        $query        = mb_strtolower(mb_substr(trim((string) $request->query->get('q', '')), 0, 80));
+        $members      = array_values(array_filter(
+            $this->recipients->of($conversation),
+            static fn (ChatUserInterface $member): bool => !ChatUserReferences::same($member, $user)
+                && ($query === '' || str_contains(mb_strtolower($member->getChatDisplayName()), $query)),
+        ));
+        usort($members, static fn (ChatUserInterface $a, ChatUserInterface $b): int => strnatcasecmp($a->getChatDisplayName(), $b->getChatDisplayName()));
+        $members  = array_slice($members, 0, ChatApiController::MEMBERS_LIMIT);
+        $statuses = $this->presence->statusOf($members);
+        $shows    = $this->settings->forUser($user)->isPresenceVisible();
+        $this->presenter->primeAvatars($members);
+
+        return $this->json(['ok' => true, 'members' => array_map(function (ChatUserInterface $member) use ($statuses, $shows): array {
+            $status = ChatPresence::forViewer($statuses[$member->getChatPublicId()] ?? null, $shows);
+
+            return [
+                'uuid'        => $member->getChatPublicId(),
+                'name'        => $member->getChatDisplayName(),
+                'initials'    => $member->getChatInitials(),
+                'avatarUrl'   => $this->presenter->avatarUrl($member),
+                'status'      => $status['status'],
+                'statusText'  => $status['text'],
+                'statusEmoji' => $status['emoji'],
+            ];
+        }, $members)]);
+    }
+
+    /**
+     * 2.13: the #references the caller may insert, as the web UI's `GET conversations/{uuid}/references` (an enumeration
+     * surface: the person's reference budget, shared with the web UI, applies; 429 + Retry-After). Without `type`: the
+     * commands offered here. With `type` (a key, or `*`) and `q` (at most 80 characters): the items every person of the
+     * conversation's audience may open (the caller, and the other person of a direct conversation). An empty result says
+     * nothing about what exists. `url` is null unless it is a safe link. 404 while the host has no reference provider
+     * (`me.features.references` false).
+     *
+     * @param string $uuid Conversation uuid
+     * @param Request $request The request (query `type`, `q`)
+     *
+     * @return JsonResponse `{ok, types: list<{key, label, icon}>, references: list<{type, id, title, url, subtitle, badge, tone}>}`
+     */
+    #[Route('/conversations/{uuid}/references', name: 'references', requirements: ['uuid' => self::UUID], methods: ['GET'])]
+    public function references(string $uuid, Request $request): JsonResponse
+    {
+        $call       = $this->guard->authenticate($request);
+        $references = $this->references;
+        // Audit ZEY-I1: 404 while the host has no reference provider (`me.features.references` is false then).
+        if (!$references instanceof ChatReferences || !$references->isEnabled()) {
+            $this->guard->notFound($request, $call);
+        }
+        $user         = $call->principal->user;
+        $conversation = $this->find($request, $call, $uuid);
+        $limit        = $this->referenceLimiter?->create('nowo_chat_reference_' . $user->getChatPublicId())->consume();
+        if ($limit instanceof RateLimit && !$limit->isAccepted()) {
+            throw new ChatApiException('rate_limited', Response::HTTP_TOO_MANY_REQUESTS, headers: ['Retry-After' => (string) max(1, $limit->getRetryAfter()->getTimestamp() - $this->clock->now()->getTimestamp())]);
+        }
+        $scope = $references->scopeFor($conversation, $user);
+        $type  = (string) $request->query->get('type', '');
+        $query = mb_substr(trim((string) $request->query->get('q', '')), 0, 80);
+
+        return $this->json([
+            'ok'         => true,
+            'types'      => $type === '' ? $references->types($scope) : [],
+            'references' => $type === '' ? [] : array_map(static fn (ChatReference $reference): array => [
+                'type'     => $reference->type,
+                'id'       => $reference->id,
+                'title'    => $reference->title,
+                'url'      => ChatReferences::isSafeLink($reference->url) ? $reference->url : null,
+                'subtitle' => $reference->subtitle,
+                'badge'    => $reference->badge,
+                'tone'     => $reference->toArray()['tone'],
+            ], $references->search($scope, $type, $query)),
+        ]);
+    }
+
+    /**
+     * 2.13: the messages that mention the caller (their @mention and the `@channel` / `@here` group mentions they
+     * received), newest first, a page at a time: follow `nextCursor` until it is null (`?unread=1`: unread ones only;
+     * `limit` 1–100, default 30). Same visibility and context rules as `conversations`: the conversations the person may
+     * read now (ChatVoter::VIEW) that the request's context includes; deleted messages are left out, and thread replies
+     * while threads are off. As in the list, a page may hold fewer rows than `limit`, or none, when the rows it scanned
+     * were not visible. Each row carries the conversation as the list shows it and the message as the timeline does.
+     * Mentions are read when the conversation is read (`POST conversations/{uuid}/read`).
+     *
+     * @param Request $request The request (query `unread`, `cursor`, `limit`)
+     *
+     * @return JsonResponse `{ok, mentions: list<{id, unread, createdAt, readAt, conversation, message}>, nextCursor}`
+     */
+    #[Route('/mentions', name: 'mentions', methods: ['GET'])]
+    public function mentions(Request $request): JsonResponse
+    {
+        $call     = $this->guard->authenticate($request);
+        $mentions = $this->mentions;
+        if (!$mentions instanceof ChatMessageMentionRepository) { // @codeCoverageIgnore
+            // Defensive: the bundle always wires it; a controller built by hand without it serves no feed.
+            $this->guard->notFound($request, $call); // @codeCoverageIgnore
+        }
+        $user     = $call->principal->user;
+        $limit    = $this->limit($request, self::MENTIONS_PAGE, self::MENTIONS_PAGE_MAX);
+        $cursor   = $request->query->get('cursor');
+        $position = null;
+        if ($cursor !== null) {
+            $position = ChatClientCursor::readMention((string) $cursor);
+            $this->deny($position === null, 'invalid_cursor', Response::HTTP_BAD_REQUEST);
+        }
+        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $scan        = $mentions->findPageForUser($user, $channelKeys, $this->access->isSupportAgent($user), $limit + 1, $position[0] ?? null, $position[1] ?? null, $request->query->getBoolean('unread'));
+        $page        = array_slice($scan, 0, $limit);
+        $nextCursor  = count($scan) > $limit ? ChatClientCursor::afterMention($page[count($page) - 1]) : null;
+        $threads     = $this->threads instanceof ChatThreads && $this->threads->enabled();
+        $visible     = [];
+        $kept        = [];
+        foreach ($page as $mention) {
+            $message      = $mention->getMessage();
+            $conversation = $message->getConversation();
+            $id           = (int) $conversation->getId();
+            if (!$mentions->isExactlyFor($mention, $user, $channelKeys) || $message->isDeleted() || (!$threads && $message->getThreadRoot() instanceof ChatMessage)) {
+                continue;
+            }
+            $visible[$id] ??= $this->isVisible($call, $conversation) ? $conversation : false;
+            if ($visible[$id] !== false) {
+                $kept[] = $mention;
+            }
+        }
+        $conversations    = array_values(array_filter($visible, static fn (ChatConversation|false $conversation): bool => $conversation !== false));
+        $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $conversations);
+        [$closed, $muted] = $this->participantStates($user, $ids);
+        $rows             = [];
+        foreach ($this->presentList($call, $conversations, $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids), $muted, false) as $i => $row) {
+            $id        = $ids[$i];
+            $rows[$id] = ['archived' => isset($closed[$id])] + $row;
+        }
+        $messages = $this->presentMessages($user, array_map(static fn (ChatMessageMention $mention): ChatMessage => $mention->getMessage(), $kept), $call->contextKey, $call->principal->tokenId);
+
+        return $this->json([
+            'ok'       => true,
+            'mentions' => array_map(static fn (ChatMessageMention $mention, array $message): array => [
+                'id'           => (int) $mention->getId(),
+                'unread'       => $mention->isUnread(),
+                'createdAt'    => $mention->getCreatedAt()->format(DATE_ATOM),
+                'readAt'       => $mention->getReadAt()?->format(DATE_ATOM),
+                'conversation' => $rows[(int) $mention->getMessage()->getConversation()->getId()],
+                'message'      => $message,
+            ], $kept, $messages),
+            'nextCursor' => $nextCursor,
         ]);
     }
 
