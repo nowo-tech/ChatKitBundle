@@ -9,8 +9,8 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 
 /**
- * Works out the retention window of one purge run: the host's RetentionPolicyProviderInterface answer when it gives a
- * usable one, else the configured `retention_days`, never below MIN_DAYS nor above MAX_DAYS. Nothing is remembered: every call asks the
+ * Works out the retention window of one purge run: the RetentionPolicyProviderInterface answer when it gives one
+ * (2.14: an answer below 1 stops the run), else the configured `retention_days`, never below MIN_DAYS nor above MAX_DAYS. Nothing is remembered: every call asks the
  * provider again (worker safe; the object only holds its readonly collaborators).
  */
 final readonly class ChatRetention
@@ -35,9 +35,11 @@ final readonly class ChatRetention
 
     /**
      * Retention in days for this run. Exceptions of the provider propagate (the run must stop, not fall back).
-     * A configured value below 1 (while the provider gave nothing usable) throws: the run must not purge.
+     * A configured value below 1 (while the provider gave nothing) throws: the run must not purge. 2.14: so does a
+     * provider answer below 1 (it used to fall back to the configured value).
      *
      * @throws InvalidRetentionConfigurationException When the configured `retention_days` is 0 or negative
+     * @throws RetentionUnavailableException When the provider answers 0 or a negative number
      *
      * @return int Days, between MIN_DAYS and MAX_DAYS
      */
@@ -48,11 +50,12 @@ final readonly class ChatRetention
         $asked  = $this->provider?->retentionDays();
         if ($asked !== null) {
             if ($asked < 1) {
-                $this->logger->warning('Chat retention provider returned an unusable value; the configured retention applies.', ['provider_days' => $asked, 'configured_days' => $this->configuredDays]);
-            } else {
-                $days   = $asked;
-                $source = 'provider';
+                // 2.14 (REQ-RUNTIME-004 rule 9): the retention deletes data, so an unusable answer of the provider stops
+                // the run instead of falling back to the configured value (which could be shorter than the one meant).
+                throw new RetentionUnavailableException('RetentionPolicyProviderInterface', 'the provider returned 0 or a negative number of days');
             }
+            $days   = $asked;
+            $source = 'provider';
         }
         if ($source === 'configuration' && $days < 1) {
             // 1.31.1: a configured value that is not a positive number is an operator error (an `%env(int:…)%` that coerced

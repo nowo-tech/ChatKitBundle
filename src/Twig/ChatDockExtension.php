@@ -30,6 +30,7 @@ use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Symfony\Bundle\SecurityBundle\Security;
@@ -127,6 +128,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * @param array<string, mixed> $messageMenu 1.35: `message_menu` (quick reactions, items and their order)
      * @param bool $searchDockEntry 1.37: the dock header links to message search (`search.enabled` and `search.dock_entry`)
      * @param bool $searchConversationEntry 1.40: each conversation header opens the search modal (`search.enabled` and `search.conversation_entry`)
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `web_ui.channels_url` asked on every render; null keeps $channelsUrl
      */
     public function __construct(
         private readonly Security $security,
@@ -169,6 +171,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         private readonly ?ChatAttachmentOptions $attachmentOptions = null,
         private readonly ?ChatAttachmentTypes $attachmentTypes = null,
         private readonly ?ChatLinkUnfurls $unfurls = null,
+        private readonly ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -350,7 +353,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             // 1.19: links (absent when the feature is off).
             'links' => $this->linksConfig(),
             'i18n'  => $this->strings($locale),
-        ] + ($this->channelsUrl === null || preg_match(Configuration::CHANNELS_URL_PATTERN, $this->channelsUrl) !== 1 ? [] : ['channelsUrl' => $this->channelsUrl])
+        ] + $this->channelsUrlConfig()
             + $this->sidebarConfig()
             + $this->contextMenuConfig()
             + $this->slotsConfig()
@@ -484,6 +487,19 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             // UiKit's asset package is not registered: the host loads the runtime (the kebab still works).
             return [];
         }
+    }
+
+    /**
+     * 1.24: `channelsUrl` (only when set and a path or an absolute http(s) URL); 2.14: read from the runtime settings on
+     * every render.
+     *
+     * @return array{channelsUrl?: string}
+     */
+    private function channelsUrlConfig(): array
+    {
+        $url = $this->runtimeSettings instanceof ChatKitConfigProviderInterface ? $this->runtimeSettings->current()->channelsUrl() : $this->channelsUrl;
+
+        return $url === null || preg_match(Configuration::CHANNELS_URL_PATTERN, $url) !== 1 ? [] : ['channelsUrl' => $url];
     }
 
     /**

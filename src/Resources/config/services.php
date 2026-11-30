@@ -86,9 +86,9 @@ use Nowo\ChatKitBundle\Service\ChatReadTimes;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatSupportDesk;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigRetentionPolicyProvider;
 use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
 use Nowo\ChatKitBundle\Support\ConfiguredSupportTopicProvider;
-use Nowo\ChatKitBundle\Support\NullRetentionPolicyProvider;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Twig\ChatDockExtension;
 use Nowo\ChatKitBundle\Worker\ChatRequestBoundaryListener;
@@ -125,6 +125,8 @@ return static function (ContainerConfigurator $container): void {
             '../../Attachment',
             // 2.12 (spec 008): registered by the extension only with `unfurls.enabled` (they need a fetcher and Messenger).
             '../../Unfurl',
+            // 2.14 (REQ-RUNTIME-004): the settings port and its providers are registered by the extension.
+            '../../Settings',
             '../../NowoChatKitBundle.php',
             '../../Repository',
             '../../Push/DeliverChatPushMessage.php',
@@ -286,8 +288,9 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(ChatPushSenderInterface::class, NullChatPushSender::class);
     $services->alias(ChatLinkPreviewProviderInterface::class, NullLinkPreviewProvider::class);
     $services->alias(ChatDigestSenderInterface::class, NullChatDigestSender::class);
-    // 1.31: retention days read at run time; the application aliases the interface to its own provider.
-    $services->alias(RetentionPolicyProviderInterface::class, NullRetentionPolicyProvider::class);
+    // 1.31: retention days read at run time; the application aliases the interface to its own provider. 2.14: the
+    // default answers from the settings port (null with the configured provider: the configured retention_days applies).
+    $services->alias(RetentionPolicyProviderInterface::class, ChatKitConfigRetentionPolicyProvider::class);
     $services->alias(ChatSupportTopicProviderInterface::class, ConfiguredSupportTopicProvider::class);
     // 1.16: profile pictures; the application aliases the interface to its own resolver.
     $services->alias(ChatAvatarUrlResolverInterface::class, NullChatAvatarUrlResolver::class);

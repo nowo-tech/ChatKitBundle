@@ -16,10 +16,12 @@ use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatService;
+use Nowo\ChatKitBundle\Settings\ChatKitConfig;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingPushSender;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use Nowo\ChatKitBundle\Tests\Support\Settings\MutableChatKitConfigProvider;
 use RuntimeException;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
@@ -165,6 +167,42 @@ final class ChatPushDispatcherTest extends DatabaseTestCase
         $message = $chat->send($ana, $dm, 'salary review is on Friday');
         $dispatcher(new DeliverChatPushMessage((int) $message->getId(), [(int) $luis->getId()]));
         self::assertSame('New message', $sender->sent[$luis->getChatPublicId()]['body'] ?? null, 'CHAT-SEC-03: no message text on lock screens by default');
+    }
+
+    /**
+     * 2.14 (REQ-RUNTIME-004): with the settings port the click URL and the icon are read on every delivery.
+     */
+    public function testTheLinksComeFromTheSettingsPortOnEveryDelivery(): void
+    {
+        $chat       = $this->get(ChatService::class);
+        $sender     = new RecordingPushSender();
+        $settings   = new MutableChatKitConfigProvider();
+        $ana        = $this->user('Ana');
+        $luis       = $this->enablePush($this->user('Luis'));
+        $dm         = $chat->openDirect($ana, $luis);
+        $dispatcher = new ChatPushDispatcher(
+            $this->get(ChatMessageRepository::class),
+            $this->get(ChatParticipantRepository::class),
+            $this->get(ChatUserSettingsRepository::class),
+            $this->get(ChatPresence::class),
+            $this->get(ChatAccess::class),
+            $this->get(ChatMarkdownRenderer::class),
+            $this->get(TranslatorInterface::class),
+            $sender,
+            '/ignored/{uuid}',
+            '/ignored.png',
+            runtimeSettings: $settings,
+        );
+
+        $settings->config = new ChatKitConfig(pushUrl: '/inbox/{uuid}', pushIcon: '/chat.png');
+        $dispatcher(new DeliverChatPushMessage((int) $chat->send($ana, $dm, 'one')->getId(), [(int) $luis->getId()]));
+        self::assertSame('/inbox/' . $dm->getUuid(), $sender->sent[$luis->getChatPublicId()]['url'] ?? null);
+        self::assertSame('/chat.png', $sender->sent[$luis->getChatPublicId()]['icon'] ?? null);
+
+        $settings->config = new ChatKitConfig(pushUrl: '/c/{uuid}');
+        $dispatcher(new DeliverChatPushMessage((int) $chat->send($ana, $dm, 'two')->getId(), [(int) $luis->getId()]));
+        self::assertSame('/c/' . $dm->getUuid(), $sender->sent[$luis->getChatPublicId()]['url'] ?? null);
+        self::assertArrayNotHasKey('icon', $sender->sent[$luis->getChatPublicId()] ?? [], 'no icon now');
     }
 
     public function testDoNotDisturbAndThePreviewOptOut(): void

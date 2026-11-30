@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -47,6 +48,7 @@ final readonly class ChatAutoReplier
      * @param ClockInterface $clock Clock
      * @param ChatConversationRepository|null $conversations 1.30: locks the conversation row first; null skips the lock
      * @param TransactionRunnerInterface|null $transactions 1.30: runs each reply; null uses ChatKit's default runner
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `auto_reply_interval_hours` asked on every message; null keeps $intervalHours
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -60,6 +62,7 @@ final readonly class ChatAutoReplier
         private ClockInterface $clock = new Clock(),
         private ?ChatConversationRepository $conversations = null,
         ?TransactionRunnerInterface $transactions = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -82,7 +85,7 @@ final readonly class ChatAutoReplier
         $peer       = $conversation->isDirect() ? $this->access->directPeer($conversation, $author) : null;
         $candidates = $peer instanceof ChatUserInterface ? [$peer] : ($conversation->isChannel() ? $mentioned : []);
         $now        = $this->clock->now();
-        $since      = $now->sub(new DateInterval('PT' . $this->intervalHours . 'H'));
+        $since      = $now->sub(new DateInterval('PT' . ($this->runtimeSettings?->current()->autoReplyIntervalHours() ?? $this->intervalHours) . 'H'));
         $sent       = [];
         foreach ($candidates as $candidate) {
             if (ChatUserReferences::same($candidate, $author) || !$this->access->isReachable($candidate)) {

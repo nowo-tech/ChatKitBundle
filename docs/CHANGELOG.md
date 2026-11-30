@@ -293,6 +293,65 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+Target 2.14.0 (minor, REQ-RUNTIME-004 wave 1). Additive: with no new configuration nothing changes, and every default
+is the 2.13.0 one.
+
+### Added
+
+- **Runtime settings port (REQ-RUNTIME-004).** `Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface::current()`
+  returns a `ChatKitConfig` value object (no framework types) with the env-style settings that may change at run time:
+  the retention override, `support.close_after_days`, `support.resume_after_days`, `auto_reply_interval_hours`,
+  `digest.delay_minutes`, `digest.interval_minutes`, `attachments.pending_ttl_hours`, `push_url`, `push_icon` and
+  `web_ui.channels_url`. The services ask it on every use (purge, search, support check, automatic reply, digest, Web
+  Push delivery, dock render, attachment sweep), so a changed value applies without a rebuild, also in FrankenPHP
+  worker mode. Default `ConfiguredChatKitConfigProvider` (the bundle configuration, the 2.13 behaviour); a host aliases
+  the interface to its own provider.
+- **Instance Settings source.** `runtime_settings.source: instance_settings` serves those settings from the `chat_kit`
+  section of `nowo-tech/instance-settings-bundle` ^1.25 (optional: `suggest`, `require-dev`, `conflict <1.25`), over the
+  bundle configuration (an empty field keeps the configured value). The build fails with a clear message when the
+  source is selected and NowoInstanceSettingsBundle is not registered. A stored number outside its range is ignored with
+  a warning naming the key, never the value; a store that cannot be read keeps the configuration and makes the
+  retention unavailable (the purge deletes nothing).
+- **Retention through the port.** The default `RetentionPolicyProviderInterface` is now
+  `Settings\ChatKitConfigRetentionPolicyProvider`: it answers the retention override of the settings port (null with the
+  configured provider, so the configured `retention_days` applies as before). Sources, first match wins: an application
+  alias of `RetentionPolicyProviderInterface`, `runtime.retention_days` (runtime-setting contract, kept), the settings
+  port, the configured `retention_days`. A retention outside 30..36500 days from the port, or a failing provider, stops
+  the purge and empties the search (fail closed).
+- **Guard of links from the database (rule 8).** `Settings\LinkUrlPolicy` and the `GuardedChatKitConfigProvider`
+  decorator of the port: a `push_url`, `push_icon` or `web_ui.channels_url` that is not the configured one is used only
+  when it is a same-site path or an `https` URL on the env-only `runtime_settings.allowed_hosts` (default empty), port 443,
+  no user info, not a private or loopback IP literal. Otherwise the configured link applies, with a warning without the
+  value. Every source also drops `javascript:`, `data:`, `vbscript:`, `blob:` and `file:` links and links with control
+  characters or longer than 2048 characters.
+- **Declared settings.** `Settings\ChatKitSettings::SETTINGS` (`settings()`, `runtimeKeys()`) lists every option with
+  its type, default, secret flag (none: ChatKit owns no secret) and env-only flag, and docs/CONFIGURATION.md has the same
+  table. Rate limiters (`limits.*`, `client_api.limits.*`, `attachments.limits.*`) are declared env-only: they are built
+  with the container and need a rebuild. New configuration: `runtime_settings.source` (`config` | `instance_settings`) and
+  `runtime_settings.allowed_hosts`. The `chat_kit` Instance Settings section is translated in the seven locales.
+
+### Fixed
+
+- **A retention provider answering 0 or a negative number now stops the purge.** `ChatRetention` used to log a warning
+  and purge with the configured `retention_days`, which could be shorter than the retention the application meant. It
+  now throws `RetentionUnavailableException`: `nowo:chat:purge` deletes nothing and exits with 1, and the message search
+  answers no rows until the provider is fixed (REQ-RUNTIME-004 rule 9). Only a faulty custom provider is affected.
+
+### Documentation
+
+- docs/CONFIGURATION.md: "Runtime settings (2.14)" and the settings table (key, type, default, secret, env-only,
+  configuration path, notes); rate limits marked env-only; the 1.31 retention paragraph updated for the fail-closed
+  answer. docs/USAGE.md: the settings port for standard Symfony and DDD hosts. docs/UPGRADING.md: "To 2.14.0".
+  docs/SECURITY.md: runtime settings and the link guard.
+
+### Tests
+
+- Value object clamps and link checks, the link policy, the Instance Settings provider (stored values, out-of-range
+  numbers, store failure, no retention field), the guard decorator, the retention port, the wiring (default unchanged,
+  `instance_settings` without the bundle, host alias), the completeness test (configuration tree = `SETTINGS` = docs
+  table), and a kernel test with a host provider: a worker loop with the services resetter, the purge following the
+  host retention and failing closed, and the dock link changing between requests.
+
 ## [2.13.0] - 2026-11-30
 
 ### Added

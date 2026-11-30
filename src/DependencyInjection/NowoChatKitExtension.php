@@ -54,6 +54,13 @@ use Nowo\ChatKitBundle\SearchKit\ChatConversationSearchProvider;
 use Nowo\ChatKitBundle\SearchKit\ChatMessageSearchDefinition;
 use Nowo\ChatKitBundle\SearchKit\ChatMessageSearchProvider;
 use Nowo\ChatKitBundle\SearchKit\ChatSearchKitViewer;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigRetentionPolicyProvider;
+use Nowo\ChatKitBundle\Settings\ChatKitSettingsSection;
+use Nowo\ChatKitBundle\Settings\ConfiguredChatKitConfigProvider;
+use Nowo\ChatKitBundle\Settings\GuardedChatKitConfigProvider;
+use Nowo\ChatKitBundle\Settings\InstanceSettingsChatKitConfigProvider;
+use Nowo\ChatKitBundle\Settings\LinkUrlPolicy;
 use Nowo\ChatKitBundle\Support\ChatEmojiCatalog;
 use Nowo\ChatKitBundle\Support\ChatRetention;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
@@ -142,6 +149,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
 
     /** 1.32: the retention RuntimeSettingDefinition (tagged for the contract's registry). */
     public const RUNTIME_RETENTION_DEFINITION = 'nowo_chat_kit.runtime_setting.retention_days';
+
+    /** 2.14: the build error of `runtime_settings.source: instance_settings` without NowoInstanceSettingsBundle. */
+    public const string INSTANCE_SETTINGS_MISSING = 'nowo_chat_kit: runtime_settings.source is "instance_settings", but NowoInstanceSettingsBundle is not registered. Install nowo-tech/instance-settings-bundle (^1.25) and enable it, or use source "config".';
 
     /** 1.32: the bounded validator of the retention runtime setting (30..36500 days, refuse, never clamp). */
     public const RUNTIME_RETENTION_VALIDATOR = 'nowo_chat_kit.runtime_setting.retention_days.validator';
@@ -332,6 +342,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         }
         $this->registerSearch($container, $profile['search_kit']);
         $this->registerRuntimeRetention($container, $profile['runtime']['retention_days'] ?? null, $profile['retention_days']);
+        $container->setParameter(Configuration::ALIAS . '.attachments.pending_ttl_hours', $profile['attachments']['pending_ttl_hours']);
         $this->registerTableNames($container, $configs, $config['default_profile'], $profile['doctrine']);
         foreach ($profile['links'] as $key => $value) {
             $container->setParameter(Configuration::ALIAS . '.links.' . $key, $value);
@@ -357,6 +368,76 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $this->registerClientApi($container, $profile['client_api'], $profile['realtime_events']);
         $this->registerAttachments($container, $profile['attachments']);
         $this->registerUnfurls($container, $profile['unfurls']);
+        /** @var array{source: string, allowed_hosts: list<string>} $runtimeSettings */
+        $runtimeSettings = $config['runtime_settings'];
+        $this->registerRuntimeSettings($container, $runtimeSettings, isset($profile['runtime']['retention_days']));
+    }
+
+    /**
+     * 2.14 (REQ-RUNTIME-004): the settings port. {@see ConfiguredChatKitConfigProvider} reads the processed bundle
+     * parameters (env placeholders resolve at run time, as in 2.13); with `runtime_settings.source: instance_settings`
+     * the Instance Settings provider and its `chat_kit` section are registered on top of it. The alias is set here, so
+     * a host alias in its own services wins; {@see GuardedChatKitConfigProvider} decorates whatever the alias points at
+     * (the env-only link guard). The retention port answers from the settings port by default.
+     *
+     * @param array{source: string, allowed_hosts: list<string>} $runtimeSettings The processed `runtime_settings`
+     * @param bool $runtimeRetention Whether `runtime.retention_days` answers the retention (the section then leaves it out)
+     *
+     * @throws InvalidConfigurationException When instance_settings is selected without NowoInstanceSettingsBundle
+     */
+    private function registerRuntimeSettings(ContainerBuilder $container, array $runtimeSettings, bool $runtimeRetention): void
+    {
+        $p = '%' . Configuration::ALIAS . '.';
+        $container->setParameter(Configuration::ALIAS . '.runtime_settings.source', $runtimeSettings['source']);
+        $container->setParameter(Configuration::ALIAS . '.runtime_settings.allowed_hosts', $runtimeSettings['allowed_hosts']);
+        $container->setDefinition(ConfiguredChatKitConfigProvider::class, new Definition(ConfiguredChatKitConfigProvider::class, [
+            '$supportCloseAfterDays'      => $p . 'support.close_after_days%',
+            '$supportResumeAfterDays'     => $p . 'support.resume_after_days%',
+            '$autoReplyIntervalHours'     => $p . 'auto_reply_interval_hours%',
+            '$digestDelayMinutes'         => $p . 'digest.delay_minutes%',
+            '$digestIntervalMinutes'      => $p . 'digest.interval_minutes%',
+            '$attachmentsPendingTtlHours' => $p . 'attachments.pending_ttl_hours%',
+            '$pushUrl'                    => $p . 'push_url%',
+            '$pushIcon'                   => $p . 'push_icon%',
+            '$channelsUrl'                => $p . 'web_ui.channels_url%',
+        ]));
+        $container->setDefinition(LinkUrlPolicy::class, new Definition(LinkUrlPolicy::class, [$p . 'runtime_settings.allowed_hosts%']));
+
+        $default = ConfiguredChatKitConfigProvider::class;
+        if ($runtimeSettings['source'] === 'instance_settings') {
+            if (!$this->hasInstanceSettings($container)) {
+                throw new InvalidConfigurationException(self::INSTANCE_SETTINGS_MISSING);
+            }
+            $container->setDefinition(InstanceSettingsChatKitConfigProvider::class, new Definition(InstanceSettingsChatKitConfigProvider::class, [
+                new Reference('Nowo\InstanceSettingsBundle\Settings\InstanceSettingsInterface'),
+                new Reference(ConfiguredChatKitConfigProvider::class),
+                new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+                !$runtimeRetention,
+            ]));
+            $container->setDefinition(ChatKitSettingsSection::class, (new Definition(ChatKitSettingsSection::class, [!$runtimeRetention]))
+                ->addTag('nowo_instance_settings.section'));
+            $default = InstanceSettingsChatKitConfigProvider::class;
+        }
+        $container->setAlias(ChatKitConfigProviderInterface::class, $default)->setPublic(true);
+        $container->setDefinition(GuardedChatKitConfigProvider::class, (new Definition(GuardedChatKitConfigProvider::class, [
+            new Reference(GuardedChatKitConfigProvider::class . '.inner'),
+            new Reference(ConfiguredChatKitConfigProvider::class),
+            new Reference(LinkUrlPolicy::class),
+            new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE),
+        ]))->setDecoratedService(ChatKitConfigProviderInterface::class));
+        $container->setDefinition(ChatKitConfigRetentionPolicyProvider::class, new Definition(ChatKitConfigRetentionPolicyProvider::class, [
+            new Reference(ChatKitConfigProviderInterface::class),
+        ]));
+    }
+
+    /**
+     * NowoInstanceSettingsBundle is registered (or its extension is loaded).
+     */
+    private function hasInstanceSettings(ContainerBuilder $container): bool
+    {
+        $bundles = $container->hasParameter('kernel.bundles') ? $container->getParameter('kernel.bundles') : [];
+
+        return (is_array($bundles) && isset($bundles['NowoInstanceSettingsBundle'])) || $container->hasExtension('nowo_instance_settings');
     }
 
     /**

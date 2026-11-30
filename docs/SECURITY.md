@@ -82,6 +82,19 @@ configuration (`HubInterface` / token factory), Messenger signing uses the host'
 host's push sender. Keep them in environment variables or the Symfony secrets vault. Identifiers exposed to clients are
 UUIDs (no sequential ids in URLs).
 
+**Runtime settings (2.14, REQ-RUNTIME-004).** None of the runtime settings is a secret, so none is stored encrypted and
+none is logged as a secret would be; the only signing key ChatKit uses is the framework's `kernel.secret` (env-only).
+Settings that act as security controls or wiring (`links.allow_http`, `attachments.scan.unscannable`,
+`attachments.download.bind_session`, `client_api.*`, `runtime_settings.*`, the rate limiters, among others) are env-only:
+no provider can change them. Every value from a provider is validated in the bundle (`ChatKitConfig` clamps numbers; the
+retention fails closed). The three links that may come from the database (`push_url`, `push_icon`,
+`web_ui.channels_url`) are guarded by `LinkUrlPolicy`: only a same-site path, or an https URL on an env-only
+`runtime_settings.allowed_hosts` entry (port 443, no user info, not a private, loopback or link-local IP literal), is
+used; a refused value is logged by setting name only. ChatKit never fetches these URLs (no SSRF surface: no DNS check
+and no redirects to follow); the guard stops an administrator who can edit settings from sending people, or a
+notification click, to a host of their choice or to script. `javascript:`, `data:`, `vbscript:`, `blob:` and `file:`
+links are dropped from every source.
+
 ## Logging
 
 The bundle logs **no message content and no personal data**: failed hub publishes (`ChatPublisher`: the event type and the

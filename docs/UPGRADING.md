@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.14.0](#to-2140)
 - [To 2.12.0](#to-2120)
 - [To 2.11.0](#to-2110)
 - [To 2.10.0](#to-2100)
@@ -118,6 +119,42 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.14.0
+
+From **2.13.0**. A minor release (REQ-RUNTIME-004 wave 1): nothing to do unless you want the new runtime settings. No
+schema change, no new required dependency, every default unchanged.
+
+- **Nothing configured: nothing changes.** `runtime_settings.source` defaults to `config`, the bundle configuration
+  and env, as in 2.13.
+- **Serve the settings from the database (optional).** `composer require nowo-tech/instance-settings-bundle:^1.25`,
+  register `NowoInstanceSettingsBundle`, and set:
+
+  ```yaml
+  nowo_chat_kit:
+      runtime_settings:
+          source: instance_settings
+          allowed_hosts: ['cdn.example.com']   # only if a stored push_icon / push_url is an https URL
+  ```
+
+  The `chat_kit` section then appears in the Instance Settings screen. Empty fields keep your configuration. Without the
+  bundle registered the build fails with a message saying so. Or alias
+  `Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface` to your own provider.
+- **Retention.** The default `RetentionPolicyProviderInterface` service is now
+  `Nowo\ChatKitBundle\Settings\ChatKitConfigRetentionPolicyProvider` (it answers null unless a settings source sets
+  `chat_kit.retention_days`). Your own alias of `RetentionPolicyProviderInterface` and `runtime.retention_days` keep
+  working and keep priority. A test asserting the old default id (`NullRetentionPolicyProvider`) must be updated; the
+  class still exists.
+- **Behaviour change of a faulty retention provider.** A `RetentionPolicyProviderInterface` answering 0 or a negative
+  number now stops `nowo:chat:purge` (exit 1, nothing deleted) and empties the message search, instead of falling back
+  to `retention_days` with a warning. Make your provider return null for "use the configured value".
+- **Constructors.** `ChatSupportPolicy`, `ChatAutoReplier`, `ChatDigestScheduler`, `ChatDigestDispatcher`,
+  `ChatPushDispatcher`, `ChatDockExtension` and `ChatAttachmentsSweepCommand` take an optional last argument
+  `?ChatKitConfigProviderInterface` (autowired by the bundle). Code that builds them itself keeps the 2.13 behaviour
+  (the scalar arguments) when it does not pass it.
+- **Rate limits** (`limits.*`, `client_api.limits.*`, `attachments.limits.*`) stay compile-time: change them in the
+  configuration and rebuild. Attachment sizes, search sizes and the other numbers marked "runtime planned for 2.15" in
+  the settings table also stay compile-time in 2.14.
 
 ## To 2.12.0
 

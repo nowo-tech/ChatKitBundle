@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\RuntimeRetentionPass;
 use Nowo\ChatKitBundle\DependencyInjection\NowoChatKitExtension;
 use Nowo\ChatKitBundle\RuntimeSetting\RuntimeSettingRetentionPolicyProvider;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigRetentionPolicyProvider;
 use Nowo\ChatKitBundle\Support\NullRetentionPolicyProvider;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\RuntimeSettingContract\Bridge\Symfony\DependencyInjection\RuntimeSettingsConfiguration;
@@ -43,7 +44,7 @@ final class RuntimeRetentionWiringTest extends TestCase
         // The pass leaves the default port alone, with or without a resolver.
         $container->register(RuntimeSettingResolver::class);
         (new RuntimeRetentionPass())->process($container);
-        self::assertSame(NullRetentionPolicyProvider::class, (string) $container->getAlias(RetentionPolicyProviderInterface::class));
+        self::assertSame(ChatKitConfigRetentionPolicyProvider::class, (string) $container->getAlias(RetentionPolicyProviderInterface::class));
     }
 
     public function testAStringIsTheSettingIdReadDatabaseFirst(): void

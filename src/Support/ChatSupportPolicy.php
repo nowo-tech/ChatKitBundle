@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Support;
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -17,6 +18,10 @@ use function sprintf;
  * Ticket rules from `support.*`: the readable number (SUP-000123), when the user is asked "continue or new?"
  * (`resume_after_days` without messages, or resolved) and when a ticket is read-only (closed, or resolved more than
  * `close_after_days` ago).
+ *
+ * 2.14 (REQ-RUNTIME-004): with the settings port, `resume_after_days` and `close_after_days` are asked on every check
+ * (a value changed in the database applies at once, also in worker mode); the constructor values are the fallback of a
+ * policy built without it. The ticket number format stays compile-time (env-only: it renumbers existing tickets).
  */
 final readonly class ChatSupportPolicy
 {
@@ -28,6 +33,7 @@ final readonly class ChatSupportPolicy
      * @param int $resumeAfterDays Idle days after which the user is asked "continue or new?"
      * @param int $closeAfterDays Days after which a resolved ticket is read-only (0: never)
      * @param ClockInterface $clock The clock
+     * @param ChatKitConfigProviderInterface|null $settings 2.14: the runtime windows; null keeps the values above
      */
     public function __construct(
         #[Autowire(param: 'nowo_chat_kit.support.ticket_prefix')]
@@ -39,6 +45,7 @@ final readonly class ChatSupportPolicy
         #[Autowire(param: 'nowo_chat_kit.support.close_after_days')]
         private int $closeAfterDays = 30,
         private ClockInterface $clock = new Clock(),
+        private ?ChatKitConfigProviderInterface $settings = null,
     ) {
     }
 
@@ -81,7 +88,7 @@ final readonly class ChatSupportPolicy
     public function needsResumeQuestion(ChatConversation $ticket): bool
     {
         return !($ticket->getSupportStatus()?->isActive() ?? false)
-            || $ticket->getLastMessageAt() < $this->clock->now()->modify('-' . $this->resumeAfterDays . ' days');
+            || $ticket->getLastMessageAt() < $this->clock->now()->modify('-' . $this->resumeAfterDays() . ' days');
     }
 
     /**
@@ -91,7 +98,9 @@ final readonly class ChatSupportPolicy
      */
     public function closeCutoff(): ?DateTimeImmutable
     {
-        return $this->closeAfterDays === 0 ? null : $this->clock->now()->modify('-' . $this->closeAfterDays . ' days');
+        $days = $this->settings?->current()->supportCloseAfterDays() ?? $this->closeAfterDays;
+
+        return $days === 0 ? null : $this->clock->now()->modify('-' . $days . ' days');
     }
 
     /**
@@ -101,6 +110,6 @@ final readonly class ChatSupportPolicy
      */
     public function resumeAfterDays(): int
     {
-        return $this->resumeAfterDays;
+        return $this->settings?->current()->supportResumeAfterDays() ?? $this->resumeAfterDays;
     }
 }

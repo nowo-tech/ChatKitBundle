@@ -8,6 +8,7 @@ use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
 use Nowo\ChatKitBundle\Support\ChatRetention;
 use Nowo\ChatKitBundle\Support\InvalidRetentionConfigurationException;
 use Nowo\ChatKitBundle\Support\NullRetentionPolicyProvider;
+use Nowo\ChatKitBundle\Support\RetentionUnavailableException;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingLogger;
 use Nowo\ChatKitBundle\Tests\Support\Chat\ScriptedRetentionProvider;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -45,6 +46,35 @@ final class ChatRetentionTest extends TestCase
     }
 
     /**
+     * 2.14 (REQ-RUNTIME-004 rule 9, G8): a provider answer of 0 or less stops the run (it used to fall back to the
+     * configured value with a warning).
+     */
+    #[DataProvider('unusableAnswers')]
+    public function testAnUnusableProviderAnswerFailsClosed(int $asked, int $configured): void
+    {
+        $logger    = new RecordingLogger();
+        $retention = new ChatRetention($configured, new ScriptedRetentionProvider([$asked]), $logger);
+
+        try {
+            $retention->days();
+            self::fail('An unusable provider answer must stop the run.');
+        } catch (RetentionUnavailableException $exception) {
+            self::assertSame('RetentionPolicyProviderInterface', $exception->setting);
+        }
+        self::assertSame([], $logger->lines);
+    }
+
+    /**
+     * @return iterable<string, array{int, int}>
+     */
+    public static function unusableAnswers(): iterable
+    {
+        yield 'zero' => [0, 200];
+        yield 'negative' => [-5, 200];
+        yield 'zero with a configured value below the minimum' => [0, 5];
+    }
+
+    /**
      * @return iterable<string, array{int|null, int, int, int}>
      */
     public static function cases(): iterable
@@ -53,9 +83,6 @@ final class ChatRetentionTest extends TestCase
         yield 'null falls back' => [null, 365, 365, 0];
         yield 'below minimum is raised' => [10, 365, 30, 1];
         yield 'minimum is accepted' => [30, 365, 30, 0];
-        yield 'zero is ignored' => [0, 200, 200, 1];
-        yield 'negative is ignored' => [-5, 200, 200, 1];
-        yield 'unusable and configured below minimum' => [0, 5, 30, 2];
         yield 'valid provider ignores an invalid configured value' => [90, 0, 90, 0];
         yield 'configured below minimum' => [null, 5, 30, 1];
         yield 'maximum is accepted' => [ChatRetention::MAX_DAYS, 365, ChatRetention::MAX_DAYS, 0];
