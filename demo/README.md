@@ -1,6 +1,6 @@
 # Chat Kit Bundle — Demo
 
-FrankenPHP demo for **Symfony 8.1** (PHP 8.5) running the real floating chat: Doctrine users, the bundle's contracts implemented in `src/Chat/`, the dock in the layout and the full-page chat inside the demo layout. The demo layout is a UiKit host layout (`templates/layouts/admin.html.twig` = `nowo_ui_kit.layouts.admin`, REQ-UI-003) with the host theme tokens of `config/packages/nowo_ui_kit.yaml`: the full-page chat renders there with `web_ui.layout_template` left null, and the dock / page colours follow the UiKit tokens.
+FrankenPHP demo for **Symfony 8.2** (PHP 8.5) running the real floating chat: Doctrine users, the bundle's contracts implemented in `src/Chat/`, the dock in the layout and the full-page chat inside the demo layout. The demo layout is a UiKit host layout (`templates/layouts/admin.html.twig` = `nowo_ui_kit.layouts.admin`, REQ-UI-003) with the host theme tokens of `config/packages/nowo_ui_kit.yaml`: the full-page chat renders there with `web_ui.layout_template` left null, and the dock / page colours follow the UiKit tokens.
 
 ## Accounts
 

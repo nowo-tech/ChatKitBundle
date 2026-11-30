@@ -116,7 +116,7 @@ Full guide: [docs/INSTALLATION.md](docs/INSTALLATION.md) · options: [docs/CONFI
 
 ## Demo
 
-A Symfony 8.1 demo runs on FrankenPHP (worker mode by default) with MySQL:
+A Symfony 8.2 demo runs on FrankenPHP (worker mode by default) with MySQL:
 
 ```bash
 make -C demo up

@@ -1,4 +1,4 @@
-# FrankenPHP + Node for Chat Kit demo (Symfony 8.1, Pentatrion Vite, pnpm)
+# FrankenPHP + Node for Chat Kit demo (Symfony 8.2, Pentatrion Vite, pnpm)
 FROM dunglas/frankenphp:1-php8.5-alpine
 
 RUN apk add --no-cache git unzip bash curl ca-certificates mysql-client nodejs npm

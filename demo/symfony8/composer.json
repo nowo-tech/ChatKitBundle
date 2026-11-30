@@ -1,6 +1,6 @@
 {
     "name": "nowo-tech/chat-kit-demo-symfony8",
-    "description": "Demo project for Chat Kit Bundle - Symfony 8.1",
+    "description": "Demo project for Chat Kit Bundle - Symfony 8.2",
     "type": "project",
     "license": "MIT",
     "minimum-stability": "dev",
@@ -13,20 +13,20 @@
         "nowo-tech/form-kit-bundle": "^2.23",
         "nowo-tech/ui-kit-bundle": "^2.60",
         "pentatrion/vite-bundle": "^8.2",
-        "symfony/asset": "^8.1",
-        "symfony/console": "^8.1",
-        "symfony/dotenv": "^8.1",
+        "symfony/asset": "^8.2",
+        "symfony/console": "^8.2",
+        "symfony/dotenv": "^8.2",
         "symfony/flex": "^2.0",
-        "symfony/form": "^8.1",
-        "symfony/framework-bundle": "^8.1",
-        "symfony/runtime": "^8.1",
-        "symfony/security-bundle": "^8.1",
-        "symfony/translation": "^8.1",
-        "symfony/twig-bundle": "^8.1",
-        "symfony/uid": "^8.1",
+        "symfony/form": "^8.2",
+        "symfony/framework-bundle": "^8.2",
+        "symfony/runtime": "^8.2",
+        "symfony/security-bundle": "^8.2",
+        "symfony/translation": "^8.2",
+        "symfony/twig-bundle": "^8.2",
+        "symfony/uid": "^8.2",
         "symfony/ux-icons": "^2.25 || ^3.0",
-        "symfony/validator": "^8.1",
-        "symfony/yaml": "^8.1",
+        "symfony/validator": "^8.2",
+        "symfony/yaml": "^8.2",
         "twig/extra-bundle": "^3.12",
         "twig/string-extra": "^3.12"
     },
@@ -34,10 +34,10 @@
         "nowo-tech/hot-reload-bundle": "^1.4",
         "nowo-tech/twig-inspector-bundle": "*",
         "phpunit/phpunit": "^10.0",
-        "symfony/browser-kit": "^8.1",
-        "symfony/css-selector": "^8.1",
-        "symfony/debug-bundle": "^8.1",
-        "symfony/web-profiler-bundle": "^8.1"
+        "symfony/browser-kit": "^8.2",
+        "symfony/css-selector": "^8.2",
+        "symfony/debug-bundle": "^8.2",
+        "symfony/web-profiler-bundle": "^8.2"
     },
     "config": {
         "allow-plugins": {
@@ -90,7 +90,7 @@
     "extra": {
         "symfony": {
             "allow-contrib": true,
-            "require": "8.1.*"
+            "require": "8.2.*"
         }
     },
     "repositories": [
