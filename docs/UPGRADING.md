@@ -131,6 +131,10 @@ From **2.14.0**. A patch release: no schema change, no configuration change.
   already sent, blocked or removed file, or a malformed list), `409 attachment_not_ready` (still scanning), `422
   too_many_attachments`, `403 attachments_not_allowed`. Nothing to change for clients that send no files on replies.
 - **Idempotency.** A replayed reply with files must carry the same files; a reply without files keeps the 2.14.0 hash.
+  A reply sent with files on 2.14.0 (files dropped) and retried with the same `Idempotency-Key` within 24 h now gets
+  `422 idempotency_mismatch` instead of a replay: retry with a new key (audit ZFP-I3).
+- **Web thread panel.** It does not show reply files yet, so a files-only reply (sent through the client API) shows as
+  an empty bubble on the web; the files are in the Files tab. Planned for 2.15 (audit ZFP-I2).
 - **Code building `ChatThreads` itself** may pass the new optional last constructor argument `?ChatAttachments`
   (autowired by the bundle); without it a reply with files is refused (`attachment_invalid`).
 

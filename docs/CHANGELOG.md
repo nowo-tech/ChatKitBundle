@@ -313,7 +313,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   realtime `message` event (full payloads) carries its files, the shared files list (`GET …/files`, the Files tab)
   shows them under the reply, and deleting or purging the reply removes them, as for a send. While attachments are off
   the field is still `422 unsupported_field`, as on send. `ChatThreads::reply()` takes an optional `$attachments` list.
-  The web thread panel still replies with text only.
+  The web thread panel still replies with text only and does not show reply files yet: a files-only reply shows as an
+  empty bubble on the web (the files are in the Files tab); planned for 2.15 (audit ZFP-I2). A 2.14.0 reply with files
+  retried with the same `Idempotency-Key` within 24 h gets `422 idempotency_mismatch`: use a new key (audit ZFP-I3).
 
 ## [2.14.0] - 2026-11-30
 
