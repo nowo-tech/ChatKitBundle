@@ -134,12 +134,23 @@ final class ChatKitConfigTest extends TestCase
     }
 
     #[DataProvider('links')]
-    public function testLinksWithScriptOrControlCharactersAreDropped(?string $url, ?string $expected): void
+    public function testSafeLinkRefusesScriptOrControlCharacters(?string $url, ?string $expected): void
     {
         self::assertSame($expected, ChatKitConfig::safeLink($url));
+    }
+
+    /**
+     * Audits ZFO-L1 and ZFO-L2: the settings keep every link as given (null `push_url`: the bundle default), so the
+     * guard decorating the port sees an unsafe stored link (and refuses it with a warning) and a configured link is
+     * used byte for byte, as in 2.13.
+     */
+    #[DataProvider('links')]
+    public function testLinksAreKeptAsGivenUntilTheGuardDecides(?string $url): void
+    {
         $config = new ChatKitConfig(pushUrl: $url, pushIcon: $url, channelsUrl: $url);
-        self::assertSame($expected ?? ChatKitConfig::DEFAULT_PUSH_URL, $config->pushUrl());
-        self::assertSame($expected, $config->pushIcon());
-        self::assertSame($expected, $config->channelsUrl());
+        self::assertSame($url ?? ChatKitConfig::DEFAULT_PUSH_URL, $config->pushUrl());
+        self::assertSame($url, $config->pushIcon());
+        self::assertSame($url, $config->channelsUrl());
+        self::assertSame($url ?? ChatKitConfig::DEFAULT_PUSH_URL, $config->with(supportCloseAfterDays: 3)->pushUrl());
     }
 }

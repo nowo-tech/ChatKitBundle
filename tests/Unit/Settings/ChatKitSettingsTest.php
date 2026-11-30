@@ -100,6 +100,17 @@ final class ChatKitSettingsTest extends TestCase
         $declared = array_map(static fn (array $s): array => ['type' => $s['type'], 'secret' => $s['secret'], 'env_only' => $s['env_only'], 'config' => $s['config']], ChatKitSettings::SETTINGS);
 
         self::assertSame($declared, $documented);
+
+        // Audit ZFO-L4: the env-only settings the table says are "runtime planned for 2.15" carry the same marker in code.
+        preg_match_all('/^\| `([a-z_.]+)` \|[^\n]*runtime planned for 2\.15/m', $doc, $planned);
+        $marked            = array_keys(array_filter(ChatKitSettings::SETTINGS, static fn (array $s): bool => ($s['runtime_planned'] ?? null) === '2.15'));
+        $documentedPlanned = $planned[1];
+        sort($documentedPlanned);
+        sort($marked);
+        self::assertSame($documentedPlanned, $marked);
+        foreach ($marked as $key) {
+            self::assertTrue(ChatKitSettings::SETTINGS[$key]['env_only'], $key . ': planned settings are env-only in 2.14');
+        }
     }
 
     public function testSectionExposesTheRuntimeKeys(): void

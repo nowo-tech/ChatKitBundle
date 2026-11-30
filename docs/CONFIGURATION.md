@@ -290,8 +290,18 @@ nowo_chat_kit:
   the same site (one leading `/`, not `//`, no backslash) or an `https` URL without user info, on port 443, whose host
   is listed in the env-only `runtime_settings.allowed_hosts` and is not a private, loopback or link-local IP literal.
   Anything else (`http:`, `javascript:`, `data:`, other schemes, spaces, control characters, more than 2048 characters)
-  is ignored with a warning and the configured link applies. The configured values stay trusted, as in 2.13 (only
-  `javascript:`, `data:`, `vbscript:`, `blob:` and `file:` links are dropped from every source).
+  is ignored with a warning and the configured link applies (never the bundle default in its place). The configured
+  values stay trusted and are used exactly as configured, as in 2.13: a configured `push_icon: 'data:image/png;base64,…'`
+  or a configured link over 2048 characters keeps working.
+- **Who can edit the `chat_kit` section.** With `source: instance_settings`, the section is guarded only by
+  NowoInstanceSettingsBundle's own access rules: `nowo_instance_settings.security.access_roles` (default `ROLE_ADMIN`),
+  or `nowo_instance_settings.security.area_roles.chat_kit`, which replaces it for this section; a settings import from
+  the `_portability` area writes the section for those who may open it. The section holds the **purge window**: a
+  valid shorter `retention_days` (30 days, say) deletes older messages at the next `nowo:chat:purge` (fail closed
+  covers only invalid values). It also sets the links people are sent to (bounded by `allowed_hosts`). Give it a narrow
+  role, for example
+  `nowo_instance_settings: { security: { area_roles: { chat_kit: [ROLE_SUPER_ADMIN], _portability: [ROLE_SUPER_ADMIN] } } }`
+  (Instance Settings requires `_portability` once any area is listed), or your equivalent.
 - **Retention sources**, first match wins: an application alias of `RetentionPolicyProviderInterface` (1.31), then
   `runtime.retention_days` (1.32, runtime-setting contract), then the settings port (`chat_kit.retention_days` from
   Instance Settings or your provider), then the configured `retention_days`. With `runtime.retention_days` set, the
@@ -307,7 +317,7 @@ Every option of the bundle, with its class. **Env-only** settings are never read
 controls, rate limiters, and the options not moved behind the port yet; the ones planned for 2.15 say so). ChatKit owns
 no secret: the only signing key it uses is `kernel.secret` (env-only, from the framework). The same list is in code:
 `Nowo\ChatKitBundle\Settings\ChatKitSettings::SETTINGS` (`settings()`, `runtimeKeys()`), for a settings screen or a
-generic seed; a test keeps code, configuration tree and this table identical. `*` is the profile: the bundle reads the
+generic seed; the env-only rows planned for 2.15 carry `'runtime_planned' => '2.15'` there; a test keeps code, configuration tree and this table identical. `*` is the profile: the bundle reads the
 default profile.
 
 | Key | Type | Default | Secret | Env-only | Configuration | Notes |

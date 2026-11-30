@@ -322,13 +322,16 @@ is the 2.13.0 one.
   decorator of the port: a `push_url`, `push_icon` or `web_ui.channels_url` that is not the configured one is used only
   when it is a same-site path or an `https` URL on the env-only `runtime_settings.allowed_hosts` (default empty), port 443,
   no user info, not a private or loopback IP literal. Otherwise the configured link applies, with a warning without the
-  value. Every source also drops `javascript:`, `data:`, `vbscript:`, `blob:` and `file:` links and links with control
-  characters or longer than 2048 characters.
+  value. A stored `javascript:`, `data:`, `vbscript:`, `blob:` or `file:` link, or one with control characters or
+  longer than 2048 characters, is refused the same way. The configured links are trusted and used byte for byte, as in
+  2.13.
 - **Declared settings.** `Settings\ChatKitSettings::SETTINGS` (`settings()`, `runtimeKeys()`) lists every option with
   its type, default, secret flag (none: ChatKit owns no secret) and env-only flag, and docs/CONFIGURATION.md has the same
   table. Rate limiters (`limits.*`, `client_api.limits.*`, `attachments.limits.*`) are declared env-only: they are built
   with the container and need a rebuild. New configuration: `runtime_settings.source` (`config` | `instance_settings`) and
-  `runtime_settings.allowed_hosts`. The `chat_kit` Instance Settings section is translated in the seven locales.
+  `runtime_settings.allowed_hosts`. The `chat_kit` Instance Settings section is translated in the seven locales. The
+  env-only settings that are DB-capable and planned behind the port for 2.15 (limits, sizes, TTLs, `push_preview`,
+  `push_payload`) carry `runtime_planned: '2.15'` in `SETTINGS` (audit ZFO-L4; no behaviour change).
 
 - **Client API `me.features.links` (Beacon Desktop).** True exactly when `GET conversations/{uuid}/links` answers, so a
   native client can hide the links tab without probing for a 404. The route and the flag share one rule (the
@@ -338,6 +341,17 @@ is the 2.13.0 one.
 
 ### Fixed
 
+- **An unsafe stored link no longer turns into the bundle default without a warning (audit ZFO-L1).** `ChatKitConfig`
+  used to replace a `javascript:`, `data:`, control-character or over-long `push_url` with `/?chat={uuid}` (and drop
+  such a `push_icon` / `web_ui.channels_url`) before the link guard saw it, so the configured link was lost and nothing
+  was logged. `ChatKitConfig` now keeps links as given; `GuardedChatKitConfigProvider` refuses them, logs the setting
+  name and applies the configured link, as documented.
+- **Configured links are used exactly as configured again (audit ZFO-L2).** A configured
+  `push_icon: 'data:image/png;base64,…'` or a configured link over 2048 characters was dropped silently by the settings
+  port during 2.14 development; configured values no longer pass the link filter (2.13 behaviour, no upgrade step).
+- **`me.features.links` of a hand-built client API controller follows `links.enabled` (audit ZFO-I6).** Without the
+  `$linksTab` argument, `ChatClientApiController` now applies the links route's own rule (`links.enabled` and
+  `files_tab`) when it is given `ChatLinks`; the container wiring was already right.
 - **The client API links route ignored `attachments.files_tab` while attachments were off.** With attachments off,
   `GET conversations/{uuid}/links` answered even with `files_tab: false`. It now follows `files_tab` in every case (the
   default `files_tab: true` keeps it on), matching `me.features.links`.
@@ -351,7 +365,10 @@ is the 2.13.0 one.
 - docs/CONFIGURATION.md: "Runtime settings (2.14)" and the settings table (key, type, default, secret, env-only,
   configuration path, notes); rate limits marked env-only; the 1.31 retention paragraph updated for the fail-closed
   answer. docs/USAGE.md: the settings port for standard Symfony and DDD hosts. docs/UPGRADING.md: "To 2.14.0".
-  docs/SECURITY.md: runtime settings and the link guard.
+  docs/SECURITY.md: runtime settings and the link guard. docs/CONFIGURATION.md and docs/SECURITY.md: who can edit
+  the `chat_kit` Instance Settings section (`access_roles`, `area_roles.chat_kit`, `_portability`), that it holds the
+  purge window, and a narrow `area_roles.chat_kit` recommended (audit ZFO-L3).
+- Demo: Symfony 8.2.
 
 ### Tests
 

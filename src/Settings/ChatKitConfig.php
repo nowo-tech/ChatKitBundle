@@ -24,9 +24,12 @@ use function trim;
  * - the retention is never clamped: it deletes data, so a value outside {@see ChatRetention::MIN_DAYS} ..
  *   {@see ChatRetention::MAX_DAYS} marks it invalid and the purge and the search fail closed
  *   ({@see self::retentionInvalid()}, {@see ChatKitConfigRetentionPolicyProvider});
- * - a link (`push_url`, `push_icon`, `web_ui.channels_url`) with a control character, longer than
- *   {@see self::URL_MAX_LENGTH} or with a script-capable scheme (`javascript:`, `data:`, `vbscript:`, `blob:`,
- *   `file:`) is replaced by its default. Links from the database pass the stricter {@see LinkUrlPolicy} first.
+ * - a link (`push_url`, `push_icon`, `web_ui.channels_url`) is kept exactly as given (null `push_url`: the bundle
+ *   default). The configured links are trusted and used byte for byte, as in 2.13 (audit ZFO-L2: a configured
+ *   `data:` icon keeps working). Any other link is decided by {@see GuardedChatKitConfigProvider}, which decorates the
+ *   port: a link {@see self::safeLink()} would change (control character, longer than {@see self::URL_MAX_LENGTH},
+ *   script-capable scheme) or {@see LinkUrlPolicy} refuses gives way to the configured link, with a warning (audit
+ *   ZFO-L1: it is never silently swapped for the bundle default before the guard sees it).
  *
  * Immutable; {@see self::with()} overlays the values a source sets. Holds no secret.
  */
@@ -115,9 +118,10 @@ final readonly class ChatKitConfig
         $this->digestDelayMinutes         = $this->clamp($digestDelayMinutes, self::DEFAULT_DIGEST_DELAY_MINUTES, 1, self::MAX_DIGEST_MINUTES);
         $this->digestIntervalMinutes      = $this->clamp($digestIntervalMinutes, self::DEFAULT_DIGEST_INTERVAL_MINUTES, 1, self::MAX_DIGEST_MINUTES);
         $this->attachmentsPendingTtlHours = $this->clamp($attachmentsPendingTtlHours, self::DEFAULT_ATTACHMENTS_PENDING_TTL_HOURS, 1, self::MAX_ATTACHMENTS_PENDING_TTL_HOURS);
-        $this->pushUrl                    = self::safeLink($pushUrl) ?? self::DEFAULT_PUSH_URL;
-        $this->pushIcon                   = self::safeLink($pushIcon);
-        $this->channelsUrl                = self::safeLink($channelsUrl);
+        // Kept raw (audits ZFO-L1, ZFO-L2): the guard decorating the port decides on any link that is not the configured one.
+        $this->pushUrl     = $pushUrl ?? self::DEFAULT_PUSH_URL;
+        $this->pushIcon    = $pushIcon;
+        $this->channelsUrl = $channelsUrl;
     }
 
     /**
@@ -288,7 +292,8 @@ final readonly class ChatKitConfig
     }
 
     /**
-     * The link when it is safe to hand to a browser, else null.
+     * The link when it is safe to hand to a browser, else null. {@see LinkUrlPolicy::accepts()} requires it unchanged
+     * for every link that is not the configured one; the configured links are not passed through it.
      */
     public static function safeLink(?string $url): ?string
     {

@@ -7,13 +7,17 @@ namespace Nowo\ChatKitBundle\Tests\Unit\Settings;
 use Nowo\ChatKitBundle\Settings\ChatKitConfig;
 use Nowo\ChatKitBundle\Settings\ConfiguredChatKitConfigProvider;
 use Nowo\ChatKitBundle\Settings\GuardedChatKitConfigProvider;
+use Nowo\ChatKitBundle\Settings\InstanceSettingsChatKitConfigProvider;
 use Nowo\ChatKitBundle\Settings\LinkUrlPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingLogger;
+use Nowo\ChatKitBundle\Tests\Support\Settings\InMemoryInstanceSettings;
 use Nowo\ChatKitBundle\Tests\Support\Settings\MutableChatKitConfigProvider;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
 use function json_encode;
+use function str_repeat;
 
 /**
  * 2.14 (REQ-RUNTIME-004 rule 8, G5): whatever provider answers, a link that is not the configured one must pass the
@@ -83,11 +87,57 @@ final class GuardedChatKitConfigProviderTest extends TestCase
         self::assertSame([], $this->logger->lines);
     }
 
-    public function testAScriptLinkNeverReachesTheGuard(): void
+    /**
+     * @return iterable<string, array{string}>
+     */
+    public static function unsafeLinks(): iterable
     {
-        $this->inner->config = new ChatKitConfig(pushUrl: 'javascript:alert(1)');
+        yield 'javascript' => ['javascript:alert(1)'];
+        yield 'data' => ['data:image/png;base64,AAAA'];
+        yield 'control character' => ["/inbox\n{uuid}"];
+        yield 'too long' => ['/' . str_repeat('a', ChatKitConfig::URL_MAX_LENGTH)];
+    }
 
-        self::assertSame('/?chat={uuid}', $this->guarded->current()->pushUrl(), 'dropped by ChatKitConfig: the bundle default, a same-site path');
+    /**
+     * Audit ZFO-L1: an unsafe stored link reaches the guard as stored (not swapped for the bundle default first), is
+     * refused with a warning, and the configured link applies, also for the optional icon and channels links.
+     */
+    #[DataProvider('unsafeLinks')]
+    public function testAnUnsafeLinkIsRefusedWithAWarningAndTheConfiguredLinkApplies(string $unsafe): void
+    {
+        $this->inner->config = new ChatKitConfig(pushUrl: $unsafe, pushIcon: $unsafe, channelsUrl: $unsafe);
+        $config              = $this->guarded->current();
+
+        self::assertSame('beacon://chat/{uuid}', $config->pushUrl(), 'the configured link, not the bundle default');
+        self::assertSame('http://intranet.local/icon.png', $config->pushIcon());
+        self::assertSame('/rooms', $config->channelsUrl());
+        self::assertCount(3, $this->logger->lines);
+        $logged = (string) json_encode($this->logger->lines);
+        self::assertStringContainsString('chat_kit.push_url', $logged);
+        self::assertStringContainsString('chat_kit.push_icon', $logged);
+        self::assertStringContainsString('chat_kit.channels_url', $logged);
+        self::assertStringNotContainsString('alert', $logged);
+        self::assertStringNotContainsString('base64', $logged);
+        self::assertStringNotContainsString('inbox', $logged);
+    }
+
+    /**
+     * Audit ZFO-L2: a configured `data:` icon and a configured link over 2048 characters stay as configured (2.13),
+     * through the configured provider, the guard and an Instance Settings section that leaves them empty.
+     */
+    public function testConfiguredDataIconAndLongLinkStayByteForByte(): void
+    {
+        $icon       = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==';
+        $long       = '/chat/{uuid}?' . str_repeat('x', ChatKitConfig::URL_MAX_LENGTH);
+        $configured = new ConfiguredChatKitConfigProvider(pushUrl: $long, pushIcon: $icon);
+        $logger     = new RecordingLogger();
+        $direct     = new GuardedChatKitConfigProvider($configured, $configured, new LinkUrlPolicy(), $logger);
+        $overStore  = new GuardedChatKitConfigProvider(new InstanceSettingsChatKitConfigProvider(new InMemoryInstanceSettings(), $configured), $configured, new LinkUrlPolicy(), $logger);
+
+        self::assertSame([$long, $icon], $configured->current()->notificationLinks());
+        self::assertSame([$long, $icon], $direct->current()->notificationLinks());
+        self::assertSame([$long, $icon], $overStore->current()->notificationLinks());
+        self::assertSame([], $logger->lines, 'a configured link is trusted: no warning');
     }
 
     public function testAnUnavailableRetentionSurvivesTheGuard(): void

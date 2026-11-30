@@ -43,7 +43,11 @@ final class ChatKitSettings
     /**
      * Every env-style setting: type, default, secret, env_only, configuration path and environment variable.
      *
-     * @var array<string, array{type: string, default: mixed, secret: bool, env_only: bool, config: string, env: string|null}>
+     * `runtime_planned` (audit ZFO-L4) marks an env-only setting that is DB-capable and planned behind the port for that
+     * release (REQ-RUNTIME-004 wave not reached yet); a host settings screen should not present it as permanently
+     * env-only. No behaviour change.
+     *
+     * @var array<string, array{type: string, default: mixed, secret: bool, env_only: bool, config: string, env: string|null, runtime_planned?: string}>
      */
     public const array SETTINGS = [
         self::RETENTION_DAYS                               => ['type' => 'int', 'default' => 365, 'secret' => false, 'env_only' => false, 'config' => 'profiles.*.retention_days', 'env' => null],
@@ -65,8 +69,8 @@ final class ChatKitSettings
         'realtime'                                         => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.realtime', 'env' => null],
         'realtime_events'                                  => ['type' => 'enum', 'default' => 'full', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.realtime_events', 'env' => null],
         'push'                                             => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push', 'env' => null],
-        'push_preview'                                     => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push_preview', 'env' => null],
-        'push_payload'                                     => ['type' => 'enum', 'default' => 'full', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push_payload', 'env' => null],
+        'push_preview'                                     => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push_preview', 'env' => null, 'runtime_planned' => '2.15'],
+        'push_payload'                                     => ['type' => 'enum', 'default' => 'full', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push_payload', 'env' => null, 'runtime_planned' => '2.15'],
         'push_desktop_dedupe'                              => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push_desktop_dedupe', 'env' => null],
         'presence_cache_pool'                              => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.presence_cache_pool', 'env' => null],
         'doctrine.table_name_prefix'                       => ['type' => 'string', 'default' => 'nowo_chat_', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.doctrine.table_name_prefix', 'env' => null],
@@ -87,9 +91,9 @@ final class ChatKitSettings
         'reactions'                                        => ['type' => 'list', 'default' => ['👍', '❤️', '😂', '😮', '😢', '🎉'], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.reactions', 'env' => null],
         'icon_set'                                         => ['type' => 'enum', 'default' => 'ux_icon', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.icon_set', 'env' => null],
         'icons'                                            => ['type' => 'map', 'default' => Configuration::DEFAULT_ICONS, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.icons', 'env' => null],
-        'presence_ttl'                                     => ['type' => 'int', 'default' => 90, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.presence_ttl', 'env' => null],
-        'max_pins'                                         => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.max_pins', 'env' => null],
-        'auto_away_minutes'                                => ['type' => 'int', 'default' => 10, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.auto_away_minutes', 'env' => null],
+        'presence_ttl'                                     => ['type' => 'int', 'default' => 90, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.presence_ttl', 'env' => null, 'runtime_planned' => '2.15'],
+        'max_pins'                                         => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.max_pins', 'env' => null, 'runtime_planned' => '2.15'],
+        'auto_away_minutes'                                => ['type' => 'int', 'default' => 10, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.auto_away_minutes', 'env' => null, 'runtime_planned' => '2.15'],
         'dock.overlay'                                     => ['type' => 'enum', 'default' => 'hide', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.dock.overlay', 'env' => null],
         'dock.watch_aria_modal'                            => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.dock.watch_aria_modal', 'env' => null],
         'dock.secret_handoff'                              => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.dock.secret_handoff', 'env' => null],
@@ -100,33 +104,33 @@ final class ChatKitSettings
         'attachments.storage'                              => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.storage', 'env' => null],
         'attachments.previews.provider'                    => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.previews.provider', 'env' => null],
         'attachments.previews.builtin_images'              => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.previews.builtin_images', 'env' => null],
-        'attachments.previews.url_ttl_seconds'             => ['type' => 'int', 'default' => 120, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.previews.url_ttl_seconds', 'env' => null],
+        'attachments.previews.url_ttl_seconds'             => ['type' => 'int', 'default' => 120, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.previews.url_ttl_seconds', 'env' => null, 'runtime_planned' => '2.15'],
         'attachments.files_tab'                            => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.files_tab', 'env' => null],
-        'attachments.max_bytes'                            => ['type' => 'int', 'default' => 26214400, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.max_bytes', 'env' => null],
-        'attachments.max_per_message'                      => ['type' => 'int', 'default' => 10, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.max_per_message', 'env' => null],
-        'attachments.max_pending_per_user'                 => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.max_pending_per_user', 'env' => null],
+        'attachments.max_bytes'                            => ['type' => 'int', 'default' => 26214400, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.max_bytes', 'env' => null, 'runtime_planned' => '2.15'],
+        'attachments.max_per_message'                      => ['type' => 'int', 'default' => 10, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.max_per_message', 'env' => null, 'runtime_planned' => '2.15'],
+        'attachments.max_pending_per_user'                 => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.max_pending_per_user', 'env' => null, 'runtime_planned' => '2.15'],
         'attachments.types'                                => ['type' => 'list', 'default' => ChatAttachmentTypes::DEFAULT_GROUPS, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.types', 'env' => null],
         'attachments.extra_types'                          => ['type' => 'map', 'default' => [], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.extra_types', 'env' => null],
-        'attachments.scan.timeout_seconds'                 => ['type' => 'int', 'default' => 60, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.timeout_seconds', 'env' => null],
-        'attachments.scan.lease_seconds'                   => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.lease_seconds', 'env' => null],
-        'attachments.scan.max_attempts'                    => ['type' => 'int', 'default' => 5, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.max_attempts', 'env' => null],
+        'attachments.scan.timeout_seconds'                 => ['type' => 'int', 'default' => 60, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.timeout_seconds', 'env' => null, 'runtime_planned' => '2.15'],
+        'attachments.scan.lease_seconds'                   => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.lease_seconds', 'env' => null, 'runtime_planned' => '2.15'],
+        'attachments.scan.max_attempts'                    => ['type' => 'int', 'default' => 5, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.max_attempts', 'env' => null, 'runtime_planned' => '2.15'],
         'attachments.scan.unscannable'                     => ['type' => 'enum', 'default' => 'block', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.unscannable', 'env' => null],
-        'attachments.scan.alert_after_seconds'             => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.alert_after_seconds', 'env' => null],
-        'attachments.download.url_ttl_seconds'             => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.download.url_ttl_seconds', 'env' => null],
+        'attachments.scan.alert_after_seconds'             => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.alert_after_seconds', 'env' => null, 'runtime_planned' => '2.15'],
+        'attachments.download.url_ttl_seconds'             => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.download.url_ttl_seconds', 'env' => null, 'runtime_planned' => '2.15'],
         'attachments.download.bind_session'                => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.download.bind_session', 'env' => null],
-        'attachments.download.storage_ttl_seconds'         => ['type' => 'int', 'default' => 60, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.download.storage_ttl_seconds', 'env' => null],
+        'attachments.download.storage_ttl_seconds'         => ['type' => 'int', 'default' => 60, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.download.storage_ttl_seconds', 'env' => null, 'runtime_planned' => '2.15'],
         'attachments.audit_downloads'                      => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.audit_downloads', 'env' => null],
         'attachments.limits.uploads_per_minute'            => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.limits.uploads_per_minute', 'env' => null],
         'attachments.limits.upload_bytes_per_hour'         => ['type' => 'int', 'default' => 524288000, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.limits.upload_bytes_per_hour', 'env' => null],
         'attachments.limits.downloads_per_minute'          => ['type' => 'int', 'default' => 600, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.limits.downloads_per_minute', 'env' => null],
         'links.enabled'                                    => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.links.enabled', 'env' => null],
-        'links.max_pinned'                                 => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.links.max_pinned', 'env' => null],
+        'links.max_pinned'                                 => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.links.max_pinned', 'env' => null, 'runtime_planned' => '2.15'],
         'links.allow_http'                                 => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.links.allow_http', 'env' => null],
         'links.channel_managers'                           => ['type' => 'enum', 'default' => 'members', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.links.channel_managers', 'env' => null],
         'links.providers'                                  => ['type' => 'map', 'default' => Configuration::DEFAULT_LINK_PROVIDERS, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.links.providers', 'env' => null],
         'unfurls.enabled'                                  => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.unfurls.enabled', 'env' => null],
         'unfurls.fetcher'                                  => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.unfurls.fetcher', 'env' => null],
-        'unfurls.max_per_message'                          => ['type' => 'int', 'default' => 3, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.unfurls.max_per_message', 'env' => null],
+        'unfurls.max_per_message'                          => ['type' => 'int', 'default' => 3, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.unfurls.max_per_message', 'env' => null, 'runtime_planned' => '2.15'],
         'client_api.principal_resolver'                    => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.principal_resolver', 'env' => null],
         'client_api.context_policy'                        => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.context_policy', 'env' => null],
         'client_api.token_revoker'                         => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.token_revoker', 'env' => null],
@@ -144,9 +148,9 @@ final class ChatKitSettings
         'search.fulltext'                                  => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.fulltext', 'env' => null],
         'search.postgresql_config'                         => ['type' => 'string', 'default' => 'simple', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.postgresql_config', 'env' => null],
         'search.mysql_min_token_length'                    => ['type' => 'int', 'default' => 3, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.mysql_min_token_length', 'env' => null],
-        'search.min_query_length'                          => ['type' => 'int', 'default' => 2, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.min_query_length', 'env' => null],
-        'search.max_query_length'                          => ['type' => 'int', 'default' => 200, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.max_query_length', 'env' => null],
-        'search.page_size'                                 => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.page_size', 'env' => null],
+        'search.min_query_length'                          => ['type' => 'int', 'default' => 2, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.min_query_length', 'env' => null, 'runtime_planned' => '2.15'],
+        'search.max_query_length'                          => ['type' => 'int', 'default' => 200, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.max_query_length', 'env' => null, 'runtime_planned' => '2.15'],
+        'search.page_size'                                 => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search.page_size', 'env' => null, 'runtime_planned' => '2.15'],
         'search_kit.enabled'                               => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.enabled', 'env' => null],
         'search_kit.priority'                              => ['type' => 'int', 'default' => 30, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.priority', 'env' => null],
         'search_kit.messages.enabled'                      => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.messages.enabled', 'env' => null],
@@ -159,21 +163,21 @@ final class ChatKitSettings
         'message_menu.quick_reactions.picker'              => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.quick_reactions.picker', 'env' => null],
         'message_menu.copy_text'                           => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.copy_text', 'env' => null],
         'message_menu.quote.enabled'                       => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.quote.enabled', 'env' => null],
-        'message_menu.quote.max_length'                    => ['type' => 'int', 'default' => 1000, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.quote.max_length', 'env' => null],
+        'message_menu.quote.max_length'                    => ['type' => 'int', 'default' => 1000, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.quote.max_length', 'env' => null, 'runtime_planned' => '2.15'],
         'message_menu.mark_unread'                         => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.mark_unread', 'env' => null],
         'message_menu.save.enabled'                        => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.save.enabled', 'env' => null],
-        'message_menu.save.max_per_user'                   => ['type' => 'int', 'default' => 500, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.save.max_per_user', 'env' => null],
+        'message_menu.save.max_per_user'                   => ['type' => 'int', 'default' => 500, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.save.max_per_user', 'env' => null, 'runtime_planned' => '2.15'],
         'message_menu.save.dock_entry'                     => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.save.dock_entry', 'env' => null],
         'message_menu.message_info.enabled'                => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.message_info.enabled', 'env' => null],
         'message_menu.message_info.read_times'             => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.message_info.read_times', 'env' => null],
-        'message_menu.message_info.per_person_max_members' => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.message_info.per_person_max_members', 'env' => null],
+        'message_menu.message_info.per_person_max_members' => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.message_info.per_person_max_members', 'env' => null, 'runtime_planned' => '2.15'],
         'message_menu.message_info.own_messages_only'      => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.message_info.own_messages_only', 'env' => null],
         'message_menu.forward.enabled'                     => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.forward.enabled', 'env' => null],
-        'message_menu.forward.max_targets'                 => ['type' => 'int', 'default' => 5, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.forward.max_targets', 'env' => null],
+        'message_menu.forward.max_targets'                 => ['type' => 'int', 'default' => 5, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.forward.max_targets', 'env' => null, 'runtime_planned' => '2.15'],
         'message_menu.forward.from_support'                => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.forward.from_support', 'env' => null],
         'message_menu.threads.enabled'                     => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.threads.enabled', 'env' => null],
         'message_menu.edit_history.enabled'                => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.edit_history.enabled', 'env' => null],
-        'message_menu.edit_history.max_revisions'          => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.edit_history.max_revisions', 'env' => null],
+        'message_menu.edit_history.max_revisions'          => ['type' => 'int', 'default' => 20, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.edit_history.max_revisions', 'env' => null, 'runtime_planned' => '2.15'],
         'message_menu.order'                               => ['type' => 'list', 'default' => Configuration::MESSAGE_MENU_ITEMS, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.order', 'env' => null],
         'status_presets.quick'                             => ['type' => 'list', 'default' => Configuration::DEFAULT_STATUS_PRESETS['quick'], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.status_presets.quick', 'env' => null],
         'status_presets.more'                              => ['type' => 'list', 'default' => Configuration::DEFAULT_STATUS_PRESETS['more'], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.status_presets.more', 'env' => null],
@@ -198,7 +202,7 @@ final class ChatKitSettings
     /**
      * The declared settings (same as {@see self::SETTINGS}), for a host settings screen or a generic seed.
      *
-     * @return array<string, array{type: string, default: mixed, secret: bool, env_only: bool, config: string, env: string|null}>
+     * @return array<string, array{type: string, default: mixed, secret: bool, env_only: bool, config: string, env: string|null, runtime_planned?: string}>
      */
     public static function settings(): array
     {

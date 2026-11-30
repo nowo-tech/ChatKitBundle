@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
+use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
+use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestScanner;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use PHPUnit\Framework\Attributes\DataProvider;
+use ReflectionClass;
+use Symfony\Component\HttpFoundation\Request;
 
 /**
  * 2.14 (Beacon Desktop): `me.features.links` says exactly what `GET conversations/{uuid}/links` does, in every
@@ -33,6 +37,7 @@ final class ChatClientApiLinksFeatureTest extends DatabaseTestCase
         yield 'attachments off, files tab on' => [false, true, true, true, false];
         yield 'attachments off, files tab off' => [false, false, true, false, false];
         yield 'links off' => [true, true, false, false, true];
+        yield 'links off, attachments off' => [false, true, false, false, false];
     }
 
     protected function attachments(): bool
@@ -65,5 +70,39 @@ final class ChatClientApiLinksFeatureTest extends DatabaseTestCase
         self::assertSame($expectedFilesTab, $features['filesTab'], 'filesTab unchanged since 2.12');
         $status = $this->call('GET', self::API . '/conversations/' . $dm->getUuid() . '/links', 'ana')->getStatusCode();
         self::assertSame($expected ? 200 : 404, $status, 'the route does what the flag says');
+    }
+
+    /**
+     * Audit ZFO-I6: a controller built without `$linksTab` applies the same rule from `ChatLinks` and `files_tab`, so
+     * `links.enabled: false` turns the flag off there too. With attachments off it cannot see `files_tab` (no
+     * attachment options are registered), so it assumes the default `true`, exactly like the links route's own fallback.
+     */
+    #[DataProvider('combinations')]
+    public function testTheHandBuiltFallbackFollowsTheSameRule(bool $attachments, bool $filesTab, bool $links, bool $expected, bool $expectedFilesTab): void
+    {
+        $this->tokens()->grant('ana', $this->user('Ana'), [ChatClientPrincipal::SCOPE_READ], null, 'tok-ana');
+        $original   = $this->get(ChatClientApiController::class);
+        $reflection = new ReflectionClass(ChatClientApiController::class);
+        $arguments  = [];
+        foreach ($reflection->getConstructor()?->getParameters() ?? [] as $parameter) {
+            $name             = $parameter->getName();
+            $arguments[$name] = $name === 'linksTab' ? null : $reflection->getProperty($name)->getValue($original);
+        }
+        self::assertInstanceOf(ChatLinks::class, $arguments['links'], 'the container gives the controller the link index');
+        $controller = $reflection->newInstanceArgs($arguments);
+        self::assertInstanceOf(ChatClientApiController::class, $controller);
+
+        $request = Request::create(self::API . '/me', 'GET', [], [], [], [
+            'REMOTE_ADDR'           => '203.0.113.9',
+            'HTTP_AUTHORIZATION'    => 'Bearer ana',
+            'HTTP_X_BEACON_CONTEXT' => 'personal',
+        ]);
+        $features = self::decode($controller->me($request))['features'];
+        self::assertIsArray($features);
+        self::assertSame($links && (!$attachments || $filesTab), $features['links']);
+        self::assertSame($expectedFilesTab, $features['filesTab']);
+        if ($attachments || $filesTab) {
+            self::assertSame($expected, $features['links'], 'the wired parameter and the fallback agree');
+        }
     }
 }
