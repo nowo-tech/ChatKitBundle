@@ -36,6 +36,7 @@ use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
+use Nowo\ChatKitBundle\Service\ChatDraft;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
@@ -340,28 +341,31 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
      */
     public function sendWith(ChatUserInterface $author, ChatConversation $conversation, string $body, array $uuids, ?Closure $before = null, ?Closure $after = null, ?string $cardContext = null, bool $cardApi = false): ChatMessage
     {
-        if (count($uuids) > $this->options->maxPerMessage) {
-            throw new ChatAttachmentRefused(ChatAttachmentRefused::TOO_MANY_ATTACHMENTS);
-        }
-        if ($uuids === []) {
-            return $this->chat->sendWith($author, $conversation, $body, $before, $after, $cardContext, $cardApi);
-        }
-        // FR-010: asked again on send (a permission withdrawn since the upload refuses the files).
-        $this->assertMayAttach($author, $conversation, $cardContext);
-        $authorKey = (string) ChatUserReferences::key($author);
-        $attach    = function (array $messages) use ($uuids, $authorKey, $conversation, $after): void {
-            $message = $messages[0] ?? null;
-            if ($message instanceof ChatMessage) {
-                // The message's id (the attachment rows point at it).
-                $this->entityManager->flush();
-                $this->attachAll($message, $conversation, $uuids, $authorKey);
-            }
-            if ($after instanceof Closure) {
-                $after(array_values(array_filter($messages, static fn (mixed $row): bool => $row instanceof ChatMessage)));
-            }
-        };
+        // Without files: the plain send (an empty text is refused).
+        return $this->chat->sendWith($author, $conversation, $body, $before, $this->attaching($author, $conversation, $uuids, $after, $cardContext) ?? $after, $cardContext, $cardApi, $uuids !== []);
+    }
 
-        return $this->chat->sendWith($author, $conversation, $body, $before, $attach, $cardContext, $cardApi, true);
+    /**
+     * 2.14.1: a thread reply with files, attached exactly as sendWith() attaches a send's (the same limit, attach policy,
+     * ownership, state and conversation checks, in the same unit of work). ChatThreads::reply() runs it.
+     *
+     * @param ChatDraft $draft The reply (its thread root set)
+     * @param list<string> $uuids Draft uuids (unique), in order
+     * @param (Closure(): bool)|null $before First statement of the unit (an idempotency claim)
+     * @param (Closure(list<ChatMessage>): void)|null $after Last statement of the unit
+     *
+     * @throws ChatAttachmentRefused `too_many_attachments`, `attachment_not_ready`, `attachment_invalid`, `attachments_not_allowed`
+     * @throws InvalidArgumentException The reply's own refusals (`empty`, `too_long`, `not_threadable`, …)
+     *
+     * @return list<ChatMessage> The reply
+     *
+     * @internal
+     */
+    public function postWith(ChatUserInterface $author, ChatDraft $draft, array $uuids, ?Closure $before = null, ?Closure $after = null): array
+    {
+        $attach = $this->attaching($author, $draft->conversation, $uuids, $after, $draft->cardContext) ?? $after;
+
+        return $this->chat->post($author, [new ChatDraft($draft->conversation, $draft->body, $draft->threadRoot, $draft->forwardOf, $draft->cardContext, $draft->cardApi, $uuids !== [])], $before, $attach);
     }
 
     /**
@@ -427,6 +431,43 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         }
 
         return [$row, $message];
+    }
+
+    /**
+     * The `$after` of a write with files (sendWith(), postWith()): the limit and the host's attach policy are checked
+     * now, the files are attached (attachAll()) as the unit's last statements, then the caller's `$after` runs. Null
+     * when there is no file (the write is a plain one).
+     *
+     * @param list<string> $uuids Draft uuids (unique), in order
+     * @param (Closure(list<ChatMessage>): void)|null $after The caller's last statement
+     *
+     * @throws ChatAttachmentRefused `too_many_attachments`, `attachments_not_allowed`
+     *
+     * @return (Closure(list<ChatMessage>): void)|null
+     */
+    private function attaching(ChatUserInterface $author, ChatConversation $conversation, array $uuids, ?Closure $after, ?string $cardContext): ?Closure
+    {
+        if (count($uuids) > $this->options->maxPerMessage) {
+            throw new ChatAttachmentRefused(ChatAttachmentRefused::TOO_MANY_ATTACHMENTS);
+        }
+        if ($uuids === []) {
+            return null;
+        }
+        // FR-010: asked again on send (a permission withdrawn since the upload refuses the files).
+        $this->assertMayAttach($author, $conversation, $cardContext);
+        $authorKey = (string) ChatUserReferences::key($author);
+
+        return function (array $messages) use ($uuids, $authorKey, $conversation, $after): void {
+            $message = $messages[0] ?? null;
+            if ($message instanceof ChatMessage) {
+                // The message's id (the attachment rows point at it).
+                $this->entityManager->flush();
+                $this->attachAll($message, $conversation, $uuids, $authorKey);
+            }
+            if ($after instanceof Closure) {
+                $after(array_values(array_filter($messages, static fn (mixed $row): bool => $row instanceof ChatMessage)));
+            }
+        };
     }
 
     /**

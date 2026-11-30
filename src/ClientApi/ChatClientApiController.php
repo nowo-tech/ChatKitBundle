@@ -840,10 +840,11 @@ final readonly class ChatClientApiController
      * 2.5: replies in the thread of a message (a reply's uuid replies in its root's thread), with the send pipeline
      * (followers notified, Web Push to them). 404 while threads are off; 403 `read_only` without posting rights; 422
      * `not_threadable` for a message that takes no thread (a line, a bot message, a tombstone). `Idempotency-Key` as send.
+     * 2.14.1: `attachments` is attached exactly as on send (2.7 to 2.14.0 accepted the field and dropped the files).
      *
      * @param string $uuid Conversation uuid
      * @param string $messageUuid The root's (or a reply's) uuid
-     * @param Request $request JSON body `{text}`, header `Idempotency-Key`
+     * @param Request $request JSON body `{text, cards?, attachments?}`, header `Idempotency-Key`
      *
      * @return JsonResponse `{message, root, replayed}`: 201 (200 for a replay)
      */
@@ -858,6 +859,7 @@ final readonly class ChatClientApiController
         }
         $key          = $this->idempotencyKey($request);
         $text         = $this->text($request, true);
+        $files        = $this->attachmentField($request);
         $user         = $call->principal->user;
         $conversation = $this->find($request, $call, $uuid);
         $message      = $this->findMessage($request, $call, $conversation, $messageUuid);
@@ -867,7 +869,7 @@ final readonly class ChatClientApiController
         }
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $this->deny(!$this->voter->decide(ChatVoter::THREAD, $message, $user), 'not_threadable', Response::HTTP_UNPROCESSABLE_ENTITY);
-        [$reply, $replayed] = $this->writing(static fn (): array => $threads->reply($user, $message, $text, self::scopedKey($call, $conversation, $key), $call->contextKey, true));
+        [$reply, $replayed] = $this->writing(static fn (): array => $threads->reply($user, $message, $text, self::scopedKey($call, $conversation, $key), $call->contextKey, true, $files));
         $root               = ChatThreads::rootOf($reply);
         $this->guard->written($request, $call, ChatClientApiWriteEvent::THREAD_REPLY, $conversation->getUuid(), $reply->getUuid(), $replayed);
         $rows = $this->presentMessages($user, [$reply, $root], $call->contextKey, $call->principal->tokenId);
@@ -1128,7 +1130,7 @@ final readonly class ChatClientApiController
     }
 
     /**
-     * 2.7: the `attachments` field of a send: at most 20 uuids ([] when absent); 422 `attachment_invalid` otherwise.
+     * 2.7: the `attachments` field of a send (2.14.1: and of a thread reply): at most 20 uuids ([] when absent); 422 `attachment_invalid` otherwise.
      *
      * @return list<string>
      */
@@ -1257,7 +1259,7 @@ final readonly class ChatClientApiController
     {
         $data   = $this->payload($request, self::MAX_WRITE_BODY_BYTES);
         $fields = $withCards && $this->cardsEnabled() ? [...self::WRITE_FIELDS, self::CARDS_FIELD] : self::WRITE_FIELDS;
-        // 2.7: `attachments` on a send while attachments are on (read by attachmentField()).
+        // 2.7: `attachments` on a send (2.14.1: and a thread reply) while attachments are on (read by attachmentField()).
         $fields = $withCards && $this->attachments instanceof ChatAttachments ? [...$fields, self::ATTACHMENTS_FIELD] : $fields;
         $extra  = array_keys(array_diff_key($data, array_flip($fields)));
         $this->deny($extra !== [], 'unsupported_field', Response::HTTP_UNPROCESSABLE_ENTITY);

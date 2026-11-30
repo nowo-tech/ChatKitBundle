@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.14.1](#to-2141)
 - [To 2.14.0](#to-2140)
 - [To 2.12.0](#to-2120)
 - [To 2.11.0](#to-2110)
@@ -119,6 +120,23 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.14.1
+
+From **2.14.0**. A patch release: no schema change, no configuration change.
+
+- **Client API thread replies with `attachments`.** A thread reply's `attachments` used to be accepted and silently
+  dropped (2.7.0 to 2.14.0). The files are now attached, with the same checks as on send, so a client that sent files on
+  a reply now gets them in the reply, or a refusal it did not get before: `422 attachment_invalid` (someone else's,
+  already sent, blocked or removed file, or a malformed list), `409 attachment_not_ready` (still scanning), `422
+  too_many_attachments`, `403 attachments_not_allowed`. Nothing to change for clients that send no files on replies.
+- **Idempotency.** A replayed reply with files must carry the same files; a reply without files keeps the 2.14.0 hash.
+  A reply sent with files on 2.14.0 (files dropped) and retried with the same `Idempotency-Key` within 24 h now gets
+  `422 idempotency_mismatch` instead of a replay: retry with a new key (audit ZFP-I3).
+- **Web thread panel.** It does not show reply files yet, so a files-only reply (sent through the client API) shows as
+  an empty bubble on the web; the files are in the Files tab. Planned for 2.15 (audit ZFP-I2).
+- **Code building `ChatThreads` itself** may pass the new optional last constructor argument `?ChatAttachments`
+  (autowired by the bundle); without it a reply with files is refused (`attachment_invalid`).
 
 ## To 2.14.0
 

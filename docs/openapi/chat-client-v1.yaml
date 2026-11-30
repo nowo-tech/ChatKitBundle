@@ -7,7 +7,7 @@ info:
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send; (2.13) mute / unmute, the member and #reference searches and the mentions feed. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -326,7 +326,8 @@ paths:
       summary: Replies in the thread of a message (2.5, scope chat:write); a reply's uuid replies in its root's thread
       description: >-
         404 while threads are off; 403 read_only without posting rights; 422 not_threadable for a message that takes no
-        thread (a line, a buzz, a bot message, a tombstone). Idempotency-Key as send.
+        thread (a line, a buzz, a bot message, a tombstone). Idempotency-Key as send. 2.14.1: `attachments` is attached
+        exactly as on send (2.7 to 2.14.0 accepted it and dropped the files).
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -336,7 +337,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WriteBodyCards' }
+            schema: { $ref: '#/components/schemas/WriteBodySend' }
       responses:
         '201':
           description: Replied
@@ -1207,7 +1208,7 @@ components:
     WriteBodySend:
       type: object
       description: >-
-        2.7 (spec 259): a send. `text` and `cards` as in WriteBodyCards; `attachments` (only when me.features.attachments
+        2.7 (spec 259): a send (2.14.1: and a thread reply). `text` and `cards` as in WriteBodyCards; `attachments` (only when me.features.attachments
         is true, else 422 unsupported_field) lists clean drafts of the caller in this conversation, in order. `text` may
         be empty when files are given. One file still scanning refuses the whole send (409 attachment_not_ready); a
         blocked, failed, removed, foreign or already sent one too (422 attachment_invalid); more than maxPerMessage is
