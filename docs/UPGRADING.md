@@ -152,6 +152,9 @@ schema change, no new required dependency, every default unchanged.
   `ChatPushDispatcher`, `ChatDockExtension` and `ChatAttachmentsSweepCommand` take an optional last argument
   `?ChatKitConfigProviderInterface` (autowired by the bundle). Code that builds them itself keeps the 2.13 behaviour
   (the scalar arguments) when it does not pass it.
+- **Client API links route.** `GET conversations/{uuid}/links` now follows `attachments.files_tab` also while
+  attachments are off (before, it answered unless attachments were on with `files_tab: false`). With the default
+  `files_tab: true` nothing changes. Native clients can read the new `me.features.links` instead of probing.
 - **Rate limits** (`limits.*`, `client_api.limits.*`, `attachments.limits.*`) stay compile-time: change them in the
   configuration and rebuild. Attachment sizes, search sizes and the other numbers marked "runtime planned for 2.15" in
   the settings table also stay compile-time in 2.14.

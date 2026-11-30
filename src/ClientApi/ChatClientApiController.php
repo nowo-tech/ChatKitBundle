@@ -202,6 +202,7 @@ final readonly class ChatClientApiController
      * @param RateLimiterFactoryInterface|null $referenceLimiter 2.13: #reference searches per person (shared with the web UI)
      * @param ChatMessageMentionRepository|null $mentions 2.13: the mentions feed (`features.mentions`)
      * @param ChatNotifier|null $notifier 2.13: the caller's other tabs and devices refresh their list after a mute
+     * @param bool|null $linksTab 2.14: `me.features.links` (the links route's own rule); null: follows `files_tab`
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -243,6 +244,7 @@ final readonly class ChatClientApiController
         private ?RateLimiterFactoryInterface $referenceLimiter = null,
         private ?ChatMessageMentionRepository $mentions = null,
         private ?ChatNotifier $notifier = null,
+        private ?bool $linksTab = null,
     ) {
     }
 
@@ -300,6 +302,8 @@ final readonly class ChatClientApiController
                 'previews' => $this->previews instanceof ChatAttachmentPreviews,
                 'filesTab' => $this->attachments instanceof ChatAttachments && $this->attachmentOptions?->filesTab === true,
                 'unfurls'  => $this->unfurls instanceof ChatLinkUnfurls,
+                // 2.14: GET conversations/{uuid}/links answers (links.enabled and files_tab, attachments on or off).
+                'links' => $this->linksTab ?? ($this->attachmentOptions?->filesTab !== false),
                 // 2.13: POST|DELETE conversations/{uuid}/mute (chat:write), GET conversations/{uuid}/members and
                 // /references, GET mentions.
                 'mute'    => $this->guard->writes(),

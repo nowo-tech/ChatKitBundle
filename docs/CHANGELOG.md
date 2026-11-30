@@ -330,8 +330,17 @@ is the 2.13.0 one.
   with the container and need a rebuild. New configuration: `runtime_settings.source` (`config` | `instance_settings`) and
   `runtime_settings.allowed_hosts`. The `chat_kit` Instance Settings section is translated in the seven locales.
 
+- **Client API `me.features.links` (Beacon Desktop).** True exactly when `GET conversations/{uuid}/links` answers, so a
+  native client can hide the links tab without probing for a 404. The route and the flag share one rule (the
+  `nowo_chat_kit.client_api.links_tab` parameter): `links.enabled` and `attachments.files_tab`, whether attachments are
+  on or off, because links come from message text. `filesTab` is unchanged. Documented in docs/API.md and the OpenAPI
+  spec.
+
 ### Fixed
 
+- **The client API links route ignored `attachments.files_tab` while attachments were off.** With attachments off,
+  `GET conversations/{uuid}/links` answered even with `files_tab: false`. It now follows `files_tab` in every case (the
+  default `files_tab: true` keeps it on), matching `me.features.links`.
 - **A retention provider answering 0 or a negative number now stops the purge.** `ChatRetention` used to log a warning
   and purge with the configured `retention_days`, which could be shorter than the retention the application meant. It
   now throws `RetentionUnavailableException`: `nowo:chat:purge` deletes nothing and exits with 1, and the message search

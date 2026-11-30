@@ -343,6 +343,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $this->registerSearch($container, $profile['search_kit']);
         $this->registerRuntimeRetention($container, $profile['runtime']['retention_days'] ?? null, $profile['retention_days']);
         $container->setParameter(Configuration::ALIAS . '.attachments.pending_ttl_hours', $profile['attachments']['pending_ttl_hours']);
+        // 2.14: one rule for the client API's links route and `me.features.links`: links come from message text, so
+        // the tab follows `links.enabled` and `attachments.files_tab`, whether attachments are on or off.
+        $container->setParameter(Configuration::ALIAS . '.client_api.links_tab', $profile['links']['enabled'] && $profile['attachments']['files_tab']);
         $this->registerTableNames($container, $configs, $config['default_profile'], $profile['doctrine']);
         foreach ($profile['links'] as $key => $value) {
             $container->setParameter(Configuration::ALIAS . '.links.' . $key, $value);

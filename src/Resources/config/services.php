@@ -176,7 +176,9 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$realtimeEvents', param('nowo_chat_kit.realtime_events'))
         // 2.5: what `me` lists as reactions (the accepted ones; the configured ones are the quick row).
         ->arg('$acceptedReactions', param('nowo_chat_kit.accepted_reactions'))
-        ->arg('$quickReactions', param('nowo_chat_kit.reactions'));
+        ->arg('$quickReactions', param('nowo_chat_kit.reactions'))
+        // 2.14: `me.features.links`, the same value the links route uses.
+        ->arg('$linksTab', param('nowo_chat_kit.client_api.links_tab'));
     // 2.11: notification previews and the desktop heartbeat (same rule: routes only through the client API import).
     $services->set(ChatClientNotificationsController::class)
         ->autoconfigure(false)
@@ -185,7 +187,8 @@ return static function (ContainerConfigurator $container): void {
     // 2.12 (spec 008): files, links and link cards (same rule: routes only through the client API import).
     $services->set(ChatClientFilesController::class)
         ->autoconfigure(false)
-        ->tag('controller.service_arguments');
+        ->tag('controller.service_arguments')
+        ->arg('$linksTab', param('nowo_chat_kit.client_api.links_tab'));
     $services->set(ChatClientApiRouteLoader::class)
         ->autoconfigure(false)
         ->args([param('nowo_chat_kit.client_api.enabled'), param('nowo_chat_kit.client_api.prefix')])
