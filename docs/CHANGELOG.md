@@ -298,6 +298,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Client API thread replies attach their files (Beacon Desktop report).** Since 2.7.0, `POST
+  conversations/{uuid}/messages/{messageUuid}/thread` accepted an `attachments` field (no 422) but never read it: the
+  reply was written without its files and the drafts stayed drafts. This is a patch release because the API already
+  accepted the field; it now does what the field promised. A reply attaches its files exactly as a send does (one shared
+  path, `ChatAttachments::postWith()` and `sendWith()`): `attachments.enabled`, the host's attach policy (`403
+  attachments_not_allowed`), `maxPerMessage` (`422 too_many_attachments`), scanned files only (`409
+  attachment_not_ready`), and only the sender's own drafts of this conversation that no message holds yet (`422
+  attachment_invalid` for someone else's, an already sent, blocked or removed file); one refused file refuses the whole
+  reply and nothing is written. The text may be empty when files are given. The `Idempotency-Key` covers the files
+  (a retry with other files is `422 idempotency_mismatch`; a reply without files keeps 2.14.0's hash). The reply's
+  realtime `message` event (full payloads) carries its files, the shared files list (`GET …/files`, the Files tab)
+  shows them under the reply, and deleting or purging the reply removes them, as for a send. While attachments are off
+  the field is still `422 unsupported_field`, as on send. `ChatThreads::reply()` takes an optional `$attachments` list.
+  The web thread panel still replies with text only.
+
 ## [2.14.0] - 2026-11-30
 
 Target 2.14.0 (minor, REQ-RUNTIME-004 wave 1). Additive: with no new configuration nothing changes, and every default

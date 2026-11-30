@@ -8,6 +8,8 @@ use Closure;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
+use Nowo\ChatKitBundle\Attachment\ChatAttachmentRefused;
+use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatThreadRead;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -41,6 +43,7 @@ final readonly class ChatThreads
 
     /**
      * @param TransactionRunnerInterface|null $transactions ChatKit's runner; null uses the default one
+     * @param ChatAttachments|null $attachments 2.14.1: replies with files; null while attachments are off
      */
     public function __construct(
         private ChatService $chat,
@@ -51,6 +54,7 @@ final readonly class ChatThreads
         private EntityManagerInterface $entityManager,
         private ClockInterface $clock = new Clock(),
         ?TransactionRunnerInterface $transactions = null,
+        private ?ChatAttachments $attachments = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -97,7 +101,9 @@ final readonly class ChatThreads
 
     /**
      * Posts a reply (the send pipeline: mentions, references, links, Web Push to the followers), under an
-     * `Idempotency-Key`: the same key and text again answer the first reply without a second one.
+     * `Idempotency-Key`: the same key, text and files again answer the first reply without a second one. 2.14.1: files
+     * are attached exactly as a send attaches them (ChatAttachments::postWith(): the per-message limit, the host's attach
+     * policy, clean drafts of the author in this conversation that no message holds yet); the text may then be empty.
      *
      * @param ChatUserInterface $author The writer (SEND on the conversation)
      * @param ChatMessage $root The root (a main-timeline text message: ChatVoter::THREAD)
@@ -105,22 +111,32 @@ final readonly class ChatThreads
      * @param string $key The `Idempotency-Key`
      * @param string|null $cardContext 2.6 (audit ZCI-M1): the client API context of the write (card `canShare()` scope)
      * @param bool $cardApi 2.6 (audit ZCI-M1): written through the client API (card `canShare()` scope)
+     * @param list<string> $attachments 2.14.1: draft uuids (unique), in order; refused while attachments are off
      *
      * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, `not_threadable`, `idempotency_mismatch`, (2.6) `card_not_allowed`
+     * @throws ChatAttachmentRefused (2.14.1) `too_many_attachments`, `attachment_not_ready`, `attachment_invalid`, `attachments_not_allowed`
      *
      * @return array{ChatMessage, bool} The reply, and whether an earlier request with the key created it
      */
-    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false): array
+    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false, array $attachments = []): array
     {
         $root = self::rootOf($root);
         if (!$root->canStartThread()) {
             throw new InvalidArgumentException('not_threadable');
         }
+        $files = $this->attachments;
+        if ($attachments !== [] && !$files instanceof ChatAttachments) {
+            throw new ChatAttachmentRefused(ChatAttachmentRefused::INVALID);
+        }
+        $draft                 = new ChatDraft($root->getConversation(), $body, $root, null, $cardContext, $cardApi);
         [$messages, $replayed] = $this->idempotency->run(
             $author,
             $key,
-            ChatIdempotency::hash(['thread', $root->getUuid(), $body]),
-            fn (Closure $before, Closure $after): array => $this->chat->post($author, [new ChatDraft($root->getConversation(), $body, $root, null, $cardContext, $cardApi)], $before, $after),
+            // A reply without files keeps 2.14.0's hash (a key replayed across the upgrade still matches).
+            ChatIdempotency::hash($attachments === [] ? ['thread', $root->getUuid(), $body] : ['thread', $root->getUuid(), $body, $attachments]),
+            fn (Closure $before, Closure $after): array => $attachments === [] || !$files instanceof ChatAttachments
+                ? $this->chat->post($author, [$draft], $before, $after)
+                : $files->postWith($author, $draft, $attachments, $before, $after),
         );
 
         return [$messages[0] ?? throw new InvalidArgumentException('not_found'), $replayed];

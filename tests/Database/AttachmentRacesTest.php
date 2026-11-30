@@ -9,10 +9,13 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentScan;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentsSweepCommand;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatScanSubject;
+use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Service\ChatService;
+use Nowo\ChatKitBundle\Service\ChatThreads;
 use Nowo\ChatKitBundle\Tests\Database\Support\LoadDatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestScanner;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
@@ -27,7 +30,7 @@ use function tempnam;
 /**
  * 2.7 (spec 259 §9, REQ-RUNTIME-003): the attachment write paths against a second session on a real database (MySQL 8.4,
  * MariaDB 11.4, PostgreSQL 16; DBAL 3 and 4 in CI). Every race ends in one consistent state: a verdict whose file was
- * removed or whose lease was taken over is discarded; a send waits for the conversation's lock and then refuses a file
+ * removed or whose lease was taken over is discarded; a send (2.14.1: and a thread reply with files) waits for the conversation's lock and then refuses a file
  * removed or blocked meanwhile, writing nothing; a second worker never scans a file twice; the sweep exits 75 on a lock
  * conflict and leaves nothing half-done.
  */
@@ -35,7 +38,7 @@ final class AttachmentRacesTest extends LoadDatabaseTestCase
 {
     protected function createKernel(): TestKernel
     {
-        return new TestKernel(['profiles' => ['default' => ['attachments' => ['enabled' => true, 'scanner' => TestScanner::class]]]], attachments: true);
+        return new TestKernel(['profiles' => ['default' => ['attachments' => ['enabled' => true, 'scanner' => TestScanner::class], 'message_menu' => ['threads' => ['enabled' => true]]]]], attachments: true);
     }
 
     public function testAVerdictAfterTheFileWasRemovedIsDiscarded(): void
@@ -127,6 +130,32 @@ final class AttachmentRacesTest extends LoadDatabaseTestCase
         self::assertSame(['OK', 'OK'], [$other->await(), $other->await()]);
         self::assertSame('blocked', $this->state($id));
         self::assertSame(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message'));
+        $this->assertHealthy();
+    }
+
+    public function testAThreadReplyWaitsAndRefusesAFileRemovedMeanwhile(): void
+    {
+        [$ana, $channel] = $this->seed();
+        $id              = $this->draft($ana, $channel, true);
+        $uuid            = $this->uuid($id);
+        $root            = $this->get(ChatMessageRepository::class)->findOneBy(['conversation' => $channel->getId()]);
+        self::assertInstanceOf(ChatMessage::class, $root);
+        $other = $this->otherSession();
+        self::assertSame('OK', $other->execute('START TRANSACTION'));
+        self::assertSame('OK', $other->execute('SELECT id FROM nowo_chat_conversation WHERE id = ' . (int) $channel->getId() . ' FOR UPDATE'));
+        self::assertSame('OK', $other->execute("UPDATE nowo_chat_attachment SET state = 'deleted' WHERE id = " . $id));
+        $other->send($this->sleepStatement(1));
+        $other->send('COMMIT');
+
+        try {
+            $this->get(ChatThreads::class)->reply($this->fresh($ana), $root, 'x', 'race-reply', null, false, [$uuid]);
+            self::fail('The reply must be refused.');
+        } catch (ChatAttachmentRefused $refused) {
+            self::assertSame(ChatAttachmentRefused::INVALID, $refused->error);
+        }
+        self::assertSame(['OK', 'OK'], [$other->await(), $other->await()]);
+        self::assertSame(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message'), 'only the seed message');
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT thread_reply_count FROM nowo_chat_message'));
         $this->assertHealthy();
     }
 

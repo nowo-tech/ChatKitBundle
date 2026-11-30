@@ -136,7 +136,7 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `GET realtime` | `{enabled, hubUrl, token, topic, expiresAt, events}` |
 | `POST logout` (2.4.1) | `204`, no body. See [Logout](#logout) |
 | `POST conversations/{uuid}/messages` `{text, cards?}` (2.5; `cards` 2.6) | `201 {message, replayed}` (`200` for a replay). See [Writes](#writes-25) |
-| `POST conversations/{uuid}/messages/{messageUuid}/thread` `{text, cards?}` (2.5; `cards` 2.6) | `201 {message, root, replayed}` (`200` for a replay) |
+| `POST conversations/{uuid}/messages/{messageUuid}/thread` `{text, cards?, attachments?}` (2.5; `cards` 2.6; `attachments` read since 2.14.1) | `201 {message, root, replayed}` (`200` for a replay) |
 | `PUT` / `DELETE conversations/{uuid}/messages/{messageUuid}/reactions/{emoji}` (2.5) | `200 {reactions, replayed}` |
 | `PATCH conversations/{uuid}/messages/{messageUuid}` `{text}` (2.5) | `200 {message, replayed}` |
 | `DELETE conversations/{uuid}/messages/{messageUuid}` (2.5) | `200 {message, replayed}` (the tombstone) |
@@ -212,7 +212,7 @@ client what this server offers (`send`, `threadReply`, `reactions`, `editOwn`, `
 | Write | Route | Rule (same as the web UI) |
 |---|---|---|
 | Send | `POST conversations/{uuid}/messages` `{text}` | `ChatVoter::SEND`: read-only channels (`ChatChannel::$readOnly`, `ChatChannelWritePolicyInterface`), blocked direct messages (`canWriteDirect()`), closed tickets → `403 read_only` |
-| Thread reply | `POST conversations/{uuid}/messages/{messageUuid}/thread` `{text}` | SEND, then `ChatVoter::THREAD` (a shown text message of the main timeline) → `422 not_threadable`. A reply's uuid replies in its root's thread. `404` while threads are off |
+| Thread reply | `POST conversations/{uuid}/messages/{messageUuid}/thread` `{text}` | SEND, then `ChatVoter::THREAD` (a shown text message of the main timeline) → `422 not_threadable`. A reply's uuid replies in its root's thread. `404` while threads are off. 2.14.1: `attachments` as on send (2.7–2.14.0 dropped them) |
 | Reaction | `PUT` / `DELETE …/messages/{messageUuid}/reactions/{emoji}` | SEND, then `ChatVoter::REACT` (no line, buzz or tombstone) → `422 not_reactable`. The emoji is URL-encoded UTF-8 (at most 64 bytes) and must be in `me.reactions.accepted` → `422 invalid_reaction` (also for bytes that are not UTF-8; the router may answer `404` first) |
 | Edit own | `PATCH …/messages/{messageUuid}` `{text}` | SEND, then `ChatVoter::EDIT`: own message, within `limits.editWindowSeconds` (15 min), not a buzz or tombstone → `403 edit_forbidden` |
 | Delete own | `DELETE …/messages/{messageUuid}` | `ChatVoter::DELETE`: own message within the window → `403 delete_forbidden`. One's own message that is already deleted answers its tombstone again |
