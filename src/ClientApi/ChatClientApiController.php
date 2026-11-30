@@ -28,6 +28,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
+use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatAttachmentUrl;
 use Nowo\ChatKitBundle\Model\ChatAttachmentView;
 use Nowo\ChatKitBundle\Model\ChatChannel;
@@ -202,6 +203,9 @@ final readonly class ChatClientApiController
      * @param RateLimiterFactoryInterface|null $referenceLimiter 2.13: #reference searches per person (shared with the web UI)
      * @param ChatMessageMentionRepository|null $mentions 2.13: the mentions feed (`features.mentions`)
      * @param ChatNotifier|null $notifier 2.13: the caller's other tabs and devices refresh their list after a mute
+     * @param bool|null $linksTab 2.14: `me.features.links` (the links route's own rule); null: the same rule from
+     *                            $links and `files_tab` (without $links: `files_tab` only)
+     * @param ChatLinks|null $links 2.14: `links.enabled`, for the fallback of `me.features.links` when $linksTab is null
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -243,6 +247,8 @@ final readonly class ChatClientApiController
         private ?RateLimiterFactoryInterface $referenceLimiter = null,
         private ?ChatMessageMentionRepository $mentions = null,
         private ?ChatNotifier $notifier = null,
+        private ?bool $linksTab = null,
+        private ?ChatLinks $links = null,
     ) {
     }
 
@@ -300,6 +306,8 @@ final readonly class ChatClientApiController
                 'previews' => $this->previews instanceof ChatAttachmentPreviews,
                 'filesTab' => $this->attachments instanceof ChatAttachments && $this->attachmentOptions?->filesTab === true,
                 'unfurls'  => $this->unfurls instanceof ChatLinkUnfurls,
+                // 2.14: GET conversations/{uuid}/links answers (links.enabled and files_tab, attachments on or off).
+                'links' => $this->linksTab ?? ($this->links?->isEnabled() !== false && $this->attachmentOptions?->filesTab !== false),
                 // 2.13: POST|DELETE conversations/{uuid}/mute (chat:write), GET conversations/{uuid}/members and
                 // /references, GET mentions.
                 'mute'    => $this->guard->writes(),

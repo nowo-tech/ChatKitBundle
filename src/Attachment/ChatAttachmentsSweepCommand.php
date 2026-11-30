@@ -9,6 +9,7 @@ use DateTimeImmutable;
 use Nowo\ChatKitBundle\Attachment\Message\ScanChatAttachment;
 use Nowo\ChatKitBundle\Event\ChatAttachmentScanOverdueEvent;
 use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Nowo\TransactionDoctrine\TransientFailureClassifier;
 use Psr\EventDispatcher\EventDispatcherInterface;
@@ -57,6 +58,7 @@ final class ChatAttachmentsSweepCommand extends Command
      * @param EventDispatcherInterface|null $events Receives the scan alert
      * @param ClockInterface $clock Now
      * @param LoggerInterface|null $logger Logs a conflict
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `attachments.pending_ttl_hours` asked on every run; null keeps the option
      */
     public function __construct(
         private readonly ChatAttachmentRepository $rows,
@@ -66,6 +68,7 @@ final class ChatAttachmentsSweepCommand extends Command
         private readonly ?EventDispatcherInterface $events = null,
         private readonly ClockInterface $clock = new Clock(),
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
         parent::__construct();
     }
@@ -86,7 +89,7 @@ final class ChatAttachmentsSweepCommand extends Command
                 $this->bus?->dispatch(new ScanChatAttachment($id));
                 ++$queued;
             }
-            $cutoff = $now->sub(new DateInterval('PT' . $this->options->pendingTtlHours . 'H'));
+            $cutoff = $now->sub(new DateInterval('PT' . ($this->runtimeSettings?->current()->attachmentsPendingTtlHours() ?? $this->options->pendingTtlHours) . 'H'));
             $stale  = 0;
             for ($batch = 0; $batch < $max; ++$batch) {
                 $ids = $this->rows->staleIds($cutoff, self::BATCH);

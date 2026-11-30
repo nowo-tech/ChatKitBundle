@@ -527,7 +527,12 @@ title and body payload.
 
 ## Files, previews and link cards (2.12)
 
-`me.features` says what the server offers: `previews`, `filesTab`, `unfurls`.
+`me.features` says what the server offers: `previews`, `filesTab`, `unfurls`, and (2.14) `links`.
+
+- **`links` (2.14).** True exactly when `GET conversations/{uuid}/links` answers: `links.enabled` and
+  `attachments.files_tab` are on, whether attachments are on or off (links come from message text). Hide the links tab
+  when it is false instead of probing for a 404. `filesTab` keeps its 2.12 meaning: `GET conversations/{uuid}/files`
+  is offered (attachments on and `files_tab`).
 
 - **Previews.** A file may carry `urls.preview` and `preview: {mode, width, height}`. `mode: frame` is a page without
   scripts: show it in a web view or `<iframe sandbox="">` (empty sandbox, no referrer); `mode: image` is an image.

@@ -51,6 +51,7 @@ This bundle is **FrankenPHP worker mode friendly**, including worker mode with t
 - **UiKit page contract** (REQ-UI-003, `nowo-tech/ui-kit-bundle` ^2.2): the full-page chat renders in the host's UiKit layout and the `--nowo-chat-*` tokens follow the UiKit theme ([templates](docs/TEMPLATES.md))
 - **Theme tokens** (`--nowo-chat-*`, defaulting to the UiKit tokens, light / dark fallbacks) and **Symfony UX Icons** (Tabler by default, any set)
 - Rate limits, CSRF, IDOR-safe (foreign UUID → 404), no-store responses, retention purge, GDPR export / erasure hooks
+- **Runtime settings** (2.14, REQ-RUNTIME-004): retention, support windows, automatic-reply and digest windows and the notification links from `.env` or from the database (InstanceSettings or your own provider), changed without a rebuild ([configuration](docs/CONFIGURATION.md#runtime-settings-214))
 - **FrankenPHP worker mode** friendly; 7 locales (en, es, fr, de, it, pt, nl)
 
 ## Installation
@@ -115,7 +116,7 @@ Full guide: [docs/INSTALLATION.md](docs/INSTALLATION.md) · options: [docs/CONFI
 
 ## Demo
 
-A Symfony 8.1 demo runs on FrankenPHP (worker mode by default) with MySQL:
+A Symfony 8.2 demo runs on FrankenPHP (worker mode by default) with MySQL:
 
 ```bash
 make -C demo up

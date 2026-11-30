@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatReferences;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Messenger\Attribute\AsMessageHandler;
@@ -63,6 +64,7 @@ final readonly class ChatPushDispatcher
      * @param string $payloadMode 2.11: `full` (title, body …) or `ids` (`{v, kind, id, url, tag}`, `push_payload`)
      * @param bool $desktopDedupe 2.11: skip people whose desktop client shows notifications (`push_desktop_dedupe`)
      * @param ChatConversationContextInterface|null $contexts 2.11: the conversation's context for the dedupe; null: none
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `push_url` and `push_icon` asked on every delivery; null keeps $urlTemplate and $icon
      */
     public function __construct(
         private ChatMessageRepository $messages,
@@ -82,6 +84,7 @@ final readonly class ChatPushDispatcher
         private string $payloadMode = 'full',
         private bool $desktopDedupe = false,
         private ?ChatConversationContextInterface $contexts = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -125,7 +128,9 @@ final readonly class ChatPushDispatcher
             $recipients[] = $user;
         }
         if ($recipients !== []) {
-            $this->sender->send($recipients, fn (ChatUserInterface $user): array => $this->payload($message, $user, $settings[(string) ChatUserReferences::key($user)]->isPushPreview()));
+            // 2.14: the click URL and the icon are read for this delivery (runtime settings).
+            $links = $this->runtimeSettings instanceof ChatKitConfigProviderInterface ? $this->runtimeSettings->current()->notificationLinks() : [$this->urlTemplate, $this->icon];
+            $this->sender->send($recipients, fn (ChatUserInterface $user): array => $this->payload($message, $user, $settings[(string) ChatUserReferences::key($user)]->isPushPreview(), $links));
         }
     }
 
@@ -141,18 +146,21 @@ final readonly class ChatPushDispatcher
     }
 
     /**
+     * @param array{0: string, 1: string|null} $links The click URL template and the icon
+     *
      * @return array<string, int|string>
      */
-    private function payload(ChatMessage $message, ChatUserInterface $recipient, bool $recipientPreview): array
+    private function payload(ChatMessage $message, ChatUserInterface $recipient, bool $recipientPreview, array $links): array
     {
-        $conversation = $message->getConversation();
+        [$urlTemplate, $icon] = $links;
+        $conversation         = $message->getConversation();
         if ($this->payloadMode === 'ids') {
             // 2.11 (`push_payload: ids`): ids only; the receiver fetches the preview. The tag is opaque.
             return [
                 'v'    => self::PAYLOAD_VERSION,
                 'kind' => self::KIND,
                 'id'   => $message->getUuid(),
-                'url'  => str_replace('{uuid}', $conversation->getUuid(), $this->urlTemplate),
+                'url'  => str_replace('{uuid}', $conversation->getUuid(), $urlTemplate),
                 'tag'  => 'c' . substr(hash('sha256', 'nowo-chat:' . $conversation->getUuid()), 0, 32),
             ];
         }
@@ -181,9 +189,9 @@ final readonly class ChatPushDispatcher
             'body'  => $body,
             // One notification per conversation, replaced by the next one (no stack of toasts).
             'tag'   => 'chat-' . $conversation->getUuid(),
-            'url'   => str_replace('{uuid}', $conversation->getUuid(), $this->urlTemplate),
-            'icon'  => $this->icon,
-            'badge' => $this->icon,
+            'url'   => str_replace('{uuid}', $conversation->getUuid(), $urlTemplate),
+            'icon'  => $icon,
+            'badge' => $icon,
         ], static fn (?string $value): bool => $value !== null);
     }
 }

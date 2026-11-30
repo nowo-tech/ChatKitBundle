@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
@@ -47,6 +48,7 @@ final readonly class ChatDigestDispatcher
      * @param ClockInterface $clock 1.24: clock of the mute check
      * @param TranslatorInterface|null $translator 2.7: the generic line of a message of files only
      * @param ChatReferences|null $references Shows #references as the recipient may see them
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `push_url` and `digest.interval_minutes` asked on every digest; null keeps the values above
      */
     public function __construct(
         private ChatDirectoryInterface $directory,
@@ -65,6 +67,7 @@ final readonly class ChatDigestDispatcher
         private ?ChatParticipantRepository $participants = null,
         private ClockInterface $clock = new Clock(),
         private ?TranslatorInterface $translator = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -105,9 +108,13 @@ final readonly class ChatDigestDispatcher
                 $ids = array_values(array_diff($ids, [$id]));
             }
         }
-        $unread = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
-        $latest = $this->messages->findLatestByConversationIds($ids);
-        $items  = [];
+        // 2.14: the link and the throttle window are read for this digest (runtime settings).
+        $runtime         = $this->runtimeSettings?->current();
+        $urlTemplate     = $runtime?->pushUrl() ?? $this->urlTemplate;
+        $intervalMinutes = $runtime?->digestIntervalMinutes() ?? $this->intervalMinutes;
+        $unread          = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
+        $latest          = $this->messages->findLatestByConversationIds($ids);
+        $items           = [];
         foreach ($conversations as $conversation) {
             $count = $unread[(int) $conversation->getId()] ?? 0;
             if ($count === 0) {
@@ -135,14 +142,14 @@ final readonly class ChatDigestDispatcher
                     $last->getBody() === '' => $this->fileLine($user),
                     default                 => $this->preview($last->getBody(), $user, $conversation),
                 },
-                str_replace('{uuid}', $conversation->getUuid(), $this->urlTemplate),
+                str_replace('{uuid}', $conversation->getUuid(), $urlTemplate),
             );
         }
         if ($items === []) {
             return;
         }
         $this->sender->send($user, $items);
-        $this->cache->save($sent->set(true)->expiresAfter($this->intervalMinutes * 60));
+        $this->cache->save($sent->set(true)->expiresAfter($intervalMinutes * 60));
     }
 
     /** Plain text of the last message in the recipient's locale (#references as the recipient may see them). */

@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Digest;
 
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Symfony\Component\Messenger\Stamp\DelayStamp;
@@ -22,12 +23,14 @@ final readonly class ChatDigestScheduler
      * @param MessageBusInterface|null $bus Bus for the delayed check; null disables scheduling
      * @param bool $enabled Whether the digest is enabled
      * @param int $delayMinutes Delay before the unread check
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `digest.delay_minutes` asked on every schedule; null keeps $delayMinutes
      */
     public function __construct(
         private CacheItemPoolInterface $cache,
         private ?MessageBusInterface $bus = null,
         private bool $enabled = false,
         private int $delayMinutes = 15,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -41,13 +44,14 @@ final readonly class ChatDigestScheduler
         if (!$this->enabled || !$this->bus instanceof MessageBusInterface) {
             return;
         }
+        $delayMinutes = $this->runtimeSettings?->current()->digestDelayMinutes() ?? $this->delayMinutes;
         foreach ($recipients as $user) {
             $pending = $this->cache->getItem('nowo_chat_digest_pending_' . hash('xxh128', $user->getChatPublicId()));
             if ($pending->isHit()) {
                 continue;
             }
-            $this->cache->save($pending->set(true)->expiresAfter($this->delayMinutes * 60));
-            $this->bus->dispatch(new SendChatDigestMessage(ChatUserReferences::idOrKey((string) ChatUserReferences::key($user))), [new DelayStamp($this->delayMinutes * 60_000)]);
+            $this->cache->save($pending->set(true)->expiresAfter($delayMinutes * 60));
+            $this->bus->dispatch(new SendChatDigestMessage(ChatUserReferences::idOrKey((string) ChatUserReferences::key($user))), [new DelayStamp($delayMinutes * 60_000)]);
         }
     }
 }

@@ -21,6 +21,7 @@ use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatRealtimeTransportInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitEntityManager;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\InMemoryStorage;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestAttachmentPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestHostStorage;
@@ -53,6 +54,7 @@ use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCountingMiddleware;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\TestKindFilter;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use Nowo\ChatKitBundle\Tests\Support\Settings\MutableChatKitConfigProvider;
 use Nowo\ChatKitBundle\Tests\Support\Transaction\HostEntityManagerRunner;
 use Nowo\ChatKitBundle\Tests\Support\TwinPorts\TwinChannelSource;
 use Nowo\ChatKitBundle\Tests\Support\TwinPorts\TwinParticipantResolver;
@@ -136,6 +138,7 @@ final class TestKernel extends Kernel
         private readonly ?string $removedPortsFixture = null,
         private readonly bool $cardProviders = false,
         private readonly bool $attachments = false,
+        private readonly bool $settingsProvider = false,
     ) {
         // Own environment for the routing.controllers-only host: its container class must not collide with the
         // default one (PHP keeps the first declared class, whose lazy ghosts live in another cache dir). 2.0: likewise
@@ -219,7 +222,7 @@ final class TestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments])) . '/cache';
+        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments, $this->settingsProvider])) . '/cache';
     }
 
     public function getLogDir(): string
@@ -393,6 +396,11 @@ final class TestKernel extends Kernel
             } else {
                 $container->services()->defaults()->autowire()->autoconfigure()->load($namespace, $directory);
             }
+        }
+        // 2.14 (REQ-RUNTIME-004 rule 4): a host's own settings provider aliased over the bundle's port.
+        if ($this->settingsProvider) {
+            $services->set(MutableChatKitConfigProvider::class);
+            $services->alias(ChatKitConfigProviderInterface::class, MutableChatKitConfigProvider::class);
         }
         $services->set(self::TRANSLATOR_COLLECTOR, DataCollectorTranslator::class)->decorate('translator')->args([service('.inner')]);
     }

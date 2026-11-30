@@ -82,6 +82,29 @@ configuration (`HubInterface` / token factory), Messenger signing uses the host'
 host's push sender. Keep them in environment variables or the Symfony secrets vault. Identifiers exposed to clients are
 UUIDs (no sequential ids in URLs).
 
+**Runtime settings (2.14, REQ-RUNTIME-004).** None of the runtime settings is a secret, so none is stored encrypted and
+none is logged as a secret would be; the only signing key ChatKit uses is the framework's `kernel.secret` (env-only).
+Settings that act as security controls or wiring (`links.allow_http`, `attachments.scan.unscannable`,
+`attachments.download.bind_session`, `client_api.*`, `runtime_settings.*`, the rate limiters, among others) are env-only:
+no provider can change them. Every value from a provider is validated in the bundle (`ChatKitConfig` clamps numbers; the
+retention fails closed). The three links that may come from the database (`push_url`, `push_icon`,
+`web_ui.channels_url`) are guarded by `LinkUrlPolicy`: only a same-site path, or an https URL on an env-only
+`runtime_settings.allowed_hosts` entry (port 443, no user info, not a private, loopback or link-local IP literal), is
+used; a refused value is logged by setting name only. ChatKit never fetches these URLs (no SSRF surface: no DNS check
+and no redirects to follow); the guard stops an administrator who can edit settings from sending people, or a
+notification click, to a host of their choice or to script. A stored `javascript:`, `data:`, `vbscript:`, `blob:` or
+`file:` link, one with control characters or one over 2048 characters is refused the same way (warning, configured link
+applies). The configured links are trusted and used as configured, as in 2.13.
+
+**Who can edit the runtime settings.** With `runtime_settings.source: instance_settings`, ChatKit adds no access check
+of its own: the `chat_kit` section is editable by whoever NowoInstanceSettingsBundle lets in, that is
+`nowo_instance_settings.security.access_roles` (default `ROLE_ADMIN`), or `security.area_roles.chat_kit`, which
+replaces it for this section; the `_portability` import writes the section too, for users who may open it. The section
+controls the **purge window**: a valid but shorter `retention_days` (down to 30 days) deletes older messages at the
+next `nowo:chat:purge`; failing closed protects only against invalid values. Recommended:
+`area_roles: { chat_kit: [ROLE_SUPER_ADMIN], _portability: [ROLE_SUPER_ADMIN] }` (or the narrowest role your
+application has). With a host provider, the same question applies to whatever store it reads.
+
 ## Logging
 
 The bundle logs **no message content and no personal data**: failed hub publishes (`ChatPublisher`: the event type and the

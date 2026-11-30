@@ -9,6 +9,8 @@
 - [Reference](#reference)
 - [Retention from the application (1.31)](#retention-from-the-application-131)
 - [Retention from a runtime setting (1.32)](#retention-from-a-runtime-setting-132)
+- [Runtime settings (2.14)](#runtime-settings-214)
+  - [Settings table](#settings-table)
 - [Rate limits](#rate-limits)
 - [Attachments (2.7)](#attachments-27)
 - [Client API (2.4)](#client-api-24)
@@ -86,6 +88,8 @@ nowo_chat_kit:
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `default_profile` | string | `default` | Profile in use. |
+| `runtime_settings.source` | `config` \| `instance_settings` | `config` | 2.14: where the runtime settings come from. See [Runtime settings](#runtime-settings-214). |
+| `runtime_settings.allowed_hosts` | list | `[]` | 2.14: hosts an https `push_url`, `push_icon` or `web_ui.channels_url` from the database may name (env-only). |
 | `profiles.<name>.enabled` | bool | `true` | Render the dock. |
 | `profiles.<name>.user_class` | string | — (required with Doctrine, unless `doctrine.user_reference: id`) | Your user entity (implements `ChatUserInterface`). |
 | `profiles.<name>.retention_days` | int ≥ 30 | `365` | Messages older than this are purged by `nowo:chat:purge`. `%env()%` allowed. Fixed when the container is built; since 1.31 a `RetentionPolicyProviderInterface` service overrides it at run time (see below). |
@@ -201,8 +205,8 @@ services:
 
 The service returns the days (for example from `InstanceSettings`, see [USAGE](USAGE.md#retentionpolicyproviderinterface-optional))
 or null. `nowo:chat:purge` asks it on every run, never caches the answer, and falls back to `retention_days` on null.
-The minimum of 30 stays: a smaller value is raised to 30 with a warning in the log. A value of 0 or less is ignored
-(warning; `retention_days` applies). Since 1.31 the maximum is 36500 days: a larger value, from the provider or from
+The minimum of 30 stays: a smaller value is raised to 30 with a warning in the log. A value of 0 or less stops the purge
+(2.14; before 2.14 it was ignored and `retention_days` applied). Since 1.31 the maximum is 36500 days: a larger value, from the provider or from
 `retention_days`, is lowered to 36500 with a warning. The provider is global: it applies to every profile.
 
 ## Retention from a runtime setting (1.32)
@@ -255,9 +259,228 @@ retention (for example `ops.chat_retention_days`), remove it and set ChatKit's `
 fails on a duplicate id, or, with the default key, ChatKit reads `chat.retention_days` and your stored value is ignored.
 Remove your `RetentionPolicyProviderInterface` alias as well (the build refuses both).
 
+## Runtime settings (2.14)
+
+REQ-RUNTIME-004: the env-style settings of the bundle can come from the bundle configuration (`.env`, YAML) **or** from
+the database, through one port, without a container rebuild. The port is
+`Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface::current(): ChatKitConfig`; the bundle asks it on every
+use (each purge, search, support check, automatic reply, digest, Web Push delivery, dock render and attachment sweep).
+
+```yaml
+nowo_chat_kit:
+    runtime_settings:
+        source: config               # config (default, the 2.13 behaviour) | instance_settings
+        allowed_hosts: []            # hosts an https link from the database may name (env-only)
+```
+
+| `runtime_settings.source` | Where the runtime settings come from |
+| --- | --- |
+| `config` (default) | The bundle configuration and the env variables you put in it. Nothing changes from 2.13. |
+| `instance_settings` | The `chat_kit` section of [`nowo-tech/instance-settings-bundle`](https://github.com/nowo-tech/InstanceSettingsBundle) ^1.25 (an optional dependency) over the bundle configuration: a field left empty keeps the configured value. The section appears in the Instance Settings admin screen. The build fails when NowoInstanceSettingsBundle is not registered. |
+| your own provider | Alias `Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface` to your service (any source). Your alias wins over `source`. |
+
+- **Validation stays in the bundle.** `ChatKitConfig` clamps every number to its range (table below); the provider is
+  never trusted. From Instance Settings, a stored number outside its range is ignored (the configured value applies,
+  a warning names the key, never the value).
+- **The retention fails closed.** It deletes data: a retention outside 30..36500 days, or a settings source that cannot
+  be read, stops `nowo:chat:purge` (nothing deleted, exit code 1) and the message search answers no rows. It never
+  falls back to the configured `retention_days`.
+- **Links from the database are guarded** (rule 8). `push_url`, `push_icon` and `web_ui.channels_url` are links a
+  browser opens (ChatKit never fetches them). A value that is not the configured one is used only when it is a path on
+  the same site (one leading `/`, not `//`, no backslash) or an `https` URL without user info, on port 443, whose host
+  is listed in the env-only `runtime_settings.allowed_hosts` and is not a private, loopback or link-local IP literal.
+  Anything else (`http:`, `javascript:`, `data:`, other schemes, spaces, control characters, more than 2048 characters)
+  is ignored with a warning and the configured link applies (never the bundle default in its place). The configured
+  values stay trusted and are used exactly as configured, as in 2.13: a configured `push_icon: 'data:image/png;base64,…'`
+  or a configured link over 2048 characters keeps working.
+- **Who can edit the `chat_kit` section.** With `source: instance_settings`, the section is guarded only by
+  NowoInstanceSettingsBundle's own access rules: `nowo_instance_settings.security.access_roles` (default `ROLE_ADMIN`),
+  or `nowo_instance_settings.security.area_roles.chat_kit`, which replaces it for this section; a settings import from
+  the `_portability` area writes the section for those who may open it. The section holds the **purge window**: a
+  valid shorter `retention_days` (30 days, say) deletes older messages at the next `nowo:chat:purge` (fail closed
+  covers only invalid values). It also sets the links people are sent to (bounded by `allowed_hosts`). Give it a narrow
+  role, for example
+  `nowo_instance_settings: { security: { area_roles: { chat_kit: [ROLE_SUPER_ADMIN], _portability: [ROLE_SUPER_ADMIN] } } }`
+  (Instance Settings requires `_portability` once any area is listed), or your equivalent.
+- **Retention sources**, first match wins: an application alias of `RetentionPolicyProviderInterface` (1.31), then
+  `runtime.retention_days` (1.32, runtime-setting contract), then the settings port (`chat_kit.retention_days` from
+  Instance Settings or your provider), then the configured `retention_days`. With `runtime.retention_days` set, the
+  Instance Settings section leaves the retention field out.
+- **Worker mode.** The providers keep nothing between calls (Instance Settings memoizes per request and clears its memo
+  when a section is saved), so a saved value reaches the next use in FPM and in FrankenPHP worker mode, kernel reset off.
+- **Rate limiters are env-only.** `limits.*`, `client_api.limits.*` and `attachments.limits.*` are built into
+  `framework.rate_limiter` when the container is built: a change needs a rebuild (cache clear and worker restart).
+
+### Settings table
+
+Every option of the bundle, with its class. **Env-only** settings are never read from the database (wiring, security
+controls, rate limiters, and the options not moved behind the port yet; the ones planned for 2.15 say so). ChatKit owns
+no secret: the only signing key it uses is `kernel.secret` (env-only, from the framework). The same list is in code:
+`Nowo\ChatKitBundle\Settings\ChatKitSettings::SETTINGS` (`settings()`, `runtimeKeys()`), for a settings screen or a
+generic seed; the env-only rows planned for 2.15 carry `'runtime_planned' => '2.15'` there; a test keeps code, configuration tree and this table identical. `*` is the profile: the bundle reads the
+default profile.
+
+| Key | Type | Default | Secret | Env-only | Configuration | Notes |
+| --- | --- | --- | --- | --- | --- | --- |
+| `retention_days` | int | `365` | no | no | `profiles.*.retention_days` | runtime (2.14) |
+| `support_close_after_days` | int | `30` | no | no | `profiles.*.support.close_after_days` | runtime (2.14) |
+| `support_resume_after_days` | int | `7` | no | no | `profiles.*.support.resume_after_days` | runtime (2.14) |
+| `auto_reply_interval_hours` | int | `4` | no | no | `profiles.*.auto_reply_interval_hours` | runtime (2.14) |
+| `digest_delay_minutes` | int | `15` | no | no | `profiles.*.digest.delay_minutes` | runtime (2.14) |
+| `digest_interval_minutes` | int | `60` | no | no | `profiles.*.digest.interval_minutes` | runtime (2.14) |
+| `attachments_pending_ttl_hours` | int | `24` | no | no | `profiles.*.attachments.pending_ttl_hours` | runtime (2.14) |
+| `push_url` | url | `"/?chat={uuid}"` | no | no | `profiles.*.push_url` | runtime (2.14) |
+| `push_icon` | url | `null` | no | no | `profiles.*.push_icon` | runtime (2.14) |
+| `channels_url` | url | `null` | no | no | `profiles.*.web_ui.channels_url` | runtime (2.14) |
+| `default_profile` | string | `"default"` | no | yes | `default_profile` | wiring or display switch, read when the container is built |
+| `enabled` | bool | `true` | no | yes | `profiles.*.enabled` | wiring or display switch, read when the container is built |
+| `user_class` | string | `null` | no | yes | `profiles.*.user_class` | mapping, storage or service wiring |
+| `runtime.retention_days.source` | enum | `"db_then_env"` | no | yes | `profiles.*.runtime.retention_days.source` | selects the runtime-setting source of the retention (wiring) |
+| `runtime.retention_days.key` | string | `"chat.retention_days"` | no | yes | `profiles.*.runtime.retention_days.key` | selects the runtime-setting source of the retention (wiring) |
+| `runtime.retention_days.on_error` | enum | `"fail_closed"` | no | yes | `profiles.*.runtime.retention_days.on_error` | selects the runtime-setting source of the retention (wiring) |
+| `realtime` | bool | `true` | no | yes | `profiles.*.realtime` | wiring or display switch, read when the container is built |
+| `realtime_events` | enum | `"full"` | no | yes | `profiles.*.realtime_events` | security control |
+| `push` | bool | `false` | no | yes | `profiles.*.push` | wiring or display switch, read when the container is built |
+| `push_preview` | bool | `false` | no | yes | `profiles.*.push_preview` | compile-time in 2.14, runtime planned for 2.15 |
+| `push_payload` | enum | `"full"` | no | yes | `profiles.*.push_payload` | compile-time in 2.14, runtime planned for 2.15 |
+| `push_desktop_dedupe` | bool | `false` | no | yes | `profiles.*.push_desktop_dedupe` | wiring or display switch, read when the container is built |
+| `presence_cache_pool` | string | `null` | no | yes | `profiles.*.presence_cache_pool` | mapping, storage or service wiring |
+| `doctrine.table_name_prefix` | string | `"nowo_chat_"` | no | yes | `profiles.*.doctrine.table_name_prefix` | mapping, storage or service wiring |
+| `doctrine.table_prefix` | string | `""` | no | yes | `profiles.*.doctrine.table_prefix` | mapping, storage or service wiring |
+| `doctrine.user_reference` | enum | `"relation"` | no | yes | `profiles.*.doctrine.user_reference` | mapping, storage or service wiring |
+| `doctrine.entity_manager` | string | `"default"` | no | yes | `profiles.*.doctrine.entity_manager` | mapping, storage or service wiring |
+| `doctrine.private_entity_manager` | bool | `null` | no | yes | `profiles.*.doctrine.private_entity_manager` | mapping, storage or service wiring |
+| `digest.enabled` | bool | `false` | no | yes | `profiles.*.digest.enabled` | wiring or display switch, read when the container is built |
+| `web_ui.layout_template` | string | `null` | no | yes | `profiles.*.web_ui.layout_template` | wiring or display switch, read when the container is built |
+| `web_ui.assets` | bool | `true` | no | yes | `profiles.*.web_ui.assets` | wiring or display switch, read when the container is built |
+| `web_ui.message_context_menu` | bool | `null` | no | yes | `profiles.*.web_ui.message_context_menu` | wiring or display switch, read when the container is built |
+| `web_ui.page.full_height` | bool | `false` | no | yes | `profiles.*.web_ui.page.full_height` | wiring or display switch, read when the container is built |
+| `web_ui.page.open_recent` | bool | `false` | no | yes | `profiles.*.web_ui.page.open_recent` | wiring or display switch, read when the container is built |
+| `web_ui.dock.sidebar_sections` | bool | `false` | no | yes | `profiles.*.web_ui.dock.sidebar_sections` | wiring or display switch, read when the container is built |
+| `web_ui.dock.dialog_runtime` | bool | `false` | no | yes | `profiles.*.web_ui.dock.dialog_runtime` | wiring or display switch, read when the container is built |
+| `web_ui.templates.page` | string | `"@NowoChatKitBundle/page.html.twig"` | no | yes | `profiles.*.web_ui.templates.page` | wiring or display switch, read when the container is built |
+| `cache_pool` | string | `"cache.app"` | no | yes | `profiles.*.cache_pool` | mapping, storage or service wiring |
+| `reactions` | list | `["👍", "❤️", "😂", "😮", "😢", "🎉"]` | no | yes | `profiles.*.reactions` | wiring or display switch, read when the container is built |
+| `icon_set` | enum | `"ux_icon"` | no | yes | `profiles.*.icon_set` | wiring or display switch, read when the container is built |
+| `icons` | map | (see below) | no | yes | `profiles.*.icons` | wiring or display switch, read when the container is built |
+| `presence_ttl` | int | `90` | no | yes | `profiles.*.presence_ttl` | compile-time in 2.14, runtime planned for 2.15 |
+| `max_pins` | int | `20` | no | yes | `profiles.*.max_pins` | compile-time in 2.14, runtime planned for 2.15 |
+| `auto_away_minutes` | int | `10` | no | yes | `profiles.*.auto_away_minutes` | compile-time in 2.14, runtime planned for 2.15 |
+| `dock.overlay` | enum | `"hide"` | no | yes | `profiles.*.dock.overlay` | wiring or display switch, read when the container is built |
+| `dock.watch_aria_modal` | bool | `false` | no | yes | `profiles.*.dock.watch_aria_modal` | wiring or display switch, read when the container is built |
+| `dock.secret_handoff` | bool | `false` | no | yes | `profiles.*.dock.secret_handoff` | wiring or display switch, read when the container is built |
+| `attachments.enabled` | bool | `false` | no | yes | `profiles.*.attachments.enabled` | wiring or display switch, read when the container is built |
+| `attachments.scanner` | string | `null` | no | yes | `profiles.*.attachments.scanner` | security control |
+| `attachments.policy` | string | `null` | no | yes | `profiles.*.attachments.policy` | security control |
+| `attachments.scope_resolver` | string | `null` | no | yes | `profiles.*.attachments.scope_resolver` | security control |
+| `attachments.storage` | string | `null` | no | yes | `profiles.*.attachments.storage` | wiring or display switch, read when the container is built |
+| `attachments.previews.provider` | string | `null` | no | yes | `profiles.*.attachments.previews.provider` | wiring or display switch, read when the container is built |
+| `attachments.previews.builtin_images` | bool | `true` | no | yes | `profiles.*.attachments.previews.builtin_images` | wiring or display switch, read when the container is built |
+| `attachments.previews.url_ttl_seconds` | int | `120` | no | yes | `profiles.*.attachments.previews.url_ttl_seconds` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.files_tab` | bool | `true` | no | yes | `profiles.*.attachments.files_tab` | wiring or display switch, read when the container is built |
+| `attachments.max_bytes` | int | `26214400` | no | yes | `profiles.*.attachments.max_bytes` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.max_per_message` | int | `10` | no | yes | `profiles.*.attachments.max_per_message` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.max_pending_per_user` | int | `20` | no | yes | `profiles.*.attachments.max_pending_per_user` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.types` | list | (see below) | no | yes | `profiles.*.attachments.types` | wiring or display switch, read when the container is built |
+| `attachments.extra_types` | map | `[]` | no | yes | `profiles.*.attachments.extra_types` | wiring or display switch, read when the container is built |
+| `attachments.scan.timeout_seconds` | int | `60` | no | yes | `profiles.*.attachments.scan.timeout_seconds` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.scan.lease_seconds` | int | `300` | no | yes | `profiles.*.attachments.scan.lease_seconds` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.scan.max_attempts` | int | `5` | no | yes | `profiles.*.attachments.scan.max_attempts` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.scan.unscannable` | enum | `"block"` | no | yes | `profiles.*.attachments.scan.unscannable` | security control |
+| `attachments.scan.alert_after_seconds` | int | `300` | no | yes | `profiles.*.attachments.scan.alert_after_seconds` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.download.url_ttl_seconds` | int | `300` | no | yes | `profiles.*.attachments.download.url_ttl_seconds` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.download.bind_session` | bool | `true` | no | yes | `profiles.*.attachments.download.bind_session` | security control |
+| `attachments.download.storage_ttl_seconds` | int | `60` | no | yes | `profiles.*.attachments.download.storage_ttl_seconds` | compile-time in 2.14, runtime planned for 2.15 |
+| `attachments.audit_downloads` | bool | `false` | no | yes | `profiles.*.attachments.audit_downloads` | wiring or display switch, read when the container is built |
+| `attachments.limits.uploads_per_minute` | int | `20` | no | yes | `profiles.*.attachments.limits.uploads_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `attachments.limits.upload_bytes_per_hour` | int | `524288000` | no | yes | `profiles.*.attachments.limits.upload_bytes_per_hour` | rate limiter, built with the container: a change needs a rebuild |
+| `attachments.limits.downloads_per_minute` | int | `600` | no | yes | `profiles.*.attachments.limits.downloads_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `links.enabled` | bool | `true` | no | yes | `profiles.*.links.enabled` | wiring or display switch, read when the container is built |
+| `links.max_pinned` | int | `20` | no | yes | `profiles.*.links.max_pinned` | compile-time in 2.14, runtime planned for 2.15 |
+| `links.allow_http` | bool | `false` | no | yes | `profiles.*.links.allow_http` | security control |
+| `links.channel_managers` | enum | `"members"` | no | yes | `profiles.*.links.channel_managers` | wiring or display switch, read when the container is built |
+| `links.providers` | map | (see below) | no | yes | `profiles.*.links.providers` | wiring or display switch, read when the container is built |
+| `unfurls.enabled` | bool | `false` | no | yes | `profiles.*.unfurls.enabled` | wiring or display switch, read when the container is built |
+| `unfurls.fetcher` | string | `null` | no | yes | `profiles.*.unfurls.fetcher` | wiring or display switch, read when the container is built |
+| `unfurls.max_per_message` | int | `3` | no | yes | `profiles.*.unfurls.max_per_message` | compile-time in 2.14, runtime planned for 2.15 |
+| `client_api.principal_resolver` | string | `null` | no | yes | `profiles.*.client_api.principal_resolver` | security control |
+| `client_api.context_policy` | string | `null` | no | yes | `profiles.*.client_api.context_policy` | security control |
+| `client_api.token_revoker` | string | `null` | no | yes | `profiles.*.client_api.token_revoker` | security control |
+| `client_api.writes` | bool | `false` | no | yes | `profiles.*.client_api.writes` | security control |
+| `client_api.prefix` | string | `"/api"` | no | yes | `profiles.*.client_api.prefix` | wiring or display switch, read when the container is built |
+| `client_api.context_header` | string | `"X-Chat-Context"` | no | yes | `profiles.*.client_api.context_header` | wiring or display switch, read when the container is built |
+| `client_api.limits.per_ip_per_minute` | int | `300` | no | yes | `profiles.*.client_api.limits.per_ip_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `client_api.limits.per_token_per_minute` | int | `60` | no | yes | `profiles.*.client_api.limits.per_token_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `client_api.limits.writes_per_token_per_minute` | int | `30` | no | yes | `profiles.*.client_api.limits.writes_per_token_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `client_api.limits.previews_per_person_per_minute` | int | `60` | no | yes | `profiles.*.client_api.limits.previews_per_person_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `client_api.limits.presence_per_token_per_minute` | int | `5` | no | yes | `profiles.*.client_api.limits.presence_per_token_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `search.enabled` | bool | `false` | no | yes | `profiles.*.search.enabled` | wiring or display switch, read when the container is built |
+| `search.dock_entry` | bool | `true` | no | yes | `profiles.*.search.dock_entry` | wiring or display switch, read when the container is built |
+| `search.conversation_entry` | bool | `true` | no | yes | `profiles.*.search.conversation_entry` | wiring or display switch, read when the container is built |
+| `search.fulltext` | bool | `true` | no | yes | `profiles.*.search.fulltext` | wiring or display switch, read when the container is built |
+| `search.postgresql_config` | string | `"simple"` | no | yes | `profiles.*.search.postgresql_config` | wiring or display switch, read when the container is built |
+| `search.mysql_min_token_length` | int | `3` | no | yes | `profiles.*.search.mysql_min_token_length` | wiring or display switch, read when the container is built |
+| `search.min_query_length` | int | `2` | no | yes | `profiles.*.search.min_query_length` | compile-time in 2.14, runtime planned for 2.15 |
+| `search.max_query_length` | int | `200` | no | yes | `profiles.*.search.max_query_length` | compile-time in 2.14, runtime planned for 2.15 |
+| `search.page_size` | int | `20` | no | yes | `profiles.*.search.page_size` | compile-time in 2.14, runtime planned for 2.15 |
+| `search_kit.enabled` | bool | `false` | no | yes | `profiles.*.search_kit.enabled` | wiring or display switch, read when the container is built |
+| `search_kit.priority` | int | `30` | no | yes | `profiles.*.search_kit.priority` | wiring or display switch, read when the container is built |
+| `search_kit.messages.enabled` | bool | `true` | no | yes | `profiles.*.search_kit.messages.enabled` | wiring or display switch, read when the container is built |
+| `search_kit.messages.max_candidates` | int | `100` | no | yes | `profiles.*.search_kit.messages.max_candidates` | wiring or display switch, read when the container is built |
+| `search_kit.channels.enabled` | bool | `true` | no | yes | `profiles.*.search_kit.channels.enabled` | wiring or display switch, read when the container is built |
+| `search_kit.channels.priority` | int | `35` | no | yes | `profiles.*.search_kit.channels.priority` | wiring or display switch, read when the container is built |
+| `search_kit.channels.max_candidates` | int | `100` | no | yes | `profiles.*.search_kit.channels.max_candidates` | wiring or display switch, read when the container is built |
+| `search_kit.channels.direct_scan` | int | `200` | no | yes | `profiles.*.search_kit.channels.direct_scan` | wiring or display switch, read when the container is built |
+| `message_menu.quick_reactions.emojis` | list | (see below) | no | yes | `profiles.*.message_menu.quick_reactions.emojis` | wiring or display switch, read when the container is built |
+| `message_menu.quick_reactions.picker` | bool | `true` | no | yes | `profiles.*.message_menu.quick_reactions.picker` | wiring or display switch, read when the container is built |
+| `message_menu.copy_text` | bool | `true` | no | yes | `profiles.*.message_menu.copy_text` | wiring or display switch, read when the container is built |
+| `message_menu.quote.enabled` | bool | `true` | no | yes | `profiles.*.message_menu.quote.enabled` | wiring or display switch, read when the container is built |
+| `message_menu.quote.max_length` | int | `1000` | no | yes | `profiles.*.message_menu.quote.max_length` | compile-time in 2.14, runtime planned for 2.15 |
+| `message_menu.mark_unread` | bool | `true` | no | yes | `profiles.*.message_menu.mark_unread` | wiring or display switch, read when the container is built |
+| `message_menu.save.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.save.enabled` | wiring or display switch, read when the container is built |
+| `message_menu.save.max_per_user` | int | `500` | no | yes | `profiles.*.message_menu.save.max_per_user` | compile-time in 2.14, runtime planned for 2.15 |
+| `message_menu.save.dock_entry` | bool | `true` | no | yes | `profiles.*.message_menu.save.dock_entry` | wiring or display switch, read when the container is built |
+| `message_menu.message_info.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.message_info.enabled` | wiring or display switch, read when the container is built |
+| `message_menu.message_info.read_times` | bool | `true` | no | yes | `profiles.*.message_menu.message_info.read_times` | wiring or display switch, read when the container is built |
+| `message_menu.message_info.per_person_max_members` | int | `20` | no | yes | `profiles.*.message_menu.message_info.per_person_max_members` | compile-time in 2.14, runtime planned for 2.15 |
+| `message_menu.message_info.own_messages_only` | bool | `true` | no | yes | `profiles.*.message_menu.message_info.own_messages_only` | wiring or display switch, read when the container is built |
+| `message_menu.forward.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.forward.enabled` | wiring or display switch, read when the container is built |
+| `message_menu.forward.max_targets` | int | `5` | no | yes | `profiles.*.message_menu.forward.max_targets` | compile-time in 2.14, runtime planned for 2.15 |
+| `message_menu.forward.from_support` | bool | `false` | no | yes | `profiles.*.message_menu.forward.from_support` | wiring or display switch, read when the container is built |
+| `message_menu.threads.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.threads.enabled` | wiring or display switch, read when the container is built |
+| `message_menu.edit_history.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.edit_history.enabled` | wiring or display switch, read when the container is built |
+| `message_menu.edit_history.max_revisions` | int | `20` | no | yes | `profiles.*.message_menu.edit_history.max_revisions` | compile-time in 2.14, runtime planned for 2.15 |
+| `message_menu.order` | list | (see below) | no | yes | `profiles.*.message_menu.order` | wiring or display switch, read when the container is built |
+| `status_presets.quick` | list | (see below) | no | yes | `profiles.*.status_presets.quick` | wiring or display switch, read when the container is built |
+| `status_presets.more` | list | (see below) | no | yes | `profiles.*.status_presets.more` | wiring or display switch, read when the container is built |
+| `support.ticket_prefix` | string | `"SUP-"` | no | yes | `profiles.*.support.ticket_prefix` | renumbers existing tickets |
+| `support.ticket_digits` | int | `6` | no | yes | `profiles.*.support.ticket_digits` | renumbers existing tickets |
+| `support.emojis` | bool | `true` | no | yes | `profiles.*.support.emojis` | wiring or display switch, read when the container is built |
+| `support.translation_domain` | string | `"NowoChatKitBundle"` | no | yes | `profiles.*.support.translation_domain` | wiring or display switch, read when the container is built |
+| `support.topics` | list | (see below) | no | yes | `profiles.*.support.topics` | wiring or display switch, read when the container is built |
+| `limits.send_per_minute` | int | `30` | no | yes | `profiles.*.limits.send_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.actions_per_minute` | int | `240` | no | yes | `profiles.*.limits.actions_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.typing_per_minute` | int | `30` | no | yes | `profiles.*.limits.typing_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.reads_per_minute` | int | `600` | no | yes | `profiles.*.limits.reads_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.references_per_minute` | int | `120` | no | yes | `profiles.*.limits.references_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.buzz_interval_seconds` | int | `15` | no | yes | `profiles.*.limits.buzz_interval_seconds` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.buzz_per_minute` | int | `10` | no | yes | `profiles.*.limits.buzz_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.searches_per_minute` | int | `30` | no | yes | `profiles.*.limits.searches_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `limits.mention_all_per_hour` | int | `6` | no | yes | `profiles.*.limits.mention_all_per_hour` | rate limiter, built with the container: a change needs a rebuild |
+| `runtime_settings.source` | enum | `"config"` | no | yes | `runtime_settings.source` | selects the provider (wiring) |
+| `runtime_settings.allowed_hosts` | list | `[]` | no | yes | `runtime_settings.allowed_hosts` | security control (allow-list of DB links) |
+
+Runtime ranges (the Instance Settings form uses the same): `retention_days` 30..36500 (never clamped: out of range fails
+the purge), `support_close_after_days` 0..36500, `support_resume_after_days` 1..36500, `auto_reply_interval_hours`
+1..8760, `digest_delay_minutes` and `digest_interval_minutes` 1..525600, `attachments_pending_ttl_hours` 1..720; links at
+most 2048 characters. The array defaults "(see below)" are `Configuration::DEFAULT_ICONS`,
+`Configuration::DEFAULT_STATUS_PRESETS`, `Configuration::DEFAULT_LINK_PROVIDERS`, `Configuration::DEFAULT_SUPPORT_TOPICS`,
+`Configuration::DEFAULT_QUICK_REACTIONS`, `Configuration::MESSAGE_MENU_ITEMS` and `ChatAttachmentTypes::DEFAULT_GROUPS`.
+
 ## Rate limits
 
-Prepended as `framework.rate_limiter` limiters (sliding window), keyed by the user's public id:
+Prepended as `framework.rate_limiter` limiters (sliding window), keyed by the user's public id. They are env-only (2.14,
+REQ-RUNTIME-004): the limiters are built with the container, so a change needs a rebuild.
 
 | Key | Limiter | Default |
 | --- | --- | --- |
@@ -490,6 +713,7 @@ key above (`user_class`, `retention_days`, `realtime`, `push`, `push_url`, `push
 `reactions`, `icon_set`, `icons`, `presence_ttl`, `auto_away_minutes`, `status_presets`, `max_pins`, `auto_reply_interval_hours`, `limits`, `digest`, `support`, `dock`, and `support.<key>` for each support key).
 Since 2.4: `nowo_chat_kit.realtime_events`, `nowo_chat_kit.client_api.enabled` (a principal resolver is configured), `nowo_chat_kit.client_api.prefix`, `nowo_chat_kit.client_api.v1_path_prefix` (`<prefix>/chat/v1`, for `security.yaml` patterns) and `nowo_chat_kit.client_api.context_header`. Since 2.5: `nowo_chat_kit.client_api.writes` (writes on, with the API on).
 Since 1.32, `nowo_chat_kit.runtime.retention_days` holds the `runtime.retention_days` setting id (null when not set).
+Since 2.14: `nowo_chat_kit.runtime_settings.source`, `nowo_chat_kit.runtime_settings.allowed_hosts` and `nowo_chat_kit.attachments.pending_ttl_hours`. These parameters are the configured values: services that read a runtime setting ask `ChatKitConfigProviderInterface` instead.
 
 ## Timeouts
 

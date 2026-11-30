@@ -55,9 +55,9 @@ make -C demo up-symfony8
 - **Symfony Web Profiler** — `dev` and `test`
 - **Nowo Twig Inspector** and **Nowo Hot Reload** — `dev`/`test` only (Caddyfile Mercure hub + `hot_reload`; do not enable Hot Reload in production)
 - **Twig Extra Bundle** (`twig/extra-bundle` + `twig/string-extra`)
-- **Chat Kit Bundle** — Symfony 8.1 (PHP 8.5) app with the real chat: Doctrine users seeded by `make -C demo/symfony8 setup-db` (`alice`, `bob`, `carol` and the support agent `support`, password `password`), the dock on every signed-in page, a **General** channel, a support thread and the full-page chat at `/chat/`. See [`demo/README.md`](../demo/README.md).
+- **Chat Kit Bundle** — Symfony 8.2 (PHP 8.5) app with the real chat: Doctrine users seeded by `make -C demo/symfony8 setup-db` (`alice`, `bob`, `carol` and the support agent `support`, password `password`), the dock on every signed-in page, a **General** channel, a support thread and the full-page chat at `/chat/`. See [`demo/README.md`](../demo/README.md).
 - **Tests**: `make -C demo/symfony8 test` (PHPUnit), `make -C demo/symfony8 test-e2e` (Playwright: dock send, full page), `make -C demo/symfony8 demo-screenshots` (README image), `make demo-smoke` from the bundle root (boot + HTTP 200, REQ-TEST-011).
-- **PHP / Symfony policy**: the demo tracks the latest PHP (8.5) and Symfony 8.1; the bundle itself supports PHP 8.3+ and Symfony 7.4 / 8.x (see the README requirements).
+- **PHP / Symfony policy**: the demo tracks the latest PHP (8.5) and Symfony 8.2; the bundle itself supports PHP 8.3+ and Symfony 7.4 / 8.x (see the README requirements).
 - **The chat dock as an integrator ships it** — `templates/base.html.twig` includes `@NowoChatKitBundle/dock.html.twig`, which loads the bundle's IIFE `js/nowo-chat.js` and `css/nowo-chat.css` from `/bundles/nowochatkit/` (`assets:install`)
 - **Pentatrion Vite + pnpm** — only for the demo's own entry `assets/app.ts` (demo chrome); it does not compile the bundle TypeScript
 - **MySQL** — ready for the chat Doctrine schema (no SQLite / `*.db`)

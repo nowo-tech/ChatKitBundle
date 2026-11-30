@@ -233,8 +233,8 @@ public function retentionDays(): ?int; // null: use the configured retention_day
 
 Retention days from your own storage, asked on **every** `nowo:chat:purge` run (nothing is cached by the bundle, so a
 changed setting applies at the next run, also in a FrankenPHP worker that never resets the kernel). Values below 30
-are raised to 30 and values above 36500 (100 years) are lowered to 36500, both with a warning in the log; 0 or less is
-ignored (warning, configured value applies); an exception stops the run before anything is deleted (and is logged,
+are raised to 30 and values above 36500 (100 years) are lowered to 36500, both with a warning in the log; 0 or less
+stops the run (2.14: `RetentionUnavailableException`, nothing deleted; before 2.14 the configured value applied); an exception stops the run before anything is deleted (and is logged,
 message included: never put secrets in an exception message). A configured `retention_days` of 0 or less (for example
 an `%env(int:…)%` that coerced garbage to 0) makes the purge fail closed: error log, `FAILURE`, nothing deleted.
 The provider is global: it overrides `retention_days` for every profile. Validate the value you return (the example
@@ -290,6 +290,58 @@ $retention  = new RuntimeSettingRetentionPolicyProvider(new RuntimeSettingResolv
 
 A DDD host that owns its resolver must call `$resolver->clearRuntimeCache()` at every unit-of-work boundary (request,
 message, command, loop iteration): otherwise a long-running process keeps serving the first value it read.
+
+### `ChatKitConfigProviderInterface` (optional, 2.14)
+
+```php
+namespace Nowo\ChatKitBundle\Settings;
+
+interface ChatKitConfigProviderInterface
+{
+    public function current(): ChatKitConfig; // asked on every use
+}
+```
+
+The runtime settings port (REQ-RUNTIME-004): the retention override, the support ticket windows, the automatic-reply and
+digest windows, the draft attachment TTL and the `push_url` / `push_icon` / `web_ui.channels_url` links. `ChatKitConfig`
+is a plain value object (no framework types) that clamps every number and drops script links itself: build it with
+named arguments and leave out what you do not serve (null = the documented default; for the retention, the configured
+`retention_days`). The list of settings and which are env-only is `ChatKitSettings::SETTINGS` and the table in
+[CONFIGURATION](CONFIGURATION.md#runtime-settings-214).
+
+- **Standard Symfony host.** Nothing to write: keep `runtime_settings.source: config`, or set `instance_settings` and
+  edit the `chat_kit` section of nowo-tech/instance-settings-bundle. To serve the values from your own store, implement
+  the interface and alias it:
+
+  ```yaml
+  services:
+      Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface: '@App\Chat\ChatSettingsFromDatabase'
+  ```
+
+- **DDD / hexagonal host.** The port is the anti-corruption layer: an infrastructure adapter of your settings context
+  implements it and maps your own setting names onto `ChatKitConfig`; the chat context never sees your settings model.
+  Read your store on every call, or memoize per request and clear the memo on `kernel.reset` (worker mode). Your alias
+  is decorated by the bundle's link guard: a link that is not the configured one must be a same-site path or an https
+  URL on `runtime_settings.allowed_hosts`.
+
+```php
+final readonly class ChatSettingsFromDatabase implements ChatKitConfigProviderInterface
+{
+    public function __construct(private SettingsRepository $settings) {}
+
+    public function current(): ChatKitConfig
+    {
+        return new ChatKitConfig(
+            retentionDays: $this->settings->int('chat.retention_days'),          // null: retention_days applies
+            supportCloseAfterDays: $this->settings->int('support.close_after_days'),
+            pushIcon: $this->settings->string('chat.push_icon'),
+        );
+    }
+}
+```
+
+The retention deletes data: a retention outside 30..36500 days, or an exception in `current()`, stops the purge
+(nothing deleted) and the message search answers no rows. Other values out of range are clamped.
 
 ## Standard Symfony host
 

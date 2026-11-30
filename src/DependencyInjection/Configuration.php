@@ -198,6 +198,12 @@ final class Configuration implements ConfigurationInterface
     /** 1.32: default id of the retention runtime setting. */
     public const string RUNTIME_RETENTION_KEY = 'chat.retention_days';
 
+    /** 2.14: `runtime_settings.source` (REQ-RUNTIME-004). */
+    public const array RUNTIME_SETTINGS_SOURCES = ['config', 'instance_settings'];
+
+    /** 2.14: an entry of `runtime_settings.allowed_hosts` (a lower-case host name or IPv4 literal). */
+    public const string ALLOWED_HOST_PATTERN = '/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$/D';
+
     /**
      * 1.32: a runtime setting id, as RuntimeSettingId accepts it (checked again by the contract): `namespace.key`
      * (namespace not `env`) or an environment variable name. Lengths are checked separately.
@@ -229,6 +235,27 @@ final class Configuration implements ConfigurationInterface
                 ->then(static fn (array $v): array => $v + ['profiles' => [$v['default_profile'] ?? self::DEFAULT_PROFILE => []]])
             ->end()
             ->children()
+                ->arrayNode('runtime_settings')
+                    ->info('2.14 (REQ-RUNTIME-004): where the runtime settings (retention, support windows, automatic-reply and digest windows, draft attachment TTL, push and channels links; see docs/CONFIGURATION.md) come from. Env-only.')
+                    ->addDefaultsIfNotSet()
+                    ->children()
+                        ->enumNode('source')
+                            ->info('config = the bundle configuration and env, the 2.13 behaviour; instance_settings = the "chat_kit" section of nowo-tech/instance-settings-bundle over the bundle configuration. A host can also alias Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface to its own provider.')
+                            ->values(self::RUNTIME_SETTINGS_SOURCES)
+                            ->defaultValue('config')
+                        ->end()
+                        ->arrayNode('allowed_hosts')
+                            ->info('Hosts an https push_url, push_icon or web_ui.channels_url that does not come from this configuration (Instance Settings, a host provider) may name. Empty (default): only same-site paths are accepted from those sources.')
+                            ->scalarPrototype()
+                                ->validate()
+                                    ->ifTrue(static fn (mixed $host): bool => !is_string($host) || preg_match(self::ALLOWED_HOST_PATTERN, $host) !== 1)
+                                    ->thenInvalid('runtime_settings.allowed_hosts entries must be host names (lower case, no scheme, port or path), got %s.')
+                                ->end()
+                            ->end()
+                            ->defaultValue([])
+                        ->end()
+                    ->end()
+                ->end()
                 ->scalarNode('default_profile')
                     ->info('Profile used when no explicit profile is requested. Must exist under "profiles".')
                     ->defaultValue(self::DEFAULT_PROFILE)

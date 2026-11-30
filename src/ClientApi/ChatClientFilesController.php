@@ -59,6 +59,9 @@ final readonly class ChatClientFilesController
      * @param ChatAttachmentPreviews|null $previews Previews and signed download URLs of the listed files
      * @param ChatAttachmentOptions|null $attachmentOptions `files_tab`
      * @param ChatLinkUnfurls|null $unfurls Link cards; null while unfurls are off
+     * @param bool|null $linksTab 2.14: whether `GET conversations/{uuid}/links` answers (`links.enabled` and
+     *                            `attachments.files_tab`, attachments on or off; the same value as `me.features.links`);
+     *                            null: the 2.13 rule
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -69,6 +72,7 @@ final readonly class ChatClientFilesController
         private ?ChatAttachmentPreviews $previews = null,
         private ?ChatAttachmentOptions $attachmentOptions = null,
         private ?ChatLinkUnfurls $unfurls = null,
+        private ?bool $linksTab = null,
     ) {
     }
 
@@ -113,7 +117,7 @@ final readonly class ChatClientFilesController
     public function links(string $uuid, Request $request): JsonResponse
     {
         $call = $this->guard->authenticate($request);
-        if (!$this->links->isEnabled() || $this->attachmentOptions?->filesTab === false) {
+        if (!($this->linksTab ?? ($this->links->isEnabled() && $this->attachmentOptions?->filesTab !== false))) {
             $this->guard->notFound($request, $call);
         }
         $conversation = $this->find($request, $call, $uuid);
