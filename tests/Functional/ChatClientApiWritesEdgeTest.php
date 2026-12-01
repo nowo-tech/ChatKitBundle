@@ -63,6 +63,7 @@ final class ChatClientApiWritesEdgeTest extends DatabaseTestCase
         $me         = self::decode($controller->me($this->request('GET', '/me')));
         self::assertFalse($me['features']['send']);
         self::assertFalse($me['features']['threadReply']);
+        self::assertFalse($me['features']['threadAttachments']);
 
         $dm = $this->dm();
         $this->refused(404, 'not_found', fn () => $controller->send($dm->getUuid(), $this->request('POST', '/x', ['text' => 'hi'])));

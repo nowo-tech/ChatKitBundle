@@ -102,6 +102,7 @@ final class ChatClientApiWritesTest extends DatabaseTestCase
         $me = $this->ok('GET', self::API . '/me', 'ana');
         self::assertTrue($me['features']['send']);
         self::assertTrue($me['features']['threadReply']);
+        self::assertFalse($me['features']['threadAttachments']);
         self::assertTrue($me['features']['reactions']);
         self::assertTrue($me['features']['editOwn']);
         self::assertTrue($me['features']['deleteOwn']);

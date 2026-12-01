@@ -295,6 +295,8 @@ final readonly class ChatClientApiController
                 'search'      => false,
                 // 2.7 (spec 259): uploads (chat:write), files in messages and signed downloads.
                 'attachments' => $this->attachments instanceof ChatAttachments,
+                // 2.15.2: a thread reply's `attachments` are accepted (attachments on and `threadReply` true; 2.14.0 ignored them).
+                'threadAttachments' => $writes && $threads && $this->attachments instanceof ChatAttachments,
                 // 2.6 (spec 259): typed card references in a write body. false: a body holds `text` only.
                 'cards' => $this->cardsEnabled(),
                 // 2.4.1: whether `POST logout` revokes the token on the server (else the client only forgets it).

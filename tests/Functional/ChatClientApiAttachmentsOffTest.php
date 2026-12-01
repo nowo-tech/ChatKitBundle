@@ -38,6 +38,7 @@ final class ChatClientApiAttachmentsOffTest extends DatabaseTestCase
         $api = '/api/chat/v1';
         $me  = $this->ok('GET', $api . '/me', 'ana');
         self::assertFalse($me['features']['attachments']);
+        self::assertFalse($me['features']['threadAttachments']);
         self::assertArrayNotHasKey('attachments', $me['limits']);
         $this->get(ChatService::class)->send($ana, $dm, 'hi');
         self::assertArrayNotHasKey('attachments', $this->ok('GET', $api . '/conversations/' . $dm->getUuid() . '/messages', 'ana')['messages'][0]);
