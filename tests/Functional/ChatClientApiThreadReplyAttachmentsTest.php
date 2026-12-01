@@ -77,6 +77,14 @@ final class ChatClientApiThreadReplyAttachmentsTest extends DatabaseTestCase
         $this->conv = self::API . '/conversations/' . $this->dm->getUuid();
     }
 
+    public function testMeOffersThreadAttachmentsWhenAttachmentsAndThreadsAreOn(): void
+    {
+        $features = self::decode($this->call('GET', self::API . '/me', 'ana', 'personal'))['features'];
+        self::assertTrue($features['threadReply']);
+        self::assertTrue($features['attachments']);
+        self::assertTrue($features['threadAttachments']);
+    }
+
     public function testAReplyCarriesItsFilesLikeASend(): void
     {
         $root    = $this->get(ChatService::class)->send($this->luis, $this->dm, 'Root');

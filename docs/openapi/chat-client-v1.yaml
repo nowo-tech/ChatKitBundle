@@ -1150,6 +1150,7 @@ components:
             cards: { type: boolean, description: '2.6 (spec 259): true when the host has card providers — reference tokens may carry a `card` object and send / thread reply take `cards`; false in 2.5 (text only).' }
             search: { type: boolean }
             attachments: { type: boolean, description: '2.7 (spec 259): uploads, files in messages and signed downloads are offered.' }
+            threadAttachments: { type: boolean, description: '2.15.2: a thread reply accepts `attachments` (attachments on and `threadReply` true: threads and client API writes on). false: the field is refused (422 unsupported_field) or the route answers 404.' }
             serverLogout:
               type: boolean
               description: >-

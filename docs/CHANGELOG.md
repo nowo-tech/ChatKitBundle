@@ -307,6 +307,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Client API: `me.features.threadAttachments`** (Beacon Desktop request). True exactly when a thread reply's `attachments` are accepted: attachments on and `threadReply` true. Additive key in a patch (the 2.14 / 2.15 flags `links` and `unfurlRemove` came in minors).
+
 ## [2.15.1] - 2026-12-01
 
 ### Fixed

@@ -534,6 +534,10 @@ title and body payload.
   when it is false instead of probing for a 404. `filesTab` keeps its 2.12 meaning: `GET conversations/{uuid}/files`
   is offered (attachments on and `files_tab`).
 
+- **`threadAttachments` (2.15.2).** True exactly when a thread reply's `attachments` are accepted: attachments are on and
+  `threadReply` is true (threads and the client API's writes on). 2.14.0 silently ignored them; 2.14.1 and later accept
+  them. Show the attach button in a thread composer only when it is true.
+
 - **Previews.** A file may carry `urls.preview` and `preview: {mode, width, height}`. `mode: frame` is a page without
   scripts: show it in a web view or `<iframe sandbox="">` (empty sandbox, no referrer); `mode: image` is an image.
   Download it like the original (Bearer token and context header; the URL is bound to them); every refusal is an empty
