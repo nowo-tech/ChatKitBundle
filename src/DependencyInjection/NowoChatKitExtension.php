@@ -379,7 +379,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $this->registerUnfurls($container, $profile['unfurls']);
         /** @var array{source: string, allowed_hosts: list<string>} $runtimeSettings */
         $runtimeSettings = $config['runtime_settings'];
-        $this->registerRuntimeSettings($container, $runtimeSettings, isset($profile['runtime']['retention_days']), self::runtimeLimits($profile));
+        $this->registerRuntimeSettings($container, $runtimeSettings, isset($profile['runtime']['retention_days']), $this->runtimeLimits($profile));
     }
 
     /**
@@ -450,7 +450,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      *
      * @return array<string, mixed>
      */
-    private static function runtimeLimits(array $profile): array
+    private function runtimeLimits(array $profile): array
     {
         $paths  = array_column(ChatKitSettings::SETTINGS, 'config');
         $keys   = array_keys(ChatKitSettings::SETTINGS);

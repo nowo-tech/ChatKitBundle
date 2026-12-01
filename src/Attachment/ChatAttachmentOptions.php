@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Attachment;
 
+use Nowo\ChatKitBundle\Settings\ChatKitConfig;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 
@@ -83,7 +84,7 @@ final readonly class ChatAttachmentOptions
     public function now(): self
     {
         $config = $this->runtimeSettings?->current();
-        if ($config === null) {
+        if (!$config instanceof ChatKitConfig) {
             return $this;
         }
 

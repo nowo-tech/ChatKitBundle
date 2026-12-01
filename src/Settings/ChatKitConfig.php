@@ -204,7 +204,7 @@ final readonly class ChatKitConfig
         $this->pushUrl     = $pushUrl ?? self::DEFAULT_PUSH_URL;
         $this->pushIcon    = $pushIcon;
         $this->channelsUrl = $channelsUrl;
-        $this->limits      = self::pairsChecked(self::clampedLimits($limits), null);
+        $this->limits      = $this->pairsChecked($this->clampedLimits($limits), null);
         $this->pushPreview = $pushPreview ?? false;
         $this->pushPayload = $pushPayload !== null && in_array($pushPayload, Configuration::PUSH_PAYLOADS, true) ? $pushPayload : self::DEFAULT_PUSH_PAYLOAD;
     }
@@ -232,7 +232,7 @@ final readonly class ChatKitConfig
         ?string $pushPayload = null,
     ): self {
         $merged = $this->limits;
-        foreach (self::clampedLimits($limits, false) as $setting => $value) {
+        foreach ($this->clampedLimits($limits, false) as $setting => $value) {
             $merged[$setting] = $value;
         }
 
@@ -248,7 +248,7 @@ final readonly class ChatKitConfig
             $pushIcon ?? $this->pushIcon,
             $channelsUrl ?? $this->channelsUrl,
             $this->retentionUnavailable,
-            self::pairsChecked($merged, $this->limits),
+            $this->pairsChecked($merged, $this->limits),
             $pushPreview ?? $this->pushPreview,
             $pushPayload !== null && in_array($pushPayload, Configuration::PUSH_PAYLOADS, true) ? $pushPayload : $this->pushPayload,
         );
@@ -485,11 +485,11 @@ final readonly class ChatKitConfig
      *
      * @return array<string, int>
      */
-    private static function clampedLimits(array $values, bool $fill = true): array
+    private function clampedLimits(array $values, bool $fill = true): array
     {
         $limits = [];
         foreach (self::LIMITS as $setting => [$min, $max, $default]) {
-            $value = self::integer($values[$setting] ?? null);
+            $value = $this->integer($values[$setting] ?? null);
             if ($value === null && !$fill) {
                 continue;
             }
@@ -507,7 +507,7 @@ final readonly class ChatKitConfig
      *
      * @return array<string, int>
      */
-    private static function pairsChecked(array $limits, ?array $previous): array
+    private function pairsChecked(array $limits, ?array $previous): array
     {
         foreach ([[ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS, true], [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH, false]] as [$low, $high, $strict]) {
             if ($strict ? $limits[$high] > $limits[$low] : $limits[$high] >= $limits[$low]) {
@@ -523,7 +523,7 @@ final readonly class ChatKitConfig
     /**
      * An integer, or a string holding one (an env value the host did not cast); null for anything else.
      */
-    private static function integer(mixed $value): ?int
+    private function integer(mixed $value): ?int
     {
         if (is_int($value)) {
             return $value;
