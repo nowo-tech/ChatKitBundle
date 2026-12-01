@@ -120,6 +120,6 @@ final readonly class ChatAttachmentFileContext implements GenericFileContextInte
      */
     public function maxBytes(): int
     {
-        return $this->options->maxBytes;
+        return $this->options->now()->maxBytes;
     }
 }

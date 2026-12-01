@@ -121,7 +121,7 @@ final readonly class ChatAttachmentPreviews
         if ($subjects === []) {
             return [];
         }
-        $expires = $this->clock->now()->getTimestamp() + $this->options->previewUrlTtlSeconds;
+        $expires = $this->clock->now()->getTimestamp() + $this->options->now()->previewUrlTtlSeconds;
         $out     = [];
         foreach ($this->hostPreviews($viewer, array_values($subjects)) as $uuid => $preview) {
             if (isset($subjects[$uuid])) {
@@ -149,7 +149,7 @@ final readonly class ChatAttachmentPreviews
      */
     public function originals(ChatUserInterface $viewer, array $uuids, ?string $tokenId = null, ?string $contextKey = null): array
     {
-        $expires = $this->clock->now()->getTimestamp() + $this->options->urlTtlSeconds;
+        $expires = $this->clock->now()->getTimestamp() + $this->options->now()->urlTtlSeconds;
         $out     = [];
         foreach ($this->visibleSubjects($viewer, $uuids) as $uuid => $subject) {
             $out[$uuid] = ['url' => $this->url($uuid, ChatAttachments::ORIGINAL, $viewer, $tokenId, $contextKey, $expires), 'expiresAt' => $this->clock->now()->setTimestamp($expires)->format(DATE_ATOM)];

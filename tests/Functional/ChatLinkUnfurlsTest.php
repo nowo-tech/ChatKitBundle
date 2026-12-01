@@ -286,7 +286,8 @@ final class ChatLinkUnfurlsTest extends DatabaseTestCase
         self::assertSame(404, $this->call('DELETE', $api . '/messages/00000000-0000-7000-8000-000000000000/unfurls', 'ana')->getStatusCode());
         self::assertSame(200, $this->call('DELETE', $api . '/messages/' . $message->getUuid() . '/unfurls', 'ana')->getStatusCode());
         $empty = $this->call('GET', $api . '/unfurls?messages=' . $message->getUuid(), 'luis');
-        self::assertSame('{"unfurls":{}}', $empty->getContent(), 'an object, never a list');
+        self::assertSame('{"unfurls":{},"states":{"' . $message->getUuid() . '":[{"url":"https:\\/\\/news.example\\/d","status":"none","reason":"removed"}]}}', $empty->getContent(), 'objects, never lists; 2.15: the removed link is terminal');
+        self::assertSame('{"unfurls":{},"states":{}}', $this->call('GET', $api . '/unfurls', 'luis')->getContent(), 'no message: empty objects');
     }
 
     public function testAFailingBusOrStoreIsOnlyLogged(): void

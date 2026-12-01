@@ -122,4 +122,23 @@ describe('thread panel (1.36)', () => {
     const panel = new ThreadPanel({ api: api({ thread: vi.fn().mockRejectedValue(new Error('x')) }), i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: true, maxLength: 100, returnTo: null });
     await vi.waitFor(() => expect(panel.dialog.querySelector('[data-part="thread-status"]')?.textContent).toBe('Error'));
   });
+
+  it('renders files through the host and keeps a files-only reply free of an empty bubble (2.15)', async () => {
+    const stub = { uuid: 'f', name: 'f.pdf', extension: 'pdf', mediaType: 'application/pdf', kind: 'pdf', size: 10, state: 'clean' as const };
+    const reply = message(5, { threadRootUuid: 'm-1', html: '', attachments: [stub] });
+    const renderFiles = vi.fn((files: unknown[]) => Object.assign(document.createElement('ul'), { className: 'files', textContent: String(files.length) }));
+    const panel = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ replies: [reply], hasMore: false })) }), i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: false, maxLength: 100, returnTo: null, renderFiles });
+    await vi.waitFor(() => expect(replies(panel)).toEqual(['5']));
+    const row = panel.dialog.querySelector('[data-part="thread-replies"] [data-id="5"]') as HTMLElement;
+    expect(row.querySelector('ul.files')?.textContent).toBe('1');
+    expect((row.querySelector('[data-part="bubble"]') as HTMLElement).hidden).toBe(true);
+    expect(renderFiles).toHaveBeenCalledTimes(1);
+    panel.close();
+
+    // Without a renderer the files are not shown and the bubble stays.
+    const bare = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ replies: [reply], hasMore: false })) }), i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: false, maxLength: 100, returnTo: null });
+    await vi.waitFor(() => expect(replies(bare)).toEqual(['5']));
+    expect((bare.dialog.querySelector('[data-id="5"] [data-part="bubble"]') as HTMLElement).hidden).toBe(false);
+    bare.close();
+  });
 });

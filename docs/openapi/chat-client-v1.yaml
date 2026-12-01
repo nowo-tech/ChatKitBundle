@@ -745,23 +745,36 @@ paths:
   /conversations/{uuid}/unfurls:
     get:
       operationId: unfurls
-      summary: The link cards of up to 50 messages of the conversation (2.12)
+      summary: The link cards of up to 50 messages of the conversation, and the state of each link (2.12; states 2.15)
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
-        - { name: messages, in: query, required: false, schema: { type: string }, description: Comma-separated message uuids. }
+        - name: messages
+          in: query
+          required: false
+          schema: { type: string }
+          description: Comma-separated message uuids, at most 50 distinct ones (2.15; more answers 400 too_many_messages, they were silently left out before).
       responses:
         '200':
-          description: OK (messages without cards are absent)
+          description: OK (messages without cards are absent from `unfurls`)
           content:
             application/json:
               schema:
                 type: object
-                required: [unfurls]
+                required: [unfurls, states]
                 properties:
                   unfurls:
                     type: object
                     additionalProperties: { type: array, items: { $ref: '#/components/schemas/LinkUnfurl' } }
+                  states:
+                    type: object
+                    description: >-
+                      2.15: by message uuid, the state of each link that may get a card (the first
+                      unfurls.max_per_message plain links of the text, in order). A deleted message maps to an empty
+                      list; unknown uuids and messages of other conversations are absent. Stop asking for a message
+                      once none of its links is `pending`.
+                    additionalProperties: { type: array, items: { $ref: '#/components/schemas/LinkUnfurlState' } }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
@@ -769,6 +782,10 @@ paths:
     delete:
       operationId: removeUnfurls
       summary: Remove preview — the author drops the link cards of their message (2.12, scope chat:write)
+      description: >-
+        Offered when `me.features.unfurlRemove` is true. 2.15: while the client API's writes are off, a member of the
+        conversation gets 403 `feature_disabled` (a read token is enough to learn it); anybody else gets the uniform
+        404. 403 `unfurl_forbidden` for a member who is not the author.
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -1144,6 +1161,7 @@ components:
             filesTab: { type: boolean, description: '2.12: GET /conversations/{uuid}/files is offered (attachments on and attachments.files_tab). Use `links` for /links.' }
             links: { type: boolean, description: '2.14: GET /conversations/{uuid}/links is offered: links.enabled and attachments.files_tab, whether attachments are on or off (false: the route answers 404).' }
             unfurls: { type: boolean, description: '2.12: GET /conversations/{uuid}/unfurls and DELETE .../messages/{messageUuid}/unfurls are offered.' }
+            unfurlRemove: { type: boolean, description: '2.15: DELETE /conversations/{uuid}/messages/{messageUuid}/unfurls is offered (unfurls and client API writes on; the route answers from the same values).' }
             mute: { type: boolean, description: '2.13: POST|DELETE /conversations/{uuid}/mute is offered (needs chat:write).' }
             members: { type: boolean, description: '2.13: GET /conversations/{uuid}/members is offered.' }
             references: { type: boolean, description: '2.13: GET /conversations/{uuid}/references is offered: the host has at least one reference provider (false: the route answers 404).' }
@@ -1252,6 +1270,17 @@ components:
         messageUuid: { type: string, format: uuid, description: '2.12: in GET /conversations/{uuid}/files only.' }
         createdAt: { type: string, format: date-time, description: '2.12: in GET /conversations/{uuid}/files only.' }
         expiresAt: { type: string, format: date-time }
+    LinkUnfurlState:
+      type: object
+      description: >-
+        2.15: one link of a message. `ready`: it has a card (in `unfurls`). `pending`: not fetched yet, ask again later.
+        `none`: terminal, no card will come: `reason` `refused` (the host's fetcher gave none or failed, or the message
+        never gets cards) or `removed` (the author removed the previews).
+      required: [url, status]
+      properties:
+        url: { type: string }
+        status: { type: string, enum: [ready, pending, none] }
+        reason: { type: string, enum: [refused, removed], description: Only with status none. }
     LinkUnfurl:
       type: object
       description: >-

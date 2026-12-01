@@ -1509,6 +1509,12 @@ messages that are not deleted; `#references` are not links and never appear. `Co
 ChatKit's own service (autowire it to read the same list), **not a port to implement**: hosts only turn on `files_tab`; routes: `GET <prefix>/api/conversations/{uuid}/files` and, on the
 client API, `GET /chat/v1/conversations/{uuid}/files` and `/links`.
 
+**Thread replies (2.15, audits ZFP-I2 / ZFP-I4).** Files sent in a thread reply are listed in the tab under the reply
+(`messageUuid` is the reply's), and the web thread panel shows them under each reply, as the timeline does. With
+`message_menu.threads.enabled: false` the replies themselves are hidden (the thread routes answer 404), but their
+files stay in the Files tab and downloadable, by design: the audience is the conversation's members, who could already
+see them, and the Links panel keeps indexing links of replies the same way. Delete the reply to remove its files.
+
 ### Not in 2.12
 
 Built-in PDF, Markdown, text and office previews (use a host preview provider), editing files in chat and file names in

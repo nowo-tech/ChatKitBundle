@@ -24,6 +24,8 @@ use Nowo\ChatKitBundle\Repository\ChatMessageUnfurlRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Unfurl\Message\UnfurlChatMessageLinks;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
@@ -32,6 +34,7 @@ use Symfony\Component\Messenger\Attribute\AsMessageHandler;
 use Symfony\Component\Messenger\MessageBusInterface;
 use Throwable;
 
+use function array_filter;
 use function array_keys;
 use function array_slice;
 use function array_unique;
@@ -51,6 +54,9 @@ use function in_array;
  * - {@see self::remove()}: *Remove preview* by the message's author (idempotent): every card of the message becomes
  *   `removed` and links not fetched yet get a `removed` row, so a racing worker writes nothing.
  * - A deleted message loses its cards.
+ * - 2.15: {@see self::statesOf()}: the state of each link of the messages (`ready`, `pending`, or the terminal `none`
+ *   with the reason `refused` or `removed`), so a client stops asking once no link is pending. `unfurls.max_per_message`
+ *   is asked from the runtime settings on every use.
  *
  * Stateless (FrankenPHP worker mode).
  *
@@ -61,6 +67,15 @@ final readonly class ChatLinkUnfurls
 {
     /** Messages per {@see self::cardsFor()} call at most. */
     public const int MAX_MESSAGES = 50;
+
+    /** 2.15: link states of {@see self::statesOf()}. */
+    public const string STATUS_READY   = 'ready';
+    public const string STATUS_PENDING = 'pending';
+    public const string STATUS_NONE    = 'none';
+
+    /** 2.15: why a link has no card: the fetcher gave none (or the message never gets one), or its author removed them. */
+    public const string REASON_REFUSED = 'refused';
+    public const string REASON_REMOVED = 'removed';
 
     /**
      * @param ChatMessageRepository $messages Messages by id and uuid
@@ -75,6 +90,7 @@ final readonly class ChatLinkUnfurls
      * @param ChatNotifier|null $notifier `message_updated` after new cards or a removal
      * @param ClockInterface $clock Fetch times
      * @param LoggerInterface|null $logger Logs fetcher failures (class names only, never the URL)
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `unfurls.max_per_message` asked on every use; null keeps $maxPerMessage
      */
     public function __construct(
         private ChatMessageRepository $messages,
@@ -89,6 +105,7 @@ final readonly class ChatLinkUnfurls
         private ?ChatNotifier $notifier = null,
         private ClockInterface $clock = new Clock(),
         private ?LoggerInterface $logger = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -200,31 +217,82 @@ final readonly class ChatLinkUnfurls
      */
     public function cardsOf(ChatConversation $conversation, array $messageUuids): array
     {
+        return $this->collect($conversation, $messageUuids)['cards'];
+    }
+
+    /**
+     * 2.15: the cards and the state of each link of these messages of a conversation the caller already checked. A
+     * link is `ready` (it has a card), `pending` (not fetched yet) or `none` with a `reason`: `refused` (the fetcher
+     * gave no card, or the message never gets one) or `removed` (its author removed the previews). `none` is terminal.
+     * A deleted message maps to an empty list (nothing will come); unknown uuids and messages of other conversations
+     * are left out of both maps.
+     *
+     * @param list<string> $messageUuids At most {@see self::MAX_MESSAGES} are looked at
+     *
+     * @return array{cards: array<string, list<array{url: string, title: string, description: string|null, siteName: string|null, image: array{url: string, width: int|null, height: int|null}|null}>>, states: array<string, list<array{url: string, status: string, reason?: string}>>}
+     */
+    public function statesOf(ChatConversation $conversation, array $messageUuids): array
+    {
+        return $this->collect($conversation, $messageUuids);
+    }
+
+    /**
+     * @param list<string> $messageUuids
+     *
+     * @return array{cards: array<string, list<array{url: string, title: string, description: string|null, siteName: string|null, image: array{url: string, width: int|null, height: int|null}|null}>>, states: array<string, list<array{url: string, status: string, reason?: string}>>}
+     */
+    private function collect(ChatConversation $conversation, array $messageUuids): array
+    {
         $messageUuids = array_slice(array_values(array_unique($messageUuids)), 0, self::MAX_MESSAGES);
         if ($messageUuids === []) {
-            return [];
+            return ['cards' => [], 'states' => []];
         }
-        $byId  = [];
-        $links = [];
-        foreach ($this->messages->findBy(['conversation' => $conversation, 'uuid' => $messageUuids]) as $message) {
-            if (in_array($message->getUuid(), $messageUuids, true) && !$message->isDeleted()) {
-                $byId[(int) $message->getId()]  = $message->getUuid();
-                $links[(int) $message->getId()] = $this->links($message);
+        $max     = $this->maxPerMessage();
+        $byId    = [];
+        $links   = [];
+        $fetched = [];
+        $states  = [];
+        // The exact uuids only (a case-insensitive collation may match others).
+        $found = array_filter($this->messages->findBy(['conversation' => $conversation, 'uuid' => $messageUuids]), static fn (ChatMessage $message): bool => in_array($message->getUuid(), $messageUuids, true));
+        foreach ($found as $message) {
+            if ($message->isDeleted()) {
+                $states[$message->getUuid()] = [];
+
+                continue;
             }
+            $byId[(int) $message->getId()]    = $message->getUuid();
+            $links[(int) $message->getId()]   = $this->links($message, $max);
+            $fetched[(int) $message->getId()] = $this->unfurlable($message);
         }
-        $cards = [];
-        foreach ($this->rows->forMessages(array_keys($byId)) as $messageId => $rows) {
-            foreach ($rows as $row) {
+        $rowsById = $this->rows->forMessages(array_keys($byId));
+        $cards    = [];
+        foreach ($byId as $messageId => $uuid) {
+            $byUrl   = [];
+            $removed = false;
+            foreach ($rowsById[$messageId] ?? [] as $row) {
+                $byUrl[$row['url']] = $row;
+                $removed            = $removed || ($row['url'] === ChatMessageUnfurl::MESSAGE_MARKER && $row['state'] === ChatMessageUnfurl::REMOVED);
+            }
+            $states[$uuid] = [];
+            foreach ($links[$messageId] as $url) {
+                $row = $byUrl[$url] ?? null;
                 // Only the links the text holds now (audit ZEU-M1: a card never outlives its link, even before the worker ran).
-                if ($row['state'] !== ChatMessageUnfurl::READY || $row['title'] === null || !in_array($row['url'], $links[$messageId] ?? [], true)) {
+                if (!$removed && $row !== null && $row['state'] === ChatMessageUnfurl::READY && $row['title'] !== null) {
+                    $image           = $row['image_url'] === null ? null : ['url' => $row['image_url'], 'width' => $row['image_width'], 'height' => $row['image_height']];
+                    $cards[$uuid][]  = ['url' => $row['url'], 'title' => $row['title'], 'description' => $row['description'], 'siteName' => $row['site_name'], 'image' => $image];
+                    $states[$uuid][] = ['url' => $url, 'status' => self::STATUS_READY];
+
                     continue;
                 }
-                $image                      = $row['image_url'] === null ? null : ['url' => $row['image_url'], 'width' => $row['image_width'], 'height' => $row['image_height']];
-                $cards[$byId[$messageId]][] = ['url' => $row['url'], 'title' => $row['title'], 'description' => $row['description'], 'siteName' => $row['site_name'], 'image' => $image];
+                $states[$uuid][] = match (true) {
+                    $removed || ($row !== null && $row['state'] === ChatMessageUnfurl::REMOVED) => ['url' => $url, 'status' => self::STATUS_NONE, 'reason' => self::REASON_REMOVED],
+                    $row !== null || !$fetched[$messageId]                                      => ['url' => $url, 'status' => self::STATUS_NONE, 'reason' => self::REASON_REFUSED],
+                    default                                                                     => ['url' => $url, 'status' => self::STATUS_PENDING],
+                };
             }
         }
 
-        return $cards;
+        return ['cards' => $cards, 'states' => $states];
     }
 
     /**
@@ -259,7 +327,7 @@ final readonly class ChatLinkUnfurls
      *
      * @return list<string>
      */
-    private function links(ChatMessage $message): array
+    private function links(ChatMessage $message, ?int $max = null): array
     {
         $links = [];
         foreach ($this->urls->extract($message->getBody()) as $link) {
@@ -268,7 +336,13 @@ final readonly class ChatLinkUnfurls
             }
         }
 
-        return array_slice($links, 0, $this->maxPerMessage);
+        return array_slice($links, 0, $max ?? $this->maxPerMessage());
+    }
+
+    /** `unfurls.max_per_message` now (2.15: runtime settings). */
+    private function maxPerMessage(): int
+    {
+        return $this->runtimeSettings?->current()->limit(ChatKitSettings::UNFURLS_MAX_PER_MESSAGE) ?? $this->maxPerMessage;
     }
 
     /**

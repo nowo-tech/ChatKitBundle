@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingRealtime;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -24,6 +25,7 @@ use function array_map;
 use function array_values;
 use function assert;
 use function file_put_contents;
+use function json_decode;
 use function json_encode;
 use function range;
 use function sprintf;
@@ -125,6 +127,39 @@ final class ChatClientApiThreadReplyAttachmentsTest extends DatabaseTestCase
         self::assertSame(200, $this->call('DELETE', $this->conv . '/messages/' . $reply['uuid'], 'ana', 'personal', null, ['Idempotency-Key' => 'd1'])->getStatusCode());
         self::assertSame('deleted', $this->state($file));
         self::assertSame([], $this->ok('GET', $this->conv . '/files', 'luis')['files']);
+    }
+
+    public function testTheWebThreadShowsEachReplysFilesToMembersOnly(): void
+    {
+        $root  = $this->get(ChatService::class)->send($this->luis, $this->dm, 'Root');
+        $first = $this->clean($this->ana, 'first');
+        $both  = [$this->clean($this->ana, 'second'), $this->clean($this->ana, 'third')];
+        self::assertSame(201, $this->reply('ana', $root->getUuid(), ['text' => 'with a file', 'attachments' => [$first]], 'w1')->getStatusCode());
+        self::assertSame(201, $this->reply('ana', $root->getUuid(), ['text' => '', 'attachments' => $both], 'w2')->getStatusCode());
+        self::assertSame(201, $this->reply('ana', $root->getUuid(), ['text' => 'text only'], 'w3')->getStatusCode());
+
+        $client = $this->kernel->getContainer()->get('test.client');
+        assert($client instanceof KernelBrowser);
+        $client->disableReboot();
+        $client->loginUser($this->luis);
+        $client->request('GET', '/chat/api/conversations/' . $this->dm->getUuid() . '/messages/' . $root->getUuid() . '/thread');
+        self::assertSame(200, $client->getResponse()->getStatusCode(), (string) $client->getResponse()->getContent());
+        /** @var array{root: array<string, mixed>, replies: list<array{html: string, attachments: list<array{uuid: string, state: string}>}>} $page */
+        $page = json_decode((string) $client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame([], $page['root']['attachments'] ?? null, 'the root has none');
+        self::assertSame([[$first], $both, []], array_map(static fn (array $reply): array => array_column($reply['attachments'], 'uuid'), $page['replies']), '2.15 (ZFP-I2): every reply with its files, in order');
+        self::assertSame('', $page['replies'][1]['html'], 'a files-only reply');
+        self::assertSame(['clean', 'clean'], array_column($page['replies'][1]['attachments'], 'state'));
+        self::assertArrayNotHasKey('url', $page['replies'][0]['attachments'][0], 'stubs only: the reader asks for a URL signed for them');
+        $client->request('GET', '/chat/api/attachments/' . $first);
+        self::assertSame(200, $client->getResponse()->getStatusCode(), 'and gets a signed URL, as for any message');
+
+        // A non-member gets the uniform 404 and no file.
+        $client->loginUser($this->user('Eve'));
+        $client->request('GET', '/chat/api/conversations/' . $this->dm->getUuid() . '/messages/' . $root->getUuid() . '/thread');
+        self::assertSame(404, $client->getResponse()->getStatusCode());
+        $client->request('GET', '/chat/api/attachments/' . $first);
+        self::assertSame(404, $client->getResponse()->getStatusCode());
     }
 
     public function testAReplyKeepsEveryRuleOfASend(): void

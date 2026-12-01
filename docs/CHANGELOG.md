@@ -300,6 +300,63 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **REQ-RUNTIME-004 wave 1 completed: every limit, size and TTL is a runtime setting.** The 25 settings marked "runtime
+  planned for 2.15" in 2.14 are served by `ChatKitConfigProviderInterface` and read on every use, never at container
+  build: `push_preview`, `push_payload`, `presence_ttl`, `max_pins`, `auto_away_minutes`, `attachments.max_bytes`,
+  `max_per_message`, `max_pending_per_user`, `scan.timeout_seconds`, `scan.lease_seconds`, `scan.max_attempts`,
+  `scan.alert_after_seconds`, `download.url_ttl_seconds`, `download.storage_ttl_seconds`, `previews.url_ttl_seconds`,
+  `links.max_pinned`, `unfurls.max_per_message`, `search.min_query_length`, `search.max_query_length`,
+  `search.page_size`, and `message_menu.quote.max_length`, `save.max_per_user`, `message_info.per_person_max_members`,
+  `forward.max_targets`, `edit_history.max_revisions`. New `ChatKitConfig::limit()`, `limits()`, `pushPreview()`,
+  `pushPayload()` and `ChatKitConfig::LIMITS` (bounds and defaults of the configuration), and
+  `ChatAttachmentOptions::now()` (the options with the runtime limits of this use). The default configured provider is
+  byte-identical to 2.14 (same defaults, same bounds; an option the configuration leaves open-ended has no maximum).
+  The bundle clamps every value (rule 9); the scan lease must stay above the scan timeout and the search minimum
+  length may not exceed the maximum (a broken pair keeps the previous pair). The rate limiters, the security switches
+  and the wiring stay env-only (rule 6). The `runtime_planned` marker of `ChatKitSettings::SETTINGS` is removed.
+- **The `chat_kit` Instance Settings section** gets the 25 fields (numbers with the configuration's ranges, open-ended
+  ones capped by `ChatKitConfig::STORED_CAPS`; `push_preview` `on` / `off`, `push_payload` `full` / `ids`). A stored
+  value out of range, a broken pair or an unknown choice is ignored with a warning that names the key, never the value.
+  Labels in the 7 locales.
+- **Client API: `me.features.unfurlRemove`** (Beacon Desktop request): *Remove preview* is offered (unfurls and client API
+  writes on). The DELETE route answers from the same two values.
+- **Client API: per-link unfurl states** (Beacon Desktop request). `GET conversations/{uuid}/unfurls` also answers
+  `states`: for each message, `{url, status}` per link that may get a card, `status` `ready`, `pending` or the terminal
+  `none` with `reason` `refused` (no card from the fetcher, or the message never gets one) or `removed` (the author
+  removed the previews). A deleted message maps to `[]`. New `ChatLinkUnfurls::statesOf()`.
+- **Web thread panel shows reply files** (audit ZFP-I2). `GET /chat/api/conversations/{uuid}/messages/{uuid}/thread`
+  returns each reply's `attachments` with the root's rules (clean files only, one query per page; the reader asks for
+  a signed URL on Download), and the panel lists the root's and each reply's files (name, size, Download, previews). A
+  files-only reply no longer shows as an empty bubble. Assets rebuilt.
+
+### Changed
+
+- **Client API: more than 50 messages in `GET conversations/{uuid}/unfurls` answer `400 too_many_messages`** (Beacon
+  Desktop request). 2.12 to 2.14 silently answered the first 50. Repeated uuids count once.
+- **Client API: `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` with writes off answers `403
+  feature_disabled` to a member of the conversation** (any read token identifies the caller); anybody else, and an
+  unknown conversation, still get the uniform 404. 2.12 to 2.14 answered 404 to everyone.
+- **Link cards in `unfurls` follow the text order of their links** (they followed the fetch order).
+- **Instance Settings keys** of the 25 settings are field names (`attachments_max_bytes`, `search_page_size`, …);
+  `ChatKitSettings::SETTINGS` uses them as keys, as for the 2.14 runtime settings (they were configuration paths).
+
+### Documentation
+
+- CONFIGURATION (2.15 runtime settings, bounds per row, env-only list), API.md and the OpenAPI file (`states`,
+  `LinkUnfurlState`, `unfurlRemove`, 400 / 403), UPGRADING "To 2.15.0", USAGE (reply files of threads in the Files tab
+  while threads are off, audit ZFP-I4).
+
+### Tests
+
+- `ChatKitConfigLimitsTest` (defaults and bounds against the configuration tree, clamping, non-integers, pairs, copies),
+  `InstanceSettingsChatKitLimitsTest` (stored values, out of range, stored caps, pairs, choices, store failure, next
+  call), `ChatRuntimeLimitsTest` (worker loop with the services resetter: every consumer reads the value saved
+  meanwhile; pins, saves, unfurls, dock), `ChatPresenceRuntimeTtlTest`, push preview / payload from the port, wiring
+  (configured values byte for byte), `ChatClientApiUnfurls215Test` (states, 400, `unfurlRemove`), writes-off 403 / 404,
+  web thread reply files (members only), Vitest for the thread panel.
+
 ## [2.14.1] - 2026-11-30
 
 ### Fixed

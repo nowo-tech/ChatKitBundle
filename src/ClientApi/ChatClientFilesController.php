@@ -26,6 +26,8 @@ use Symfony\Component\Routing\Attribute\Route;
 use function array_column;
 use function array_map;
 use function array_slice;
+use function array_unique;
+use function array_values;
 use function count;
 use function max;
 use function min;
@@ -38,8 +40,11 @@ use function min;
  * - `GET conversations/{uuid}/files?kind=&cursor=&limit=`: shared files (keyset), each with `urls.original` and, when
  *   it has one, `urls.preview` and `preview`, signed for the token and the context.
  * - `GET conversations/{uuid}/links?before=&limit=`: links shared in messages (newest first; `next` is the cursor).
- * - `GET conversations/{uuid}/unfurls?messages=<uuid,…>`: the link cards of up to 50 messages.
- * - `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls`: *Remove preview* (author; `chat:write`, writes on).
+ * - `GET conversations/{uuid}/unfurls?messages=<uuid,…>`: the link cards of up to 50 messages (2.15: more answers 400
+ *   `too_many_messages`; `states` gives each link's state, `none` being terminal).
+ * - `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls`: *Remove preview* (author; `chat:write`, writes on;
+ *   2.15: with writes off a member gets 403 `feature_disabled`, anybody else the uniform 404). `me.features.unfurlRemove`
+ *   says whether it is offered ({@see self::unfurlRemoveOffered()}).
  *
  * Stateless (FrankenPHP worker mode).
  */
@@ -139,9 +144,18 @@ final readonly class ChatClientFilesController
     }
 
     /**
-     * The link cards of messages of the conversation.
+     * 2.15: whether *Remove preview* is offered (`me.features.unfurlRemove`): unfurls on and client API writes on. The
+     * DELETE route answers from the same two values.
+     */
+    public static function unfurlRemoveOffered(?ChatLinkUnfurls $unfurls, ChatClientApiGuard $guard): bool
+    {
+        return $unfurls instanceof ChatLinkUnfurls && $guard->writes();
+    }
+
+    /**
+     * The link cards of messages of the conversation, and (2.15) the state of each of their links.
      *
-     * @return JsonResponse `{unfurls: {messageUuid: [cards]}}`
+     * @return JsonResponse `{unfurls: {messageUuid: [cards]}, states: {messageUuid: [{url, status, reason?}]}}`
      */
     #[Route('/conversations/{uuid}/unfurls', name: 'unfurls', requirements: ['uuid' => ChatClientApiController::UUID], methods: ['GET'])]
     public function unfurls(string $uuid, Request $request): JsonResponse
@@ -152,8 +166,14 @@ final readonly class ChatClientFilesController
             $this->guard->notFound($request, $call);
         }
         $conversation = $this->find($request, $call, $uuid);
+        $messages     = array_values(array_unique(ChatUnfurlsController::uuids((string) $request->query->get('messages', ''))));
+        // 2.15: more messages than one call answers is refused (they were silently left out before).
+        if (count($messages) > ChatLinkUnfurls::MAX_MESSAGES) {
+            throw new ChatApiException('too_many_messages', Response::HTTP_BAD_REQUEST);
+        }
+        $result = $unfurls->statesOf($conversation, $messages);
 
-        return $this->json(['unfurls' => (object) $unfurls->cardsOf($conversation, ChatUnfurlsController::uuids((string) $request->query->get('messages', '')))]);
+        return $this->json(['unfurls' => (object) $result['cards'], 'states' => (object) $result['states']]);
     }
 
     /**
@@ -164,12 +184,18 @@ final readonly class ChatClientFilesController
     #[Route('/conversations/{uuid}/messages/{messageUuid}/unfurls', name: 'unfurls_remove', requirements: ['uuid' => ChatClientApiController::UUID, 'messageUuid' => ChatClientApiController::UUID], methods: ['DELETE'])]
     public function removeUnfurls(string $uuid, string $messageUuid, Request $request): JsonResponse
     {
-        $call    = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_WRITE, ChatClientApiGuard::BUDGET_ACTION);
+        // 2.15: with writes off the caller is still identified (read scope), so a member learns why (403) and anybody
+        // else gets the uniform 404.
+        $writes  = self::unfurlRemoveOffered($this->unfurls, $this->guard);
+        $call    = $writes ? $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_WRITE, ChatClientApiGuard::BUDGET_ACTION) : $this->guard->authenticate($request);
         $unfurls = $this->unfurls;
-        if (!$unfurls instanceof ChatLinkUnfurls || !$this->guard->writes()) {
+        if (!$unfurls instanceof ChatLinkUnfurls) {
             $this->guard->notFound($request, $call);
         }
         $conversation = $this->find($request, $call, $uuid);
+        if (!$writes) {
+            throw new ChatApiException('feature_disabled', Response::HTTP_FORBIDDEN);
+        }
         try {
             // @igor-ignore - a write of the unfurl rows (database), not a change of the service's state.
             $unfurls->remove($call->principal->user, $conversation->getUuid(), $messageUuid);
