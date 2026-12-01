@@ -542,7 +542,7 @@ instance_settings:
   search_max_query_length: 'Langste zoektekst (tekens)'
   search_page_size: 'Zoekresultaten per pagina'
   message_menu_quote_max_length: 'Langste citaat (tekens)'
-  message_menu_save_max_per_user: 'Bewaarde berichten per persoon (0 = onbeperkt)'
+  message_menu_save_max_per_user: 'Bewaarde berichten per persoon'
   message_menu_message_info_per_person_max_members: 'Leestijden per persoon tonen tot (deelnemers)'
   message_menu_forward_max_targets: 'Gesprekken per doorsturing'
   message_menu_edit_history_max_revisions: 'Eerdere teksten per bericht'

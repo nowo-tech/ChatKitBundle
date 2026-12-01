@@ -15,7 +15,9 @@ use Psr\Log\LoggerInterface;
  * change (`javascript:`, `data:`, control characters, over-long values: {@see ChatKitConfig} keeps them raw so they
  * reach this guard); when it does not, the configured link is used instead and a warning names the setting, never
  * the value. Every other value is passed on (the {@see ChatKitConfig} constructor already
- * clamped it). Stateless: asks the inner provider on every call (worker-safe).
+ * clamped it); 2.15 (audit ZFV-M1): a number, limit or push option the inner provider did not give explicitly is the
+ * configured one ({@see ChatKitConfig::withConfiguredDefaults()}), so a host provider never loosens the configuration
+ * by leaving a setting out. Stateless: asks the inner provider on every call (worker-safe).
  */
 final readonly class GuardedChatKitConfigProvider implements ChatKitConfigProviderInterface
 {
@@ -38,7 +40,10 @@ final readonly class GuardedChatKitConfigProvider implements ChatKitConfigProvid
      */
     public function current(): ChatKitConfig
     {
-        return $this->inner->current()->withGuardedLinks($this->configured->current(), $this->links, $this->refused(...));
+        $configured = $this->configured->current();
+
+        // 2.15 (audit ZFV-M1): a value the inner provider left out is the configured one, never the bundle default.
+        return $this->inner->current()->withConfiguredDefaults($configured)->withGuardedLinks($configured, $this->links, $this->refused(...));
     }
 
     private function refused(string $setting): void

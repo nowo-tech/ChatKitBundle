@@ -150,16 +150,18 @@ reply files in the web thread panel). No schema change, no new dependency, no co
   administrator saves a value; a saved value applies to the next use without a cache clear or a worker restart. Ranges
   are the configuration's; open-ended options are capped for stored values (`presence_ttl` ≤ 86400 s, `max_pins` ≤
   1000, `auto_away_minutes` ≤ 1440, `attachments_scan_alert_after_seconds` ≤ 86400, `message_menu_save_max_per_user`
-  ≤ 100000). The section's access is Instance Settings' own (see CONFIGURATION, "Who can edit the `chat_kit` section").
-- **A host provider** (alias of `ChatKitConfigProviderInterface`) that builds `ChatKitConfig` without the new
-  arguments serves the configuration defaults for these settings, not your configured values: pass
-  `limits: [...]`, `pushPreview:` and `pushPayload:`, or overlay with `->with(...)` on the configured settings
-  (`ConfiguredChatKitConfigProvider`), as the Instance Settings provider does.
+  1..100000: a stored 0 would lift the cap, so "unlimited" stays configuration-only). The section's access is Instance Settings' own (see CONFIGURATION, "Who can edit the `chat_kit` section").
+- **A host provider** (alias of `ChatKitConfigProviderInterface`) needs no change: a number, limit or push option it
+  leaves out of its `ChatKitConfig` is now the **configured** value (the bundle's guard of the port overlays your answer
+  on the configured settings, audit ZFV-M1), never the bundle default; this also applies to the 2.14 numbers
+  (support windows, automatic reply, digest, draft TTL), which fell back to the bundle defaults before. Only the values
+  you pass win. Building from `ConfiguredChatKitConfigProvider::current()->with(...)` stays the clearest way (see
+  USAGE). Links (`pushUrl`, `pushIcon`, `channelsUrl`) keep their 2.14 rules.
 - **`ChatKitSettings::SETTINGS`** lists the 25 settings as runtime keys (`env_only: false`), keyed by their Instance
   Settings field name (`attachments_max_bytes`, `search_page_size`, …) instead of the configuration path; the
   `runtime_planned` marker is gone. Update a settings screen or seed that read them by the old keys.
 - **Env values that are not integers** (for example `%env(PRESENCE_TTL)%` without `int:` holding `"abc"`) give the
-  documented default; a numeric string is used as its integer. Values outside the configuration's range given through
+  documented default; a numeric string (sign and leading zeros allowed, `"07"` is 7) is used as its integer. Values outside the configuration's range given through
   `%env()%` (not validated at build time) are clamped at run time.
 - **Code that builds the services itself:** every consumer takes a new optional last argument
   `?ChatKitConfigProviderInterface $runtimeSettings` (autowired by the bundle; without it the constructor values apply,

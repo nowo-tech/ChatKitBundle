@@ -67,6 +67,10 @@ final class ChatClientApiUnfurls215Test extends DatabaseTestCase
 
         self::assertTrue($features['unfurls']);
         self::assertTrue($features['unfurlRemove']);
+
+        // Audit ZFV-I3: a token without chat:write could not call the route.
+        $this->tokens()->grant('reader', $this->ana, [ChatClientPrincipal::SCOPE_READ], null, 'tok-reader');
+        self::assertFalse($this->ok('GET', self::API . '/me', 'reader')['features']['unfurlRemove']);
     }
 
     public function testEachLinkHasAStateAndNoneIsTerminal(): void

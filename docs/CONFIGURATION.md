@@ -310,8 +310,12 @@ nowo_chat_kit:
   or `nowo_instance_settings.security.area_roles.chat_kit`, which replaces it for this section; a settings import from
   the `_portability` area writes the section for those who may open it. The section holds the **purge window**: a
   valid shorter `retention_days` (30 days, say) deletes older messages at the next `nowo:chat:purge` (fail closed
-  covers only invalid values). It also sets the links people are sent to (bounded by `allowed_hosts`). Give it a narrow
-  role, for example
+  covers only invalid values). It also sets the links people are sent to (bounded by `allowed_hosts`) and, since 2.15,
+  privacy and safety switches: `push_preview` (on: the first 140 characters of each message on lock screens, since the
+  per-person preview default is on), `push_payload` (`full` puts title and text in the push instead of ids only, past
+  the host's preview policy) and `attachments_max_bytes` (keep it at or below your scanner's stream limit, ClamAV
+  25 MiB by default, especially with `attachments.scan.unscannable: allow`, where a file the scanner cannot read is
+  served unscanned). Give it a narrow role, for example
   `nowo_instance_settings: { security: { area_roles: { chat_kit: [ROLE_SUPER_ADMIN], _portability: [ROLE_SUPER_ADMIN] } } }`
   (Instance Settings requires `_portability` once any area is listed), or your equivalent.
 - **Retention sources**, first match wins: an application alias of `RetentionPolicyProviderInterface` (1.31), then
@@ -367,7 +371,7 @@ default profile.
 | `search_max_query_length` | int | `200` | no | no | `profiles.*.search.max_query_length` | runtime (2.15), 10..500 |
 | `search_page_size` | int | `20` | no | no | `profiles.*.search.page_size` | runtime (2.15), 1..50 |
 | `message_menu_quote_max_length` | int | `1000` | no | no | `profiles.*.message_menu.quote.max_length` | runtime (2.15), 20..4000 |
-| `message_menu_save_max_per_user` | int | `500` | no | no | `profiles.*.message_menu.save.max_per_user` | runtime (2.15), 0..∞ (stored: ≤ 100000) |
+| `message_menu_save_max_per_user` | int | `500` | no | no | `profiles.*.message_menu.save.max_per_user` | runtime (2.15), 0..∞ (0 = unlimited; stored: 1..100000) |
 | `message_menu_message_info_per_person_max_members` | int | `20` | no | no | `profiles.*.message_menu.message_info.per_person_max_members` | runtime (2.15), 2..500 |
 | `message_menu_forward_max_targets` | int | `5` | no | no | `profiles.*.message_menu.forward.max_targets` | runtime (2.15), 1..20 |
 | `message_menu_edit_history_max_revisions` | int | `20` | no | no | `profiles.*.message_menu.edit_history.max_revisions` | runtime (2.15), 1..200 |

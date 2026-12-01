@@ -91,7 +91,7 @@ final class ChatKitSettingsSection extends AbstractSettingsSection
         yield SettingField::choice(ChatKitSettings::PUSH_PREVIEW, ['instance_settings.choice_on' => 'on', 'instance_settings.choice_off' => 'off'], null, 'instance_settings.push_preview', 'instance_settings.push_preview_help');
         yield SettingField::choice(ChatKitSettings::PUSH_PAYLOAD, ['instance_settings.push_payload_full' => 'full', 'instance_settings.push_payload_ids' => 'ids'], null, 'instance_settings.push_payload');
         foreach (ChatKitConfig::LIMITS as $setting => [$min, $max]) {
-            yield SettingField::int($setting, null, 'instance_settings.' . $setting, constraints: [new Range(min: $min, max: ChatKitConfig::STORED_CAPS[$setting] ?? $max)]);
+            yield SettingField::int($setting, null, 'instance_settings.' . $setting, constraints: [new Range(min: ChatKitConfig::STORED_MINIMUMS[$setting] ?? $min, max: ChatKitConfig::STORED_CAPS[$setting] ?? $max)]);
         }
     }
 }

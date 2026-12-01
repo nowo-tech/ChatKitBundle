@@ -555,8 +555,8 @@ title and body payload.
   `pending`. A deleted message maps to `[]`; unknown uuids are absent.
 - **2.15: at most 50 messages per call.** More than 50 distinct uuids in `messages` answer `400 too_many_messages`
   (2.12 to 2.14 silently answered the first 50). Split the list.
-- **2.15: `me.features.unfurlRemove`.** True when *Remove preview* is offered (unfurls on and the client API's writes
-  on); the DELETE route answers from the same two values. With writes off, a member of the conversation gets
+- **2.15: `me.features.unfurlRemove`.** True when *Remove preview* is offered (unfurls on, the client API's writes
+  on, and the token holds `chat:write`); the DELETE route answers from the same two values. With writes off, a member of the conversation gets
   `403 feature_disabled` (a read token is enough) and anybody else the uniform 404; hide the action instead of
   probing.
 

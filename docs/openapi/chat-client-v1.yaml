@@ -1161,7 +1161,7 @@ components:
             filesTab: { type: boolean, description: '2.12: GET /conversations/{uuid}/files is offered (attachments on and attachments.files_tab). Use `links` for /links.' }
             links: { type: boolean, description: '2.14: GET /conversations/{uuid}/links is offered: links.enabled and attachments.files_tab, whether attachments are on or off (false: the route answers 404).' }
             unfurls: { type: boolean, description: '2.12: GET /conversations/{uuid}/unfurls and DELETE .../messages/{messageUuid}/unfurls are offered.' }
-            unfurlRemove: { type: boolean, description: '2.15: DELETE /conversations/{uuid}/messages/{messageUuid}/unfurls is offered (unfurls and client API writes on; the route answers from the same values).' }
+            unfurlRemove: { type: boolean, description: '2.15: DELETE /conversations/{uuid}/messages/{messageUuid}/unfurls is offered (unfurls and client API writes on, and the token holds chat:write; the route answers from the same values).' }
             mute: { type: boolean, description: '2.13: POST|DELETE /conversations/{uuid}/mute is offered (needs chat:write).' }
             members: { type: boolean, description: '2.13: GET /conversations/{uuid}/members is offered.' }
             references: { type: boolean, description: '2.13: GET /conversations/{uuid}/references is offered: the host has at least one reference provider (false: the route answers 404).' }

@@ -316,12 +316,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   The bundle clamps every value (rule 9); the scan lease must stay above the scan timeout and the search minimum
   length may not exceed the maximum (a broken pair keeps the previous pair). The rate limiters, the security switches
   and the wiring stay env-only (rule 6). The `runtime_planned` marker of `ChatKitSettings::SETTINGS` is removed.
+- **A host provider never loosens the configuration by leaving a setting out** (audit ZFV-M1). `ChatKitConfig` records
+  which numbers, limits and push options it was given; the guard of the port fills every other one with the configured
+  value (`ChatKitConfig::withConfiguredDefaults()`), so a host alias written as in 2.14 keeps the configured upload size,
+  download TTL, save cap and `push_payload: ids` instead of the bundle defaults. Applies to the 2.14 numbers too.
 - **The `chat_kit` Instance Settings section** gets the 25 fields (numbers with the configuration's ranges, open-ended
-  ones capped by `ChatKitConfig::STORED_CAPS`; `push_preview` `on` / `off`, `push_payload` `full` / `ids`). A stored
+  ones capped by `ChatKitConfig::STORED_CAPS`, `message_menu_save_max_per_user` at least 1 so a stored 0 never lifts the
+  cap (`STORED_MINIMUMS`, audit ZFV-L1); `push_preview` `on` / `off`, `push_payload` `full` / `ids`). A stored
   value out of range, a broken pair or an unknown choice is ignored with a warning that names the key, never the value.
   Labels in the 7 locales.
 - **Client API: `me.features.unfurlRemove`** (Beacon Desktop request): *Remove preview* is offered (unfurls and client API
-  writes on). The DELETE route answers from the same two values.
+  writes on, and the token holds `chat:write`). The DELETE route answers from the same two values.
 - **Client API: per-link unfurl states** (Beacon Desktop request). `GET conversations/{uuid}/unfurls` also answers
   `states`: for each message, `{url, status}` per link that may get a card, `status` `ready`, `pending` or the terminal
   `none` with `reason` `refused` (no card from the fetcher, or the message never gets one) or `removed` (the author
@@ -344,7 +349,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Documentation
 
-- CONFIGURATION (2.15 runtime settings, bounds per row, env-only list), API.md and the OpenAPI file (`states`,
+- CONFIGURATION (2.15 runtime settings, bounds per row, env-only list; who edits the section now also controls
+  `push_preview`, `push_payload` and `attachments_max_bytes`, keep the last at or below the scanner's limit, audit
+  ZFV-L2), USAGE (host provider built from the configured settings), API.md and the OpenAPI file (`states`,
   `LinkUnfurlState`, `unfurlRemove`, 400 / 403), UPGRADING "To 2.15.0", USAGE (reply files of threads in the Files tab
   while threads are off, audit ZFP-I4).
 
@@ -354,7 +361,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `InstanceSettingsChatKitLimitsTest` (stored values, out of range, stored caps, pairs, choices, store failure, next
   call), `ChatRuntimeLimitsTest` (worker loop with the services resetter: every consumer reads the value saved
   meanwhile; pins, saves, unfurls, dock), `ChatPresenceRuntimeTtlTest`, push preview / payload from the port, wiring
-  (configured values byte for byte), `ChatClientApiUnfurls215Test` (states, 400, `unfurlRemove`), writes-off 403 / 404,
+  (configured values byte for byte), `GuardedChatKitConfigDefaultsTest` (values a host leaves out are the configured
+  ones), `ChatClientApiUnfurls215Test` (states, 400, `unfurlRemove`), writes-off 403 / 404,
   web thread reply files (members only), Vitest for the thread panel.
 
 ## [2.14.1] - 2026-11-30

@@ -106,6 +106,16 @@ final class InstanceSettingsChatKitLimitsTest extends TestCase
         self::assertStringNotContainsString('everything', $logged);
     }
 
+    public function testAStoredZeroNeverLiftsTheSaveCap(): void
+    {
+        $this->store->values = ['chat_kit.message_menu_save_max_per_user' => 0, 'chat_kit.auto_away_minutes' => 0];
+        $config              = $this->provider()->current();
+
+        self::assertSame(500, $config->limit(ChatKitSettings::SAVE_MAX_PER_USER), '0 = unlimited is configuration-only (audit ZFV-L1)');
+        self::assertSame(0, $config->limit(ChatKitSettings::AUTO_AWAY_MINUTES), '0 = never away lifts no cap: storable');
+        self::assertCount(1, $this->logger->lines);
+    }
+
     public function testAStoredPairThatBreaksItsRuleIsIgnoredAsAPair(): void
     {
         $this->store->values = ['chat_kit.attachments_scan_timeout_seconds' => 400, 'chat_kit.search_min_query_length' => 45, 'chat_kit.search_max_query_length' => 40];

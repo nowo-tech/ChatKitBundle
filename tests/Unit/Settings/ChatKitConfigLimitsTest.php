@@ -63,16 +63,20 @@ final class ChatKitConfigLimitsTest extends TestCase
         }
 
         $odd = new ChatKitConfig(limits: [
-            ChatKitSettings::MAX_PINS            => '35',
-            ChatKitSettings::PRESENCE_TTL        => ' 120 ',
-            ChatKitSettings::LINKS_MAX_PINNED    => 'many',
-            ChatKitSettings::SEARCH_PAGE_SIZE    => 12.5,
-            ChatKitSettings::FORWARD_MAX_TARGETS => null,
-            'unknown'                            => 3,
+            ChatKitSettings::MAX_PINS                => '35',
+            ChatKitSettings::PRESENCE_TTL            => ' 120 ',
+            ChatKitSettings::LINKS_MAX_PINNED        => 'many',
+            ChatKitSettings::QUOTE_MAX_LENGTH        => '0070',
+            ChatKitSettings::UNFURLS_MAX_PER_MESSAGE => '2x',
+            ChatKitSettings::SEARCH_PAGE_SIZE        => 12.5,
+            ChatKitSettings::FORWARD_MAX_TARGETS     => null,
+            'unknown'                                => 3,
         ]);
         self::assertSame(35, $odd->limit(ChatKitSettings::MAX_PINS), 'an env string holding an integer');
         self::assertSame(120, $odd->limit(ChatKitSettings::PRESENCE_TTL));
         self::assertSame(20, $odd->limit(ChatKitSettings::LINKS_MAX_PINNED), 'not an integer: the default');
+        self::assertSame(70, $odd->limit(ChatKitSettings::QUOTE_MAX_LENGTH), 'leading zeros (audit ZFV-I1)');
+        self::assertSame(3, $odd->limit(ChatKitSettings::UNFURLS_MAX_PER_MESSAGE));
         self::assertSame(20, $odd->limit(ChatKitSettings::SEARCH_PAGE_SIZE));
         self::assertSame(5, $odd->limit(ChatKitSettings::FORWARD_MAX_TARGETS));
         self::assertArrayNotHasKey('unknown', $odd->limits());
@@ -118,6 +122,7 @@ final class ChatKitConfigLimitsTest extends TestCase
         self::assertTrue($config->pushPreview());
         self::assertSame('ids', $config->pushPayload());
         self::assertSame(['/?chat={uuid}', null, true, 'ids'], $config->notificationOptions());
+        self::assertSame(['/?chat={uuid}', null], $config->notificationLinks());
         self::assertSame('full', (new ChatKitConfig(pushPayload: 'everything'))->pushPayload(), 'unknown: the default');
         self::assertSame('ids', $config->with(pushPayload: 'everything')->pushPayload(), 'unknown in an overlay: kept');
         self::assertSame('full', $config->with(pushPayload: 'full')->pushPayload());

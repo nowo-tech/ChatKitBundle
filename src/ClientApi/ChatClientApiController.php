@@ -308,7 +308,8 @@ final readonly class ChatClientApiController
                 'unfurls'  => $this->unfurls instanceof ChatLinkUnfurls,
                 // 2.15: DELETE conversations/{uuid}/messages/{messageUuid}/unfurls is offered (unfurls and writes on;
                 // the route answers from the same values: 403 feature_disabled to a member while writes are off).
-                'unfurlRemove' => ChatClientFilesController::unfurlRemoveOffered($this->unfurls, $this->guard),
+                // Audit ZFV-I3: false for a token without chat:write (it could not call the route).
+                'unfurlRemove' => ChatClientFilesController::unfurlRemoveOffered($this->unfurls, $this->guard) && $call->principal->hasScope(ChatClientPrincipal::SCOPE_WRITE),
                 // 2.14: GET conversations/{uuid}/links answers (links.enabled and files_tab, attachments on or off).
                 'links' => $this->linksTab ?? ($this->links?->isEnabled() !== false && $this->attachmentOptions?->filesTab !== false),
                 // 2.13: POST|DELETE conversations/{uuid}/mute (chat:write), GET conversations/{uuid}/members and

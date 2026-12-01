@@ -107,7 +107,7 @@ final readonly class InstanceSettingsChatKitConfigProvider implements ChatKitCon
     {
         $limits = [];
         foreach (ChatKitConfig::LIMITS as $setting => [$min, $max]) {
-            $value = $this->int($setting, $min, ChatKitConfig::STORED_CAPS[$setting] ?? $max);
+            $value = $this->int($setting, ChatKitConfig::STORED_MINIMUMS[$setting] ?? $min, ChatKitConfig::STORED_CAPS[$setting] ?? $max);
             if ($value !== null) {
                 $limits[$setting] = $value;
             }

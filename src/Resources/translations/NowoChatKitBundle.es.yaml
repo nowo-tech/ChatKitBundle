@@ -542,7 +542,7 @@ instance_settings:
   search_max_query_length: 'Texto de búsqueda más largo (caracteres)'
   search_page_size: 'Resultados de búsqueda por página'
   message_menu_quote_max_length: 'Cita más larga (caracteres)'
-  message_menu_save_max_per_user: 'Mensajes guardados por persona (0 = sin límite)'
+  message_menu_save_max_per_user: 'Mensajes guardados por persona'
   message_menu_message_info_per_person_max_members: 'Mostrar horas de lectura por persona hasta (participantes)'
   message_menu_forward_max_targets: 'Conversaciones por reenvío'
   message_menu_edit_history_max_revisions: 'Textos anteriores guardados por mensaje'
