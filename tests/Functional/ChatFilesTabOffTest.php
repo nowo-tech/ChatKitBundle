@@ -50,7 +50,12 @@ final class ChatFilesTabOffTest extends DatabaseTestCase
         self::assertFalse($this->ok('GET', self::API . '/me', 'ana')['features']['filesTab']);
         self::assertSame(404, $this->call('GET', $conv . '/files', 'ana')->getStatusCode());
         self::assertSame(404, $this->call('GET', $conv . '/links', 'ana')->getStatusCode());
-        self::assertSame(404, $this->call('DELETE', $conv . '/messages/' . $message->getUuid() . '/unfurls', 'ana')->getStatusCode(), 'writes are off');
+        // 2.15: writes off — a member learns why (403 feature_disabled), anybody else gets the uniform 404.
+        self::assertFalse($this->ok('GET', self::API . '/me', 'ana')['features']['unfurlRemove']);
+        self::assertError($this->call('DELETE', $conv . '/messages/' . $message->getUuid() . '/unfurls', 'ana'), 403, 'feature_disabled');
+        $this->tokens()->grant('eve', $this->user('Eve'), [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-eve');
+        self::assertSame(404, $this->call('DELETE', $conv . '/messages/' . $message->getUuid() . '/unfurls', 'eve')->getStatusCode(), 'a non-member: 404');
+        self::assertSame(404, $this->call('DELETE', self::API . '/conversations/00000000-0000-7000-8000-000000000000/messages/' . $message->getUuid() . '/unfurls', 'ana')->getStatusCode(), 'an unknown conversation: 404');
 
         $client = $this->kernel->getContainer()->get('test.client');
         assert($client instanceof KernelBrowser);

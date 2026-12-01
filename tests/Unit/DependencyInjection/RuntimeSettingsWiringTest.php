@@ -6,8 +6,10 @@ namespace Nowo\ChatKitBundle\Tests\Unit\DependencyInjection;
 
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
 use Nowo\ChatKitBundle\DependencyInjection\NowoChatKitExtension;
+use Nowo\ChatKitBundle\Settings\ChatKitConfig;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigRetentionPolicyProvider;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Settings\ChatKitSettingsSection;
 use Nowo\ChatKitBundle\Settings\ConfiguredChatKitConfigProvider;
 use Nowo\ChatKitBundle\Settings\GuardedChatKitConfigProvider;
@@ -52,6 +54,44 @@ final class RuntimeSettingsWiringTest extends TestCase
         self::assertSame('/?chat={uuid}', $config->pushUrl());
         self::assertSame('/icon.png', $config->pushIcon());
         self::assertNull($this->retention($compiled)->retentionDays());
+    }
+
+    public function testTheConfiguredLimitsReachThePortByteForByte(): void
+    {
+        $default  = $this->settings($this->compile($this->load([])))->current();
+        $expected = [];
+        foreach (ChatKitConfig::LIMITS as $setting => [, , $value]) {
+            $expected[$setting] = $value;
+        }
+        self::assertSame($expected, $default->limits(), 'nothing configured: the 2.14 defaults');
+        self::assertFalse($default->pushPreview());
+        self::assertSame('full', $default->pushPayload());
+
+        $config = $this->settings($this->compile($this->load([], [
+            'presence_ttl'      => 10_000_000,
+            'max_pins'          => 33,
+            'auto_away_minutes' => 0,
+            'push_preview'      => true,
+            'push_payload'      => 'ids',
+            'attachments'       => ['max_bytes' => 1024, 'scan' => ['timeout_seconds' => 5, 'lease_seconds' => 40], 'download' => ['url_ttl_seconds' => 31], 'previews' => ['url_ttl_seconds' => 599]],
+            'links'             => ['max_pinned' => 200],
+            'unfurls'           => ['max_per_message' => 5],
+            'search'            => ['min_query_length' => 4, 'max_query_length' => 40, 'page_size' => 50],
+            'message_menu'      => ['quote' => ['max_length' => 20], 'save' => ['max_per_user' => 0], 'message_info' => ['per_person_max_members' => 2], 'forward' => ['max_targets' => 20], 'edit_history' => ['max_revisions' => 200]],
+        ])))->current();
+        self::assertSame(10_000_000, $config->limit(ChatKitSettings::PRESENCE_TTL), 'an open-ended configured value is not capped');
+        self::assertSame(33, $config->limit(ChatKitSettings::MAX_PINS));
+        self::assertSame(0, $config->limit(ChatKitSettings::AUTO_AWAY_MINUTES));
+        self::assertSame(1024, $config->limit(ChatKitSettings::ATTACHMENTS_MAX_BYTES));
+        self::assertSame([5, 40], [$config->limit(ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS), $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS)]);
+        self::assertSame(31, $config->limit(ChatKitSettings::ATTACHMENTS_DOWNLOAD_URL_TTL_SECONDS));
+        self::assertSame(599, $config->limit(ChatKitSettings::ATTACHMENTS_PREVIEWS_URL_TTL_SECONDS));
+        self::assertSame(200, $config->limit(ChatKitSettings::LINKS_MAX_PINNED));
+        self::assertSame(5, $config->limit(ChatKitSettings::UNFURLS_MAX_PER_MESSAGE));
+        self::assertSame([4, 40, 50], [$config->limit(ChatKitSettings::SEARCH_MIN_QUERY_LENGTH), $config->limit(ChatKitSettings::SEARCH_MAX_QUERY_LENGTH), $config->limit(ChatKitSettings::SEARCH_PAGE_SIZE)]);
+        self::assertSame([20, 0, 2, 20, 200], [$config->limit(ChatKitSettings::QUOTE_MAX_LENGTH), $config->limit(ChatKitSettings::SAVE_MAX_PER_USER), $config->limit(ChatKitSettings::MESSAGE_INFO_PER_PERSON_MAX_MEMBERS), $config->limit(ChatKitSettings::FORWARD_MAX_TARGETS), $config->limit(ChatKitSettings::EDIT_HISTORY_MAX_REVISIONS)]);
+        self::assertTrue($config->pushPreview());
+        self::assertSame('ids', $config->pushPayload());
     }
 
     public function testInstanceSettingsWithoutItsBundleFailsTheBuild(): void

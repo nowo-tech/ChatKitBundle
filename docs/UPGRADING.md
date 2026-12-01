@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.15.0](#to-2150)
 - [To 2.14.1](#to-2141)
 - [To 2.14.0](#to-2140)
 - [To 2.12.0](#to-2120)
@@ -120,6 +121,57 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.15.0
+
+From **2.14.1**. A minor release (REQ-RUNTIME-004 wave 1 completed, Beacon Desktop requests for the unfurl client API,
+reply files in the web thread panel). No schema change, no new dependency, no configuration change needed.
+
+**Client API (behaviour changes, check your clients):**
+
+- **`GET conversations/{uuid}/unfurls` with more than 50 message uuids answers `400 too_many_messages`.** Before, the
+  uuids after the 50th were silently ignored. Split longer lists into calls of at most 50 distinct uuids (repeats count
+  once). A non-member still gets the uniform 404 first.
+- **`DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` with the client API's writes off answers `403
+  feature_disabled` to a member of the conversation** instead of 404 (the caller is identified with any read token).
+  Anybody else, and an unknown conversation, still get 404. Read `me.features.unfurlRemove` (new) to show or hide
+  *Remove preview* instead of probing.
+- **The unfurls answer has a new `states` object** next to `unfurls`: per message, `{url, status}` for each link that
+  may get a card, `status` `ready`, `pending` or `none` (terminal) with `reason` `refused` or `removed`. Stop polling a
+  message once no link is `pending`. Clients that read only `unfurls` are not affected; a client that compared the
+  whole body (`{"unfurls":{}}`) must accept the new key. Cards in `unfurls` now follow the text order of the links.
+
+**Runtime settings (only if you use `runtime_settings.source: instance_settings` or your own provider):**
+
+- **New Instance Settings fields** in the `chat_kit` section: `push_preview` (`on` / `off`), `push_payload` (`full` /
+  `ids`) and 23 numbers (`presence_ttl`, `max_pins`, `auto_away_minutes`, `attachments_*`, `links_max_pinned`,
+  `unfurls_max_per_message`, `search_*`, `message_menu_*`; full list in
+  [CONFIGURATION](CONFIGURATION.md#settings-table)). They start empty, so the configuration keeps applying until an
+  administrator saves a value; a saved value applies to the next use without a cache clear or a worker restart. Ranges
+  are the configuration's; open-ended options are capped for stored values (`presence_ttl` ≤ 86400 s, `max_pins` ≤
+  1000, `auto_away_minutes` ≤ 1440, `attachments_scan_alert_after_seconds` ≤ 86400, `message_menu_save_max_per_user`
+  1..100000: a stored 0 would lift the cap, so "unlimited" stays configuration-only). The section's access is Instance Settings' own (see CONFIGURATION, "Who can edit the `chat_kit` section").
+- **A host provider** (alias of `ChatKitConfigProviderInterface`) needs no change: a number, limit or push option it
+  leaves out of its `ChatKitConfig` is now the **configured** value (the bundle's guard of the port overlays your answer
+  on the configured settings, audit ZFV-M1), never the bundle default; this also applies to the 2.14 numbers
+  (support windows, automatic reply, digest, draft TTL), which fell back to the bundle defaults before. Only the values
+  you pass win. Building from `ConfiguredChatKitConfigProvider::current()->with(...)` stays the clearest way (see
+  USAGE). Links (`pushUrl`, `pushIcon`, `channelsUrl`) keep their 2.14 rules.
+- **`ChatKitSettings::SETTINGS`** lists the 25 settings as runtime keys (`env_only: false`), keyed by their Instance
+  Settings field name (`attachments_max_bytes`, `search_page_size`, …) instead of the configuration path; the
+  `runtime_planned` marker is gone. Update a settings screen or seed that read them by the old keys.
+- **Env values that are not integers** (for example `%env(PRESENCE_TTL)%` without `int:` holding `"abc"`) give the
+  documented default; a numeric string (sign and leading zeros allowed, `"07"` is 7) is used as its integer. Values outside the configuration's range given through
+  `%env()%` (not validated at build time) are clamped at run time.
+- **Code that builds the services itself:** every consumer takes a new optional last argument
+  `?ChatKitConfigProviderInterface $runtimeSettings` (autowired by the bundle; without it the constructor values apply,
+  as in 2.14): `ChatPresence`, `ChatService`, `ChatLinks`, `ChatLinkUnfurls`, `ChatReadTimes`, `ChatMessageActions`,
+  `ChatMenuOptions`, `ChatMessageSearch`, `ChatAttachmentOptions` (read through the new `now()`). The public properties
+  of `ChatAttachmentOptions` keep the configured values.
+
+**Web UI:** the thread panel shows the files of the root and of each reply (a files-only reply no longer shows as an
+empty bubble). The built `nowo-chat.js` changed: clear your asset cache if you copy it. While threads are off, reply
+files stay in the Files tab (documented, audit ZFP-I4).
 
 ## To 2.14.1
 

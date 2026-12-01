@@ -5,15 +5,30 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Settings;
 
 use Closure;
+use InvalidArgumentException;
+use Nowo\ChatKitBundle\Attachment\ChatAttachmentOptions;
+use Nowo\ChatKitBundle\DependencyInjection\Configuration;
+use Nowo\ChatKitBundle\Search\ChatMessageSearch;
 use Nowo\ChatKitBundle\Support\ChatRetention;
 
+use function array_diff;
+use function array_filter;
+use function array_flip;
+use function array_key_exists;
+use function array_keys;
+use function array_unique;
+use function array_values;
 use function in_array;
+use function is_int;
+use function is_string;
 use function max;
 use function min;
 use function preg_match;
 use function strlen;
 use function strtolower;
 use function trim;
+
+use const PHP_INT_MAX;
 
 /**
  * Effective runtime settings returned by {@see ChatKitConfigProviderInterface} (2.14, REQ-RUNTIME-004).
@@ -30,6 +45,14 @@ use function trim;
  *   port: a link {@see self::safeLink()} would change (control character, longer than {@see self::URL_MAX_LENGTH},
  *   script-capable scheme) or {@see LinkUrlPolicy} refuses gives way to the configured link, with a warning (audit
  *   ZFO-L1: it is never silently swapped for the bundle default before the guard sees it).
+ *
+ * 2.15 (the rest of wave 1): the limits, sizes and TTLs of {@see self::LIMITS} ({@see self::limit()}) and the push
+ * options ({@see self::pushPreview()}, {@see self::pushPayload()}). Each number is clamped to the bounds of the bundle
+ * configuration (an option without a configured maximum has none here either, so every value the configuration
+ * accepts is used byte for byte); a value that is not an integer gives the default. Two pairs are checked together:
+ * `attachments.scan.lease_seconds` must exceed `attachments.scan.timeout_seconds` and `search.min_query_length` may not
+ * exceed `search.max_query_length`; a broken pair keeps the previous pair in {@see self::with()} (fail closed: the
+ * configured values) and gives the defaults in the constructor.
  *
  * Immutable; {@see self::with()} overlays the values a source sets. Holds no secret.
  */
@@ -68,6 +91,77 @@ final readonly class ChatKitConfig
     /** Schemes a link may never have (they run script or read local data when opened). */
     public const array FORBIDDEN_SCHEMES = ['javascript', 'data', 'vbscript', 'blob', 'file'];
 
+    /**
+     * 2.15: the numeric runtime settings: setting => [minimum, maximum, default], the bounds and defaults of the bundle
+     * configuration (PHP_INT_MAX where the configuration has no maximum).
+     *
+     * @var array<string, array{0: int, 1: int, 2: int}>
+     */
+    public const array LIMITS = [
+        ChatKitSettings::PRESENCE_TTL                             => [30, PHP_INT_MAX, 90],
+        ChatKitSettings::MAX_PINS                                 => [1, PHP_INT_MAX, 20],
+        ChatKitSettings::AUTO_AWAY_MINUTES                        => [0, PHP_INT_MAX, 10],
+        ChatKitSettings::ATTACHMENTS_PREVIEWS_URL_TTL_SECONDS     => [30, 600, 120],
+        ChatKitSettings::ATTACHMENTS_MAX_BYTES                    => [1, ChatAttachmentOptions::CEILING, ChatAttachmentOptions::DEFAULT_MAX_BYTES],
+        ChatKitSettings::ATTACHMENTS_MAX_PER_MESSAGE              => [1, 20, 10],
+        ChatKitSettings::ATTACHMENTS_MAX_PENDING_PER_USER         => [1, 200, 20],
+        ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS         => [1, 600, 60],
+        ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS           => [30, 3600, 300],
+        ChatKitSettings::ATTACHMENTS_SCAN_MAX_ATTEMPTS            => [1, 20, 5],
+        ChatKitSettings::ATTACHMENTS_SCAN_ALERT_AFTER_SECONDS     => [60, PHP_INT_MAX, 300],
+        ChatKitSettings::ATTACHMENTS_DOWNLOAD_URL_TTL_SECONDS     => [30, 3600, 300],
+        ChatKitSettings::ATTACHMENTS_DOWNLOAD_STORAGE_TTL_SECONDS => [10, 300, 60],
+        ChatKitSettings::LINKS_MAX_PINNED                         => [1, 200, 20],
+        ChatKitSettings::UNFURLS_MAX_PER_MESSAGE                  => [1, 5, 3],
+        ChatKitSettings::SEARCH_MIN_QUERY_LENGTH                  => [1, 50, 2],
+        ChatKitSettings::SEARCH_MAX_QUERY_LENGTH                  => [10, 500, 200],
+        ChatKitSettings::SEARCH_PAGE_SIZE                         => [1, ChatMessageSearch::MAX_PAGE_SIZE, 20],
+        ChatKitSettings::QUOTE_MAX_LENGTH                         => [20, 4000, 1000],
+        ChatKitSettings::SAVE_MAX_PER_USER                        => [0, PHP_INT_MAX, 500],
+        ChatKitSettings::MESSAGE_INFO_PER_PERSON_MAX_MEMBERS      => [2, 500, 20],
+        ChatKitSettings::FORWARD_MAX_TARGETS                      => [1, 20, 5],
+        ChatKitSettings::EDIT_HISTORY_MAX_REVISIONS               => [1, 200, 20],
+    ];
+
+    /**
+     * 2.15: the largest value the `chat_kit` Instance Settings section accepts for a setting the configuration leaves
+     * open-ended (a stored value above it is ignored; the configured value still applies, whatever it is).
+     *
+     * @var array<string, int>
+     */
+    public const array STORED_CAPS = [
+        ChatKitSettings::PRESENCE_TTL                         => 86_400,
+        ChatKitSettings::MAX_PINS                             => 1000,
+        ChatKitSettings::AUTO_AWAY_MINUTES                    => 1440,
+        ChatKitSettings::ATTACHMENTS_SCAN_ALERT_AFTER_SECONDS => 86_400,
+        ChatKitSettings::SAVE_MAX_PER_USER                    => 100_000,
+    ];
+
+    /**
+     * 2.15 (audit ZFV-L1): the smallest value the `chat_kit` Instance Settings section accepts where the configuration's
+     * own minimum means "no limit": a stored `message_menu_save_max_per_user` of 0 would lift the cap, so it is
+     * configuration-only. (`auto_away_minutes` 0 = never away and `support_close_after_days` 0 = never read-only stay
+     * storable: they switch a convenience off, they lift no cap.).
+     *
+     * @var array<string, int>
+     */
+    public const array STORED_MINIMUMS = [
+        ChatKitSettings::SAVE_MAX_PER_USER => 1,
+    ];
+
+    /** 2.15: the 2.14 numbers whose absence the guard fills with the configured value (audit ZFV-M1). */
+    private const array TRACKED_INTS = [
+        ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS      => true,
+        ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS     => true,
+        ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS     => true,
+        ChatKitSettings::DIGEST_DELAY_MINUTES          => true,
+        ChatKitSettings::DIGEST_INTERVAL_MINUTES       => true,
+        ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS => true,
+    ];
+
+    /** 2.15: default of `push_payload`. */
+    public const string DEFAULT_PUSH_PAYLOAD = 'full';
+
     private ?int $retentionDays;
 
     private bool $retentionUnavailable;
@@ -92,9 +186,31 @@ final readonly class ChatKitConfig
 
     private ?string $channelsUrl;
 
+    /** @var array<string, int> */
+    private array $limits;
+
+    private bool $pushPreview;
+
+    private string $pushPayload;
+
     /**
-     * Null means "not set": the documented default applies (for the retention: the configured `retention_days`).
-     * `$retentionUnavailable` marks the retention unusable whatever its value (its source could not be read).
+     * 2.15 (audit ZFV-M1): the settings this object was given explicitly (the others hold the bundle default). The
+     * guard of the port fills every other one with the configured value ({@see self::withConfiguredDefaults()}).
+     *
+     * @var list<string>
+     */
+    private array $explicit;
+
+    /**
+     * Null means "not set". Read through the port, a value left out is the **configured** one (2.15, audit ZFV-M1: the
+     * guard of the port fills it in); a bare object holds the bundle default. For the retention: the configured
+     * `retention_days`. `$retentionUnavailable` marks the retention unusable whatever its value (its source could not
+     * be read).
+     *
+     * @param array<string, mixed> $limits 2.15: values of {@see self::LIMITS} by setting (a missing one: the default)
+     * @param bool|null $pushPreview 2.15: `push_preview`; null: false
+     * @param string|null $pushPayload 2.15: `push_payload` (`full` or `ids`); null or another value: `full`
+     * @param list<string>|null $explicit Internal (copies): the settings given explicitly; null: the arguments given above
      */
     public function __construct(
         ?int $retentionDays = null,
@@ -108,7 +224,19 @@ final readonly class ChatKitConfig
         ?string $pushIcon = null,
         ?string $channelsUrl = null,
         bool $retentionUnavailable = false,
+        array $limits = [],
+        ?bool $pushPreview = null,
+        ?string $pushPayload = null,
+        ?array $explicit = null,
     ) {
+        $given = $explicit ?? $this->given([
+            ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS      => $supportCloseAfterDays,
+            ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS     => $supportResumeAfterDays,
+            ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS     => $autoReplyIntervalHours,
+            ChatKitSettings::DIGEST_DELAY_MINUTES          => $digestDelayMinutes,
+            ChatKitSettings::DIGEST_INTERVAL_MINUTES       => $digestIntervalMinutes,
+            ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS => $attachmentsPendingTtlHours,
+        ], $limits, $pushPreview, $pushPayload);
         $this->retentionDays              = $retentionDays;
         $this->retentionUnavailable       = $retentionUnavailable;
         $this->retentionInvalid           = $retentionUnavailable || ($retentionDays !== null && ($retentionDays < ChatRetention::MIN_DAYS || $retentionDays > ChatRetention::MAX_DAYS));
@@ -122,10 +250,23 @@ final readonly class ChatKitConfig
         $this->pushUrl     = $pushUrl ?? self::DEFAULT_PUSH_URL;
         $this->pushIcon    = $pushIcon;
         $this->channelsUrl = $channelsUrl;
+        $clamped           = $this->clampedLimits($limits);
+        $this->limits      = $this->pairsChecked($clamped, null);
+        if ($explicit === null && $this->limits !== $clamped) {
+            // A pair reset to the defaults was not given (audit ZFV-M1: the guard then fills it with the configured pair).
+            $given = array_values(array_filter($given, fn (string $setting): bool => !isset($clamped[$setting]) || $this->limits[$setting] === $clamped[$setting]));
+        }
+        $this->explicit    = $given;
+        $this->pushPreview = $pushPreview ?? false;
+        $this->pushPayload = $pushPayload !== null && in_array($pushPayload, Configuration::PUSH_PAYLOADS, true) ? $pushPayload : self::DEFAULT_PUSH_PAYLOAD;
     }
 
     /**
-     * A copy with the given values over these ones; null keeps the current value.
+     * A copy with the given values over these ones; null keeps the current value. 2.15: `$limits` overlays
+     * {@see self::LIMITS} values (a null entry keeps the current one; a pair broken by the overlay keeps the current
+     * pair) and a `$pushPayload` that is not `full` or `ids` keeps the current one.
+     *
+     * @param array<string, mixed> $limits
      */
     public function with(
         ?int $retentionDays = null,
@@ -138,7 +279,15 @@ final readonly class ChatKitConfig
         ?string $pushUrl = null,
         ?string $pushIcon = null,
         ?string $channelsUrl = null,
+        array $limits = [],
+        ?bool $pushPreview = null,
+        ?string $pushPayload = null,
     ): self {
+        $merged = $this->limits;
+        foreach ($this->clampedLimits($limits, false) as $setting => $value) {
+            $merged[$setting] = $value;
+        }
+
         return new self(
             $retentionDays ?? $this->retentionDays,
             $supportCloseAfterDays ?? $this->supportCloseAfterDays,
@@ -151,7 +300,58 @@ final readonly class ChatKitConfig
             $pushIcon ?? $this->pushIcon,
             $channelsUrl ?? $this->channelsUrl,
             $this->retentionUnavailable,
+            $this->pairsChecked($merged, $this->limits),
+            $pushPreview ?? $this->pushPreview,
+            $pushPayload !== null && in_array($pushPayload, Configuration::PUSH_PAYLOADS, true) ? $pushPayload : $this->pushPayload,
+            array_values(array_unique([...$this->explicit, ...$this->given([
+                ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS      => $supportCloseAfterDays,
+                ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS     => $supportResumeAfterDays,
+                ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS     => $autoReplyIntervalHours,
+                ChatKitSettings::DIGEST_DELAY_MINUTES          => $digestDelayMinutes,
+                ChatKitSettings::DIGEST_INTERVAL_MINUTES       => $digestIntervalMinutes,
+                ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS => $attachmentsPendingTtlHours,
+            ], $limits, $pushPreview, $pushPayload)])),
         );
+    }
+
+    /**
+     * 2.15 (audit ZFV-M1): these settings with every value that was not given explicitly taken from `$configured`
+     * (the numbers of 2.14, the limits of {@see self::LIMITS}, `push_preview`, `push_payload`), so a provider that
+     * leaves a setting out never loosens the configured one to the bundle default. The links, the retention and the
+     * explicit values are kept (the link guard decides on the links). Returns this object when nothing is missing.
+     */
+    public function withConfiguredDefaults(self $configured): self
+    {
+        if ($this === $configured) {
+            return $this;
+        }
+        $missing = array_flip(array_diff([...array_keys(self::TRACKED_INTS), ...array_keys(self::LIMITS), ChatKitSettings::PUSH_PREVIEW, ChatKitSettings::PUSH_PAYLOAD], $this->explicit));
+        if ($missing === []) {
+            return $this;
+        }
+        $limits = $this->limits;
+        foreach (array_keys(self::LIMITS) as $setting) {
+            if (isset($missing[$setting])) {
+                $limits[$setting] = $configured->limits[$setting];
+            }
+        }
+        $pick = static fn (string $setting, int $own, int $other): int => isset($missing[$setting]) ? $other : $own;
+        $ints = [
+            $pick(ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS, $this->supportCloseAfterDays, $configured->supportCloseAfterDays),
+            $pick(ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS, $this->supportResumeAfterDays, $configured->supportResumeAfterDays),
+            $pick(ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS, $this->autoReplyIntervalHours, $configured->autoReplyIntervalHours),
+            $pick(ChatKitSettings::DIGEST_DELAY_MINUTES, $this->digestDelayMinutes, $configured->digestDelayMinutes),
+            $pick(ChatKitSettings::DIGEST_INTERVAL_MINUTES, $this->digestIntervalMinutes, $configured->digestIntervalMinutes),
+            $pick(ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS, $this->attachmentsPendingTtlHours, $configured->attachmentsPendingTtlHours),
+        ];
+        $limits  = $this->pairsChecked($limits, $configured->limits);
+        $preview = isset($missing[ChatKitSettings::PUSH_PREVIEW]) ? $configured->pushPreview : $this->pushPreview;
+        $payload = isset($missing[ChatKitSettings::PUSH_PAYLOAD]) ? $configured->pushPayload : $this->pushPayload;
+        if ($ints === [$this->supportCloseAfterDays, $this->supportResumeAfterDays, $this->autoReplyIntervalHours, $this->digestDelayMinutes, $this->digestIntervalMinutes, $this->attachmentsPendingTtlHours] && $limits === $this->limits && $preview === $this->pushPreview && $payload === $this->pushPayload) {
+            return $this;
+        }
+
+        return new self($this->retentionDays, ...$ints, pushUrl: $this->pushUrl, pushIcon: $this->pushIcon, channelsUrl: $this->channelsUrl, retentionUnavailable: $this->retentionUnavailable, limits: $limits, pushPreview: $preview, pushPayload: $payload, explicit: $this->explicit);
     }
 
     /**
@@ -159,7 +359,7 @@ final readonly class ChatKitConfig
      */
     public function withLinks(string $pushUrl, ?string $pushIcon, ?string $channelsUrl): self
     {
-        return new self($this->retentionDays, $this->supportCloseAfterDays, $this->supportResumeAfterDays, $this->autoReplyIntervalHours, $this->digestDelayMinutes, $this->digestIntervalMinutes, $this->attachmentsPendingTtlHours, $pushUrl, $pushIcon, $channelsUrl, $this->retentionUnavailable);
+        return new self($this->retentionDays, $this->supportCloseAfterDays, $this->supportResumeAfterDays, $this->autoReplyIntervalHours, $this->digestDelayMinutes, $this->digestIntervalMinutes, $this->attachmentsPendingTtlHours, $pushUrl, $pushIcon, $channelsUrl, $this->retentionUnavailable, $this->limits, $this->pushPreview, $this->pushPayload, $this->explicit);
     }
 
     /**
@@ -194,11 +394,21 @@ final readonly class ChatKitConfig
     }
 
     /**
+     * 2.15: the click URL template, the icon, `push_preview` and `push_payload` of a Web Push delivery.
+     *
+     * @return array{0: string, 1: string|null, 2: bool, 3: string}
+     */
+    public function notificationOptions(): array
+    {
+        return [$this->pushUrl, $this->pushIcon, $this->pushPreview, $this->pushPayload];
+    }
+
+    /**
      * A copy whose retention is unusable (its source failed): the purge and the search fail closed.
      */
     public function withRetentionUnavailable(): self
     {
-        return new self($this->retentionDays, $this->supportCloseAfterDays, $this->supportResumeAfterDays, $this->autoReplyIntervalHours, $this->digestDelayMinutes, $this->digestIntervalMinutes, $this->attachmentsPendingTtlHours, $this->pushUrl, $this->pushIcon, $this->channelsUrl, true);
+        return new self($this->retentionDays, $this->supportCloseAfterDays, $this->supportResumeAfterDays, $this->autoReplyIntervalHours, $this->digestDelayMinutes, $this->digestIntervalMinutes, $this->attachmentsPendingTtlHours, $this->pushUrl, $this->pushIcon, $this->channelsUrl, true, $this->limits, $this->pushPreview, $this->pushPayload, $this->explicit);
     }
 
     /**
@@ -292,6 +502,46 @@ final readonly class ChatKitConfig
     }
 
     /**
+     * 2.15: a numeric runtime setting of {@see self::LIMITS} (for example `limit(ChatKitSettings::MAX_PINS)`).
+     *
+     * @throws InvalidArgumentException For a setting that is not in {@see self::LIMITS}
+     */
+    public function limit(string $setting): int
+    {
+        if (!array_key_exists($setting, $this->limits)) {
+            throw new InvalidArgumentException('Unknown Chat Kit limit "' . $setting . '".');
+        }
+
+        return $this->limits[$setting];
+    }
+
+    /**
+     * 2.15: every numeric runtime setting, by setting.
+     *
+     * @return array<string, int>
+     */
+    public function limits(): array
+    {
+        return $this->limits;
+    }
+
+    /**
+     * 2.15: `push_preview` (the first 140 characters of the message in the Web Push body).
+     */
+    public function pushPreview(): bool
+    {
+        return $this->pushPreview;
+    }
+
+    /**
+     * 2.15: `push_payload` (`full` or `ids`).
+     */
+    public function pushPayload(): string
+    {
+        return $this->pushPayload;
+    }
+
+    /**
      * The link when it is safe to hand to a browser, else null. {@see LinkUrlPolicy::accepts()} requires it unchanged
      * for every link that is not the configured one; the configured links are not passed through it.
      */
@@ -325,5 +575,90 @@ final readonly class ChatKitConfig
     private function clamp(?int $value, int $default, int $min, int $max): int
     {
         return $value === null ? $default : min($max, max($min, $value));
+    }
+
+    /**
+     * The values given, clamped to their bounds; with `$fill`, every setting of {@see self::LIMITS} (a missing or
+     * non-integer value: its default), else only the integers given (unknown settings are dropped).
+     *
+     * @param array<string, mixed> $values
+     *
+     * @return array<string, int>
+     */
+    private function clampedLimits(array $values, bool $fill = true): array
+    {
+        $limits = [];
+        foreach (self::LIMITS as $setting => [$min, $max, $default]) {
+            $value = $this->integer($values[$setting] ?? null);
+            if ($value === null && !$fill) {
+                continue;
+            }
+            $limits[$setting] = $value === null ? $default : min($max, max($min, $value));
+        }
+
+        return $limits;
+    }
+
+    /**
+     * The limits with both checked pairs valid: a broken pair takes the pair of `$previous` (or the defaults).
+     *
+     * @param array<string, int> $limits
+     * @param array<string, int>|null $previous
+     *
+     * @return array<string, int>
+     */
+    private function pairsChecked(array $limits, ?array $previous): array
+    {
+        foreach ([[ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS, true], [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH, false]] as [$low, $high, $strict]) {
+            if ($strict ? $limits[$high] > $limits[$low] : $limits[$high] >= $limits[$low]) {
+                continue;
+            }
+            $limits[$low]  = $previous[$low] ?? self::LIMITS[$low][2];
+            $limits[$high] = $previous[$high] ?? self::LIMITS[$high][2];
+        }
+
+        return $limits;
+    }
+
+    /**
+     * The settings given (not null) among these arguments.
+     *
+     * @param array<string, int|null> $ints The 2.14 numbers by setting
+     * @param array<string, mixed> $limits
+     *
+     * @return list<string>
+     */
+    private function given(array $ints, array $limits, ?bool $pushPreview, ?string $pushPayload): array
+    {
+        $given = array_keys(array_filter($ints, static fn (?int $value): bool => $value !== null));
+        foreach (array_keys(self::LIMITS) as $setting) {
+            if ($this->integer($limits[$setting] ?? null) !== null) {
+                $given[] = $setting;
+            }
+        }
+        if ($pushPreview !== null) {
+            $given[] = ChatKitSettings::PUSH_PREVIEW;
+        }
+        if ($pushPayload !== null && in_array($pushPayload, Configuration::PUSH_PAYLOADS, true)) {
+            $given[] = ChatKitSettings::PUSH_PAYLOAD;
+        }
+
+        return $given;
+    }
+
+    /**
+     * An integer, or a string holding one (an env value the host did not cast); null for anything else.
+     */
+    private function integer(mixed $value): ?int
+    {
+        if (is_int($value)) {
+            return $value;
+        }
+        if (!is_string($value)) {
+            return null;
+        }
+
+        // Leading zeros and a sign are accepted (`'07'` is 7, audit ZFV-I1); anything else is not an integer.
+        return preg_match('/^\s*[+-]?\d+\s*$/', $value) === 1 ? (int) trim($value) : null;
     }
 }

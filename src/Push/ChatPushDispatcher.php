@@ -64,7 +64,7 @@ final readonly class ChatPushDispatcher
      * @param string $payloadMode 2.11: `full` (title, body …) or `ids` (`{v, kind, id, url, tag}`, `push_payload`)
      * @param bool $desktopDedupe 2.11: skip people whose desktop client shows notifications (`push_desktop_dedupe`)
      * @param ChatConversationContextInterface|null $contexts 2.11: the conversation's context for the dedupe; null: none
-     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `push_url` and `push_icon` asked on every delivery; null keeps $urlTemplate and $icon
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `push_url` and `push_icon` (2.15: also `push_preview` and `push_payload`) asked on every delivery; null keeps $urlTemplate, $icon, $preview and $payloadMode
      */
     public function __construct(
         private ChatMessageRepository $messages,
@@ -128,10 +128,26 @@ final readonly class ChatPushDispatcher
             $recipients[] = $user;
         }
         if ($recipients !== []) {
-            // 2.14: the click URL and the icon are read for this delivery (runtime settings).
-            $links = $this->runtimeSettings instanceof ChatKitConfigProviderInterface ? $this->runtimeSettings->current()->notificationLinks() : [$this->urlTemplate, $this->icon];
+            // 2.14: the click URL and the icon are read for this delivery (runtime settings); 2.15: `push_preview` and
+            // `push_payload` too.
+            $links = $this->pushOptions();
             $this->sender->send($recipients, fn (ChatUserInterface $user): array => $this->payload($message, $user, $settings[(string) ChatUserReferences::key($user)]->isPushPreview(), $links));
         }
+    }
+
+    /**
+     * 2.14 / 2.15: the click URL template, the icon, `push_preview` and `push_payload` for this delivery (runtime
+     * settings), or the constructor values without a settings port.
+     *
+     * @return array{0: string, 1: string|null, 2: bool, 3: string}
+     */
+    private function pushOptions(): array
+    {
+        if (!$this->runtimeSettings instanceof ChatKitConfigProviderInterface) {
+            return [$this->urlTemplate, $this->icon, $this->preview, $this->payloadMode];
+        }
+
+        return $this->runtimeSettings->current()->notificationOptions();
     }
 
     /** 2.11: the conversation's context for this recipient (the host's port); null when it has none. */
@@ -146,15 +162,15 @@ final readonly class ChatPushDispatcher
     }
 
     /**
-     * @param array{0: string, 1: string|null} $links The click URL template and the icon
+     * @param array{0: string, 1: string|null, 2: bool, 3: string} $links The click URL template, the icon, `push_preview` and `push_payload`
      *
      * @return array<string, int|string>
      */
     private function payload(ChatMessage $message, ChatUserInterface $recipient, bool $recipientPreview, array $links): array
     {
-        [$urlTemplate, $icon] = $links;
-        $conversation         = $message->getConversation();
-        if ($this->payloadMode === 'ids') {
+        [$urlTemplate, $icon, $preview, $payloadMode] = $links;
+        $conversation                                 = $message->getConversation();
+        if ($payloadMode === 'ids') {
             // 2.11 (`push_payload: ids`): ids only; the receiver fetches the preview. The tag is opaque.
             return [
                 'v'    => self::PAYLOAD_VERSION,
@@ -175,9 +191,9 @@ final readonly class ChatPushDispatcher
         $body = match (true) {
             $message->isBuzz() => $this->translator->trans('chat.buzz_received', ['%name%' => $authorName], 'NowoChatKitBundle', $locale),
             // 2.7 (spec 259): a message of files only: the generic line (never a file name).
-            $this->preview && $recipientPreview && $message->getBody() === '' => $this->translator->trans('chat.attachment.preview', [], 'NowoChatKitBundle', $locale),
+            $preview && $recipientPreview && $message->getBody() === '' => $this->translator->trans('chat.attachment.preview', [], 'NowoChatKitBundle', $locale),
             // `push_preview`: message text on lock screens only when the application opts in and the recipient keeps it.
-            $this->preview && $recipientPreview => $this->references instanceof ChatReferences
+            $preview && $recipientPreview => $this->references instanceof ChatReferences
                 ? $this->references->plainText($this->markdown, $message->getBody(), $recipient, 140, $locale, $message->getConversation())
                 : $this->markdown->plainText($message->getBody(), 140),
             default => $this->translator->trans('chat.new_message', [], 'NowoChatKitBundle', $locale),

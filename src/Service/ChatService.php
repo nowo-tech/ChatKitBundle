@@ -46,6 +46,8 @@ use Nowo\ChatKitBundle\Repository\ChatMessageRevisionRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatThreadReadRepository;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -99,6 +101,7 @@ final readonly class ChatService implements ChatServiceInterface
      * @param ChatMessageRevisionRepository|null $revisions 1.36: previous texts of edited messages; null keeps none
      * @param ChatMenuOptions|null $menuOptions 1.36: whether edit history is kept (`message_menu.edit_history`)
      * @param ChatAttachmentCleanup|null $attachmentCleanup 2.7 (spec 259): a deleted message's files go with it; null: attachments off
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `max_pins` asked on every pin; null keeps $maxPins
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -123,6 +126,7 @@ final readonly class ChatService implements ChatServiceInterface
         private ?ChatMessageRevisionRepository $revisions = null,
         private ?ChatMenuOptions $menuOptions = null,
         private ?ChatAttachmentCleanup $attachmentCleanup = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
         // 1.30: the container passes the runner bound to TransactionRunnerInterface; direct construction gets the default.
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
@@ -748,7 +752,9 @@ final readonly class ChatService implements ChatServiceInterface
             return;
         }
         $conversation = $message->getConversation();
-        if ($pinned && $this->messageRepository instanceof ChatMessageRepository && count($this->messageRepository->findPinned($conversation, $this->maxPins)) >= $this->maxPins) {
+        // 2.15: `max_pins` asked on every pin (runtime settings).
+        $maxPins = $this->runtimeSettings?->current()->limit(ChatKitSettings::MAX_PINS) ?? $this->maxPins;
+        if ($pinned && $this->messageRepository instanceof ChatMessageRepository && count($this->messageRepository->findPinned($conversation, $maxPins)) >= $maxPins) {
             throw new InvalidArgumentException('too_many_pins');
         }
         $now              = $this->clock->now();

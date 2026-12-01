@@ -157,7 +157,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         if ($size === 0) {
             throw new ChatAttachmentRefused(ChatAttachmentRefused::EMPTY_FILE);
         }
-        if ($size > $this->options->effectiveMaxBytes()) {
+        if ($size > $this->options->now()->effectiveMaxBytes()) {
             throw new ChatAttachmentRefused(ChatAttachmentRefused::FILE_TOO_LARGE);
         }
         if ($idempotencyKey !== null && (!ChatIdempotency::isValidKey($idempotencyKey))) {
@@ -172,7 +172,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         }
         [$mediaType, $kind] = $this->types->classify($path, $extension);
         // A cheap early refusal before any byte travels (re-checked under the lock below).
-        if ($this->rows->countDrafts($uploaderKey) >= $this->options->maxPendingPerUser) {
+        if ($this->rows->countDrafts($uploaderKey) >= $this->options->now()->maxPendingPerUser) {
             throw new ChatAttachmentRefused(ChatAttachmentRefused::TOO_MANY_PENDING);
         }
 
@@ -190,7 +190,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
                 if (!$this->voter->decide(ChatVoter::SEND, $conversation, $uploader)) {
                     throw new ChatAttachmentRefused(ChatAttachmentRefused::READ_ONLY);
                 }
-                if ($this->rows->countDrafts($uploaderKey) >= $this->options->maxPendingPerUser) {
+                if ($this->rows->countDrafts($uploaderKey) >= $this->options->now()->maxPendingPerUser) {
                     throw new ChatAttachmentRefused(ChatAttachmentRefused::TOO_MANY_PENDING);
                 }
 
@@ -261,7 +261,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         if ($row['state'] !== ChatAttachmentState::Clean->value) {
             throw new ChatNotFoundException('attachment', $attachmentUuid);
         }
-        $expires = $this->clock->now()->getTimestamp() + $this->options->urlTtlSeconds;
+        $expires = $this->clock->now()->getTimestamp() + $this->options->now()->urlTtlSeconds;
         $api     = $tokenId !== null;
         $query   = ['e' => (string) $expires, 's' => $this->signer->sign($row['uuid'], self::ORIGINAL, $viewer->getChatPublicId(), $contextKey, $tokenId, $expires)];
         if (!$api && !$this->options->bindSession) {
@@ -447,7 +447,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
      */
     private function attaching(ChatUserInterface $author, ChatConversation $conversation, array $uuids, ?Closure $after, ?string $cardContext): ?Closure
     {
-        if (count($uuids) > $this->options->maxPerMessage) {
+        if (count($uuids) > $this->options->now()->maxPerMessage) {
             throw new ChatAttachmentRefused(ChatAttachmentRefused::TOO_MANY_ATTACHMENTS);
         }
         if ($uuids === []) {

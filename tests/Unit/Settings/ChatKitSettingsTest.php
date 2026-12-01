@@ -52,6 +52,31 @@ final class ChatKitSettingsTest extends TestCase
         'push_url',
         'push_icon',
         'channels_url',
+        'push_preview',
+        'push_payload',
+        'presence_ttl',
+        'max_pins',
+        'auto_away_minutes',
+        'attachments_previews_url_ttl_seconds',
+        'attachments_max_bytes',
+        'attachments_max_per_message',
+        'attachments_max_pending_per_user',
+        'attachments_scan_timeout_seconds',
+        'attachments_scan_lease_seconds',
+        'attachments_scan_max_attempts',
+        'attachments_scan_alert_after_seconds',
+        'attachments_download_url_ttl_seconds',
+        'attachments_download_storage_ttl_seconds',
+        'links_max_pinned',
+        'unfurls_max_per_message',
+        'search_min_query_length',
+        'search_max_query_length',
+        'search_page_size',
+        'message_menu_quote_max_length',
+        'message_menu_save_max_per_user',
+        'message_menu_message_info_per_person_max_members',
+        'message_menu_forward_max_targets',
+        'message_menu_edit_history_max_revisions',
     ];
 
     public function testRuntimeKeysAreTheNonEnvOnlySettingsAndNoneIsSecret(): void
@@ -101,15 +126,15 @@ final class ChatKitSettingsTest extends TestCase
 
         self::assertSame($declared, $documented);
 
-        // Audit ZFO-L4: the env-only settings the table says are "runtime planned for 2.15" carry the same marker in code.
-        preg_match_all('/^\| `([a-z_.]+)` \|[^\n]*runtime planned for 2\.15/m', $doc, $planned);
-        $marked            = array_keys(array_filter(ChatKitSettings::SETTINGS, static fn (array $s): bool => ($s['runtime_planned'] ?? null) === '2.15'));
-        $documentedPlanned = $planned[1];
-        sort($documentedPlanned);
-        sort($marked);
-        self::assertSame($documentedPlanned, $marked);
-        foreach ($marked as $key) {
-            self::assertTrue(ChatKitSettings::SETTINGS[$key]['env_only'], $key . ': planned settings are env-only in 2.14');
+        // 2.15: wave 1 is complete — no setting is "runtime planned" any more, in the docs or in code (no marker).
+        self::assertStringNotContainsString('runtime planned', $doc);
+        foreach (ChatKitSettings::SETTINGS as $key => $setting) {
+            self::assertArrayNotHasKey('runtime_planned', $setting, $key);
+        }
+        // Rule 6: the rate limiters and the security switches stay env-only.
+        $envOnly = array_keys(array_filter(ChatKitSettings::settings(), static fn (array $s): bool => $s['env_only']));
+        foreach (['limits.send_per_minute', 'client_api.limits.per_token_per_minute', 'attachments.limits.uploads_per_minute', 'attachments.scan.unscannable', 'attachments.download.bind_session', 'links.allow_http', 'client_api.writes', 'runtime_settings.allowed_hosts'] as $key) {
+            self::assertContains($key, $envOnly);
         }
     }
 

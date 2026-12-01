@@ -19,6 +19,10 @@ final readonly class ConfiguredChatKitConfigProvider implements ChatKitConfigPro
 
     /**
      * Builds the settings from the processed bundle configuration (default profile).
+     *
+     * @param array<string, mixed> $limits 2.15: the configured values of {@see ChatKitConfig::LIMITS} by setting
+     * @param bool $pushPreview 2.15: `push_preview`
+     * @param string $pushPayload 2.15: `push_payload`
      */
     public function __construct(
         int $supportCloseAfterDays = ChatKitConfig::DEFAULT_SUPPORT_CLOSE_AFTER_DAYS,
@@ -30,6 +34,9 @@ final readonly class ConfiguredChatKitConfigProvider implements ChatKitConfigPro
         string $pushUrl = ChatKitConfig::DEFAULT_PUSH_URL,
         ?string $pushIcon = null,
         ?string $channelsUrl = null,
+        array $limits = [],
+        bool $pushPreview = false,
+        string $pushPayload = ChatKitConfig::DEFAULT_PUSH_PAYLOAD,
     ) {
         $this->config = new ChatKitConfig(
             null,
@@ -42,6 +49,9 @@ final readonly class ConfiguredChatKitConfigProvider implements ChatKitConfigPro
             $pushUrl,
             $pushIcon,
             $channelsUrl,
+            limits: $limits,
+            pushPreview: $pushPreview,
+            pushPayload: $pushPayload,
         );
     }
 

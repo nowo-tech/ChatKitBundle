@@ -100,9 +100,10 @@ final readonly class ChatAttachmentScan
         if ($row === null || !in_array($row['state'], [ChatAttachmentState::Uploaded->value, ChatAttachmentState::Scanning->value], true)) {
             return null;
         }
-        $token = bin2hex(random_bytes(16));
-        $now   = $this->clock->now();
-        if (!$this->rows->claim($id, $token, $now, $this->later($now, $this->options->leaseSeconds), $this->options->maxAttempts)) {
+        $token   = bin2hex(random_bytes(16));
+        $now     = $this->clock->now();
+        $options = $this->options->now(); // 2.15: the runtime limits of this scan
+        if (!$this->rows->claim($id, $token, $now, $this->later($now, $options->leaseSeconds), $options->maxAttempts)) {
             return null;
         }
         $attempt = $row['scan_attempts'] + 1;
@@ -110,7 +111,7 @@ final readonly class ChatAttachmentScan
         $stream  = null;
         try {
             $stream  = $this->storage->open(new ChatStoredFileRef($row['storage_uuid'], $row['uuid'], $row['conversation_uuid']));
-            $verdict = $this->scanner->scan(new ChatScanSubject($row['uuid'], $row['conversation_uuid'], $row['media_type'], $row['size_bytes'], $row['sha256'], $stream, $this->options->scanTimeoutSeconds, $attempt));
+            $verdict = $this->scanner->scan(new ChatScanSubject($row['uuid'], $row['conversation_uuid'], $row['media_type'], $row['size_bytes'], $row['sha256'], $stream, $options->scanTimeoutSeconds, $attempt));
         } catch (Throwable $exception) {
             // Never fail open: an error is a retry, and the file stays quarantined.
             $this->logger?->warning('ChatKit: the attachment scanner failed; the file stays quarantined and is retried.', ['attachment' => $row['uuid'], 'attempt' => $attempt, 'exception' => $exception::class]);
@@ -122,7 +123,7 @@ final readonly class ChatAttachmentScan
             ChatScanOutcome::Clean       => ChatAttachmentState::Clean,
             ChatScanOutcome::Infected    => ChatAttachmentState::Blocked,
             ChatScanOutcome::Unscannable => $this->options->allowUnscannable ? ChatAttachmentState::Clean : ChatAttachmentState::Blocked,
-            ChatScanOutcome::Retry       => $attempt >= $this->options->maxAttempts ? ChatAttachmentState::Failed : null,
+            ChatScanOutcome::Retry       => $attempt >= $options->maxAttempts ? ChatAttachmentState::Failed : null,
         };
         $now = $this->clock->now();
         if ($state === null) {

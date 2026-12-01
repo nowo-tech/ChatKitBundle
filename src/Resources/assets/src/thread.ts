@@ -2724,6 +2724,14 @@ export class ThreadView {
       maxLength: config.maxLength,
       returnTo: article,
       rootChanged: (root) => this.update(root),
+      // 2.15 (audit ZFP-I2): the files of the root and the replies, as in the timeline.
+      renderFiles: (files) => {
+        const list = renderFiles(files, config.i18n, (name, size) => this.host.templates.icon(name, size ?? 16), (uuid) => {
+          downloadFile(this.host.api, uuid).catch(() => this.flashNotice(t(config.i18n, 'error')));
+        });
+        this.loadFilePreviews(list, files);
+        return list;
+      },
       // 2.6 (audit ZCI-L4): the host's before-send check runs for thread replies too.
       beforeSend: (text, sendAnyway, clear, anchor) => beforeSend(this.dockRoot(), this.summary.uuid, text, sendAnyway, 'thread', this.secretExtras(text, 'thread', clear ?? ((): void => undefined), anchor ?? this.composer)),
       closed: () => {

@@ -12,7 +12,7 @@ import { exactTimeLabel, t, timeLabel } from './format';
 import { presentDialog, closeDialog } from './message-info';
 import { stripReservedAttributes } from './message-menu';
 import { newIdempotencyKey } from './forward-dialog';
-import type { ChatMessage, ThreadPage } from './types';
+import type { AttachmentStub, ChatMessage, ThreadPage } from './types';
 
 /** What the panel needs from the API client. */
 export interface ThreadApi {
@@ -44,6 +44,11 @@ export interface ThreadPanelOptions {
    * `clear` empties the reply box (a secret handed off) and `anchor` is where the dock's warning goes.
    */
   beforeSend?: (text: string, sendAnyway: () => void, clear?: () => void, anchor?: HTMLElement) => boolean;
+  /**
+   * 2.15 (audit ZFP-I2): renders the files of the root or a reply (the timeline's list: name, size, Download asking
+   * for a URL signed for this reader, previews). Absent: files are not shown.
+   */
+  renderFiles?: (files: AttachmentStub[]) => HTMLElement;
 }
 
 /** The open thread panel of a conversation window. */
@@ -181,11 +186,18 @@ export class ThreadPanel {
       stripReservedAttributes(bubble);
     }
     const time = h('time', { datetime: message.createdAt, title: exactTimeLabel(message.createdAt, locale), text: timeLabel(message.createdAt, locale) });
+    // 2.15 (audit ZFP-I2): the message's files under its text; a reply of files only shows no empty bubble.
+    const files = message.deleted ? [] : (message.attachments ?? []);
+    const list = files.length > 0 ? this.options.renderFiles?.(files) : undefined;
+    if (list !== undefined) {
+      bubble.hidden = message.html === '';
+    }
     return h(
       tag,
       { class: `nowo-chat-thread-panel__reply${message.mine ? ' is-mine' : ''}`, 'data-id': message.id, 'data-part': 'thread-reply' },
       h('p', { class: 'nowo-chat-thread-panel__author' }, h('span', { text: message.authorName }), ' · ', time, message.edited && !message.deleted ? ` · ${t(i18n, 'edited')}` : ''),
       bubble,
+      ...(list === undefined ? [] : [list]),
     );
   }
 

@@ -4,6 +4,10 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Attachment;
 
+use Nowo\ChatKitBundle\Settings\ChatKitConfig;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
+
 use function count;
 use function ini_get;
 use function is_string;
@@ -15,6 +19,11 @@ use function trim;
 /**
  * 2.7 (spec 259): the `attachments` options of the default profile, as the extension built them. Immutable, built once
  * per container (no per-request state).
+ *
+ * 2.15 (REQ-RUNTIME-004): the limits, sizes and TTLs are runtime settings. Code that enforces them reads
+ * {@see self::now()}, which overlays the values of the settings port for this use; the public properties keep the
+ * configured values. The switches (`unscannable`, `bind_session`, `audit_downloads`, `builtin_images`, `files_tab`)
+ * stay env-only.
  */
 final readonly class ChatAttachmentOptions
 {
@@ -44,6 +53,7 @@ final readonly class ChatAttachmentOptions
      * @param int $previewUrlTtlSeconds 2.12: lifetime of a signed preview URL (`previews.url_ttl_seconds`)
      * @param bool $builtinImagePreviews 2.12: images without a host preview show inline (`previews.builtin_images`)
      * @param bool $filesTab 2.12: the "Files and links" tab and its routes (`files_tab`)
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: the runtime limits, read by {@see self::now()}; null: the values above
      */
     public function __construct(
         public int $maxBytes = self::DEFAULT_MAX_BYTES,
@@ -62,7 +72,40 @@ final readonly class ChatAttachmentOptions
         public int $previewUrlTtlSeconds = 120,
         public bool $builtinImagePreviews = true,
         public bool $filesTab = true,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
+    }
+
+    /**
+     * 2.15: these options with the limits, sizes and TTLs of the runtime settings for a use happening now (asked on
+     * every call, never memoized: a value changed in the database applies to the next use). Without a settings port,
+     * these options.
+     */
+    public function now(): self
+    {
+        $config = $this->runtimeSettings?->current();
+        if (!$config instanceof ChatKitConfig) {
+            return $this;
+        }
+
+        return new self(
+            $config->limit(ChatKitSettings::ATTACHMENTS_MAX_BYTES),
+            $config->limit(ChatKitSettings::ATTACHMENTS_MAX_PER_MESSAGE),
+            $config->limit(ChatKitSettings::ATTACHMENTS_MAX_PENDING_PER_USER),
+            $config->attachmentsPendingTtlHours(),
+            $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS),
+            $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS),
+            $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_MAX_ATTEMPTS),
+            $this->allowUnscannable,
+            $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_ALERT_AFTER_SECONDS),
+            $config->limit(ChatKitSettings::ATTACHMENTS_DOWNLOAD_URL_TTL_SECONDS),
+            $this->bindSession,
+            $config->limit(ChatKitSettings::ATTACHMENTS_DOWNLOAD_STORAGE_TTL_SECONDS),
+            $this->auditDownloads,
+            $config->limit(ChatKitSettings::ATTACHMENTS_PREVIEWS_URL_TTL_SECONDS),
+            $this->builtinImagePreviews,
+            $this->filesTab,
+        );
     }
 
     /**

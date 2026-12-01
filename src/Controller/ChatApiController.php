@@ -1222,10 +1222,12 @@ final class ChatApiController extends AbstractController
         $this->references->prime($user, [$root, ...$replies]);
         $this->presenter->primeAvatars(array_map(static fn (ChatMessage $reply): ?ChatUserInterface => $reply->getAuthor(), [$root, ...$replies]));
         $this->presenter->primeAuthorBadges([$root, ...$replies]);
+        // 2.15 (audit ZFP-I2): the replies' files too, with the root's rules (clean files only, one query for the page).
+        $files = $this->files([$root, ...$replies]);
 
         return $this->json([
-            'root'       => $this->presenter->message($root, $user, $reactions[(int) $root->getId()] ?? [], null, false, $this->filesOf($this->files([$root]), $root)),
-            'replies'    => array_map(fn (ChatMessage $reply): array => $this->presenter->message($reply, $user, $reactions[(int) $reply->getId()] ?? []), $replies),
+            'root'       => $this->presenter->message($root, $user, $reactions[(int) $root->getId()] ?? [], null, false, $this->filesOf($files, $root)),
+            'replies'    => array_map(fn (ChatMessage $reply): array => $this->presenter->message($reply, $user, $reactions[(int) $reply->getId()] ?? [], null, false, $this->filesOf($files, $reply)), $replies),
             'hasMore'    => $page['hasMore'],
             'replyCount' => $root->getThreadReplyCount(),
             'readUpTo'   => $page['readUpTo'],

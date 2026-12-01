@@ -26,6 +26,8 @@ use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatReadMarkRepository;
 use Nowo\ChatKitBundle\Repository\ChatSavedMessageRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -62,6 +64,7 @@ final readonly class ChatMessageActions
      * @param array{enabled?: bool, max_per_user?: int, dock_entry?: bool} $save `message_menu.save`
      * @param bool $markUnread `message_menu.mark_unread`
      * @param TransactionRunnerInterface|null $transactions ChatKit's runner; null uses the default one
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `save.max_per_user` asked on every save; null keeps $save
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -80,6 +83,7 @@ final readonly class ChatMessageActions
         private array $save = [],
         private bool $markUnread = true,
         ?TransactionRunnerInterface $transactions = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -130,7 +134,7 @@ final readonly class ChatMessageActions
             if (!$message->isPinnable()) {
                 throw new InvalidArgumentException('not_savable');
             }
-            $max = $this->save['max_per_user'] ?? 500;
+            $max = $this->runtimeSettings?->current()->limit(ChatKitSettings::SAVE_MAX_PER_USER) ?? $this->save['max_per_user'] ?? 500;
             // A soft cap: two saves racing at the limit may both pass (no data is lost; docs/CONCURRENCY.md).
             if ($max > 0 && $this->saved->countFor($user) >= $max) {
                 throw new InvalidArgumentException('too_many_saved');

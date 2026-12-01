@@ -306,6 +306,10 @@ final readonly class ChatClientApiController
                 'previews' => $this->previews instanceof ChatAttachmentPreviews,
                 'filesTab' => $this->attachments instanceof ChatAttachments && $this->attachmentOptions?->filesTab === true,
                 'unfurls'  => $this->unfurls instanceof ChatLinkUnfurls,
+                // 2.15: DELETE conversations/{uuid}/messages/{messageUuid}/unfurls is offered (unfurls and writes on;
+                // the route answers from the same values: 403 feature_disabled to a member while writes are off).
+                // Audit ZFV-I3: false for a token without chat:write (it could not call the route).
+                'unfurlRemove' => ChatClientFilesController::unfurlRemoveOffered($this->unfurls, $this->guard) && $call->principal->hasScope(ChatClientPrincipal::SCOPE_WRITE),
                 // 2.14: GET conversations/{uuid}/links answers (links.enabled and files_tab, attachments on or off).
                 'links' => $this->linksTab ?? ($this->links?->isEnabled() !== false && $this->attachmentOptions?->filesTab !== false),
                 // 2.13: POST|DELETE conversations/{uuid}/mute (chat:write), GET conversations/{uuid}/members and
@@ -328,8 +332,8 @@ final readonly class ChatClientApiController
                 'membersMax'      => ChatApiController::MEMBERS_LIMIT,
                 'mentionsPageMax' => self::MENTIONS_PAGE_MAX,
             ] + ($this->attachmentOptions instanceof ChatAttachmentOptions && $this->attachments instanceof ChatAttachments ? ['attachments' => [
-                'maxBytes'      => $this->attachmentOptions->effectiveMaxBytes(),
-                'maxPerMessage' => $this->attachmentOptions->maxPerMessage,
+                'maxBytes'      => $this->attachmentOptions->now()->effectiveMaxBytes(),
+                'maxPerMessage' => $this->attachmentOptions->now()->maxPerMessage,
                 'kinds'         => $this->attachmentTypes?->kinds() ?? [],
                 'extensions'    => $this->attachmentTypes?->extensions() ?? [],
             ]] : []),

@@ -16,7 +16,7 @@ use Symfony\Component\Validator\Constraints\Range;
  * that may come from the database. Registered only with `runtime_settings.source: instance_settings`. Every field left
  * empty falls back to the bundle configuration ({@see InstanceSettingsChatKitConfigProvider}); the numeric ranges
  * match the bounds of {@see ChatKitConfig}. The retention field is left out while `runtime.retention_days` answers
- * the retention.
+ * the retention. 2.15: the push options and every limit of {@see ChatKitConfig::LIMITS}.
  */
 final class ChatKitSettingsSection extends AbstractSettingsSection
 {
@@ -87,5 +87,11 @@ final class ChatKitSettingsSection extends AbstractSettingsSection
         yield SettingField::string(ChatKitSettings::PUSH_URL, null, 'instance_settings.push_url', 'instance_settings.link_help', constraints: [new Length(max: ChatKitConfig::URL_MAX_LENGTH)]);
         yield SettingField::string(ChatKitSettings::PUSH_ICON, null, 'instance_settings.push_icon', 'instance_settings.link_help', constraints: [new Length(max: ChatKitConfig::URL_MAX_LENGTH)]);
         yield SettingField::string(ChatKitSettings::CHANNELS_URL, null, 'instance_settings.channels_url', 'instance_settings.link_help', constraints: [new Length(max: ChatKitConfig::URL_MAX_LENGTH)]);
+        // 2.15: the push options, then every limit, size and TTL (bounds of the configuration; open-ended ones capped).
+        yield SettingField::choice(ChatKitSettings::PUSH_PREVIEW, ['instance_settings.choice_on' => 'on', 'instance_settings.choice_off' => 'off'], null, 'instance_settings.push_preview', 'instance_settings.push_preview_help');
+        yield SettingField::choice(ChatKitSettings::PUSH_PAYLOAD, ['instance_settings.push_payload_full' => 'full', 'instance_settings.push_payload_ids' => 'ids'], null, 'instance_settings.push_payload');
+        foreach (ChatKitConfig::LIMITS as $setting => [$min, $max]) {
+            yield SettingField::int($setting, null, 'instance_settings.' . $setting, constraints: [new Range(min: ChatKitConfig::STORED_MINIMUMS[$setting] ?? $min, max: ChatKitConfig::STORED_CAPS[$setting] ?? $max)]);
+        }
     }
 }

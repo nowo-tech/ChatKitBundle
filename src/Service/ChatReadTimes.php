@@ -10,6 +10,8 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Repository\ChatReadMarkRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 
 use function count;
 
@@ -25,12 +27,14 @@ final readonly class ChatReadTimes
 {
     /**
      * @param array{enabled?: bool, read_times?: bool, per_person_max_members?: int, own_messages_only?: bool} $messageInfo `message_menu.message_info`
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `per_person_max_members` asked on every use; null keeps $messageInfo
      */
     public function __construct(
         private ChatReadMarkRepository $marks,
         private ChatUserSettingsRepository $settings,
         private ChatRecipients $recipients,
         private array $messageInfo = [],
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -55,7 +59,7 @@ final readonly class ChatReadTimes
      */
     public function perPersonMax(): int
     {
-        return $this->messageInfo['per_person_max_members'] ?? 20;
+        return $this->runtimeSettings?->current()->limit(ChatKitSettings::MESSAGE_INFO_PER_PERSON_MAX_MEMBERS) ?? $this->messageInfo['per_person_max_members'] ?? 20;
     }
 
     /**

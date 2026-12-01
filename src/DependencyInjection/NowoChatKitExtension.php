@@ -54,8 +54,10 @@ use Nowo\ChatKitBundle\SearchKit\ChatConversationSearchProvider;
 use Nowo\ChatKitBundle\SearchKit\ChatMessageSearchDefinition;
 use Nowo\ChatKitBundle\SearchKit\ChatMessageSearchProvider;
 use Nowo\ChatKitBundle\SearchKit\ChatSearchKitViewer;
+use Nowo\ChatKitBundle\Settings\ChatKitConfig;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigRetentionPolicyProvider;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Settings\ChatKitSettingsSection;
 use Nowo\ChatKitBundle\Settings\ConfiguredChatKitConfigProvider;
 use Nowo\ChatKitBundle\Settings\GuardedChatKitConfigProvider;
@@ -100,9 +102,13 @@ use Symfony\Component\DependencyInjection\Parameter;
 use Symfony\Component\DependencyInjection\Reference;
 use Symfony\Component\Messenger\MessageBusInterface;
 
+use function array_column;
 use function array_key_exists;
+use function array_keys;
+use function array_slice;
 use function array_values;
 use function class_exists;
+use function explode;
 use function in_array;
 use function intdiv;
 use function interface_exists;
@@ -373,7 +379,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $this->registerUnfurls($container, $profile['unfurls']);
         /** @var array{source: string, allowed_hosts: list<string>} $runtimeSettings */
         $runtimeSettings = $config['runtime_settings'];
-        $this->registerRuntimeSettings($container, $runtimeSettings, isset($profile['runtime']['retention_days']));
+        $this->registerRuntimeSettings($container, $runtimeSettings, isset($profile['runtime']['retention_days']), $this->runtimeLimits($profile));
     }
 
     /**
@@ -385,10 +391,11 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      *
      * @param array{source: string, allowed_hosts: list<string>} $runtimeSettings The processed `runtime_settings`
      * @param bool $runtimeRetention Whether `runtime.retention_days` answers the retention (the section then leaves it out)
+     * @param array<string, mixed> $limits 2.15: the configured values of {@see ChatKitConfig::LIMITS} by setting
      *
      * @throws InvalidConfigurationException When instance_settings is selected without NowoInstanceSettingsBundle
      */
-    private function registerRuntimeSettings(ContainerBuilder $container, array $runtimeSettings, bool $runtimeRetention): void
+    private function registerRuntimeSettings(ContainerBuilder $container, array $runtimeSettings, bool $runtimeRetention, array $limits = []): void
     {
         $p = '%' . Configuration::ALIAS . '.';
         $container->setParameter(Configuration::ALIAS . '.runtime_settings.source', $runtimeSettings['source']);
@@ -403,6 +410,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             '$pushUrl'                    => $p . 'push_url%',
             '$pushIcon'                   => $p . 'push_icon%',
             '$channelsUrl'                => $p . 'web_ui.channels_url%',
+            '$limits'                     => $limits,
+            '$pushPreview'                => $p . 'push_preview%',
+            '$pushPayload'                => $p . 'push_payload%',
         ]));
         $container->setDefinition(LinkUrlPolicy::class, new Definition(LinkUrlPolicy::class, [$p . 'runtime_settings.allowed_hosts%']));
 
@@ -431,6 +441,32 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setDefinition(ChatKitConfigRetentionPolicyProvider::class, new Definition(ChatKitConfigRetentionPolicyProvider::class, [
             new Reference(ChatKitConfigProviderInterface::class),
         ]));
+    }
+
+    /**
+     * 2.15: the configured values of {@see ChatKitConfig::LIMITS} (env placeholders resolve at run time).
+     *
+     * @param array<string, mixed> $profile The processed default profile
+     *
+     * @return array<string, mixed>
+     */
+    private function runtimeLimits(array $profile): array
+    {
+        $paths  = array_column(ChatKitSettings::SETTINGS, 'config');
+        $keys   = array_keys(ChatKitSettings::SETTINGS);
+        $limits = [];
+        foreach ($keys as $index => $setting) {
+            if (!isset(ChatKitConfig::LIMITS[$setting])) {
+                continue;
+            }
+            $value = $profile;
+            foreach (array_slice(explode('.', $paths[$index]), 2) as $segment) {
+                $value = is_array($value) ? ($value[$segment] ?? null) : null;
+            }
+            $limits[$setting] = $value;
+        }
+
+        return $limits;
     }
 
     /**
@@ -524,6 +560,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             $attachments['previews']['url_ttl_seconds'],
             $attachments['previews']['builtin_images'],
             $attachments['files_tab'],
+            // 2.15: the limits, sizes and TTLs are read from the settings port on every use (ChatAttachmentOptions::now()).
+            new Reference(ChatKitConfigProviderInterface::class),
         ]);
         $define(ChatAttachmentTypes::class)->setAutowired(false)->setArguments([array_values($attachments['types']), $attachments['extra_types']]);
         $define(ChatAttachmentSigner::class)->setAutowired(false)->setArguments([new Parameter('kernel.secret')]);

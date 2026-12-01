@@ -7,6 +7,8 @@ namespace Nowo\ChatKitBundle\Realtime;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Psr\Cache\CacheItemPoolInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
@@ -35,12 +37,14 @@ final readonly class ChatPresence
      *
      * @param int $ttl Cache lifetime of a heartbeat, in seconds
      * @param ClockInterface $clock Clock used for heartbeat timestamps
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `presence_ttl` asked on every heartbeat; null keeps $ttl
      */
     public function __construct(
         private CacheItemPoolInterface $cache,
         private ChatUserSettingsRepository $settings,
         private int $ttl = 90,
         private ClockInterface $clock = new Clock(),
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -61,7 +65,7 @@ final readonly class ChatPresence
         if ($visible) {
             $state['visible'] = $now;
         }
-        $this->cache->save($item->set($state)->expiresAfter($this->ttl));
+        $this->cache->save($item->set($state)->expiresAfter($this->runtimeSettings?->current()->limit(ChatKitSettings::PRESENCE_TTL) ?? $this->ttl));
     }
 
     /**

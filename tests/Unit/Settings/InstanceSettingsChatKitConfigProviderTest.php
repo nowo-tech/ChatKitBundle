@@ -140,7 +140,11 @@ final class InstanceSettingsChatKitConfigProviderTest extends TestCase
         $configured = $this->configured();
 
         self::assertSame($configured->current(), $configured->current());
-        self::assertEquals(new ChatKitConfig(), (new ConfiguredChatKitConfigProvider())->current());
+        $default = (new ConfiguredChatKitConfigProvider())->current();
+        $bare    = new ChatKitConfig();
+        self::assertSame($bare->limits(), $default->limits());
+        self::assertSame($bare->notificationOptions(), $default->notificationOptions());
+        self::assertSame([$bare->supportCloseAfterDays(), $bare->supportResumeAfterDays(), $bare->autoReplyIntervalHours(), $bare->digestDelayMinutes(), $bare->digestIntervalMinutes(), $bare->attachmentsPendingTtlHours()], [$default->supportCloseAfterDays(), $default->supportResumeAfterDays(), $default->autoReplyIntervalHours(), $default->digestDelayMinutes(), $default->digestIntervalMinutes(), $default->attachmentsPendingTtlHours()]);
     }
 
     private function provider(): InstanceSettingsChatKitConfigProvider

@@ -266,8 +266,8 @@ final class ChatAttachmentController extends AbstractController
     private function limits(): array
     {
         return [
-            'maxBytes'      => $this->options?->effectiveMaxBytes() ?? 0,
-            'maxPerMessage' => ($this->options instanceof ChatAttachmentOptions ? $this->options->maxPerMessage : 0),
+            'maxBytes'      => $this->options?->now()->effectiveMaxBytes() ?? 0,
+            'maxPerMessage' => ($this->options instanceof ChatAttachmentOptions ? $this->options->now()->maxPerMessage : 0),
             'extensions'    => $this->types?->extensions() ?? [],
         ];
     }

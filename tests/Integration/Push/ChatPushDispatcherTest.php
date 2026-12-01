@@ -205,6 +205,47 @@ final class ChatPushDispatcherTest extends DatabaseTestCase
         self::assertArrayNotHasKey('icon', $sender->sent[$luis->getChatPublicId()] ?? [], 'no icon now');
     }
 
+    public function testPreviewAndPayloadComeFromTheSettingsPortOnEveryDelivery(): void
+    {
+        $chat       = $this->get(ChatService::class);
+        $sender     = new RecordingPushSender();
+        $settings   = new MutableChatKitConfigProvider();
+        $ana        = $this->user('Ana');
+        $luis       = $this->enablePush($this->user('Luis'));
+        $dm         = $chat->openDirect($ana, $luis);
+        $dispatcher = new ChatPushDispatcher(
+            $this->get(ChatMessageRepository::class),
+            $this->get(ChatParticipantRepository::class),
+            $this->get(ChatUserSettingsRepository::class),
+            $this->get(ChatPresence::class),
+            $this->get(ChatAccess::class),
+            $this->get(ChatMarkdownRenderer::class),
+            $this->get(TranslatorInterface::class),
+            $sender,
+            '/ignored/{uuid}',
+            null,
+            preview: false,
+            payloadMode: 'full',
+            runtimeSettings: $settings,
+        );
+        $luisId = $luis->getChatPublicId();
+
+        // 2.15: push_preview on from the port although the constructor says off.
+        $settings->config = new ChatKitConfig(pushPreview: true);
+        $dispatcher(new DeliverChatPushMessage((int) $chat->send($ana, $dm, 'secret plan')->getId(), [(int) $luis->getId()]));
+        self::assertSame('secret plan', $sender->sent[$luisId]['body'] ?? null);
+
+        $settings->config = new ChatKitConfig(pushPreview: false);
+        $dispatcher(new DeliverChatPushMessage((int) $chat->send($ana, $dm, 'other plan')->getId(), [(int) $luis->getId()]));
+        self::assertNotSame('other plan', $sender->sent[$luisId]['body'] ?? null, 'the next delivery: generic body');
+
+        $settings->config = new ChatKitConfig(pushPreview: true, pushPayload: 'ids');
+        $message          = $chat->send($ana, $dm, 'ids only');
+        $dispatcher(new DeliverChatPushMessage((int) $message->getId(), [(int) $luis->getId()]));
+        self::assertSame($message->getUuid(), $sender->sent[$luisId]['id'] ?? null);
+        self::assertArrayNotHasKey('body', $sender->sent[$luisId] ?? [], 'ids only: no text');
+    }
+
     public function testDoNotDisturbAndThePreviewOptOut(): void
     {
         $chat     = $this->get(ChatService::class);

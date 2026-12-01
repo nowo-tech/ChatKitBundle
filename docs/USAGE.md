@@ -303,10 +303,11 @@ interface ChatKitConfigProviderInterface
 ```
 
 The runtime settings port (REQ-RUNTIME-004): the retention override, the support ticket windows, the automatic-reply and
-digest windows, the draft attachment TTL and the `push_url` / `push_icon` / `web_ui.channels_url` links. `ChatKitConfig`
-is a plain value object (no framework types) that clamps every number and drops script links itself: build it with
-named arguments and leave out what you do not serve (null = the documented default; for the retention, the configured
-`retention_days`). The list of settings and which are env-only is `ChatKitSettings::SETTINGS` and the table in
+digest windows, the draft attachment TTL, the `push_url` / `push_icon` / `web_ui.channels_url` links and (2.15) every
+limit, size, TTL and push option. `ChatKitConfig` is a plain value object (no framework types) that clamps every number
+itself: build it from `ConfiguredChatKitConfigProvider::current()->with(...)` with named arguments and leave out what
+you do not serve (null = the configured value; for the retention, the configured `retention_days`). A value left out
+of a bare `new ChatKitConfig(...)` is also the configured one when read through the port (2.15, the guard fills it). The list of settings and which are env-only is `ChatKitSettings::SETTINGS` and the table in
 [CONFIGURATION](CONFIGURATION.md#runtime-settings-214).
 
 - **Standard Symfony host.** Nothing to write: keep `runtime_settings.source: config`, or set `instance_settings` and
@@ -322,19 +323,27 @@ named arguments and leave out what you do not serve (null = the documented defau
   implements it and maps your own setting names onto `ChatKitConfig`; the chat context never sees your settings model.
   Read your store on every call, or memoize per request and clear the memo on `kernel.reset` (worker mode). Your alias
   is decorated by the bundle's link guard: a link that is not the configured one must be a same-site path or an https
-  URL on `runtime_settings.allowed_hosts`.
+  URL on `runtime_settings.allowed_hosts`. Start from the configured settings and overlay what your store holds:
+  `with()` keeps the current value for every argument that is null. Since 2.15 (audit ZFV-M1) the guard also fills any
+  number, limit or push option your answer leaves out with the configured value, so leaving one out never loosens the
+  configuration to the bundle default.
 
 ```php
 final readonly class ChatSettingsFromDatabase implements ChatKitConfigProviderInterface
 {
-    public function __construct(private SettingsRepository $settings) {}
+    public function __construct(
+        private SettingsRepository $settings,
+        private ConfiguredChatKitConfigProvider $configured,
+    ) {}
 
     public function current(): ChatKitConfig
     {
-        return new ChatKitConfig(
+        return $this->configured->current()->with(
             retentionDays: $this->settings->int('chat.retention_days'),          // null: retention_days applies
-            supportCloseAfterDays: $this->settings->int('support.close_after_days'),
+            supportCloseAfterDays: $this->settings->int('support.close_after_days'), // null: the configured value
             pushIcon: $this->settings->string('chat.push_icon'),
+            limits: [ChatKitSettings::ATTACHMENTS_MAX_BYTES => $this->settings->int('chat.max_bytes')], // null: configured
+            pushPayload: $this->settings->string('chat.push_payload'),
         );
     }
 }
@@ -1508,6 +1517,12 @@ its messages. The rules are the timeline's for that reader: only conversations t
 messages that are not deleted; `#references` are not links and never appear. `Contract\ChatSharedFilesInterface` is
 ChatKit's own service (autowire it to read the same list), **not a port to implement**: hosts only turn on `files_tab`; routes: `GET <prefix>/api/conversations/{uuid}/files` and, on the
 client API, `GET /chat/v1/conversations/{uuid}/files` and `/links`.
+
+**Thread replies (2.15, audits ZFP-I2 / ZFP-I4).** Files sent in a thread reply are listed in the tab under the reply
+(`messageUuid` is the reply's), and the web thread panel shows them under each reply, as the timeline does. With
+`message_menu.threads.enabled: false` the replies themselves are hidden (the thread routes answer 404), but their
+files stay in the Files tab and downloadable, by design: the audience is the conversation's members, who could already
+see them, and the Links panel keeps indexing links of replies the same way. Delete the reply to remove its files.
 
 ### Not in 2.12
 

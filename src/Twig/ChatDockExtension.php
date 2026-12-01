@@ -31,6 +31,7 @@ use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Symfony\Bundle\SecurityBundle\Security;
@@ -336,7 +337,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             'status' => $settings->statusView($this->clock->now()),
             // 1.11: the automatic reply, set from the status menu.
             'autoReply'       => $settings->autoReplyView(),
-            'autoAwayMinutes' => $this->autoAwayMinutes,
+            'autoAwayMinutes' => $this->runtimeSettings?->current()->limit(ChatKitSettings::AUTO_AWAY_MINUTES) ?? $this->autoAwayMinutes,
             'isAgent'         => $this->access->isSupportAgent($user),
             'linkPreviews'    => !$this->linkPreviews instanceof NullLinkPreviewProvider,
             // `/` commands and the `#` picker are offered only when the application registers reference providers.
@@ -372,13 +373,15 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         if (!$this->attachmentOptions instanceof ChatAttachmentOptions || !$this->attachmentTypes instanceof ChatAttachmentTypes) {
             return [];
         }
+        // 2.15: the limits of this render (runtime settings).
+        $options = $this->attachmentOptions->now();
 
         return ['attachments' => [
             'upload'        => $this->pattern('nowo_chat_api_attachment_upload'),
             'drafts'        => $this->pattern('nowo_chat_api_attachment_drafts'),
             'attachment'    => $this->pattern('nowo_chat_api_attachment'),
-            'maxBytes'      => $this->attachmentOptions->effectiveMaxBytes(),
-            'maxPerMessage' => $this->attachmentOptions->maxPerMessage,
+            'maxBytes'      => $options->effectiveMaxBytes(),
+            'maxPerMessage' => $options->maxPerMessage,
             'extensions'    => $this->attachmentTypes->extensions(),
             // 2.12 (spec 008): previews of a message list and the "Files and links" tab ('' while the tab is off).
             'previews' => $this->urls->generate('nowo_chat_api_attachment_previews'),
@@ -438,6 +441,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
     private function menuConfig(): array
     {
         $menu = $this->messageMenu;
+        // 2.15: `quote.max_length` and `forward.max_targets` of this render (runtime settings).
+        $runtime = $this->runtimeSettings?->current();
         /** @var list<string> $order */
         $order = $menu['order'] ?? Configuration::MESSAGE_MENU_ITEMS;
         /** @var list<string> $quick */
@@ -461,10 +466,10 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             ],
             'quick'          => $quick,
             'picker'         => ($menu['quick_reactions']['picker'] ?? true) === true,
-            'quoteMaxLength' => (int) ($menu['quote']['max_length'] ?? 1000),
+            'quoteMaxLength' => $runtime?->limit(ChatKitSettings::QUOTE_MAX_LENGTH) ?? (int) ($menu['quote']['max_length'] ?? 1000),
             'saveDockEntry'  => ($menu['save']['enabled'] ?? false) === true && ($menu['save']['dock_entry'] ?? true) === true,
             // 1.36
-            'forwardMaxTargets' => (int) ($menu['forward']['max_targets'] ?? 5),
+            'forwardMaxTargets' => $runtime?->limit(ChatKitSettings::FORWARD_MAX_TARGETS) ?? (int) ($menu['forward']['max_targets'] ?? 5),
             'editHistory'       => ($menu['edit_history']['enabled'] ?? false) === true,
         ];
     }

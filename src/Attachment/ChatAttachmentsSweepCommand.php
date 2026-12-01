@@ -80,12 +80,13 @@ final class ChatAttachmentsSweepCommand extends Command
 
     protected function execute(InputInterface $input, OutputInterface $output): int
     {
-        $max = max(1, (int) $input->getOption('max-batches'));
-        $now = $this->clock->now();
+        $max     = max(1, (int) $input->getOption('max-batches'));
+        $now     = $this->clock->now();
+        $options = $this->options->now(); // 2.15: the runtime limits of this run
         try {
-            $failed = count($this->rows->failExhausted($now, $this->options->maxAttempts));
+            $failed = count($this->rows->failExhausted($now, $options->maxAttempts));
             $queued = 0;
-            foreach ($this->rows->dueForScan($now, $this->options->maxAttempts, self::BATCH * $max) as $id) {
+            foreach ($this->rows->dueForScan($now, $options->maxAttempts, self::BATCH * $max) as $id) {
                 $this->bus?->dispatch(new ScanChatAttachment($id));
                 ++$queued;
             }
@@ -125,7 +126,7 @@ final class ChatAttachmentsSweepCommand extends Command
 
     private function alert(DateTimeImmutable $now): void
     {
-        $since                       = $now->sub(new DateInterval('PT' . $this->options->alertAfterSeconds . 'S'));
+        $since                       = $now->sub(new DateInterval('PT' . $this->options->now()->alertAfterSeconds . 'S'));
         [$waiting, $oldest, $failed] = $this->rows->overdue($since);
         if ($waiting === 0 && $failed === 0) {
             return;

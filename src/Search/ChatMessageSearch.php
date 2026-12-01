@@ -19,6 +19,8 @@ use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Support\ChatRetention;
 use Nowo\ChatKitBundle\Support\InvalidRetentionConfigurationException;
 use Nowo\ChatKitBundle\Support\RetentionUnavailableException;
@@ -77,6 +79,7 @@ final readonly class ChatMessageSearch
      * @param RetentionPolicyProviderInterface|null $retention The host's retention, asked on every search
      * @param ClockInterface $clock The clock of the retention window
      * @param LoggerInterface|null $logger Receives a warning when the retention cannot be read (never the query text)
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: the length bounds and the page size asked on every query; null keeps the values above
      */
     public function __construct(
         private ChatMessageSearchSql $sql,
@@ -96,6 +99,7 @@ final readonly class ChatMessageSearch
         private ?RetentionPolicyProviderInterface $retention = null,
         private ClockInterface $clock = new Clock(),
         private ?LoggerInterface $logger = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
     }
 
@@ -126,7 +130,9 @@ final readonly class ChatMessageSearch
      */
     public function query(string $text, ?string $conversation = null, ?string $author = null, ?DateTimeImmutable $after = null, ?DateTimeImmutable $before = null, bool $hasLink = false, ?string $cursor = null): ChatMessageSearchQuery
     {
-        return ChatMessageSearchQuery::create($text, $this->minQueryLength, $this->maxQueryLength, $conversation, $author, $after, $before, $hasLink, $cursor);
+        $config = $this->runtimeSettings?->current();
+
+        return ChatMessageSearchQuery::create($text, $config?->limit(ChatKitSettings::SEARCH_MIN_QUERY_LENGTH) ?? $this->minQueryLength, $config?->limit(ChatKitSettings::SEARCH_MAX_QUERY_LENGTH) ?? $this->maxQueryLength, $conversation, $author, $after, $before, $hasLink, $cursor);
     }
 
     /**
@@ -141,7 +147,7 @@ final readonly class ChatMessageSearch
      */
     public function search(ChatUserInterface $viewer, ChatMessageSearchQuery $query, ?int $limit = null): ChatMessageSearchPage
     {
-        $limit = max(1, min(self::MAX_PAGE_SIZE, $limit ?? $this->pageSize));
+        $limit = max(1, min(self::MAX_PAGE_SIZE, $limit ?? $this->runtimeSettings?->current()->limit(ChatKitSettings::SEARCH_PAGE_SIZE) ?? $this->pageSize));
         if (!$this->enabled || $query->words === [] || !$this->access->isReachable($viewer)) {
             return ChatMessageSearchPage::empty();
         }

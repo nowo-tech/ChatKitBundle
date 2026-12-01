@@ -270,4 +270,33 @@ describe('ThreadView attachments and the secret hand-off (2.7)', () => {
     expect(reply.value).toBe('');
     expect(handed.map((detail) => [detail.kind, detail.text])).toEqual([['edit', 'password hunter2'], ['thread', 'token abc']]);
   });
+
+  it('shows the files of the root and of each reply in the thread panel; a files-only reply has no empty bubble (2.15, ZFP-I2)', async () => {
+    const file = (uuid: string) => ({ uuid, name: `${uuid}.md`, extension: 'md', mediaType: 'text/markdown', kind: 'markdown', size: 2048, state: 'clean' as const });
+    const root = msg({ uuid: 'root', html: '<p>root</p>', attachments: [file('f-root')] });
+    const textAndFile = msg({ uuid: 'r1', threadRootUuid: 'root', html: '<p>see</p>', attachments: [file('f-1')] });
+    const filesOnly = msg({ uuid: 'r2', threadRootUuid: 'root', html: '', attachments: [file('f-2'), file('f-3')] });
+    const textOnly = msg({ uuid: 'r3', threadRootUuid: 'root', html: '<p>ok</p>' });
+    const deleted = msg({ uuid: 'r4', threadRootUuid: 'root', html: '', deleted: true, attachments: [file('f-4')] });
+    const full = { ...menu, order: ['thread'], items: { thread: true }, threads: true };
+    const ctx = setup([root], Promise.resolve(slots), false, false, full, attachments);
+    Object.assign(ctx.api, { thread: vi.fn().mockResolvedValue({ root, replies: [textAndFile, filesOnly, textOnly, deleted], hasMore: false, replyCount: 4, readUpTo: null, following: true }), threadRead: vi.fn().mockResolvedValue(undefined) });
+    await ctx.view.load();
+    await flush();
+    (ctx.view.element.querySelector(`[data-id="${root.id}"] [data-part="menu-thread"]`) as HTMLElement).click();
+    await vi.waitFor(() => expect(document.querySelectorAll('.nowo-chat-thread-panel [data-part="thread-replies"] [data-part="thread-reply"]')).toHaveLength(4));
+    const panel = document.querySelector('.nowo-chat-thread-panel') as HTMLElement;
+    const row = (id: number) => panel.querySelector(`[data-part="thread-replies"] [data-id="${id}"]`) as HTMLElement;
+    const names = (element: Element) => [...element.querySelectorAll('.nowo-chat-file__name')].map((name) => name.textContent);
+    expect(names(panel.querySelector('[data-part="thread-root"]') as HTMLElement)).toEqual(['f-root.md']);
+    expect(names(row(textAndFile.id))).toEqual(['f-1.md']);
+    expect((row(textAndFile.id).querySelector('[data-part="bubble"]') as HTMLElement).hidden).toBe(false);
+    expect(names(row(filesOnly.id))).toEqual(['f-2.md', 'f-3.md']);
+    expect((row(filesOnly.id).querySelector('[data-part="bubble"]') as HTMLElement).hidden).toBe(true);
+    expect(row(textOnly.id).querySelector('[data-testid="nowo-chat-files"]')).toBeNull();
+    expect(row(deleted.id).querySelector('[data-testid="nowo-chat-files"]')).toBeNull();
+    // Download asks for a URL signed for this reader, as in the timeline.
+    (row(filesOnly.id).querySelector('.nowo-chat-file__download') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(ctx.api.attachment).toHaveBeenCalledWith('f-2'));
+  });
 });

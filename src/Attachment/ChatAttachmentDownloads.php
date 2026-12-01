@@ -107,7 +107,7 @@ final readonly class ChatAttachmentDownloads
         try {
             $delivery = $this->storage->deliver(
                 new ChatStoredFileRef($row['storage_uuid'], $row['uuid'], $row['conversation_uuid']),
-                new ChatFileDeliveryRequest(is_string($range) ? $range : null, $media, $this->options->storageTtlSeconds, $row['name'], $row['media_type'], $row['size_bytes']),
+                new ChatFileDeliveryRequest(is_string($range) ? $range : null, $media, $this->options->now()->storageTtlSeconds, $row['name'], $row['media_type'], $row['size_bytes']),
             );
         } catch (Throwable) {
             return self::notFound();

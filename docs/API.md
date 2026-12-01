@@ -144,7 +144,7 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `POST presence/desktop` `{notifications}` (2.11) | `{ok, notifications, ttlSeconds, intervalSeconds}` |
 | `GET conversations/{uuid}/files?kind=&cursor=&limit=` (2.12) | `{files, nextCursor}`. See [Files, previews and link cards](#files-previews-and-link-cards-212) |
 | `GET conversations/{uuid}/links?before=&limit=` (2.12) | `{links, hasMore, next}` |
-| `GET conversations/{uuid}/unfurls?messages=<uuid,…>` (2.12) | `{unfurls: {messageUuid: [card]}}` |
+| `GET conversations/{uuid}/unfurls?messages=<uuid,…>` (2.12; ≤ 50 uuids, 2.15) | `{unfurls: {messageUuid: [card]}, states: {messageUuid: [{url, status, reason?}]}}` |
 | `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` (2.12, `chat:write`) | `{ok: true}` |
 | `POST` / `DELETE conversations/{uuid}/mute` `{minutes?}` (2.13, `chat:write`) | `{ok, mutedUntil}`. See [Mute, members, references and mentions](#mute-members-references-and-mentions-213) |
 | `GET conversations/{uuid}/members?q=` (2.13) | `{ok, members}` |
@@ -527,7 +527,7 @@ title and body payload.
 
 ## Files, previews and link cards (2.12)
 
-`me.features` says what the server offers: `previews`, `filesTab`, `unfurls`, and (2.14) `links`.
+`me.features` says what the server offers: `previews`, `filesTab`, `unfurls`, (2.14) `links` and (2.15) `unfurlRemove`.
 
 - **`links` (2.14).** True exactly when `GET conversations/{uuid}/links` answers: `links.enabled` and
   `attachments.files_tab` are on, whether attachments are on or off (links come from message text). Hide the links tab
@@ -547,6 +547,18 @@ title and body payload.
   http(s); `image.url` is a path of the host (download it with the token like any other host URL). The author removes
   a message's cards with `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` (`403 unfurl_forbidden` for
   anyone else); a `message_updated` hint follows new or removed cards.
+- **2.15: when to stop asking.** The answer also has `states`: for each requested message, the state of each link that
+  may get a card (the first `unfurls.max_per_message` plain links, in text order): `{url, status: "ready"}` (its card
+  is in `unfurls`), `{url, status: "pending"}` (not fetched yet) or `{url, status: "none", reason: "refused" | "removed"}`.
+  `none` is terminal: `refused` means the host's fetcher gave no card (or the message never gets one, for example a
+  bot message), `removed` means the author removed the previews. Stop polling a message once none of its links is
+  `pending`. A deleted message maps to `[]`; unknown uuids are absent.
+- **2.15: at most 50 messages per call.** More than 50 distinct uuids in `messages` answer `400 too_many_messages`
+  (2.12 to 2.14 silently answered the first 50). Split the list.
+- **2.15: `me.features.unfurlRemove`.** True when *Remove preview* is offered (unfurls on, the client API's writes
+  on, and the token holds `chat:write`); the DELETE route answers from the same two values. With writes off, a member of the conversation gets
+  `403 feature_disabled` (a read token is enough) and anybody else the uniform 404; hide the action instead of
+  probing.
 
 ## Mute, members, references and mentions (2.13)
 

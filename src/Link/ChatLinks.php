@@ -18,6 +18,8 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Repository\ChatConversationLinkRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageLinkRepository;
+use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
+use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -54,6 +56,7 @@ final readonly class ChatLinks
      * @param int $maxPinned Pinned links per conversation (`links.max_pinned`)
      * @param bool $enabled Whether the links feature is on (`links.enabled`); off, nothing is indexed and the API answers 404
      * @param bool $channelMembers Whether every channel member manages the pinned links (`links.channel_managers: members`)
+     * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `links.max_pinned` asked on every use; null keeps $maxPinned
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -67,6 +70,7 @@ final readonly class ChatLinks
         private bool $enabled = true,
         private bool $channelMembers = true,
         ?TransactionRunnerInterface $transactions = null,
+        private ?ChatKitConfigProviderInterface $runtimeSettings = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -88,7 +92,7 @@ final readonly class ChatLinks
      */
     public function maxPinned(): int
     {
-        return $this->maxPinned;
+        return $this->runtimeSettings?->current()->limit(ChatKitSettings::LINKS_MAX_PINNED) ?? $this->maxPinned;
     }
 
     /**
@@ -141,25 +145,26 @@ final readonly class ChatLinks
         $title = $this->urls->title($title);
         $host  = $this->urls->host($url);
         $now   = $this->clock->now();
+        $max   = $this->maxPinned();
         // The usual refusal before any write (1.30: nothing to roll back, the manager untouched).
-        if ($this->pinned->countFor($conversation) >= $this->maxPinned) {
+        if ($this->pinned->countFor($conversation) >= $max) {
             throw new InvalidArgumentException('too_many_links');
         }
         // Audit FZ-L2: the limit holds under concurrent adds — the conversation row is locked (SELECT … FOR UPDATE where
         // the platform has it) and the count is checked again after the insert, inside one unit of work (1.30: run
         // through the transaction runner; a refusal there rolls it back and discards the manager's pending changes).
-        $link = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $conversation, $url, $host, $title, $now): ChatConversationLink {
+        $link = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $conversation, $url, $host, $title, $now, $max): ChatConversationLink {
             // The row to lock must be managed: the same instance normally, loaded again after a failed earlier write of
             // this request (the runner detached the chat rows).
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
             $this->entityManager->lock($conversation, LockMode::PESSIMISTIC_WRITE);
-            if ($this->pinned->countFor($conversation) >= $this->maxPinned) {
+            if ($this->pinned->countFor($conversation) >= $max) {
                 throw new InvalidArgumentException('too_many_links');
             }
             $link = new ChatConversationLink($conversation, $by, $url, $host, $title, $now);
             $this->entityManager->persist($link);
             $this->entityManager->flush();
-            if ($this->pinned->countFor($conversation) > $this->maxPinned) {
+            if ($this->pinned->countFor($conversation) > $max) {
                 throw new InvalidArgumentException('too_many_links');
             }
 
