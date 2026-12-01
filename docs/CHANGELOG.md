@@ -305,6 +305,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **A broken host limit pair (built with the constructor or with()) no longer comes out mixed or loosened** (audits ZFV-v-I1, ZFV-v2-L1). When a pair is reset (constructor) or an overlay is rejected (`with()`), both keys of the pair now stay out of the explicit settings, decided by key and not by value, so the guard fills the whole pair from the configured one. Before, a broken scan pair with one value equal to its default could come out mixed, and `with()` on a bare config could serve the bundle defaults instead of the configured pair.
+
 ## [2.15.0] - 2026-12-01
 
 ### Added

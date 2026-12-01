@@ -254,7 +254,15 @@ final readonly class ChatKitConfig
         $this->limits      = $this->pairsChecked($clamped, null);
         if ($explicit === null && $this->limits !== $clamped) {
             // A pair reset to the defaults was not given (audit ZFV-M1: the guard then fills it with the configured pair).
-            $given = array_values(array_filter($given, fn (string $setting): bool => !isset($clamped[$setting]) || $this->limits[$setting] === $clamped[$setting]));
+            // Decided by key (audit ZFV-v-I1), not by value: both keys of a reset pair leave the list, even one equal to its default.
+            $reset = [];
+            foreach ($this->pairs() as [$low, $high]) {
+                if ($this->limits[$low] !== $clamped[$low] || $this->limits[$high] !== $clamped[$high]) {
+                    $reset[] = $low;
+                    $reset[] = $high;
+                }
+            }
+            $given = array_values(array_diff($given, $reset));
         }
         $this->explicit    = $given;
         $this->pushPreview = $pushPreview ?? false;
@@ -288,6 +296,24 @@ final readonly class ChatKitConfig
             $merged[$setting] = $value;
         }
 
+        $checked  = $this->pairsChecked($merged, $this->limits);
+        $rejected = [];
+        foreach ($this->pairs() as [$low, $high]) {
+            if ($checked[$low] !== $merged[$low] || $checked[$high] !== $merged[$high]) {
+                // Audit ZFV-v2-L1: an overlay the pair check rejected is not given (by key, as in the constructor).
+                $rejected[] = $low;
+                $rejected[] = $high;
+            }
+        }
+        $given = array_diff($this->given([
+            ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS      => $supportCloseAfterDays,
+            ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS     => $supportResumeAfterDays,
+            ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS     => $autoReplyIntervalHours,
+            ChatKitSettings::DIGEST_DELAY_MINUTES          => $digestDelayMinutes,
+            ChatKitSettings::DIGEST_INTERVAL_MINUTES       => $digestIntervalMinutes,
+            ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS => $attachmentsPendingTtlHours,
+        ], $limits, $pushPreview, $pushPayload), $rejected);
+
         return new self(
             $retentionDays ?? $this->retentionDays,
             $supportCloseAfterDays ?? $this->supportCloseAfterDays,
@@ -300,17 +326,10 @@ final readonly class ChatKitConfig
             $pushIcon ?? $this->pushIcon,
             $channelsUrl ?? $this->channelsUrl,
             $this->retentionUnavailable,
-            $this->pairsChecked($merged, $this->limits),
+            $checked,
             $pushPreview ?? $this->pushPreview,
             $pushPayload !== null && in_array($pushPayload, Configuration::PUSH_PAYLOADS, true) ? $pushPayload : $this->pushPayload,
-            array_values(array_unique([...$this->explicit, ...$this->given([
-                ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS      => $supportCloseAfterDays,
-                ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS     => $supportResumeAfterDays,
-                ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS     => $autoReplyIntervalHours,
-                ChatKitSettings::DIGEST_DELAY_MINUTES          => $digestDelayMinutes,
-                ChatKitSettings::DIGEST_INTERVAL_MINUTES       => $digestIntervalMinutes,
-                ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS => $attachmentsPendingTtlHours,
-            ], $limits, $pushPreview, $pushPayload)])),
+            array_values(array_unique([...$this->explicit, ...$given])),
         );
     }
 
@@ -609,7 +628,7 @@ final readonly class ChatKitConfig
      */
     private function pairsChecked(array $limits, ?array $previous): array
     {
-        foreach ([[ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS, true], [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH, false]] as [$low, $high, $strict]) {
+        foreach ($this->pairs() as [$low, $high, $strict]) {
             if ($strict ? $limits[$high] > $limits[$low] : $limits[$high] >= $limits[$low]) {
                 continue;
             }
@@ -618,6 +637,19 @@ final readonly class ChatKitConfig
         }
 
         return $limits;
+    }
+
+    /**
+     * The linked limit pairs: low, high, and whether high must be strictly above low.
+     *
+     * @return list<array{string, string, bool}>
+     */
+    private function pairs(): array
+    {
+        return [
+            [ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS, true],
+            [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH, false],
+        ];
     }
 
     /**
