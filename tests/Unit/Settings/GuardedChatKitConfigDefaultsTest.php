@@ -73,6 +73,37 @@ final class GuardedChatKitConfigDefaultsTest extends TestCase
         self::assertSame([20, 100], $pair($guard->current()));
     }
 
+    /**
+     * Audit ZFV-v2-L1: with() does not mark a pair as given when the pair check rejected the overlay.
+     */
+    public function testARejectedWithOverlayGetsTheConfiguredPair(): void
+    {
+        $host  = new MutableChatKitConfigProvider();
+        $guard = new GuardedChatKitConfigProvider($host, new ConfiguredChatKitConfigProvider(limits: [
+            ChatKitSettings::SEARCH_MIN_QUERY_LENGTH          => 5,
+            ChatKitSettings::SEARCH_MAX_QUERY_LENGTH          => 50,
+            ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS => 20,
+            ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS   => 100,
+        ]));
+
+        $host->config = (new ChatKitConfig())->with(limits: [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH => 40, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH => 30]);
+        $config       = $guard->current();
+        self::assertSame([5, 50], [$config->limit(ChatKitSettings::SEARCH_MIN_QUERY_LENGTH), $config->limit(ChatKitSettings::SEARCH_MAX_QUERY_LENGTH)]);
+
+        $host->config = (new ChatKitConfig())->with(limits: [ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS => 60, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS => 30]);
+        $config       = $guard->current();
+        self::assertSame([20, 100], [$config->limit(ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS), $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS)]);
+
+        $host->config = (new ChatKitConfig())->with(limits: [ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS => 30]);
+        $config       = $guard->current();
+        self::assertSame([20, 100], [$config->limit(ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS), $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS)]);
+
+        // A valid overlay stays given.
+        $host->config = (new ChatKitConfig())->with(limits: [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH => 3, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH => 30]);
+        $config       = $guard->current();
+        self::assertSame([3, 30], [$config->limit(ChatKitSettings::SEARCH_MIN_QUERY_LENGTH), $config->limit(ChatKitSettings::SEARCH_MAX_QUERY_LENGTH)]);
+    }
+
     public function testTheConfiguredProviderPassesThroughUnchanged(): void
     {
         $configured = $this->configured();

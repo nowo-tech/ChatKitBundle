@@ -296,6 +296,24 @@ final readonly class ChatKitConfig
             $merged[$setting] = $value;
         }
 
+        $checked  = $this->pairsChecked($merged, $this->limits);
+        $rejected = [];
+        foreach ($this->pairs() as [$low, $high]) {
+            if ($checked[$low] !== $merged[$low] || $checked[$high] !== $merged[$high]) {
+                // Audit ZFV-v2-L1: an overlay the pair check rejected is not given (by key, as in the constructor).
+                $rejected[] = $low;
+                $rejected[] = $high;
+            }
+        }
+        $given = array_diff($this->given([
+            ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS      => $supportCloseAfterDays,
+            ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS     => $supportResumeAfterDays,
+            ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS     => $autoReplyIntervalHours,
+            ChatKitSettings::DIGEST_DELAY_MINUTES          => $digestDelayMinutes,
+            ChatKitSettings::DIGEST_INTERVAL_MINUTES       => $digestIntervalMinutes,
+            ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS => $attachmentsPendingTtlHours,
+        ], $limits, $pushPreview, $pushPayload), $rejected);
+
         return new self(
             $retentionDays ?? $this->retentionDays,
             $supportCloseAfterDays ?? $this->supportCloseAfterDays,
@@ -308,17 +326,10 @@ final readonly class ChatKitConfig
             $pushIcon ?? $this->pushIcon,
             $channelsUrl ?? $this->channelsUrl,
             $this->retentionUnavailable,
-            $this->pairsChecked($merged, $this->limits),
+            $checked,
             $pushPreview ?? $this->pushPreview,
             $pushPayload !== null && in_array($pushPayload, Configuration::PUSH_PAYLOADS, true) ? $pushPayload : $this->pushPayload,
-            array_values(array_unique([...$this->explicit, ...$this->given([
-                ChatKitSettings::SUPPORT_CLOSE_AFTER_DAYS      => $supportCloseAfterDays,
-                ChatKitSettings::SUPPORT_RESUME_AFTER_DAYS     => $supportResumeAfterDays,
-                ChatKitSettings::AUTO_REPLY_INTERVAL_HOURS     => $autoReplyIntervalHours,
-                ChatKitSettings::DIGEST_DELAY_MINUTES          => $digestDelayMinutes,
-                ChatKitSettings::DIGEST_INTERVAL_MINUTES       => $digestIntervalMinutes,
-                ChatKitSettings::ATTACHMENTS_PENDING_TTL_HOURS => $attachmentsPendingTtlHours,
-            ], $limits, $pushPreview, $pushPayload)])),
+            array_values(array_unique([...$this->explicit, ...$given])),
         );
     }
 
