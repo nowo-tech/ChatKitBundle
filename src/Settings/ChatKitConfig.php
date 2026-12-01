@@ -254,7 +254,15 @@ final readonly class ChatKitConfig
         $this->limits      = $this->pairsChecked($clamped, null);
         if ($explicit === null && $this->limits !== $clamped) {
             // A pair reset to the defaults was not given (audit ZFV-M1: the guard then fills it with the configured pair).
-            $given = array_values(array_filter($given, fn (string $setting): bool => !isset($clamped[$setting]) || $this->limits[$setting] === $clamped[$setting]));
+            // Decided by key (audit ZFV-v-I1), not by value: both keys of a reset pair leave the list, even one equal to its default.
+            $reset = [];
+            foreach (self::pairs() as [$low, $high]) {
+                if ($this->limits[$low] !== $clamped[$low] || $this->limits[$high] !== $clamped[$high]) {
+                    $reset[] = $low;
+                    $reset[] = $high;
+                }
+            }
+            $given = array_values(array_diff($given, $reset));
         }
         $this->explicit    = $given;
         $this->pushPreview = $pushPreview ?? false;
@@ -609,7 +617,7 @@ final readonly class ChatKitConfig
      */
     private function pairsChecked(array $limits, ?array $previous): array
     {
-        foreach ([[ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS, true], [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH, false]] as [$low, $high, $strict]) {
+        foreach (self::pairs() as [$low, $high, $strict]) {
             if ($strict ? $limits[$high] > $limits[$low] : $limits[$high] >= $limits[$low]) {
                 continue;
             }
@@ -618,6 +626,19 @@ final readonly class ChatKitConfig
         }
 
         return $limits;
+    }
+
+    /**
+     * The linked limit pairs: low, high, and whether high must be strictly above low.
+     *
+     * @return list<array{string, string, bool}>
+     */
+    private static function pairs(): array
+    {
+        return [
+            [ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS, true],
+            [ChatKitSettings::SEARCH_MIN_QUERY_LENGTH, ChatKitSettings::SEARCH_MAX_QUERY_LENGTH, false],
+        ];
     }
 
     /**

@@ -305,6 +305,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **A broken host scan or search pair with one value equal to its default no longer comes out mixed** (audit ZFV-v-I1). The constructor now drops both keys of a reset pair from the explicit settings (decided by key, not by value), so the guard fills the whole pair from the configured one (60/30 no longer becomes 60/400, 300/300 no longer becomes 100/300).
+
 ## [2.15.0] - 2026-12-01
 
 ### Added

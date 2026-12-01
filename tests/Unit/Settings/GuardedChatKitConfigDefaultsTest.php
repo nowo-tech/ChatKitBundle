@@ -54,6 +54,25 @@ final class GuardedChatKitConfigDefaultsTest extends TestCase
         self::assertSame([20, 100], [$config->limit(ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS), $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS)]);
     }
 
+    /**
+     * Audit ZFV-v-I1: a reset pair leaves the explicit settings by key, so a broken host pair with one side equal to
+     * its default still comes out as the configured pair, never mixed.
+     */
+    public function testABrokenHostPairWithOneSideEqualToTheDefaultGetsTheConfiguredPair(): void
+    {
+        $host  = new MutableChatKitConfigProvider();
+        $guard = new GuardedChatKitConfigProvider($host, $this->configured());
+        $pair  = static fn (ChatKitConfig $config): array => [$config->limit(ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS), $config->limit(ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS)];
+
+        // Timeout equals its default (60), lease 30 is not above it.
+        $host->config = new ChatKitConfig(limits: [ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS => 60, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS => 30]);
+        self::assertSame([20, 100], $pair($guard->current()));
+
+        // Lease equals its default (300), timeout 300 is not below it.
+        $host->config = new ChatKitConfig(limits: [ChatKitSettings::ATTACHMENTS_SCAN_TIMEOUT_SECONDS => 300, ChatKitSettings::ATTACHMENTS_SCAN_LEASE_SECONDS => 300]);
+        self::assertSame([20, 100], $pair($guard->current()));
+    }
+
     public function testTheConfiguredProviderPassesThroughUnchanged(): void
     {
         $configured = $this->configured();
