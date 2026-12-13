@@ -180,9 +180,10 @@ final readonly class ChatPushDispatcher
                 'tag'  => 'c' . substr(hash('sha256', 'nowo-chat:' . $conversation->getUuid()), 0, 32),
             ];
         }
-        $locale     = $recipient->getChatLocale();
-        $author     = $message->getAuthor();
-        $authorName = $author?->getChatDisplayName() ?? $this->translator->trans('chat.deleted_user', [], 'NowoChatKitBundle', $locale);
+        $locale = $recipient->getChatLocale();
+        $author = $message->getAuthor();
+        // 2.16: a bot card reads as its bot ("Beacon alerts"), never "Deleted user".
+        $authorName = $message->getBot()['name'] ?? $author?->getChatDisplayName() ?? $this->translator->trans('chat.deleted_user', [], 'NowoChatKitBundle', $locale);
         $title      = match (true) {
             $conversation->isChannel()                                                                         => '#' . ($this->access->channel((string) $conversation->getChannelKey())->label ?? '') . ' · ' . $authorName,
             $conversation->isSupport() && !ChatUserReferences::same($author, $conversation->getSupportOwner()) => $this->translator->trans('chat.support_title', [], 'NowoChatKitBundle', $locale),

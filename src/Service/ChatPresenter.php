@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Badge\ChatAuthorBadges;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Enum\ChatAuthorBadgeVariant;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Model\ChatAuthorBadge;
 use Nowo\ChatKitBundle\Model\ChatChannel;
@@ -183,7 +184,7 @@ final readonly class ChatPresenter
                 'deleted'    => $last->isDeleted(),
                 'moderated'  => $last->isModerated(),
                 'mine'       => $last->isAuthoredBy($viewer),
-                'authorName' => $last->getAuthor()?->getChatDisplayName(),
+                'authorName' => $last->getBot()['name'] ?? $last->getAuthor()?->getChatDisplayName(),
             ] : null,
         ];
     }
@@ -256,8 +257,15 @@ final readonly class ChatPresenter
         // 1.24: `@channel` / `@here` (only stored when the application allowed it).
         $all = $message->isDeleted() ? null : $message->getMentionAll();
         $bot = $message->isBot();
-        // 1.29: the host's badges of the author (plain text, allow-listed variant); none for bot and system lines.
-        $badges = $bot || $system ? [] : $this->authorBadges?->of($message) ?? [];
+        // 2.16 (Beacon spec 275): a bot card's author is the bot identity snapshot, never a person.
+        $botCard = $message->getBot();
+        // 1.29: the host's badges of the author (plain text, allow-listed variant); none for bot and system lines. 2.16:
+        // a bot card always carries the "Bot" badge (and only it), so its name cannot pass for a member's.
+        $badges = match (true) {
+            $botCard !== null => [new ChatAuthorBadge($this->trans('chat.bot_badge'), ChatAuthorBadgeVariant::Info)],
+            $bot || $system   => [],
+            default           => $this->authorBadges?->of($message) ?? [],
+        };
         // #references: cards the viewer may open, the neutral chip for the rest; empty slots without a viewer.
         $filled = $bot || $system || $message->isDeleted() || !$this->references instanceof ChatReferences
             ? ['html' => $this->markdown->htmlOf($message), 'references' => [], 'pending' => false]
@@ -267,9 +275,9 @@ final readonly class ChatPresenter
             'id'              => $message->getId(),
             'uuid'            => $message->getUuid(),
             'authorUuid'      => $author?->getChatPublicId(),
-            'authorName'      => $bot ? $this->trans('chat.support_bot') : ($author?->getChatDisplayName() ?? $this->trans('chat.deleted_user')),
-            'authorInitials'  => $bot ? '★' : ($author?->getChatInitials() ?? '?'),
-            'authorAvatarUrl' => $bot ? null : $this->avatarUrl($author),
+            'authorName'      => $bot ? $this->trans('chat.support_bot') : ($botCard['name'] ?? $author?->getChatDisplayName() ?? $this->trans('chat.deleted_user')),
+            'authorInitials'  => $bot ? '★' : ($botCard !== null ? mb_strtoupper(mb_substr($botCard['name'], 0, 1)) : ($author?->getChatInitials() ?? '?')),
+            'authorAvatarUrl' => $bot ? null : ($botCard !== null ? $botCard['avatar'] : $this->avatarUrl($author)),
             'mine'            => $viewer instanceof ChatUserInterface && $message->isAuthoredBy($viewer),
             'kind'            => $message->getKind(),
             // 1.33: never UiKit's context-menu / card attributes in a message (UiKit 2.54 SECURITY).
@@ -299,6 +307,8 @@ final readonly class ChatPresenter
         ] + ($all === null ? [] : ['mentionAll' => $all])
             // 1.29 (Beacon spec 234): only when the author has badges, so a host without a provider sees 1.28's shape.
             + ($badges === [] ? [] : ['authorBadges' => array_map(static fn (ChatAuthorBadge $badge): array => $badge->toArray(), $badges)])
+            // 2.16: only on bot cards (other messages keep 2.15's shape): the bot's key and the card revision.
+            + ($botCard === null ? [] : ['authorBot' => $botCard['key'], 'cardRevision' => $message->getCardRevision()])
             // 1.36: only on forwards, thread replies and thread roots, so other messages keep 1.35's shape.
             + ($message->isForwarded() && !$message->isDeleted() ? ['forwarded' => $this->forwardMarker($message, $viewer)] : [])
             // 2.6 (spec 259): only on messages with typed cards (no forward in v1), so other messages keep 2.5's shape.

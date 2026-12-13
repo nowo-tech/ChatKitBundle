@@ -6,11 +6,13 @@ namespace Nowo\ChatKitBundle\Service;
 
 use InvalidArgumentException;
 use LogicException;
+use Nowo\ChatKitBundle\Card\ChatBots;
 use Nowo\ChatKitBundle\Card\ChatCards;
 use Nowo\ChatKitBundle\Contract\ChatReferenceProviderInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Enum\ChatCardActionKind;
 use Nowo\ChatKitBundle\Model\ChatCard;
 use Nowo\ChatKitBundle\Model\ChatCardAction;
 use Nowo\ChatKitBundle\Model\ChatCardScope;
@@ -107,6 +109,7 @@ final class ChatReferences implements ResetInterface
      *
      * @param iterable<ChatReferenceProviderInterface> $providers The application's reference providers
      * @param ChatCards|null $cards 2.6 (spec 259): typed cards (their tokens share the reference grammar)
+     * @param ChatBots|null $bots 2.16 (Beacon spec 275): the bot-only card types (no person may share them)
      */
     public function __construct(
         #[AutowireIterator(ChatReferenceProviderInterface::TAG)]
@@ -114,6 +117,7 @@ final class ChatReferences implements ResetInterface
         private readonly ChatAccess $access,
         private readonly TranslatorInterface $translator,
         private readonly ?ChatCards $cards = null,
+        private readonly ?ChatBots $bots = null,
     ) {
     }
 
@@ -837,7 +841,8 @@ final class ChatReferences implements ResetInterface
                 continue;
             }
             $asked[$key] = true;
-            if (!$cards->canShare($scope, $token['type'], $token['id'])) {
+            // 2.16 (Beacon spec 275): a bot's card type is never shared by a person, whatever canShare() answers.
+            if ($this->bots?->isBotOnly($token['type']) === true || !$cards->canShare($scope, $token['type'], $token['id'])) {
                 throw new InvalidArgumentException(self::CARD_NOT_ALLOWED);
             }
         }
@@ -887,7 +892,10 @@ final class ChatReferences implements ResetInterface
         foreach ($card->facts as $fact) {
             $facts .= '<span class="nowo-chat-card__fact" role="listitem"><span class="nowo-chat-card__fact-label">' . $this->escape($fact->label) . '</span> <span class="nowo-chat-card__fact-value">' . $this->escape($fact->value) . '</span></span>';
         }
-        $actions = implode('', array_map(fn (ChatCardAction $action): string => '<a class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" href="' . $this->escape($action->url) . '" data-card-action="' . $action->key . '"' . ($action->dialog ? ' data-card-dialog' : '') . '>' . $this->escape($action->label) . '</a>', $card->actions));
+        // 2.16 (Beacon spec 275): `post` / `select` actions are buttons the dock sends to the card action route (no URL).
+        $actions = implode('', array_map(fn (ChatCardAction $action): string => $action->kind->isHandled()
+            ? '<button type="button" class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" data-card-action="' . $action->key . '" data-card-run="' . $action->kind->value . '"' . ($action->kind === ChatCardActionKind::Select ? ' aria-expanded="false"' : '') . '>' . $this->escape($action->label) . '</button>'
+            : '<a class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" href="' . $this->escape($action->url) . '" data-card-action="' . $action->key . '"' . ($action->dialog ? ' data-card-dialog' : '') . '>' . $this->escape($action->label) . '</a>', $card->actions));
 
         return '<span class="nowo-chat-ref nowo-chat-card nowo-chat-card--' . $card->state->value . ($block ? ' nowo-chat-ref--block' : '') . '" data-ref-type="' . $this->escape($reference->type) . '" data-card-type="' . $this->escape($reference->type) . '" data-card-id="' . $this->escape($reference->id) . '" data-card-secret="' . ($type['secret'] ? '1' : '0') . '">'
             . '<span class="nowo-chat-card__head">' . $head . '</span>'

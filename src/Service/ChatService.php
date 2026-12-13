@@ -35,6 +35,7 @@ use Nowo\ChatKitBundle\Event\ChatThreadReplyEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketReopenedEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketStatusChangedEvent;
 use Nowo\ChatKitBundle\Link\ChatLinks;
+use Nowo\ChatKitBundle\Model\ChatBotIdentity;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -812,6 +813,97 @@ final readonly class ChatService implements ChatServiceInterface
         $this->notifier->botMessage($line);
 
         return $line;
+    }
+
+    /**
+     * 2.16 (Beacon spec 275): posts a bot card message (no author) in the main timeline, or as a reply of `$root`'s thread.
+     * The main timeline bumps the conversation's activity and brings it back to the lists that closed it; a reply counts
+     * on its root (under the conversation's lock, the root read again: one deleted meanwhile takes no reply) and the root's
+     * author follows it. Then the realtime publish, Web Push / digest to the readers and ChatMessageSentEvent (plus
+     * ChatThreadReplyEvent for a reply), as any message. Server only (ChatBotCardsInterface validates the bot, the card
+     * and the root first).
+     *
+     * @param ChatConversation $conversation The conversation
+     * @param ChatBotIdentity $bot The author identity (snapshotted)
+     * @param string $body The card tokens
+     * @param ChatMessage|null $root The thread root (a message of the same conversation); null for the main timeline
+     *
+     * @throws InvalidArgumentException `not_threadable` when the root cannot take a thread any more
+     *
+     * @return ChatMessage The stored message
+     */
+    public function postBotCard(ChatConversation $conversation, ChatBotIdentity $bot, string $body, ?ChatMessage $root = null): ChatMessage
+    {
+        $html    = $this->markdown->render($body);
+        $now     = $this->clock->now();
+        $message = $this->write(function () use ($conversation, $bot, $body, $html, $root, $now): ChatMessage {
+            $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
+            $root instanceof ChatMessage ? $this->conversations->lockActivity($conversation) : $this->bump($conversation, $now);
+            $message = ChatMessage::botCard($conversation, $body, $html, $bot, $now);
+            if ($root instanceof ChatMessage) {
+                $root = ChatKitWrites::attach($this->entityManager, $root);
+                $this->entityManager->refresh($root);
+                if (!$root->canStartThread()) {
+                    throw new InvalidArgumentException('not_threadable');
+                }
+                $message->replyIn($root);
+            }
+            $this->entityManager->persist($message);
+            $this->entityManager->flush();
+            if ($root instanceof ChatMessage) {
+                $this->messageRepository?->countReply($root, 1, $now);
+                $this->entityManager->refresh($root);
+                $rootAuthor = $root->getAuthor();
+                if ($this->threadReads instanceof ChatThreadReadRepository && $rootAuthor instanceof ChatUserInterface && !$rootAuthor instanceof UnresolvedChatUser) {
+                    $this->threadReads->claim($root, $rootAuthor, $now);
+                }
+            } else {
+                $this->participants->reopenArchived($conversation, $now);
+            }
+
+            return $message;
+        });
+        $this->announce($message);
+
+        return $message;
+    }
+
+    /**
+     * 2.16 (Beacon spec 275): replaces the cards of a bot card message in place, under the conversation's row lock (the
+     * message read again there), and sends `message_updated` after the commit. Not an edit (no edit time, no previous
+     * text).
+     *
+     * @param ChatMessage $message A bot card message
+     * @param string $body The new card tokens
+     * @param int|null $expectedRevision The revision the caller read; null: last writer wins
+     *
+     * @throws InvalidArgumentException `not_bot_card`, `not_found` (deleted meanwhile) or `card_conflict` (another update came first)
+     *
+     * @return ChatMessage The message after the update
+     */
+    public function replaceBotCard(ChatMessage $message, string $body, ?int $expectedRevision = null): ChatMessage
+    {
+        $html    = $this->markdown->render($body);
+        $message = $this->write(function () use ($message, $body, $html, $expectedRevision): ChatMessage {
+            $message = ChatKitWrites::attach($this->entityManager, $message);
+            $this->conversations->lockActivity($message->getConversation());
+            $this->entityManager->refresh($message);
+            if (!$message->isBotCard()) {
+                throw new InvalidArgumentException('not_bot_card');
+            }
+            if ($message->isDeleted()) {
+                throw new InvalidArgumentException('not_found');
+            }
+            if ($expectedRevision !== null && $expectedRevision !== $message->getCardRevision()) {
+                throw new InvalidArgumentException('card_conflict');
+            }
+            $message->replaceCard($body, $html);
+
+            return $message;
+        });
+        $this->notifier->messageUpdated($message, $this->reactionsOf($message));
+
+        return $message;
     }
 
     /**

@@ -264,6 +264,22 @@ describe('chat api client', () => {
     expect(fetchMock.mock.lastCall?.[0]).toBe('');
   });
 
+  it('2.16: card action options and runs, with the Idempotency-Key', async () => {
+    const fetchMock = respond({ options: [{ value: 'm-ana', label: 'Ana' }], ok: true, notice: 'Done', replayed: false });
+    vi.stubGlobal('fetch', fetchMock);
+    const api = new ChatApi({ ...config, cardActions: { run: '/r/__uuid__/__message__/__type__/__id__/__action__', options: '/o/__uuid__/__message__/__type__/__id__/__action__' } } as ChatConfig);
+    const target = { conversation: 'c 1', message: 'm', type: 'alert', id: 'a/1', action: 'assign' };
+    expect(await api.cardActionOptions(target)).toEqual([{ value: 'm-ana', label: 'Ana' }]);
+    expect(fetchMock.mock.lastCall?.[0]).toBe('/o/c%201/m/alert/a%2F1/assign');
+    expect((await api.runCardAction(target, 'm-ana', 'key-1')).notice).toBe('Done');
+    expect(fetchMock).toHaveBeenLastCalledWith('/r/c%201/m/alert/a%2F1/assign', expect.objectContaining({ method: 'POST', body: JSON.stringify({ value: 'm-ana' }), headers: expect.objectContaining({ 'Idempotency-Key': 'key-1', 'X-CSRF-TOKEN': 'tok' }) }));
+    await api.runCardAction(target, null, 'key-2');
+    expect(fetchMock.mock.lastCall?.[1]?.body).toBe('{}');
+    // Without the setting (older servers) the URL is empty.
+    await new ChatApi(config).cardActionOptions(target);
+    expect(fetchMock.mock.lastCall?.[0]).toBe('');
+  });
+
   it('1.36: forward targets, forward, thread, thread replies and reads, revisions', async () => {
     const fetchMock = respond({ targets: [{ title: 'Acme' }], messages: [{ conversationUuid: 'x' }], root: { uuid: 'r' }, replies: [], message: { uuid: 'm' }, revisions: [{ text: 'old' }] });
     vi.stubGlobal('fetch', fetchMock);

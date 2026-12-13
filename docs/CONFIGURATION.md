@@ -13,6 +13,7 @@
   - [Settings table](#settings-table)
 - [Rate limits](#rate-limits)
 - [Attachments (2.7)](#attachments-27)
+- [Bots (2.16)](#bots-216)
 - [Client API (2.4)](#client-api-24)
 - [Private entity manager](#private-entity-manager)
 - [Container parameters](#container-parameters)
@@ -417,6 +418,7 @@ default profile.
 | `attachments.files_tab` | bool | `true` | no | yes | `profiles.*.attachments.files_tab` | wiring or display switch, read when the container is built |
 | `attachments.types` | list | (see below) | no | yes | `profiles.*.attachments.types` | wiring or display switch, read when the container is built |
 | `attachments.extra_types` | map | `[]` | no | yes | `profiles.*.attachments.extra_types` | wiring or display switch, read when the container is built |
+| `bots` | map | `[]` | no | yes | `profiles.*.bots` | wiring or display switch, read when the container is built (2.16) |
 | `attachments.scan.unscannable` | enum | `"block"` | no | yes | `profiles.*.attachments.scan.unscannable` | security control |
 | `attachments.download.bind_session` | bool | `true` | no | yes | `profiles.*.attachments.download.bind_session` | security control |
 | `attachments.audit_downloads` | bool | `false` | no | yes | `profiles.*.attachments.audit_downloads` | wiring or display switch, read when the container is built |
@@ -565,6 +567,28 @@ The size limit is the smallest of `max_bytes`, PHP `upload_max_filesize` / `post
 `upload.files.max_bytes`; keep the web server's request body limit (Caddy / FrankenPHP `request_body max_size`) at or
 above it. Needs symfony/messenger and, unless `storage` names your own `ChatAttachmentStorageInterface` (2.12),
 nowo-tech/storage-kit-bundle ^2.2 (the build fails without them).
+
+## Bots (2.16)
+
+Beacon spec 275. The bots that may post cards through `ChatBotCardsInterface` (see USAGE, *Bot cards and card
+actions*). Per profile; empty by default (no bot, nothing changes).
+
+```yaml
+nowo_chat_kit:
+    bots:
+        alerts:                             # the bot key: [a-z0-9_]{1,32}
+            name: 'Beacon alerts'           # required, plain text, at most 60 characters
+            avatar_url: null                # same-origin path (/…) or null for initials
+            card_types: [issue_alert]       # required, at least one card type key
+```
+
+| Key | Type | Default | Meaning |
+| --- | --- | --- | --- |
+| `profiles.<name>.bots.<key>.name` | string | (required) | The name shown on the bot's cards. A host `ChatBotIdentityProviderInterface` may rename it per conversation. |
+| `profiles.<name>.bots.<key>.avatar_url` | string\|null | `null` | Same-origin path of the picture; `null` shows the initial. |
+| `profiles.<name>.bots.<key>.card_types` | list | (required) | Card types this bot posts. They become **bot-only**: people cannot send them. Each needs a `ChatCardProviderInterface`. |
+
+Card action handlers (`ChatCardActionHandlerInterface`) need no configuration: tag or autoconfigure them.
 
 ## Client API (2.4)
 

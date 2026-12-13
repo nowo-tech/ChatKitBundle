@@ -9,6 +9,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Doctrine\TablePrefixListener;
 use Nowo\ChatKitBundle\Entity\ChatUserSettings;
+use Nowo\ChatKitBundle\Model\ChatCardText;
 use Nowo\ChatKitBundle\Search\ChatMessageSearch;
 use Nowo\ChatKitBundle\Search\ChatSearchIndex;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
@@ -18,6 +19,7 @@ use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 
 use function array_filter;
 use function array_key_exists;
+use function array_keys;
 use function array_unique;
 use function count;
 use function implode;
@@ -544,6 +546,7 @@ final class Configuration implements ConfigurationInterface
                             ->append($this->messageMenuNode())
                             ->append($this->statusPresetsNode())
                             ->append($this->supportNode())
+                            ->append($this->botsNode())
                             ->arrayNode('limits')
                                 ->addDefaultsIfNotSet()
                                 ->children()
@@ -681,6 +684,48 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['scan']['lease_seconds'] <= $config['scan']['timeout_seconds'])
                 ->thenInvalid('attachments.scan.lease_seconds must be larger than attachments.scan.timeout_seconds.')
+            ->end();
+
+        return $node;
+    }
+
+    /**
+     * `bots` (2.16, Beacon spec 275): the bot identities that may post typed cards through ChatBotCardsInterface, each
+     * with the card types it may post (bot-only: no person may share them).
+     */
+    private function botsNode(): ArrayNodeDefinition
+    {
+        $node = (new TreeBuilder('bots'))->getRootNode();
+        $node
+            ->info('2.16: bots that post typed cards (ChatBotCardsInterface), by key: a display name, an optional same-origin avatar path and the card types each may post. Those types are bot-only (no person may share them). See docs/USAGE.md, "Bot cards".')
+            ->useAttributeAsKey('key')
+            ->validate()
+                ->ifTrue(static fn (array $bots): bool => array_filter(array_keys($bots), static fn (int|string $key): bool => preg_match(ChatCardText::KEY_PATTERN, (string) $key) !== 1) !== [])
+                ->thenInvalid('nowo_chat_kit.bots: a bot key is lowercase letters, digits, "_" or "-", starting with a letter, at most 32 characters.')
+            ->end()
+            ->arrayPrototype()
+                ->children()
+                    ->scalarNode('name')->info('Display name, shown with the "Bot" badge (a ChatBotIdentityProviderInterface may rename it per conversation).')->isRequired()->cannotBeEmpty()->end()
+                    ->scalarNode('avatar_url')
+                        ->info('Same-origin path of the avatar image (starting with one "/"); null shows the initial.')
+                        ->defaultNull()
+                        ->validate()
+                            ->ifTrue(static fn (mixed $url): bool => $url !== null && (!is_string($url) || !ChatCardText::isPath($url)))
+                            ->thenInvalid('nowo_chat_kit.bots.*.avatar_url must be a same-origin path (starting with one "/").')
+                        ->end()
+                    ->end()
+                    ->arrayNode('card_types')
+                        ->info('Card types (ChatCardProviderInterface::key()) the bot may post; people may never share them.')
+                        ->isRequired()
+                        ->requiresAtLeastOneElement()
+                        ->scalarPrototype()
+                            ->validate()
+                                ->ifTrue(static fn (mixed $type): bool => !is_string($type) || preg_match(ChatCardText::KEY_PATTERN, $type) !== 1)
+                                ->thenInvalid('nowo_chat_kit.bots.*.card_types: a card type key is lowercase letters, digits, "_" or "-", starting with a letter, at most 32 characters.')
+                            ->end()
+                        ->end()
+                    ->end()
+                ->end()
             ->end();
 
         return $node;

@@ -71,6 +71,13 @@ chat:
   card_remove: 'Remove card'
   composer_actions: 'Composer actions'
   card_unavailable: 'This card is not available'
+  # 2.16 (Beacon spec 275): bot cards and card actions.
+  bot_badge: 'Bot'
+  card_action_forbidden: 'You cannot do this on this card.'
+  card_action_invalid_value: 'That option is not available any more.'
+  card_action_failed: 'The action could not be completed. Try again.'
+  card_action_no_options: 'There is nothing to choose.'
+  card_action_choose: 'Choose…'
   reference_list: 'Insert a reference'
   reference_commands: 'Commands'
   emoji_recent: 'Recent'

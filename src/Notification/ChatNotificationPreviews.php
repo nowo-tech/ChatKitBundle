@@ -195,7 +195,8 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
             return $this->translator->trans('chat.support_title', [], 'NowoChatKitBundle', $locale);
         }
 
-        return $author?->getChatDisplayName() ?? $this->translator->trans('chat.deleted_user', [], 'NowoChatKitBundle', $locale);
+        // 2.16: a bot card reads as its bot, never "Deleted user".
+        return $message->getBot()['name'] ?? $author?->getChatDisplayName() ?? $this->translator->trans('chat.deleted_user', [], 'NowoChatKitBundle', $locale);
     }
 
     /**

@@ -18,6 +18,7 @@
 - [Mentions](#mentions)
 - [References](#references)
 - [Typed cards and host slots (2.6)](#typed-cards-and-host-slots-26)
+- [Bot cards and card actions (2.16)](#bot-cards-and-card-actions-216)
 - [Attachments (2.7)](#attachments-27)
 - [Link previews](#link-previews)
 - [Profile pictures](#profile-pictures)
@@ -1309,6 +1310,182 @@ public function endCall(Call $call): void
 - A malformed type or id throws `InvalidArgumentException('invalid_card')`. A database or hub failure is logged (class
   name only) and never thrown; the clients' catch-up covers a lost hint. Stateless (FrankenPHP worker mode) and
   idempotent: a second call only sends the hint again.
+
+## Bot cards and card actions (2.16)
+
+Beacon spec 275 (issue alerts in channels). Your application posts a typed card **as a bot**, optionally as a thread
+reply, updates that card in place later, and lets readers act on it (*Resolve*, *Assign to…*) without leaving the chat.
+Everything is opt-in: without `bots` and handlers nothing changes. No migration.
+
+### Declaring a bot
+
+```yaml
+nowo_chat_kit:
+    bots:
+        alerts:
+            name: 'Beacon alerts'           # plain text, at most 60 characters
+            avatar_url: '/images/bot.png'   # same-origin path or null (initials)
+            card_types: [issue_alert]       # the card types this bot posts
+```
+
+- A bot is not a user: its messages have no author (`kind: card`), show the bot's name and a **Bot** badge, never
+  count as `mine`, and cannot be edited or deleted by anyone through the UI or the APIs.
+- The card types of a bot are **bot-only**: a person who sends `#[…](issue_alert:…)` (typed or through the `cards`
+  field) gets `422 card_not_allowed`, whatever `canShare()` answers. No route posts as a bot: only your PHP code does,
+  through `ChatBotCardsInterface`.
+- Every card type a bot posts still needs its `ChatCardProviderInterface` (see Typed cards): the card is rendered for
+  each reader by `render()`, as any card. A reader `render()` leaves out sees the neutral chip, and push, previews and
+  search treat the card like any other (secret cards read as the generic line).
+
+To name the bot per tenant or per channel, implement `ChatBotIdentityProviderInterface` (autoconfigured). It can rename a
+configured bot, never create one; the identity is stored with the message when it is posted.
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatBotIdentityProviderInterface;
+use Nowo\ChatKitBundle\Model\ChatBotIdentity;
+
+final class TenantBotIdentity implements ChatBotIdentityProviderInterface
+{
+    public function identity(string $botKey, string $conversationUuid, ?string $channelKey): ?ChatBotIdentity
+    {
+        $tenant = $channelKey === null ? null : $this->tenants->forChannelKey($channelKey);
+
+        return $tenant === null ? null : new ChatBotIdentity($botKey, $tenant->name() . ' alerts', $tenant->botAvatarPath());
+    }
+}
+```
+
+An answer for another key is ignored; a provider that throws is logged (class name) and skipped; with no answer the
+configured name and avatar are used.
+
+### Posting and updating
+
+`Nowo\ChatKitBundle\Contract\ChatBotCardsInterface` (autowired, BC-promised):
+
+```php
+public function post(string $conversationUuid, string $botKey, string $type, string $id, ?string $threadRootUuid = null): ChatMessageView;
+public function update(string $conversationUuid, string $messageUuid, string $type, string $id, ?int $expectedRevision = null): ChatMessageView;
+```
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatBotCardsInterface;
+
+public function __construct(private ChatBotCardsInterface $botCards) {}
+
+public function onIssueCreated(Issue $issue, string $channelUuid): void
+{
+    $view = $this->botCards->post($channelUuid, 'alerts', 'issue_alert', $issue->publicId());
+    $issue->setChatMessage($view->uuid, $view->cardRevision);   // keep both for the updates
+}
+
+public function onIssueRegressed(Issue $issue, string $channelUuid): void
+{
+    // A follow-up in the thread of the first alert.
+    $this->botCards->post($channelUuid, 'alerts', 'issue_alert', $issue->publicId(), $issue->chatMessageUuid());
+}
+
+public function onIssueChanged(Issue $issue, string $channelUuid): void
+{
+    $view = $this->botCards->update($channelUuid, $issue->chatMessageUuid(), 'issue_alert', $issue->publicId(), $issue->chatRevision());
+    $issue->setChatRevision($view->cardRevision);
+}
+```
+
+- `post()` checks the bot (`unknown_bot`), the card (`invalid_card` for a malformed type or id, `card_not_allowed` for
+  a type that is not registered or not one of the bot's `card_types`) and the conversation (byte-exact uuid;
+  `ChatNotFoundException` otherwise). It posts like a message: realtime `message`, unread counts, push and digest, an
+  archived conversation reopened. The card is **not** checked with `canShare()`: the bot is your code.
+- With `$threadRootUuid` the card is a thread reply. The root must be a top-level, not deleted message of **the same
+  conversation** (`ChatNotFoundException('message')` otherwise; a reply or a message that cannot carry a thread:
+  `not_threadable`), and threads must be on (`message_menu.threads.enabled`; `not_threadable` otherwise).
+- `update()` replaces the card of a bot message in place (same message, same position, no "edited" mark) and sends
+  `message_updated`, so every open dock and client renders it again for its viewer. Only bot cards can be updated
+  (`not_bot_card`), only with one of the same bot's card types, only in their own conversation (`not_found` for any
+  other uuid). It runs under the conversation's row lock; with `$expectedRevision` a stale revision is refused with
+  `card_conflict` (two writers that read the same revision: the second is refused and changes nothing). Without it the
+  last writer wins. To show a new state of the **same** card id, `ChatCardUpdatesInterface::changed()` is enough.
+- Every refusal is an `InvalidArgumentException` whose message is the code (constants of `ChatBotCardsInterface`), or
+  a `ChatNotFoundException`. Call both methods after your own transaction commits (ChatKit writes on its own
+  connection). Stateless: safe in FrankenPHP worker mode.
+
+### Card actions: `post` and `select`
+
+A card's `render()` can now offer two action kinds that run on the server, next to `open`, `request_access` and `host`:
+
+```php
+new ChatCard(ChatCardState::Open, $issue->title(), …, actions: [
+    ChatCardAction::post('resolve', 'Resolve'),        // one click
+    ChatCardAction::select('assign', 'Assign'),        // pick one of your options
+    new ChatCardAction('open', 'Open', ChatCardActionKind::Open, '/issues/' . $issue->publicId()),
+]);
+```
+
+Offer them only to readers who may use them: `render()` runs per reader, and an action that is not in the reader's
+render is refused. Then register one `ChatCardActionHandlerInterface` per card type (autoconfigured; a second handler
+for the same type fails the first request loudly):
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
+use Nowo\ChatKitBundle\Model\ChatCardActionOption;
+use Nowo\ChatKitBundle\Model\ChatCardActionResult;
+use Nowo\ChatKitBundle\Model\ChatCardScope;
+
+final class IssueAlertActions implements ChatCardActionHandlerInterface
+{
+    public function cardType(): string
+    {
+        return 'issue_alert';
+    }
+
+    public function isAllowed(ChatCardScope $scope, string $id, string $action): bool
+    {
+        // Deny by default: decide from your own permissions for this person and this item.
+        return $this->issues->canTriage($scope->viewerPublicId, $id);
+    }
+
+    public function options(ChatCardScope $scope, string $id, string $action): iterable
+    {
+        foreach ($this->issues->assignableMembers($id) as $member) {
+            yield new ChatCardActionOption($member->publicId(), $member->name());
+        }
+    }
+
+    public function handle(ChatCardScope $scope, string $id, string $action, ?string $value): ChatCardActionResult
+    {
+        // Idempotent: set a state, do not toggle.
+        match ($action) {
+            'resolve' => $this->issues->resolve($id, $scope->viewerPublicId),
+            'assign'  => $this->issues->assign($id, (string) $value, $scope->viewerPublicId),
+        };
+
+        return new ChatCardActionResult('Done');   // optional short notice for the person (plain text, ≤ 160)
+    }
+}
+```
+
+The dock calls two routes (session, CSRF and the action rate limit, as every dock write):
+
+| Route | What |
+| --- | --- |
+| `GET /chat/api/conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}/actions/{action}/options` | `{options: [{value, label}]}` of a `select` |
+| `POST /chat/api/conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}/actions/{action}` | Runs the action. Body `{}` (`post`) or `{"value": "…"}` (`select`); `X-CSRF-TOKEN` and `Idempotency-Key` required. Answer `{ok, notice, replayed}` |
+
+Each request is checked, in this order: the conversation can be read (404 `not_found` as an unknown one), the message
+belongs to it and is not deleted, it holds `#[…](type:id)` outside code, a handler exists for the type (404); the card
+rendered **for this person** offers the action with that kind, and `isAllowed()` says yes (403
+`card_action_forbidden`; an `isAllowed()` that throws is a no); for `select`, the value is one of the options
+`options()` gives **now** (422 `card_action_invalid_value`). Then `handle()` runs once per `Idempotency-Key`: a repeat
+answers `replayed: true` without running it again, another request with the same key is `422 idempotency_mismatch`.
+A handler that throws is `422 card_action_failed` (logged by class name) and frees the key for a retry. After a run,
+`ChatCardUpdatesInterface::changed()` refreshes the card for every reader.
+
+- Values are `[A-Za-z0-9_.:-]{1,64}`, labels plain text (80 characters); at most 100 options are listed, repeats
+  dropped. An `options()` that fails lists nothing.
+- In the dock, `post` is a button disabled while it runs; `select` loads the options into a native `<select>` (a
+  disabled placeholder first; Escape or leaving it closes it). The client API v1 lists both kinds (empty `url`) but
+  cannot run them: a native client shows them read-only or opens the item.
+- Keep `handle()` short: it runs inside ChatKit's transaction (claim, run, complete); your writes go to your own
+  connection.
 
 ## Attachments (2.7)
 

@@ -398,7 +398,8 @@ final readonly class ChatMessageSearch
             $key,
             $conversation->getKind(),
             $titles[$key],
-            $writer?->getChatDisplayName(),
+            // 2.16: a bot card's writer is its bot (no public id).
+            $message->getBot()['name'] ?? $writer?->getChatDisplayName(),
             $writer?->getChatPublicId(),
             $message->getCreatedAt(),
             $snippet,

@@ -191,8 +191,13 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
     path in `url` (a web page of the host: open it in a webview or the browser). `url` of the reference is `null`.
     Cards are rendered for the reader with the API scope and the request's context. Read `card` only when
     `me.features.cards` is `true`; unknown keys must be ignored.
+  - **2.16 action kinds `post` and `select`** (Beacon spec 275) have an empty `url`: they run through the web dock's
+    card action route only (session and CSRF). Show them read-only, or open the item another way.
   - References inside code are never resolved, and their titles are never shown.
 - Deleted messages have `body: null`. Bot and system lines are one translated paragraph.
+- **2.16 bot cards** have `kind: "card"`, `author.uuid: null`, `author.bot: true`, `author.botKey` (the configured bot)
+  and the bot's name and avatar, plus `cardRevision` (1, then one more per in-place update; the update arrives as
+  `message_updated`). They are never `mine` and cannot be edited or deleted. Their body is the card's reference token.
 - `mentionAll` is `channel` or `here` when the message carries a group mention, and is absent otherwise.
 - Each message has `reactions`, a list of `{emoji, count, mine}` (`mine`: the reader reacted). A thread root has
   `thread: {count, lastReplyAt}` and a reply has `threadRootUuid`. Timeline pages hold no thread replies: read them

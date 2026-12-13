@@ -1323,8 +1323,11 @@ components:
             properties:
               key: { type: string }
               label: { type: string }
-              kind: { type: string, enum: [open, request_access, host] }
-              url: { type: string, description: A same-origin path of the host (a web page). }
+              kind:
+                type: string
+                enum: [open, request_access, host, post, select]
+                description: '2.16: `post` and `select` run through the web dock''s card action route (no URL; a native client shows them as read-only).'
+              url: { type: string, description: A same-origin path of the host (a web page); empty for `post` and `select`. }
               dialog: { type: boolean }
     Written:
       type: object
@@ -1407,7 +1410,7 @@ components:
       properties:
         id: { type: integer }
         uuid: { type: string, format: uuid }
-        kind: { type: string }
+        kind: { type: string, description: 'text, system, auto, support_topic, … and (2.16) `card` for a bot card.' }
         author:
           type: object
           properties:
@@ -1415,8 +1418,10 @@ components:
             name: { type: string }
             initials: { type: string }
             avatarUrl: { type: [string, 'null'] }
-            bot: { type: boolean }
+            bot: { type: boolean, description: 'True for an automatic message and (2.16) a bot card.' }
+            botKey: { type: string, description: '2.16: the configured bot that posted the card (bot cards only).' }
             badges: { type: array, items: { type: object } }
+        cardRevision: { type: integer, description: '2.16: bot cards only; grows by one on every in-place update of the card.' }
         mine: { type: boolean }
         createdAt: { type: string, format: date-time }
         edited: { type: boolean }

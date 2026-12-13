@@ -8,6 +8,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentOptions;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
 use Nowo\ChatKitBundle\Avatar\ChatAvatars;
 use Nowo\ChatKitBundle\Badge\ChatAuthorBadges;
+use Nowo\ChatKitBundle\Card\ChatCardActions;
 use Nowo\ChatKitBundle\Card\ChatCards;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Controller\ChatApiController;
@@ -65,6 +66,9 @@ use function strlen;
 final class ChatDockExtension extends AbstractExtension implements GlobalsInterface
 {
     private const string PLACEHOLDER = '00000000-0000-0000-0000-000000000000';
+
+    /** 2.16: the message placeholder of the card action addresses (a valid uuid, unlike `__message__`). */
+    private const string MESSAGE_PLACEHOLDER = '11111111-1111-1111-1111-111111111111';
 
     /** 1.25: ids of the two sidebar dialogs (UiKit remote form dialogs, `dock.html.twig`), by size. */
     public const array SIDEBAR_DIALOGS = ['md' => 'nowo-chat-sidebar-dialog', 'wide' => 'nowo-chat-sidebar-dialog-wide'];
@@ -173,6 +177,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         private readonly ?ChatAttachmentTypes $attachmentTypes = null,
         private readonly ?ChatLinkUnfurls $unfurls = null,
         private readonly ?ChatKitConfigProviderInterface $runtimeSettings = null,
+        private readonly ?ChatCardActions $cardActions = null,
     ) {
     }
 
@@ -358,6 +363,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             + $this->sidebarConfig()
             + $this->contextMenuConfig()
             + $this->slotsConfig()
+            + $this->cardActionsConfig()
             + $this->attachmentsConfig()
             + $this->unfurlsConfig();
     }
@@ -549,6 +555,27 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             'card'     => $card,
             'dialog'   => self::SLOT_DIALOG,
         ] + $this->dialogRuntimeConfig()];
+    }
+
+    /**
+     * 2.16 (Beacon spec 275): `cardActions` (only with a ChatCardActionHandlerInterface): the addresses of a card action
+     * (`POST`) and of a `select` action's options (`GET`), with `__uuid__`, `__message__`, `__type__`, `__id__` and
+     * `__action__` placeholders.
+     *
+     * @return array{cardActions?: array{run: string, options: string}}
+     */
+    private function cardActionsConfig(): array
+    {
+        if ($this->cardActions?->isEnabled() !== true) {
+            return [];
+        }
+        $pattern = fn (string $route): string => str_replace(
+            [self::PLACEHOLDER, self::MESSAGE_PLACEHOLDER, 'zztypezz', 'zzidzz', 'zzactionzz'],
+            ['__uuid__', '__message__', '__type__', '__id__', '__action__'],
+            $this->urls->generate($route, ['uuid' => self::PLACEHOLDER, 'messageUuid' => self::MESSAGE_PLACEHOLDER, 'type' => 'zztypezz', 'id' => 'zzidzz', 'action' => 'zzactionzz']),
+        );
+
+        return ['cardActions' => ['run' => $pattern('nowo_chat_api_card_action'), 'options' => $pattern('nowo_chat_api_card_action_options')]];
     }
 
     /**

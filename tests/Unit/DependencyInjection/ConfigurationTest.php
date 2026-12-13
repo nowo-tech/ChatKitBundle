@@ -78,6 +78,7 @@ final class ConfigurationTest extends TestCase
                 'translation_domain' => 'NowoChatKitBundle',
                 'topics'             => array_map(static fn (array $topic): array => $topic + ['label' => null, 'reply' => null, 'assignee' => null], Configuration::DEFAULT_SUPPORT_TOPICS),
             ],
+            'bots'   => [],
             'limits' => [
                 'send_per_minute'       => 30,
                 'actions_per_minute'    => 240,

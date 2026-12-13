@@ -1,0 +1,58 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Tests\Support\Card;
+
+use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
+use Nowo\ChatKitBundle\Model\ChatCardActionOption;
+use Nowo\ChatKitBundle\Model\ChatCardActionResult;
+use Nowo\ChatKitBundle\Model\ChatCardScope;
+use RuntimeException;
+
+/**
+ * 2.16 (Beacon spec 275): runs *Resolve* and *Assign* on the `alert` cards (idempotent: sets a state), allowed for the
+ * `triage` role only (deny by default).
+ */
+final class TestAlertActionHandler implements ChatCardActionHandlerInterface
+{
+    public function __construct(private readonly TestAlertStore $store)
+    {
+    }
+
+    public function cardType(): string
+    {
+        return 'alert';
+    }
+
+    public function isAllowed(ChatCardScope $scope, string $id, string $action): bool
+    {
+        return !$this->store->refuse && ($this->store->roles[$scope->viewerPublicId] ?? null) === 'triage';
+    }
+
+    public function options(ChatCardScope $scope, string $id, string $action): iterable
+    {
+        if ($this->store->failOptions) {
+            throw new RuntimeException('options down for ' . $id);
+        }
+        foreach ($this->store->assignees as $value => $label) {
+            yield new ChatCardActionOption($value, $label);
+        }
+    }
+
+    public function handle(ChatCardScope $scope, string $id, string $action, ?string $value): ChatCardActionResult
+    {
+        if ($this->store->fail) {
+            throw new RuntimeException('tracker down for ' . $id);
+        }
+        $this->store->runs[] = [$id, $action, $value];
+        if ($action === 'resolve') {
+            $this->store->status[$id] = 'resolved';
+
+            return new ChatCardActionResult('Resolved');
+        }
+        $this->store->assignee[$id] = (string) $value;
+
+        return new ChatCardActionResult('Assigned to ' . $this->store->assignees[(string) $value]);
+    }
+}

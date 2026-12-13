@@ -5440,6 +5440,30 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   outline-offset: 1px;
 }
 
+/* 2.16 (Beacon spec 275): `post` / `select` actions are buttons; a `select` opens a native drop-down in its place. */
+.nowo-chat-bubble button.nowo-chat-card__action {
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.nowo-chat-bubble button.nowo-chat-card__action:disabled {
+  cursor: progress;
+  opacity: 0.6;
+}
+
+.nowo-chat-bubble .nowo-chat-card__select {
+  min-block-size: 28px;
+  max-inline-size: 100%;
+  padding: 2px 8px;
+  border: 1px solid var(--nowo-chat-accent);
+  border-radius: var(--nowo-chat-radius-control);
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-ref-fg);
+  font: inherit;
+  font-size: 0.9em;
+}
+
 /* 2.6: the cards waiting in the composer, as removable chips above the text box. */
 .nowo-chat-cardtray__list {
   display: flex;
@@ -5513,7 +5537,8 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
     min-block-size: 44px;
   }
 
-  .nowo-chat-bubble .nowo-chat-card__action {
+  .nowo-chat-bubble .nowo-chat-card__action,
+  .nowo-chat-bubble .nowo-chat-card__select {
     min-block-size: 44px;
   }
 }

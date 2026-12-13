@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Entity;
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Model\ChatBotIdentity;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Search\ChatSearchText;
@@ -48,6 +49,13 @@ class ChatMessage
      */
     public const string KIND_SYSTEM = 'system';
 
+    /**
+     * 2.16 (Beacon spec 275): a typed card posted by a bot identity of the host (no author; `meta.bot` holds the
+     * identity snapshot, `meta.revision` the card revision). Only the server posts or updates it
+     * (ChatBotCardsInterface); no API route creates one and nobody edits it.
+     */
+    public const string KIND_CARD = 'card';
+
     /** 1.24: `meta.mentionAll` of a channel message that mentioned the whole channel (`@channel`) or its online members (`@here`). */
     public const string MENTION_CHANNEL = 'channel';
 
@@ -72,7 +80,9 @@ class ChatMessage
      *
      * 1.24: system lines use `domain` and `params` like bot messages; a channel message may carry `mentionAll`.
      *
-     * @var array{domain?: string|null, params?: array<string, string>, topic?: string|null, message?: string, moderated?: bool, mentionAll?: string}|null
+     * 2.16: a bot card keeps its author identity (`bot`) and its card `revision`.
+     *
+     * @var array{domain?: string|null, params?: array<string, string>, topic?: string|null, message?: string, moderated?: bool, mentionAll?: string, bot?: array{key: string, name: string, avatar: string|null}, revision?: int}|null
      */
     #[ORM\Column(type: 'json', nullable: true)]
     private ?array $meta = null;
@@ -279,7 +289,8 @@ class ChatMessage
      */
     public function canStartThread(): bool
     {
-        return $this->kind === self::KIND_TEXT && !$this->isDeleted() && !$this->threadRoot instanceof self;
+        // 2.16: a bot card starts a thread too (its follow-ups, and the people who answer it).
+        return ($this->kind === self::KIND_TEXT || $this->kind === self::KIND_CARD) && !$this->isDeleted() && !$this->threadRoot instanceof self;
     }
 
     /**
@@ -440,6 +451,74 @@ class ChatMessage
     }
 
     /**
+     * 2.16 (Beacon spec 275): creates a bot card message (no author): `$body` holds the card tokens, `$bot` the author
+     * identity snapshot. Revision 1.
+     *
+     * @param ChatConversation $conversation The conversation
+     * @param string $body The card tokens (`#[…](type:id)`)
+     * @param string $bodyHtml Its render
+     * @param ChatBotIdentity $bot The bot identity
+     * @param DateTimeImmutable|null $createdAt Creation time; null for now
+     *
+     * @return self The new, unpersisted message
+     */
+    public static function botCard(ChatConversation $conversation, string $body, string $bodyHtml, ChatBotIdentity $bot, ?DateTimeImmutable $createdAt = null): self
+    {
+        $message       = new self($conversation, null, $body, $bodyHtml, $createdAt);
+        $message->kind = self::KIND_CARD;
+        $message->meta = ['bot' => $bot->toArray(), 'revision' => 1];
+
+        return $message;
+    }
+
+    /**
+     * 2.16: whether this is a bot card message.
+     */
+    public function isBotCard(): bool
+    {
+        return $this->kind === self::KIND_CARD;
+    }
+
+    /**
+     * 2.16: the bot identity snapshot of a bot card message.
+     *
+     * @return array{key: string, name: string, avatar: string|null}|null Null for any other message
+     */
+    public function getBot(): ?array
+    {
+        return $this->kind === self::KIND_CARD ? $this->meta['bot'] ?? null : null;
+    }
+
+    /**
+     * 2.16: the card revision of a bot card message (1 when posted, +1 per update); 0 for any other message.
+     */
+    public function getCardRevision(): int
+    {
+        return $this->kind === self::KIND_CARD ? (int) ($this->meta['revision'] ?? 1) : 0;
+    }
+
+    /**
+     * 2.16: replaces the cards of a bot card message (not an edit: no edit time, no previous text) and moves its revision
+     * forward.
+     *
+     * @param string $body The new card tokens
+     * @param string $bodyHtml Its render
+     *
+     * @return int The new revision
+     */
+    public function replaceCard(string $body, string $bodyHtml): int
+    {
+        $revision = $this->getCardRevision() + 1;
+        $this->redact($body, $bodyHtml);
+        $meta             = $this->meta ?? [];
+        $meta['revision'] = $revision;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->meta = $meta;
+
+        return $revision;
+    }
+
+    /**
      * 1.24: whether this is a system line.
      *
      * @return bool True for a system line
@@ -511,7 +590,7 @@ class ChatMessage
     /**
      * Kind of the message.
      *
-     * @return string `text`, `buzz`, `bot`, `pin`, `auto` or `system` (1.24)
+     * @return string `text`, `buzz`, `bot`, `pin`, `auto`, `system` (1.24) or `card` (2.16)
      */
     public function getKind(): string
     {

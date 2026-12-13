@@ -8,6 +8,9 @@ use Nowo\ChatKitBundle\Avatar\ChatAvatars;
 use Nowo\ChatKitBundle\Avatar\NullChatAvatarUrlResolver;
 use Nowo\ChatKitBundle\Badge\ChatAuthorBadges;
 use Nowo\ChatKitBundle\Badge\NoChatAuthorBadges;
+use Nowo\ChatKitBundle\Card\ChatBotCards;
+use Nowo\ChatKitBundle\Card\ChatBots;
+use Nowo\ChatKitBundle\Card\ChatCardActions;
 use Nowo\ChatKitBundle\Card\ChatCardUpdates;
 use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
@@ -20,6 +23,7 @@ use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Contract\ChatAccessInterface;
 use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface;
+use Nowo\ChatKitBundle\Contract\ChatBotCardsInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardUpdatesInterface;
 use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
@@ -139,6 +143,8 @@ return static function (ContainerConfigurator $container): void {
             // 1.27: the port gates and value copies are built by Ports (ChatKitPortsPass), never autowired.
             '../../Port',
             '../../Service/ChatNotFoundException.php',
+            // 2.16 (Beacon spec 275): a refusal value, never a service.
+            '../../Card/ChatCardActionRefused.php',
             '../../Service/{ChatIdempotencyConflict,ChatDraft,ChatForwardRefused}.php',
             '../../Doctrine/ChatUserLookAlikeException.php',
             '../../Support/InvalidRetentionConfigurationException.php',
@@ -285,6 +291,14 @@ return static function (ContainerConfigurator $container): void {
     // 2.8 (spec 260): the host tells open clients that a typed card changed (`message_updated`, after its commit).
     $services->alias(ChatCardUpdatesInterface::class, ChatCardUpdates::class);
     $services->get(ChatCardUpdates::class)
+        ->arg('$logger', service('logger')->nullOnInvalid());
+    // 2.16 (Beacon spec 275): bot cards (the configured bots, the host's per-conversation identities) and the card
+    // actions run by the host's handlers.
+    $services->alias(ChatBotCardsInterface::class, ChatBotCards::class);
+    $services->get(ChatBots::class)
+        ->arg('$bots', param('nowo_chat_kit.bots'))
+        ->arg('$logger', service('logger')->nullOnInvalid());
+    $services->get(ChatCardActions::class)
         ->arg('$logger', service('logger')->nullOnInvalid());
     // 1.24: who the signed-in user is in the chat (default: the security user when it implements ChatUserInterface).
     $services->alias(ChatCurrentUserPort::class, SecurityChatUserResolver::class);
