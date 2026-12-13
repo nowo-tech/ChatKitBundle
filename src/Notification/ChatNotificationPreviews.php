@@ -224,6 +224,6 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
             return null;
         }
 
-        return self::cut($this->references->plainText($this->markdown, $body, $viewer, self::RENDER_LENGTH, $locale, $conversation, $contextKey, true));
+        return self::cut($this->references->plainText($this->markdown, $body, $viewer, self::RENDER_LENGTH, $locale, $conversation, $contextKey, true, $message->getBotKey()));
     }
 }

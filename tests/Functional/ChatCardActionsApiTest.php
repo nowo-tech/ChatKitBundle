@@ -105,6 +105,21 @@ final class ChatCardActionsApiTest extends DatabaseTestCase
         self::assertCount(1, $this->store()->runs);
     }
 
+    public function testARetryReplaysEvenWhenTheCardNoLongerOffersTheAction(): void
+    {
+        // Audit ZJK-2: the first request ran; meanwhile the card stopped offering the action (resolved, role changed).
+        self::assertFalse($this->act('resolve', null, 'card-retry')['replayed']);
+        $this->store()->roles[$this->ana->getChatPublicId()] = 'view';
+        self::assertSame(['ok' => true, 'notice' => '', 'replayed' => true], $this->act('resolve', null, 'card-retry'));
+        self::assertSame(200, $this->httpStatus());
+        // A new key is checked again, and still behind the conversation's 404 gate.
+        $this->act('resolve', null, 'card-new');
+        self::assertSame(403, $this->httpStatus());
+        $this->client->request(Request::METHOD_POST, '/chat/api/conversations/00000000-0000-4000-8000-000000000000/messages/' . $this->message . '/cards/alert/a1/actions/resolve', server: ['HTTP_X_CSRF_TOKEN' => $this->config['csrf'], 'HTTP_IDEMPOTENCY_KEY' => 'card-retry', 'CONTENT_TYPE' => 'application/json'], content: '{}');
+        self::assertSame(404, $this->httpStatus());
+        self::assertCount(1, $this->store()->runs);
+    }
+
     public function testSelectChecksTheValueAgainstTheHostOptions(): void
     {
         self::assertSame(['options' => [['value' => 'm-ana', 'label' => 'Ana'], ['value' => 'm-luis', 'label' => 'Luis']]], $this->getJson($this->url('assign') . '/options'));

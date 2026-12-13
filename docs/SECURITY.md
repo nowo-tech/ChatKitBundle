@@ -268,7 +268,11 @@ dependencies current. Security fixes are released as patch versions of the suppo
   from your own access rules for `$scope->viewerPublicId` and the item, never from membership of the conversation
   alone, and offer `post` / `select` actions in `render()` only to readers who may use them. `handle()` must be
   idempotent (set a state rather than toggle) and must re-check what the value means (the value is one of the options
-  you listed a moment ago, not a proof that the assignee is still valid). Bot names and avatars come from your
+  you listed a moment ago, not a proof that the assignee is still valid). The `Idempotency-Key` is atomic with
+  `handle()` only when `handle()` writes on ChatKit's connection; on any other connection (or a remote call) a crash
+  between your commit and ChatKit's lets a retry run it again, so `handle()` must be idempotent (audit ZJK-3). Bot-only card types are honoured only in a card message of the bot that lists them, and automatic replies cannot
+  hold cards at all (audit ZJK-1: an automatic reply was posted under the person's name without `canShare()`, since
+  2.6). Bot names and avatars come from your
   configuration or your `ChatBotIdentityProviderInterface`: do not let tenants pick a name that imitates a person (the
   **Bot** badge is always shown).
 - **Dock form types:** `ChatDockSearchType`, `ChatDockComposerType` and `ChatDockEditType` only render the dock markup;

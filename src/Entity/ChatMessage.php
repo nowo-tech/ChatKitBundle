@@ -490,6 +490,17 @@ class ChatMessage
     }
 
     /**
+     * 2.16 (audit ZJK-1): the key of the bot that posted this card message; null for any other message (a person, an
+     * automatic reply, a system line).
+     */
+    public function getBotKey(): ?string
+    {
+        $key = $this->getBot()['key'] ?? null;
+
+        return is_string($key) ? $key : null;
+    }
+
+    /**
      * 2.16: the card revision of a bot card message (1 when posted, +1 per update); 0 for any other message.
      */
     public function getCardRevision(): int

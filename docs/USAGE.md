@@ -1328,6 +1328,8 @@ nowo_chat_kit:
             card_types: [issue_alert]       # the card types this bot posts
 ```
 
+- Automatic replies hold no typed card: saving one answers `422 card_not_allowed`, and a stored reply is validated
+  for its author in the conversation when it is posted, as a send (a card it may not share there skips the reply).
 - A bot is not a user: its messages have no author (`kind: card`), show the bot's name and a **Bot** badge, never
   count as `mine`, and cannot be edited or deleted by anyone through the UI or the APIs.
 - The card types of a bot are **bot-only**: a person who sends `#[…](issue_alert:…)` (typed or through the `cards`
@@ -1484,8 +1486,17 @@ A handler that throws is `422 card_action_failed` (logged by class name) and fre
 - In the dock, `post` is a button disabled while it runs; `select` loads the options into a native `<select>` (a
   disabled placeholder first; Escape or leaving it closes it). The client API v1 lists both kinds (empty `url`) but
   cannot run them: a native client shows them read-only or opens the item.
-- Keep `handle()` short: it runs inside ChatKit's transaction (claim, run, complete); your writes go to your own
-  connection.
+- Keep `handle()` short: it runs inside ChatKit's transaction (claim, run, complete). **Atomicity with the key
+  (audit ZJK-3):** the `Idempotency-Key` is claimed and completed on ChatKit's connection. If `handle()` writes through
+  the **same** connection (ChatKit's entity manager shares your default connection, `doctrine.private_entity_manager`
+  off), its writes commit or roll back together with the key. On another connection (a private chat connection, a
+  remote API) they commit on their own, so a failure after `handle()` returned could let a retry run it again:
+  `handle()` must then be idempotent (set a state, never toggle or append).
+- A retry with a key that already ran answers `replayed: true` before the card is checked again (audit ZJK-2), so the
+  second click of a double submit is not refused because the first one changed the card.
+- A bot-only type is honoured only in a card message of a bot that lists it: in a person's message or automatic reply
+  (for example one stored before the type became bot-only) it is the neutral chip and its actions answer 404 (audit
+  ZJK-1).
 
 ## Attachments (2.7)
 

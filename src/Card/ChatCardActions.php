@@ -147,7 +147,14 @@ final class ChatCardActions
      */
     public function run(ChatUserInterface $user, ChatMessage $message, string $type, string $id, string $action, ?string $value, ?string $key = null, ?string $contextKey = null, bool $api = false): array
     {
-        $kind              = $value === null ? ChatCardActionKind::Post : ChatCardActionKind::Select;
+        $kind = $value === null ? ChatCardActionKind::Post : ChatCardActionKind::Select;
+        $hash = ChatIdempotency::hash(['card_action', $message->getUuid(), $type, $id, $action, $value]);
+        // Audit ZJK-2: a retry of a request that already ran answers its replay before the card is checked again (the
+        // card may have changed since, e.g. resolved: no "forbidden" for the second click of a double submit). The caller
+        // has already passed the conversation's 404 gate.
+        if ($key !== null && $this->idempotency->hasRun($user, $key, $hash)) {
+            return ['notice' => '', 'replayed' => true];
+        }
         [$handler, $scope] = $this->check($user, $message, $type, $id, $action, $kind, $contextKey, $api);
         if ($value !== null && !$this->isOffered($this->optionsOf($handler, $scope, $id, $action), $value)) {
             throw new ChatCardActionRefused(self::INVALID_VALUE);
@@ -173,7 +180,7 @@ final class ChatCardActions
             [, $replayed] = $this->idempotency->run(
                 $user,
                 $key,
-                ChatIdempotency::hash(['card_action', $message->getUuid(), $type, $id, $action, $value]),
+                $hash,
                 function (Closure $before, Closure $after) use ($call, &$notice): array {
                     return ChatKitWrites::runRecovering($this->transactions, $this->entityManager, static function () use ($before, $after, $call, &$notice): array {
                         if ($before() !== true) {
@@ -203,7 +210,10 @@ final class ChatCardActions
     private function check(ChatUserInterface $user, ChatMessage $message, string $type, string $id, string $action, ChatCardActionKind $kind, ?string $contextKey, bool $api): array
     {
         $handler = $this->handlers()[$type] ?? null;
+        // Audit ZJK-1: a bot-only card type acts only in a card message of a bot that lists it (never in a person's
+        // message or automatic reply, nor in one shared before the type became bot-only).
         if (!$handler instanceof ChatCardActionHandlerInterface || preg_match(ChatCardText::ID_PATTERN, $id) !== 1 || $message->isDeleted()
+            || !$this->references->isHonoured($type, $message->getBotKey())
             || !in_array(['type' => $type, 'id' => $id], $this->references->cardTokens($message->getBody()), true)) {
             throw new ChatCardActionRefused(self::NOT_FOUND);
         }

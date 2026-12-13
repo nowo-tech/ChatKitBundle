@@ -148,7 +148,10 @@ a card action handler.
   `author.bot` is also true for bot cards. Clients that switch on `kind` should treat the new `card` like a text
   message without author.
 - Card types listed in a bot's `card_types` are refused to people (`card_not_allowed`), even when `canShare()` allows
-  them.
+  them, and show as the neutral chip in people's messages stored earlier.
+- **Automatic replies cannot hold typed cards any more** (`POST /chat/api/auto-reply` answers `422
+  card_not_allowed`). A reply saved earlier with a card is skipped when the author may not share it in the
+  conversation; ask such people to save their text again.
 - Rebuilt dock assets (`public/js/nowo-chat.js`, `public/css/nowo-chat.css`): run `assets:install` if you copy them.
 
 ## To 2.15.0

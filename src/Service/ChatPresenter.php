@@ -177,7 +177,7 @@ final readonly class ChatPresenter
                     $last->isBot(), $last->isSystem()   => mb_substr($this->botText($last), 0, 90),
                     // 2.7 (spec 259): a message of files only (its text is empty).
                     $last->getBody() === '' => $this->trans('chat.attachment.preview'),
-                    default                 => $this->plainText($last->getBody(), $viewer, 90, $conversation, $cardContext, $cardApi),
+                    default                 => $this->plainText($last->getBody(), $viewer, 90, $conversation, $cardContext, $cardApi, $last->getBotKey()),
                 },
                 'buzz'       => $last->isBuzz(),
                 'pin'        => $last->isPinLine(),
@@ -269,7 +269,7 @@ final readonly class ChatPresenter
         // #references: cards the viewer may open, the neutral chip for the rest; empty slots without a viewer.
         $filled = $bot || $system || $message->isDeleted() || !$this->references instanceof ChatReferences
             ? ['html' => $this->markdown->htmlOf($message), 'references' => [], 'pending' => false]
-            : $this->references->fill($this->markdown->htmlOf($message), $message->getBody(), $viewer, $message->getConversation(), $cardContext, $cardApi);
+            : $this->references->fill($this->markdown->htmlOf($message), $message->getBody(), $viewer, $message->getConversation(), $cardContext, $cardApi, $message->getBotKey());
 
         return [
             'id'              => $message->getId(),
@@ -446,10 +446,10 @@ final readonly class ChatPresenter
     /**
      * Plain text of a message for the viewer (#references as the viewer may see them).
      */
-    private function plainText(string $body, ChatUserInterface $viewer, int $maxLength, ?ChatConversation $conversation = null, ?string $cardContext = null, bool $cardApi = false): string
+    private function plainText(string $body, ChatUserInterface $viewer, int $maxLength, ?ChatConversation $conversation = null, ?string $cardContext = null, bool $cardApi = false, ?string $botKey = null): string
     {
         return $this->references instanceof ChatReferences
-            ? $this->references->plainText($this->markdown, $body, $viewer, $maxLength, null, $conversation, $cardContext, $cardApi)
+            ? $this->references->plainText($this->markdown, $body, $viewer, $maxLength, null, $conversation, $cardContext, $cardApi, $botKey)
             : $this->markdown->plainText($body, $maxLength);
     }
 

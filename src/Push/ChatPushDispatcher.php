@@ -195,7 +195,7 @@ final readonly class ChatPushDispatcher
             $preview && $recipientPreview && $message->getBody() === '' => $this->translator->trans('chat.attachment.preview', [], 'NowoChatKitBundle', $locale),
             // `push_preview`: message text on lock screens only when the application opts in and the recipient keeps it.
             $preview && $recipientPreview => $this->references instanceof ChatReferences
-                ? $this->references->plainText($this->markdown, $message->getBody(), $recipient, 140, $locale, $message->getConversation())
+                ? $this->references->plainText($this->markdown, $message->getBody(), $recipient, 140, $locale, $message->getConversation(), botKey: $message->getBotKey())
                 : $this->markdown->plainText($message->getBody(), 140),
             default => $this->translator->trans('chat.new_message', [], 'NowoChatKitBundle', $locale),
         };
