@@ -1,7 +1,7 @@
 # Feature specification: bot cards, thread replies and card actions (2.16.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Implemented (2.16.0, unreleased)
+**Status**: Implemented (2.16.0); FR-017 in 2.17.0 (unreleased)
 **Request**: Beacon `specs/275-issue-alerts-chat-channels` T008 (issue alerts in organisation chat channels): post an
 alert card as a bot, follow-ups as thread replies, *Resolve* / *Assign* from the card, the card kept current in place.
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md) · **Reference**: [`docs/USAGE.md`](../../docs/USAGE.md#bot-cards-and-card-actions-216)
@@ -19,6 +19,8 @@ rendered per viewer by the host's card provider (2.6).
 - **US-03 (P1)**: a triager resolves or assigns the issue from the card; every open viewer sees the new state.
 - **US-04 (P2)**: the alert card shows the issue's current status without new messages (in-place update).
 - **US-05 (P2)**: each tenant names its bot.
+- **US-06 (P1, 2.17)**: a triager acts on an issue card with *Resolve*, *Archive*, *Assign*, *Analyze with AI* and
+  *Open issue*; on a phone (390 px) two show inline and the rest are one keyboard-reachable "More" menu away.
 
 ## Functional requirements
 
@@ -41,6 +43,16 @@ rendered per viewer by the host's card provider (2.6).
   current options; one run per key; handler failures `card_action_failed`; card refreshed after a run.
 - **FR-ACT-003**: bot names show as the author in the timeline, list, push, notification previews and search; the
   client API exposes `author.bot`, `author.botKey`, `cardRevision`.
+
+- **FR-017** (2.17, Beacon spec 275 FR-017): a card holds **at most 5 actions** (`ChatCard::MAX_ACTIONS`, was 3),
+  enforced where the cap lives (the `ChatCard` model keeps the first 5; a sixth is never rendered and the action route
+  refuses it with `card_action_forbidden`). `post` / `select` actions the type's handler `isAllowed()` refuses for the
+  reader are dropped at render (`ChatCards::render()`), so they never show, inline, in the menu or in the client API.
+  The dock shows the first N inline (N = 3, or 2 when the card is narrow, by a CSS container query) and the rest in an
+  accessible **More** menu (button with `aria-haspopup` / `aria-expanded`, `popover="auto"`, `focusgroup="menu"`;
+  Enter / Space / arrows / Home / End / Escape with focus return; works at 390 px). A menu item follows exactly the
+  inline path (same route, CSRF header, required `Idempotency-Key`, `isAllowed()`, select options, `handle()`). The
+  client API v1 keeps `card.actions` flat; clients render their own overflow.
 
 ## Success criteria
 

@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Model\ChatReference;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+use function array_map;
 use function str_repeat;
 
 /**
@@ -49,12 +50,16 @@ final class ChatCardModelTest extends TestCase
             new ChatCardAction('request_access', 'Request access', ChatCardActionKind::RequestAccess, '/b', true),
             new ChatCardAction('host', 'More', ChatCardActionKind::Host, '/c'),
             new ChatCardAction('extra', 'Extra', ChatCardActionKind::Host, '/d'),
+            ChatCardAction::post('resolve', 'Resolve'),
+            ChatCardAction::select('sixth', 'Sixth'),
         ];
         $card = new ChatCard(ChatCardState::Locked, " Title\u{2066} ", 'Sub', 'Badge', 'pink', $facts, $actions);
         self::assertSame('Title', $card->title);
         self::assertSame('neutral', $card->tone);
         self::assertCount(ChatCard::MAX_FACTS, $card->facts);
-        self::assertCount(ChatCard::MAX_ACTIONS, $card->actions);
+        // 2.17 (FR-017): five actions kept, in order; the sixth is dropped.
+        self::assertSame(['open', 'request_access', 'host', 'extra', 'resolve'], array_map(static fn (ChatCardAction $action): string => $action->key, $card->actions));
+        self::assertCount(5, $card->toArray()['actions']);
         self::assertSame(ChatCardFact::VALUE_MAX, mb_strlen($card->facts[1]->value));
         self::assertSame(['state' => 'locked', 'facts' => [['label' => 'A', 'value' => '1']], 'actions' => [['key' => 'open', 'label' => 'Open', 'kind' => 'open', 'url' => '/a', 'dialog' => false]]], ['state' => $card->toArray()['state'], 'facts' => [$card->toArray()['facts'][0]], 'actions' => [$card->toArray()['actions'][0]]]);
         self::assertSame('success', (new ChatCard(ChatCardState::Open, 'T', tone: 'success'))->tone);

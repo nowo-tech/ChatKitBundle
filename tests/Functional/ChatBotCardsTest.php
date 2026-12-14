@@ -100,7 +100,7 @@ final class ChatBotCardsTest extends DatabaseTestCase
         self::assertSame('alerts', $message['authorBot']);
         self::assertSame(1, $message['cardRevision']);
         self::assertStringContainsString(TestAlertCardProvider::TITLE, $message['html']);
-        self::assertStringContainsString('<button type="button" class="nowo-chat-card__action nowo-chat-card__action--post" data-card-action="resolve" data-card-run="post">Resolve</button>', $message['html']);
+        self::assertStringContainsString('<button type="button" class="nowo-chat-card__action nowo-chat-card__action--post" data-card-action="resolve" data-card-slot="0" data-card-run="post">Resolve</button>', $message['html']);
         self::assertStringContainsString('data-card-run="select" aria-expanded="false">Assign</button>', $message['html']);
         self::assertStringContainsString('href="/issues/a1"', $message['html']);
         $list = $this->getJson('/chat/api/conversations')['conversations'][0]['lastMessage'];

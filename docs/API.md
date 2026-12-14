@@ -187,12 +187,15 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
   - Anything else is `{type: "reference", visible: false, text: "Content not visible"}`, with no type, id or title.
   - **2.6 typed cards** (spec 259) keep this shape, so a 2.5 client shows a chip. A visible card also has
     `card: {state, facts, actions}`: `state` is `open` or `locked`; `facts` are at most 4 `{label, value}`; `actions`
-    are at most 3 `{key, label, kind, url, dialog}` with `kind` `open`, `request_access` or `host` and a same-origin
+    are at most 5 (2.17; 3 before) `{key, label, kind, url, dialog}` with `kind` `open`, `request_access` or `host` and a same-origin
     path in `url` (a web page of the host: open it in a webview or the browser). `url` of the reference is `null`.
     Cards are rendered for the reader with the API scope and the request's context. Read `card` only when
     `me.features.cards` is `true`; unknown keys must be ignored.
   - **2.16 action kinds `post` and `select`** (Beacon spec 275) have an empty `url`: they run through the web dock's
     card action route only (session and CSRF). Show them read-only, or open the item another way.
+  - **2.17 (Beacon spec 275 FR-017):** `actions` stays a **flat**, ordered list (no slot or menu field). The web dock
+    shows the first 3 inline (2 on a narrow card) and the rest in a "More" menu; a client renders its own overflow the
+    same way (keep the order). `post` / `select` actions the host's handler refuses for the caller are already left out.
   - References inside code are never resolved, and their titles are never shown.
 - Deleted messages have `body: null`. Bot and system lines are one translated paragraph.
 - **2.16 bot cards** have `kind: "card"`, `author.uuid: null`, `author.bot: true`, `author.botKey` (the configured bot)

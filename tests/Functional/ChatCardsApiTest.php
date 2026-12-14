@@ -132,7 +132,7 @@ final class ChatCardsApiTest extends DatabaseTestCase
         assert($stored instanceof ChatMessage);
         self::assertSame("the DB #[…](vault_item:v2)\n\n#[…](vault_item:v1)\n\n#[…](note:n1)", $stored->getBody(), 'neutral titles only');
         self::assertStringContainsString('nowo-chat-card--open', $sent['html']);
-        self::assertStringContainsString('<a class="nowo-chat-card__action nowo-chat-card__action--open" href="/vault/v1" data-card-action="open">Open</a>', $sent['html']);
+        self::assertStringContainsString('<a class="nowo-chat-card__action nowo-chat-card__action--open" href="/vault/v1" data-card-action="open" data-card-slot="0">Open</a>', $sent['html']);
         self::assertTrue($sent['hasCards']);
         self::assertSame(['vault_item:v2', 'vault_item:v1', 'note:n1'], array_map(static fn (array $ref): string => $ref['type'] . ':' . $ref['id'], $sent['references']));
         self::assertSame('open', $sent['references'][0]['card']['state']);

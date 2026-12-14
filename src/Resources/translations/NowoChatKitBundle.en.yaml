@@ -66,6 +66,8 @@ chat:
   mention_list: 'Mention someone'
   reference_restricted: 'Content not visible'
   card_secret: '🔑 Shared a secret'
+  card_more: 'More'
+  card_more_actions: 'More actions'
   card_not_allowed: 'A card in this message cannot be shared here.'
   composer_cards: 'Cards to send'
   card_remove: 'Remove card'

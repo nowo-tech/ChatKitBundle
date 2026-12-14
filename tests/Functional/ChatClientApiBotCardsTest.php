@@ -91,4 +91,26 @@ final class ChatClientApiBotCardsTest extends DatabaseTestCase
         self::assertSame(TestAlertCardProvider::TITLE, $bot['title']);
         self::assertSame(['resolve', 'assign', 'open'], array_column($bot['card']['actions'], 'key'));
     }
+
+    public function testFiveActionsStayAFlatListWithoutTheRefusedOnes(): void
+    {
+        // 2.17 (FR-017): the client API lists at most 5 actions, flat (clients render their own overflow), and never
+        // one the host's isAllowed() refuses.
+        $ana                                   = $this->user('Ana');
+        $dm                                    = $this->get(ChatService::class)->openDirect($ana, $this->user('Luis'));
+        $store                                 = $this->get(TestAlertStore::class);
+        $store->roles[$ana->getChatPublicId()] = 'triage';
+        $store->wide                           = true;
+        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ], null, 'tok-ana');
+        $this->get(ChatBotCardsInterface::class)->post($dm->getUuid(), 'alerts', 'alert', 'a1');
+        $url = '/api/chat/v1/conversations/' . $dm->getUuid() . '/messages';
+
+        $card = $this->ok('GET', $url, 'ana')['messages'][0]['body']['blocks'][0]['tokens'][0]['card'];
+        self::assertSame(['resolve', 'archive', 'assign', 'analyze', 'open'], array_column($card['actions'], 'key'));
+        self::assertSame(['key' => 'analyze', 'label' => 'Analyze with AI', 'kind' => 'post', 'url' => '', 'dialog' => false], $card['actions'][3]);
+
+        $store->refused = ['archive', 'analyze'];
+        $card           = $this->ok('GET', $url, 'ana')['messages'][0]['body']['blocks'][0]['tokens'][0]['card'];
+        self::assertSame(['resolve', 'assign', 'open'], array_column($card['actions'], 'key'));
+    }
 }

@@ -1316,7 +1316,8 @@ components:
               value: { type: string }
         actions:
           type: array
-          maxItems: 3
+          maxItems: 5
+          description: 2.17 (FR-017) at most 5, flat and ordered; clients render their own overflow menu. Actions the host refuses are left out.
           items:
             type: object
             required: [key, label, kind, url, dialog]

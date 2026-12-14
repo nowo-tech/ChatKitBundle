@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatApiError } from '../src/api';
-import { cardActionError, wireCardRuns, type CardActionHost } from '../src/card-actions';
+import { cardActionError, wireCardMenus, wireCardRuns, type CardActionHost } from '../src/card-actions';
 
 const i18n = { card_action_forbidden: 'Not allowed', card_action_invalid_value: 'Not an option', card_action_failed: 'Failed', card_action_no_options: 'No options', card_action_choose: 'Choose…' };
 
@@ -154,5 +154,273 @@ describe('card actions (2.16)', () => {
     expect(dock.notices).toEqual(['No options', 'Not allowed']);
     expect(assign.disabled).toBe(false);
     expect(bubble.querySelector('select')).toBeNull();
+  });
+});
+
+/** The server's markup of a card with five actions (ChatReferences::cardHtml(), 2.17). */
+function wideCard(): HTMLElement {
+  const bubble = document.createElement('div');
+  bubble.className = 'nowo-chat-bubble';
+  const action = (key: string, label: string, slot: number, run: string | null, menu: boolean): string =>
+    run === null
+      ? `<a class="nowo-chat-card__action nowo-chat-card__action--open${menu ? ' nowo-chat-card__menu-item' : ''}" href="/issues/a1" data-card-action="${key}" data-card-slot="${slot}">${label}</a>`
+      : `<button type="button" class="nowo-chat-card__action nowo-chat-card__action--${run}${menu ? ' nowo-chat-card__menu-item' : ''}" data-card-action="${key}" data-card-slot="${slot}" data-card-run="${run}"${run === 'select' && !menu ? ' aria-expanded="false"' : ''}>${label}</button>`;
+  const all: [string, string, string | null][] = [
+    ['resolve', 'Resolve', 'post'],
+    ['archive', 'Archive', 'post'],
+    ['assign', 'Assign', 'select'],
+    ['analyze', 'Analyze with AI', 'post'],
+    ['open', 'Open issue', null],
+  ];
+  bubble.innerHTML =
+    '<span class="nowo-chat-card" data-card-type="alert" data-card-id="a1"><span class="nowo-chat-card__actions" data-card-actions="5">' +
+    all.map(([key, label, run], slot) => action(key, label, slot, run, false)).join('') +
+    '<button type="button" class="nowo-chat-card__more" data-card-more aria-haspopup="menu" aria-expanded="false">More</button>' +
+    '<span class="nowo-chat-card__menu" popover="auto" data-card-menu><span class="nowo-chat-card__menu-list" focusgroup="menu nomemory" aria-label="More actions">' +
+    all
+      .slice(2)
+      .map(([key, label, run], index) => action(key, label, index + 2, run, true))
+      .join('') +
+    '</span></span></span></span>';
+  document.body.append(bubble);
+  return bubble;
+}
+
+/** jsdom has no Popover API: open state, `toggle` events and `popovertarget` / `commandfor` clicks, as a browser does. */
+function installPopover(): () => void {
+  const open = new WeakSet<HTMLElement>();
+  const toggle = (element: HTMLElement, state: 'open' | 'closed'): void => {
+    if (open.has(element) === (state === 'open')) {
+      return;
+    }
+    // jsdom never focuses inside a `[popover]`: an open one drops the attribute until it closes.
+    if (state === 'open') {
+      open.add(element);
+      element.removeAttribute('popover');
+    } else {
+      open.delete(element);
+      element.setAttribute('popover', 'auto');
+    }
+    element.dispatchEvent(Object.assign(new Event('toggle'), { newState: state }));
+  };
+  const proto = HTMLElement.prototype as unknown as Record<string, unknown>;
+  proto.showPopover = function (this: HTMLElement) {
+    toggle(this, 'open');
+  };
+  proto.hidePopover = function (this: HTMLElement) {
+    toggle(this, 'closed');
+  };
+  const invoke = (event: Event): void => {
+    const invoker = (event.target as HTMLElement).closest('[popovertarget], [commandfor]');
+    const target = invoker === null ? null : document.getElementById(invoker.getAttribute('popovertarget') ?? invoker.getAttribute('commandfor') ?? '');
+    if (target !== null) {
+      toggle(target, open.has(target) ? 'closed' : 'open');
+    }
+  };
+  document.addEventListener('click', invoke);
+  return () => {
+    delete proto.showPopover;
+    delete proto.hidePopover;
+    document.removeEventListener('click', invoke);
+  };
+}
+
+const keydown = (target: Element, key: string): KeyboardEvent => {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  target.dispatchEvent(event);
+  return event;
+};
+
+describe('card "More" menu (2.17, FR-017)', () => {
+  let uninstall: () => void = () => undefined;
+
+  afterEach(() => {
+    uninstall();
+    document.body.replaceChildren();
+  });
+
+  it('is a menu button: keyboard open enters it, arrows move, Escape closes and returns focus', () => {
+    uninstall = installPopover();
+    const bubble = wideCard();
+    wireCardMenus(bubble);
+    wireCardMenus(bubble);
+    const more = bubble.querySelector<HTMLButtonElement>('[data-card-more]') as HTMLButtonElement;
+    const menu = bubble.querySelector<HTMLElement>('[data-card-menu]') as HTMLElement;
+    const list = menu.querySelector('[focusgroup]') as HTMLElement;
+    const items = [...menu.querySelectorAll<HTMLElement>('.nowo-chat-card__menu-item')];
+    expect(menu.id).toMatch(/^nowo-chat-card-menu-\d+$/);
+    expect(more.getAttribute('popovertarget')).toBe(menu.id);
+    expect(more.getAttribute('aria-haspopup')).toBe('menu');
+    // Without native focusgroup: the inferred roles, one tab stop.
+    expect(list.getAttribute('role')).toBe('menu');
+    expect(items.map((item) => [item.getAttribute('role'), item.tabIndex])).toEqual([
+      ['menuitem', -1],
+      ['menuitem', -1],
+      ['menuitem', -1],
+    ]);
+    // A wide card shows `assign` inline: CSS hides its copy in the menu, so the keyboard skips it.
+    (items[0] as HTMLElement).style.display = 'none';
+
+    more.focus();
+    expect(keydown(more, 'ArrowDown').defaultPrevented).toBe(true);
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(items[1]);
+    keydown(items[1] as HTMLElement, 'ArrowDown');
+    expect(document.activeElement).toBe(items[2]);
+    keydown(items[2] as HTMLElement, 'ArrowDown');
+    expect(document.activeElement).toBe(items[1]);
+    keydown(items[1] as HTMLElement, 'ArrowUp');
+    expect(document.activeElement).toBe(items[2]);
+    keydown(items[2] as HTMLElement, 'Home');
+    expect(document.activeElement).toBe(items[1]);
+    keydown(items[1] as HTMLElement, 'End');
+    expect(document.activeElement).toBe(items[2]);
+    keydown(items[2] as HTMLElement, 'ArrowUp');
+    expect(document.activeElement).toBe(items[1]);
+    expect(keydown(items[1] as HTMLElement, 'a').defaultPrevented).toBe(false);
+    // ArrowDown on the trigger of an open menu enters it again.
+    more.focus();
+    keydown(more, 'ArrowDown');
+    expect(document.activeElement).toBe(items[1]);
+    expect(keydown(items[1] as HTMLElement, 'Escape').defaultPrevented).toBe(true);
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(more);
+
+    // Enter and Space: the native click toggles it, and a keyboard open enters the menu.
+    keydown(more, 'Enter');
+    more.click();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(items[1]);
+    // Tab leaves the menu and closes it (no focus trap).
+    keydown(items[1] as HTMLElement, 'Tab');
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    keydown(more, ' ');
+    more.click();
+    expect(document.activeElement).toBe(items[1]);
+    more.click();
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+
+    // A pointer open stays on the trigger; hovering an item focuses it.
+    more.dispatchEvent(new Event('pointerdown'));
+    more.focus();
+    more.click();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    expect(document.activeElement).toBe(more);
+    items[2]?.dispatchEvent(new Event('pointermove', { bubbles: true }));
+    expect(document.activeElement).toBe(items[2]);
+    items[2]?.dispatchEvent(new Event('pointermove', { bubbles: true }));
+    list.dispatchEvent(new Event('pointermove', { bubbles: true }));
+    expect(document.activeElement).toBe(items[2]);
+    // A click on the menu outside an item keeps it open; an item closes it and focus goes back to "More".
+    list.click();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    (items[2] as HTMLAnchorElement).addEventListener('click', (event) => event.preventDefault());
+    items[2]?.click();
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(more);
+  });
+
+  it('runs a menu action exactly like the inline one, and opens a select in place of "More"', async () => {
+    uninstall = installPopover();
+    const bubble = wideCard();
+    const dock = host({ runCardAction: vi.fn(async () => ({ notice: 'Analyzed', replayed: false })) });
+    wireCardMenus(bubble);
+    wireCardRuns(bubble, 'c', 'm', dock);
+    const more = bubble.querySelector<HTMLButtonElement>('[data-card-more]') as HTMLButtonElement;
+    const item = (key: string): HTMLButtonElement => bubble.querySelector<HTMLButtonElement>(`.nowo-chat-card__menu-item[data-card-action="${key}"]`) as HTMLButtonElement;
+
+    keydown(more, 'ArrowDown');
+    item('analyze').click();
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(more);
+    await flush();
+    expect(dock.runCardAction).toHaveBeenCalledTimes(1);
+    const [target, value, key] = vi.mocked(dock.runCardAction).mock.calls[0] as [unknown, unknown, string];
+    expect(target).toEqual({ conversation: 'c', message: 'm', type: 'alert', id: 'a1', action: 'analyze' });
+    expect(value).toBeNull();
+    expect(key.length).toBeGreaterThan(8);
+    expect(dock.notices).toEqual(['Analyzed']);
+
+    // The inline twin of the same action sends the same request with its own fresh key.
+    bubble.querySelector<HTMLButtonElement>('.nowo-chat-card__actions > [data-card-action="analyze"]')?.click();
+    await flush();
+    expect(vi.mocked(dock.runCardAction).mock.calls[1]?.[0]).toEqual(target);
+    expect(vi.mocked(dock.runCardAction).mock.calls[1]?.[2]).not.toBe(key);
+
+    // A `select` of the menu: the drop-down shows in place of "More", and focus comes back to it.
+    keydown(more, 'ArrowDown');
+    item('assign').click();
+    await flush();
+    const select = bubble.querySelector('select') as HTMLSelectElement;
+    expect(more.hidden).toBe(true);
+    expect(more.nextElementSibling).toBe(select);
+    expect(select.getAttribute('aria-label')).toBe('Assign');
+    expect(document.activeElement).toBe(select);
+    expect(item('assign').hasAttribute('aria-expanded')).toBe(false);
+    expect(dock.cardActionOptions).toHaveBeenCalledTimes(1);
+    select.value = 'm-ana';
+    select.dispatchEvent(new Event('change'));
+    await flush();
+    expect(more.hidden).toBe(false);
+    expect(document.activeElement).toBe(more);
+    expect(vi.mocked(dock.runCardAction).mock.calls[2]?.[0]).toEqual({ conversation: 'c', message: 'm', type: 'alert', id: 'a1', action: 'assign' });
+    expect(vi.mocked(dock.runCardAction).mock.calls[2]?.[1]).toBe('m-ana');
+
+    // Escape on that drop-down puts "More" back too.
+    item('assign').click();
+    await flush();
+    keydown(bubble.querySelector('select') as HTMLSelectElement, 'Escape');
+    expect(bubble.querySelector('select')).toBeNull();
+    expect(more.hidden).toBe(false);
+    expect(document.activeElement).toBe(more);
+  });
+
+  it('uses invoker commands and native focusgroup when the browser has them, and places the menu without anchor positioning', () => {
+    uninstall = installPopover();
+    const buttonProto = HTMLButtonElement.prototype as unknown as Record<string, unknown>;
+    const elementProto = HTMLElement.prototype as unknown as Record<string, unknown>;
+    buttonProto.command = '';
+    elementProto.focusGroup = '';
+    const supports = vi.spyOn(CSS, 'supports').mockReturnValue(false);
+    try {
+      const bubble = wideCard();
+      wireCardMenus(bubble);
+      const more = bubble.querySelector<HTMLButtonElement>('[data-card-more]') as HTMLButtonElement;
+      const menu = bubble.querySelector<HTMLElement>('[data-card-menu]') as HTMLElement;
+      expect(more.getAttribute('commandfor')).toBe(menu.id);
+      expect(more.getAttribute('command')).toBe('toggle-popover');
+      expect(more.hasAttribute('popovertarget')).toBe(false);
+      expect(menu.querySelector('[role]')).toBeNull();
+      more.click();
+      expect(menu.style.position).toBe('fixed');
+      expect(menu.style.top).toBe('4px');
+      // Native focusgroup moves focus itself: the script leaves the arrows alone.
+      const first = menu.querySelector<HTMLElement>('.nowo-chat-card__menu-item') as HTMLElement;
+      first.focus();
+      expect(keydown(first, 'ArrowDown').defaultPrevented).toBe(false);
+
+      supports.mockReturnValue(true);
+      more.click();
+      const other = wideCard();
+      wireCardMenus(other);
+      const otherMenu = other.querySelector<HTMLElement>('[data-card-menu]') as HTMLElement;
+      (other.querySelector('[data-card-more]') as HTMLButtonElement).click();
+      expect(otherMenu.style.position).toBe('');
+    } finally {
+      delete buttonProto.command;
+      delete elementProto.focusGroup;
+    }
+  });
+
+  it('keeps every action inline without the Popover API, and ignores a stray "More"', () => {
+    const bubble = wideCard();
+    const stray = document.createElement('span');
+    stray.className = 'nowo-chat-card';
+    stray.innerHTML = '<button type="button" data-card-more>More</button><span>no menu</span>';
+    bubble.append(stray);
+    wireCardMenus(bubble);
+    expect(bubble.querySelector('.nowo-chat-card__actions')?.classList.contains('nowo-chat-card__actions--flat')).toBe(true);
+    expect(bubble.querySelector('[data-card-menu]')?.id).toBe('');
+    expect(stray.querySelector('button')?.hasAttribute('data-card-more-wired')).toBe(false);
   });
 });

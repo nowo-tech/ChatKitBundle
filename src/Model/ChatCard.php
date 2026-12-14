@@ -21,8 +21,12 @@ final readonly class ChatCard
     /** Facts shown at most. */
     public const int MAX_FACTS = 4;
 
-    /** Actions shown at most. */
-    public const int MAX_ACTIONS = 3;
+    /**
+     * Actions kept at most (2.17, Beacon spec 275 FR-017: 5, was 3). Any further action is dropped here, so it is never
+     * rendered and the card action route refuses it (`card_action_forbidden`). The dock shows the first 3 (2 on a narrow
+     * card) inline and the rest in a "More" menu.
+     */
+    public const int MAX_ACTIONS = 5;
 
     /** Longest title (characters). */
     public const int TITLE_MAX = 120;
@@ -51,7 +55,7 @@ final readonly class ChatCard
      * @param string $badge Short status (plain text)
      * @param string $tone One of ChatReference::TONES (anything else is `neutral`)
      * @param iterable<ChatCardFact> $facts At most MAX_FACTS are kept
-     * @param iterable<ChatCardAction> $actions At most MAX_ACTIONS are kept
+     * @param iterable<ChatCardAction> $actions The first MAX_ACTIONS are kept, the rest dropped
      *
      * @throws InvalidArgumentException When the title is empty, or a fact / action has the wrong type
      */

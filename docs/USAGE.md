@@ -19,6 +19,7 @@
 - [References](#references)
 - [Typed cards and host slots (2.6)](#typed-cards-and-host-slots-26)
 - [Bot cards and card actions (2.16)](#bot-cards-and-card-actions-216)
+  - [Card action limits and the "More" menu (2.17)](#card-action-limits-and-the-more-menu-217)
 - [Attachments (2.7)](#attachments-27)
 - [Link previews](#link-previews)
 - [Profile pictures](#profile-pictures)
@@ -1207,7 +1208,7 @@ final class VaultItemCards implements ChatCardProviderInterface
   `viewerPublicId`, `conversationUuid`, `conversationKind`, `channelKey`, `contextKey` (client API context, null on the
   web) and `api` (true for Beacon Desktop).
 - **Text.** Every string is plain text (control and bidi characters removed, clipped); facts at most 4, actions at most
-  3; action URLs are same-origin paths (`/…`); an action with `dialog: true` opens in the dock's dialog.
+  5 (2.17; 3 before, see *Card action limits and the "More" menu*); action URLs are same-origin paths (`/…`); an action with `dialog: true` opens in the dock's dialog.
 - **Secrets.** With `isSecret(): true` the title never leaves the reader's own card: push, digest, previews and search
   read "🔑 Shared a secret" (`chat.card_secret`), even with `push_preview: true`; a reader who may not see the card reads
   "Content not visible".
@@ -1497,6 +1498,39 @@ A handler that throws is `422 card_action_failed` (logged by class name) and fre
 - A bot-only type is honoured only in a card message of a bot that lists it: in a person's message or automatic reply
   (for example one stored before the type became bot-only) it is the neutral chip and its actions answer 404 (audit
   ZJK-1).
+
+### Card action limits and the "More" menu (2.17)
+
+Beacon spec 275 FR-017 (an issue card with *Resolve*, *Archive*, *Assign*, *Analyze with AI* and *Open issue*).
+
+- **At most 5 actions per card** (`ChatCard::MAX_ACTIONS`, 3 before 2.17). A card keeps the first 5 actions your
+  `render()` lists, in order, and drops the rest: a sixth is never rendered, and the card action route refuses it
+  (`403 card_action_forbidden`) because it is not in the reader's card. Put the most used actions first.
+- **Refused actions never render.** For each `post` / `select` action of a reader's card, ChatKit asks your handler's
+  `isAllowed()` while rendering (an exception counts as a refusal and is logged by class name) and leaves out what it
+  refuses: inline, in the **More** menu and in the client API alike. The route still asks `isAllowed()` again before
+  `handle()`. Link actions (`open`, `request_access`, `host`) are your provider's own decision, and a card type without
+  a handler is rendered as is. Keep `isAllowed()` cheap: it runs once per handled action, card and reader for each
+  page of messages (batch your permission lookups per request if needed).
+- **Inline first, then "More".** The dock shows the first 3 actions inline, or 2 when the card is narrow (a CSS
+  container query on the card's actions, `max-width: 20rem`: a phone, a split dock), and lists the others in a **More**
+  menu right after them. The server renders each action inline with `data-card-slot` (0–4) and repeats the ones from
+  the third on as menu items; CSS shows every action in exactly one place, so no width is measured in script.
+- **The menu is a menu button.** `<button aria-haspopup="menu" aria-expanded>` and a `popover="auto"` holding a
+  `focusgroup="menu nomemory"` list (named *More actions*): Enter, Space or ArrowDown open it on the first item, a
+  pointer opens it without moving focus, ArrowUp / ArrowDown / Home / End move (wrapping), Escape closes it and puts
+  focus back on **More**, Tab leaves it, choosing an item closes it. Without native focusgroup the dock sets the
+  `menu` / `menuitem` roles and handles the arrows; without CSS anchor positioning it places the menu under **More**
+  from script; without the Popover API every action stays inline.
+- **Same path as inline.** A menu item is the same `post` button, `select` button or link as its inline twin: a `post`
+  sends the same request (`X-CSRF-TOKEN` header, a fresh required `Idempotency-Key`), a `select` loads the same options
+  and shows its native drop-down in place of **More** (Escape or a choice puts **More** back and focuses it), and the
+  server checks it in the same order before `handle()`. There is no other route.
+- **Labels.** `chat.card_more` (*More*) and `chat.card_more_actions` (*More actions*, the menu's accessible name) in
+  the `NowoChatKitBundle` domain; override them in your translations.
+- **Native clients.** The client API v1 keeps `card.actions` a **flat** list of at most 5 `{key, label, kind, url,
+  dialog}`, already filtered for the caller; it has no slot or menu field. Clients render their own overflow (for
+  example 2 or 3 buttons and a "More" sheet), keeping the list order.
 
 ## Attachments (2.7)
 

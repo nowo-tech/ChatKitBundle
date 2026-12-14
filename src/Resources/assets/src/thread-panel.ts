@@ -6,6 +6,7 @@
  * else is text (`textContent`), no inline style (CSP). A reply keeps its `Idempotency-Key` until it is sent, so a
  * retry after a lost answer posts it once.
  */
+import { wireCardMenus } from './card-actions';
 import { ChatApiError } from './api';
 import { h } from './dom';
 import { exactTimeLabel, t, timeLabel } from './format';
@@ -184,6 +185,8 @@ export class ThreadPanel {
       // eslint-disable-next-line no-restricted-syntax -- sanitised on the server, see ChatMarkdownRenderer
       bubble.innerHTML = message.html;
       stripReservedAttributes(bubble);
+      // 2.17 (FR-017): a card's "More" menu works in the thread panel too.
+      wireCardMenus(bubble);
     }
     const time = h('time', { datetime: message.createdAt, title: exactTimeLabel(message.createdAt, locale), text: timeLabel(message.createdAt, locale) });
     // 2.15 (audit ZFP-I2): the message's files under its text; a reply of files only shows no empty bubble.
