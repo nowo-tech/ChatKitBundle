@@ -5,11 +5,19 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
 use Nowo\ChatKitBundle\Contract\ChatBotCardsInterface;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
+use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatService;
+use Nowo\ChatKitBundle\Tests\Support\Card\TestAlertCardProvider;
 use Nowo\ChatKitBundle\Tests\Support\Card\TestAlertStore;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
+
+use function array_column;
+use function json_encode;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * 2.16 (Beacon spec 275): a bot card in the client API v1 — `author.bot` true with the bot's key and name, the card's
@@ -57,5 +65,30 @@ final class ChatClientApiBotCardsTest extends DatabaseTestCase
             ['key' => 'assign', 'label' => 'Assign', 'kind' => 'select', 'url' => '', 'dialog' => false],
             ['key' => 'open', 'label' => 'Open', 'kind' => 'open', 'url' => '/issues/a1', 'dialog' => false],
         ], $card['actions']);
+    }
+
+    public function testALegacyPersonRowWithABotOnlyCardIsNotVisible(): void
+    {
+        // Audit ZJK-6: a person's message holding the bot-only `alert` card (stored before the type became bot-only)
+        // renders the neutral placeholder in the client API, while the bot's own card renders in full.
+        $ana                                                              = $this->user('Ana');
+        $dm                                                               = $this->get(ChatService::class)->openDirect($ana, $this->user('Luis'));
+        $this->get(TestAlertStore::class)->roles[$ana->getChatPublicId()] = 'triage';
+        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ], null, 'tok-ana');
+        $body   = '#[…](alert:a1)';
+        $legacy = new ChatMessage($dm, $ana, $body, $this->get(ChatMarkdownRenderer::class)->render($body));
+        $this->em->persist($legacy);
+        $this->em->flush();
+        $this->get(ChatBotCardsInterface::class)->post($dm->getUuid(), 'alerts', 'alert', 'a1');
+
+        $messages = $this->ok('GET', '/api/chat/v1/conversations/' . $dm->getUuid() . '/messages', 'ana')['messages'];
+        $byKind   = array_column($messages, null, 'kind');
+        $person   = $byKind['text']['body']['blocks'][0]['tokens'][0];
+        self::assertSame(['type' => 'reference', 'visible' => false, 'text' => 'Content not visible'], $person);
+        self::assertStringNotContainsString(TestAlertCardProvider::TITLE, json_encode($byKind['text'], JSON_THROW_ON_ERROR));
+        $bot = $byKind['card']['body']['blocks'][0]['tokens'][0];
+        self::assertTrue($bot['visible']);
+        self::assertSame(TestAlertCardProvider::TITLE, $bot['title']);
+        self::assertSame(['resolve', 'assign', 'open'], array_column($bot['card']['actions'], 'key'));
     }
 }

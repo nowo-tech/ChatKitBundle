@@ -84,12 +84,14 @@ final readonly class ChatMessageTokens
      * @param ChatUserInterface $viewer The reader
      * @param ChatConversation|null $conversation 2.6: the message's conversation (typed cards are rendered in it)
      * @param string|null $contextKey 2.6: the client API context of the request
+     * @param string|null $botKey 2.16.1 (audit ZJK-6): the bot that posted the message; null for a person (a bot-only
+     *                            card type is then not visible)
      *
      * @return array{format: string, blocks: list<array<string, mixed>>}
      */
-    public function of(string $body, ChatUserInterface $viewer, ?ChatConversation $conversation = null, ?string $contextKey = null): array
+    public function of(string $body, ChatUserInterface $viewer, ?ChatConversation $conversation = null, ?string $contextKey = null, ?string $botKey = null): array
     {
-        return ['format' => self::FORMAT, 'blocks' => $this->blocks($body, $this->references?->cardsFor($viewer, $body, $conversation, $contextKey) ?? [])];
+        return ['format' => self::FORMAT, 'blocks' => $this->blocks($body, $this->references?->cardsFor($viewer, $body, $conversation, $contextKey, botKey: $botKey) ?? [])];
     }
 
     /**
