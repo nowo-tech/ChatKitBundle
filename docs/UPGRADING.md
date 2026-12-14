@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.16.0](#to-2160)
 - [To 2.15.0](#to-2150)
 - [To 2.14.1](#to-2141)
 - [To 2.14.0](#to-2140)
@@ -121,6 +122,37 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.16.0
+
+From **2.15.2**. A minor release (Beacon spec 275: bot cards, thread replies and card actions). **No migration**: a
+bot card is a message row with the new `kind` value `card` (the column is a `varchar(16)`) and the bot snapshot and card
+revision in the existing JSON `meta` column. No new dependency; nothing changes until you configure `bots` or register
+a card action handler.
+
+**New (opt-in):**
+
+- `bots` profile node (see CONFIGURATION, *Bots*), `ChatBotCardsInterface` (post a card as a bot, optionally as a
+  thread reply; update it in place), `ChatBotIdentityProviderInterface` (name the bot per conversation),
+  `ChatCardActionHandlerInterface` with `ChatCardAction::post()` / `ChatCardAction::select()` (see USAGE, *Bot cards
+  and card actions*).
+- Two dock routes `…/cards/{type}/{id}/actions/{action}` (POST) and `…/actions/{action}/options` (GET) under the
+  existing `/chat/api` prefix and firewall.
+
+**Check if you rely on these:**
+
+- `ChatCardActionKind` has two new cases, `Post` and `Select`. A `match` over the enum without a default arm needs
+  them (only if you match on the kind yourself).
+- `ChatMessageView` has two new trailing constructor arguments (`botKey`, `cardRevision`, with defaults) and the
+  message JSON of the dock and the client API gains `authorBot` / `author.botKey` and `cardRevision` on bot cards only;
+  `author.bot` is also true for bot cards. Clients that switch on `kind` should treat the new `card` like a text
+  message without author.
+- Card types listed in a bot's `card_types` are refused to people (`card_not_allowed`), even when `canShare()` allows
+  them, and show as the neutral chip in people's messages stored earlier.
+- **Automatic replies cannot hold typed cards any more** (`POST /chat/api/auto-reply` answers `422
+  card_not_allowed`). A reply saved earlier with a card is skipped when the author may not share it in the
+  conversation; ask such people to save their text again.
+- Rebuilt dock assets (`public/js/nowo-chat.js`, `public/css/nowo-chat.css`): run `assets:install` if you copy them.
 
 ## To 2.15.0
 

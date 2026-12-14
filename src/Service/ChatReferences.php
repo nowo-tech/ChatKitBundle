@@ -6,11 +6,13 @@ namespace Nowo\ChatKitBundle\Service;
 
 use InvalidArgumentException;
 use LogicException;
+use Nowo\ChatKitBundle\Card\ChatBots;
 use Nowo\ChatKitBundle\Card\ChatCards;
 use Nowo\ChatKitBundle\Contract\ChatReferenceProviderInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Enum\ChatCardActionKind;
 use Nowo\ChatKitBundle\Model\ChatCard;
 use Nowo\ChatKitBundle\Model\ChatCardAction;
 use Nowo\ChatKitBundle\Model\ChatCardScope;
@@ -107,6 +109,7 @@ final class ChatReferences implements ResetInterface
      *
      * @param iterable<ChatReferenceProviderInterface> $providers The application's reference providers
      * @param ChatCards|null $cards 2.6 (spec 259): typed cards (their tokens share the reference grammar)
+     * @param ChatBots|null $bots 2.16 (Beacon spec 275): the bot-only card types (no person may share them)
      */
     public function __construct(
         #[AutowireIterator(ChatReferenceProviderInterface::TAG)]
@@ -114,6 +117,7 @@ final class ChatReferences implements ResetInterface
         private readonly ChatAccess $access,
         private readonly TranslatorInterface $translator,
         private readonly ?ChatCards $cards = null,
+        private readonly ?ChatBots $bots = null,
     ) {
     }
 
@@ -454,10 +458,12 @@ final class ChatReferences implements ResetInterface
      *                                            it every card is the neutral chip)
      * @param string|null $contextKey 2.6 (audit ZCI-L3): the client API context of the request
      * @param bool $api 2.6 (audit ZCI-L3): rendered for the client API
+     * @param string|null $botKey 2.16 (audit ZJK-1): the bot that posted the message ({@see ChatMessage::getBotKey()});
+     *                            null for a person: a bot-only card type is then the neutral chip
      *
      * @return array{html: string, references: list<array<string, mixed>>, pending: bool} The filled HTML, the readable cards and whether slots wait for a viewer
      */
-    public function fill(string $html, string $body, ?ChatUserInterface $viewer, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = false): array
+    public function fill(string $html, string $body, ?ChatUserInterface $viewer, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = false, ?string $botKey = null): array
     {
         if (!str_contains($html, self::SLOT)) {
             return ['html' => $html, 'references' => [], 'pending' => false];
@@ -466,7 +472,7 @@ final class ChatReferences implements ResetInterface
             return ['html' => $html, 'references' => [], 'pending' => true];
         }
         $tokens   = self::parse($body);
-        $cards    = $this->resolveFor($viewer, $tokens, $this->cardScope($viewer, $conversation, $contextKey, $api));
+        $cards    = $this->honoured($this->resolveFor($viewer, $tokens, $this->cardScope($viewer, $conversation, $contextKey, $api)), $botKey);
         $readable = [];
         $index    = 0;
         // Paragraphs holding only cards (and spaces / line breaks): full-width cards; cards within text stay compact chips.
@@ -502,14 +508,16 @@ final class ChatReferences implements ResetInterface
      *                                            card reads "Content not visible")
      * @param string|null $contextKey 2.6 (audit ZCI-L3): the client API context of the request
      * @param bool $api 2.6 (audit ZCI-L3): rendered for the client API
+     * @param string|null $botKey 2.16 (audit ZJK-1): the bot that posted the message; null for a person (a bot-only
+     *                            card type then reads "Content not visible")
      *
      * @return string The plain text
      */
-    public function plainText(ChatMarkdownRenderer $markdown, string $body, ChatUserInterface $viewer, int $maxLength, ?string $locale = null, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = false): string
+    public function plainText(ChatMarkdownRenderer $markdown, string $body, ChatUserInterface $viewer, int $maxLength, ?string $locale = null, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = false, ?string $botKey = null): string
     {
         $body = self::safeTitles($body);
         if (preg_match(self::TOKEN, $body) === 1) {
-            $cards = $this->resolveFor($viewer, self::parse($body), $this->cardScope($viewer, $conversation, $contextKey, $api));
+            $cards = $this->honoured($this->resolveFor($viewer, self::parse($body), $this->cardScope($viewer, $conversation, $contextKey, $api)), $botKey);
             // 1.37 (audit VA2-2): a token inside a code span or block is text as written, never resolved (as validate() and
             // neutralizeFor() treat it).
             $body = (string) preg_replace_callback(self::CODE_OR_TOKEN, function (array $match) use ($cards, $locale): string {
@@ -774,6 +782,31 @@ final class ChatReferences implements ResetInterface
     }
 
     /**
+     * 2.16 (audit ZJK-1): whether a card of this type may show in a message posted by `$botKey` (null: a person). A
+     * bot-only type shows only in a card message of a bot that lists it: never in a person's message or automatic
+     * reply, including old messages that shared the type before it became bot-only.
+     *
+     * @param string $type The card type
+     * @param string|null $botKey The bot that posted the message; null for a person
+     */
+    public function isHonoured(string $type, ?string $botKey): bool
+    {
+        return $this->bots?->isBotOnly($type) !== true || ($botKey !== null && $this->bots->mayPost($botKey, $type));
+    }
+
+    /**
+     * 2.16 (audit ZJK-1): the resolved references without the bot-only cards the message's author may not show.
+     *
+     * @param array<string, ChatReference> $resolved `type:id` => reference
+     *
+     * @return array<string, ChatReference>
+     */
+    private function honoured(array $resolved, ?string $botKey): array
+    {
+        return array_filter($resolved, fn (ChatReference $reference): bool => !$reference->card instanceof ChatCard || $this->isHonoured($reference->type, $botKey));
+    }
+
+    /**
      * 2.6: the cards of the tokens the reader may see in the scope (cached per scope for the request).
      *
      * @param list<array{title: string, type: string, id: string}> $tokens Card tokens
@@ -837,7 +870,8 @@ final class ChatReferences implements ResetInterface
                 continue;
             }
             $asked[$key] = true;
-            if (!$cards->canShare($scope, $token['type'], $token['id'])) {
+            // 2.16 (Beacon spec 275): a bot's card type is never shared by a person, whatever canShare() answers.
+            if ($this->bots?->isBotOnly($token['type']) === true || !$cards->canShare($scope, $token['type'], $token['id'])) {
                 throw new InvalidArgumentException(self::CARD_NOT_ALLOWED);
             }
         }
@@ -887,7 +921,10 @@ final class ChatReferences implements ResetInterface
         foreach ($card->facts as $fact) {
             $facts .= '<span class="nowo-chat-card__fact" role="listitem"><span class="nowo-chat-card__fact-label">' . $this->escape($fact->label) . '</span> <span class="nowo-chat-card__fact-value">' . $this->escape($fact->value) . '</span></span>';
         }
-        $actions = implode('', array_map(fn (ChatCardAction $action): string => '<a class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" href="' . $this->escape($action->url) . '" data-card-action="' . $action->key . '"' . ($action->dialog ? ' data-card-dialog' : '') . '>' . $this->escape($action->label) . '</a>', $card->actions));
+        // 2.16 (Beacon spec 275): `post` / `select` actions are buttons the dock sends to the card action route (no URL).
+        $actions = implode('', array_map(fn (ChatCardAction $action): string => $action->kind->isHandled()
+            ? '<button type="button" class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" data-card-action="' . $action->key . '" data-card-run="' . $action->kind->value . '"' . ($action->kind === ChatCardActionKind::Select ? ' aria-expanded="false"' : '') . '>' . $this->escape($action->label) . '</button>'
+            : '<a class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" href="' . $this->escape($action->url) . '" data-card-action="' . $action->key . '"' . ($action->dialog ? ' data-card-dialog' : '') . '>' . $this->escape($action->label) . '</a>', $card->actions));
 
         return '<span class="nowo-chat-ref nowo-chat-card nowo-chat-card--' . $card->state->value . ($block ? ' nowo-chat-ref--block' : '') . '" data-ref-type="' . $this->escape($reference->type) . '" data-card-type="' . $this->escape($reference->type) . '" data-card-id="' . $this->escape($reference->id) . '" data-card-secret="' . ($type['secret'] ? '1' : '0') . '">'
             . '<span class="nowo-chat-card__head">' . $head . '</span>'

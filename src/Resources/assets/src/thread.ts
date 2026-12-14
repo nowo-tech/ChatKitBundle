@@ -5,6 +5,7 @@
  */
 import { ChatApiError, type ChatApi } from './api';
 import { authorBadges } from './badges';
+import { wireCardRuns } from './card-actions';
 import { h, prefersReducedMotion, setBadge } from './dom';
 import { applyFormat, type Format, formatHelp, QuickRepliesMenu, shortcutFormat } from './composer-tools';
 import { emojiPicker, insertAtCaret } from './emoji';
@@ -2145,6 +2146,15 @@ export class ThreadView {
       this.host.templates.fillIcons(bubble);
       // 2.6: card actions marked for the dialog open the host page in the dock's dialog.
       this.wireCardActions(bubble);
+      // 2.16 (Beacon spec 275): `post` / `select` card actions go to ChatKit's card action route.
+      if (this.host.config.cardActions !== undefined) {
+        wireCardRuns(bubble, this.summary.uuid, message.uuid, {
+          cardActionOptions: (target) => this.host.api.cardActionOptions(target),
+          runCardAction: (target, value, key) => this.host.api.runCardAction(target, value, key),
+          notify: (notice) => this.flashNotice(notice),
+          i18n,
+        });
+      }
       if (message.kind === 'auto') {
         // 1.11: an automatic reply says so (the icon is decorative; the label is read).
         article.classList.add('nowo-chat-msg--auto');

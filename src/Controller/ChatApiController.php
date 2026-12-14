@@ -1477,6 +1477,11 @@ final class ChatApiController extends AbstractController
             if (($text !== null && !is_string($text)) || !is_string($when)) {
                 throw new InvalidArgumentException('invalid_auto_reply');
             }
+            // 2.16 (audit ZJK-1): an automatic reply holds no typed card (it would be posted under the person's name in
+            // any conversation, without asking canShare() there; bot-only types never). Checked again when it is posted.
+            if ($text !== null && $this->references->cardTokens($text) !== []) {
+                throw new ChatApiException(ChatReferences::CARD_NOT_ALLOWED, Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
             // @igor-ignore - the caller's own settings row (a Doctrine entity), not a shared worker service.
             $mine->setAutoReply(true === ($payload['enabled'] ?? false), $text, $when, $date($payload['from'] ?? null), $date($payload['until'] ?? null), true === ($payload['mentions'] ?? false));
         } catch (InvalidArgumentException) {

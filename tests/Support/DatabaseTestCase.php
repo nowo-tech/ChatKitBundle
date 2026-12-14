@@ -31,7 +31,7 @@ abstract class DatabaseTestCase extends TestCase
 
     protected function setUp(): void
     {
-        $this->kernel = new TestKernel($this->chatKitConfig(), false, $this->sidebarProviders(), $this->grantReferences(), $this->twinPorts(), $this->authorBadges(), $this->hostTransactionRunner(), $this->runtimeSettings(), $this->uiKitContextMenus(), $this->hostFixtures(), null, $this->cardProviders(), $this->attachments(), $this->settingsProvider());
+        $this->kernel = new TestKernel($this->chatKitConfig(), false, $this->sidebarProviders(), $this->grantReferences(), $this->twinPorts(), $this->authorBadges(), $this->hostTransactionRunner(), $this->runtimeSettings(), $this->uiKitContextMenus(), $this->hostFixtures(), null, $this->cardProviders(), $this->attachments(), $this->settingsProvider(), $this->botCards());
         $this->kernel->boot();
         $em = $this->kernel->getContainer()->get(TestKernel::ENTITY_MANAGER_ALIAS);
         assert($em instanceof EntityManagerInterface);
@@ -111,6 +111,15 @@ abstract class DatabaseTestCase extends TestCase
      * 2.6 (spec 259): whether the kernel registers the test card, composer action and message menu slot providers.
      */
     protected function cardProviders(): bool
+    {
+        return false;
+    }
+
+    /**
+     * 2.16 (Beacon spec 275): whether the kernel registers the bot-only `alert` card, its action handler and the bot
+     * identity provider (the test's chatKitConfig() declares the `bots`).
+     */
+    protected function botCards(): bool
     {
         return false;
     }

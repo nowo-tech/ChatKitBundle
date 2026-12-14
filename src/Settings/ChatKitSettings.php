@@ -153,6 +153,7 @@ final class ChatKitSettings
         'attachments.files_tab'                            => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.files_tab', 'env' => null],
         'attachments.types'                                => ['type' => 'list', 'default' => ChatAttachmentTypes::DEFAULT_GROUPS, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.types', 'env' => null],
         'attachments.extra_types'                          => ['type' => 'map', 'default' => [], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.extra_types', 'env' => null],
+        'bots'                                             => ['type' => 'map', 'default' => [], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.bots', 'env' => null],
         'attachments.scan.unscannable'                     => ['type' => 'enum', 'default' => 'block', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.scan.unscannable', 'env' => null],
         'attachments.download.bind_session'                => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.download.bind_session', 'env' => null],
         'attachments.audit_downloads'                      => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.attachments.audit_downloads', 'env' => null],

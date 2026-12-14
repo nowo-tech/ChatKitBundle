@@ -140,7 +140,7 @@ final readonly class ChatDigestDispatcher
                     $last->isSystem() => mb_substr($this->presenter->botText($last), 0, 140),
                     // 2.7 (spec 259): a message of files only: the generic line (never a file name).
                     $last->getBody() === '' => $this->fileLine($user),
-                    default                 => $this->preview($last->getBody(), $user, $conversation),
+                    default                 => $this->preview($last->getBody(), $user, $conversation, $last->getBotKey()),
                 },
                 str_replace('{uuid}', $conversation->getUuid(), $urlTemplate),
             );
@@ -159,10 +159,10 @@ final readonly class ChatDigestDispatcher
         return $this->translator?->trans('chat.attachment.preview', [], 'NowoChatKitBundle', $user->getChatLocale()) ?? '📎';
     }
 
-    private function preview(string $body, ChatUserInterface $user, ChatConversation $conversation): string
+    private function preview(string $body, ChatUserInterface $user, ChatConversation $conversation, ?string $botKey): string
     {
         return $this->references instanceof ChatReferences
-            ? $this->references->plainText($this->markdown, $body, $user, 140, $user->getChatLocale(), $conversation)
+            ? $this->references->plainText($this->markdown, $body, $user, 140, $user->getChatLocale(), $conversation, botKey: $botKey)
             : $this->markdown->plainText($body, 140);
     }
 }

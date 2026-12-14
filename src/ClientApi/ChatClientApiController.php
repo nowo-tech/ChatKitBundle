@@ -1524,8 +1524,9 @@ final readonly class ChatClientApiController
                 'name'      => $view['authorName'],
                 'initials'  => $view['authorInitials'],
                 'avatarUrl' => $view['authorAvatarUrl'],
-                'bot'       => $message->isBot(),
-                'badges'    => $view['authorBadges'] ?? [],
+                // 2.16: a bot card's author is a bot too (`botKey` names it; never a person).
+                'bot'    => $message->isBot() || $message->isBotCard(),
+                'badges' => $view['authorBadges'] ?? [],
             ],
             'mine'          => $view['mine'],
             'createdAt'     => $view['createdAt'],
@@ -1541,6 +1542,10 @@ final readonly class ChatClientApiController
         // `mentionAll` is the enum `channel` | `here` (anything else stored in a row's meta is left out).
         if (in_array($view['mentionAll'] ?? null, self::MENTION_ALL, true)) {
             $row['mentionAll'] = $view['mentionAll'];
+        }
+        if (isset($view['authorBot'])) {
+            $row['author']['botKey'] = $view['authorBot'];
+            $row['cardRevision']     = $view['cardRevision'];
         }
         foreach (['forwarded', 'threadRootUuid', 'thread'] as $optional) {
             if (array_key_exists($optional, $view)) {

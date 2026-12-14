@@ -1,6 +1,6 @@
 /** Chat JSON API client. Every call stays on the page (fetch) — nothing navigates or reloads. */
 import { clearChatStorage } from './state';
-import type { AttachmentPreview, AttachmentStub, LinkUnfurl, SharedFilesPage, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadSummary } from './types';
+import type { AttachmentPreview, AttachmentStub, CardActionOption, CardActionTarget, LinkUnfurl, SharedFilesPage, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadSummary } from './types';
 
 /** Error of a chat API call that answered with a non-2xx status (the HTTP status and the JSON `error` code). */
 export class ChatApiError extends Error {
@@ -487,6 +487,38 @@ export class ChatApi {
       }
       throw error;
     }
+  }
+
+  /**
+   * 2.16 (Beacon spec 275): the options of a card's `select` action for the caller.
+   *
+   * @param target Conversation, message, card type, card id and action key.
+   * @returns The options (plain text).
+   */
+  async cardActionOptions(target: CardActionTarget): Promise<CardActionOption[]> {
+    return (await this.get<{ options: CardActionOption[] }>(this.cardActionUrl('options', target))).options;
+  }
+
+  /**
+   * 2.16 (Beacon spec 275): runs a card's `post` action (`value` null) or `select` action, once per `Idempotency-Key`.
+   *
+   * @param target Conversation, message, card type, card id and action key.
+   * @param value The chosen option; null for `post`.
+   * @param key The `Idempotency-Key` (the same one on a retry).
+   * @returns The notice for the caller and whether an earlier request with the key ran it.
+   */
+  async runCardAction(target: CardActionTarget, value: string | null, key: string): Promise<{ notice: string; replayed: boolean }> {
+    return this.request('POST', this.cardActionUrl('run', target), value === null ? {} : { value }, { 'Idempotency-Key': key });
+  }
+
+  private cardActionUrl(kind: 'run' | 'options', target: CardActionTarget): string {
+    const pattern = this.config.cardActions?.[kind] ?? '';
+    return pattern
+      .replace('__uuid__', encodeURIComponent(target.conversation))
+      .replace('__message__', encodeURIComponent(target.message))
+      .replace('__type__', encodeURIComponent(target.type))
+      .replace('__id__', encodeURIComponent(target.id))
+      .replace('__action__', encodeURIComponent(target.action));
   }
 
   /**
