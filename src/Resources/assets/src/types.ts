@@ -65,7 +65,12 @@ export interface ChatMessage {
   mine: boolean;
   /** `pin` (1.10): "X pinned a message" line (`pinnedMessage` = its uuid). */
   /** `system` (1.24): a line posted by the application (no author), shown centered. */
-  kind: 'text' | 'buzz' | 'bot' | 'pin' | 'auto' | 'system';
+  /** `card` (2.16): a typed card posted by a bot of the host (`authorBot`; shown with the "Bot" badge). */
+  kind: 'text' | 'buzz' | 'bot' | 'pin' | 'auto' | 'system' | 'card';
+  /** 2.16: the bot key of a bot card (never a person: no profile, no direct message). */
+  authorBot?: string;
+  /** 2.16: the card revision of a bot card. */
+  cardRevision?: number;
   /** 1.24: the message mentions the whole channel (`channel`) or its online members (`here`). */
   mentionAll?: 'channel' | 'here';
   /** 1.10: pinned to the top of the conversation. */
@@ -594,7 +599,35 @@ export interface ChatConfig {
   sidebar?: SidebarSettings;
   /** 2.6 (spec 259): typed cards and host slots (absent: none). */
   slots?: SlotSettings;
+  /** 2.16 (Beacon spec 275): the card action addresses (absent: no action handler). */
+  cardActions?: CardActionSettings;
   i18n: Record<string, string>;
+}
+
+/**
+ * 2.16 (Beacon spec 275): addresses of the card action routes, with `__uuid__`, `__message__`, `__type__`, `__id__` and
+ * `__action__` placeholders.
+ */
+export interface CardActionSettings {
+  /** `POST` a `post` or `select` action. */
+  run: string;
+  /** `GET` the options of a `select` action. */
+  options: string;
+}
+
+/** 2.16: the card action a request names. */
+export interface CardActionTarget {
+  conversation: string;
+  message: string;
+  type: string;
+  id: string;
+  action: string;
+}
+
+/** 2.16: one option of a `select` card action (plain text). */
+export interface CardActionOption {
+  value: string;
+  label: string;
 }
 
 /** 1.25: the `sidebar` section of the dock configuration. */

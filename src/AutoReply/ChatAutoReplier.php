@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\AutoReply;
 use DateInterval;
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use InvalidArgumentException;
 use Nowo\ChatKitBundle\Doctrine\ChatUserLookAlikeException;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -20,6 +21,7 @@ use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
+use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
@@ -49,6 +51,7 @@ final readonly class ChatAutoReplier
      * @param ChatConversationRepository|null $conversations 1.30: locks the conversation row first; null skips the lock
      * @param TransactionRunnerInterface|null $transactions 1.30: runs each reply; null uses ChatKit's default runner
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `auto_reply_interval_hours` asked on every message; null keeps $intervalHours
+     * @param ChatReferences|null $references 2.16 (audit ZJK-1): validates the reply's #references and cards for the replier, as a send does
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -63,6 +66,7 @@ final readonly class ChatAutoReplier
         private ?ChatConversationRepository $conversations = null,
         ?TransactionRunnerInterface $transactions = null,
         private ?ChatKitConfigProviderInterface $runtimeSettings = null,
+        private ?ChatReferences $references = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -111,6 +115,16 @@ final readonly class ChatAutoReplier
             $last = $participant?->getLastAutoReplyAt();
             if ($last instanceof DateTimeImmutable && $last > $since) {
                 continue;
+            }
+            // 2.16 (audit ZJK-1): the reply's tokens are validated for the replier in this conversation, as a send is: a
+            // #reference it may not open becomes plain text, and a card it may not share here (canShare(), bot-only types,
+            // texts saved before 2.16) skips the reply.
+            if ($this->references instanceof ChatReferences) {
+                try {
+                    $text = $this->references->validate($conversation, $candidate, $text);
+                } catch (InvalidArgumentException) {
+                    continue;
+                }
             }
             // 1.30 (audit QD-I2): rendered before the unit of work, not under the conversation's row lock.
             $html  = $this->markdown->render($text);

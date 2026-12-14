@@ -121,6 +121,20 @@ final readonly class ChatIdempotency
     }
 
     /**
+     * 2.16 (audit ZJK-2): whether an earlier request with this key and request already ran (its unit of work committed).
+     *
+     * @param ChatUserInterface $user The user who sent the key
+     * @param string $key A valid key ({@see self::isValidKey()})
+     * @param string $requestHash {@see self::hash()} of the request
+     *
+     * @throws InvalidArgumentException `idempotency_mismatch` when the key was used for another request
+     */
+    public function hasRun(ChatUserInterface $user, string $key, string $requestHash): bool
+    {
+        return $this->replay($user, $key, $requestHash) !== null;
+    }
+
+    /**
      * What an earlier request with the key created.
      *
      * @throws InvalidArgumentException `idempotency_mismatch` when the key was used for another request

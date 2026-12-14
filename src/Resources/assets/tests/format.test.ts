@@ -45,6 +45,11 @@ describe('chat format', () => {
     expect(startsGroup(a, { authorUuid: 'b', createdAt: '2026-10-15T10:01:00' })).toBe(true);
     expect(startsGroup(a, { authorUuid: 'a', createdAt: '2026-10-15T10:04:00' })).toBe(false);
     expect(startsGroup(a, { authorUuid: 'a', createdAt: '2026-10-15T10:06:00' })).toBe(true);
+    // 2.16: two bots (no author) are two groups; the same bot groups.
+    const bot = { authorUuid: null, createdAt: '2026-10-15T10:00:00', authorBot: 'alerts' };
+    expect(startsGroup(bot, { ...bot, authorBot: 'deploys' })).toBe(true);
+    expect(startsGroup(bot, { ...bot })).toBe(false);
+    expect(startsGroup({ authorUuid: null, createdAt: '2026-10-15T10:00:00' }, bot)).toBe(true);
     expect(startsGroup({ authorUuid: 'a', createdAt: '2026-10-14T23:59:00' }, { authorUuid: 'a', createdAt: '2026-10-15T00:01:00' })).toBe(true);
     expect(isNewDay(undefined, a)).toBe(true);
     expect(isNewDay(a, { createdAt: '2026-10-15T23:00:00' })).toBe(false);

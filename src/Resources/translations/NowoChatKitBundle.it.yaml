@@ -71,6 +71,13 @@ chat:
   card_remove: 'Rimuovi scheda'
   composer_actions: 'Azioni dell’editor'
   card_unavailable: 'Questa scheda non è disponibile'
+  # 2.16 (Beacon spec 275): bot cards and card actions.
+  bot_badge: 'Bot'
+  card_action_forbidden: 'Non puoi farlo su questa scheda.'
+  card_action_invalid_value: 'Questa opzione non è più disponibile.'
+  card_action_failed: 'Impossibile completare l’azione. Riprova.'
+  card_action_no_options: 'Non c’è niente da scegliere.'
+  card_action_choose: 'Scegli…'
   reference_list: 'Inserisci un riferimento'
   reference_commands: 'Comandi'
   emoji_recent: 'Recenti'

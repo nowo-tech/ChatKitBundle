@@ -27,7 +27,7 @@ final readonly class ChatMessageView
      * @param string $conversationUuid Public uuid of its conversation
      * @param string $conversationKind `direct`, `channel` or `support`
      * @param string|null $channelKey The application channel key of a channel message; null otherwise
-     * @param string $kind `text`, `buzz`, `bot`, `pin`, `auto` or `system`
+     * @param string $kind `text`, `buzz`, `bot`, `pin`, `auto`, `system` or (2.16) `card`
      * @param string|null $authorPublicId The author's public id; null for bot and system lines and once the account is gone
      * @param string $body The stored Markdown (a translation key for bot and system lines; empty once deleted)
      * @param string $bodyHtml The sanitized HTML render (empty for lines and once deleted)
@@ -39,6 +39,8 @@ final readonly class ChatMessageView
      * @param string|null $threadRootUuid 1.36: public uuid of the thread root of a thread reply; null in the main timeline
      * @param int $threadReplyCount 1.36: replies of the thread this message starts
      * @param bool $forwarded 1.36: whether the message is a forward
+     * @param string|null $botKey 2.16: the bot of a bot card (kind `card`); null otherwise
+     * @param int $cardRevision 2.16: the card revision of a bot card (ChatBotCardsInterface::update()); 0 otherwise
      */
     public function __construct(
         public int $id,
@@ -58,6 +60,8 @@ final readonly class ChatMessageView
         public ?string $threadRootUuid = null,
         public int $threadReplyCount = 0,
         public bool $forwarded = false,
+        public ?string $botKey = null,
+        public int $cardRevision = 0,
     ) {
     }
 
@@ -93,6 +97,8 @@ final readonly class ChatMessageView
             $message->getThreadRoot()?->getUuid(),
             $message->getThreadReplyCount(),
             $message->isForwarded(),
+            $message->getBot()['key'] ?? null,
+            $message->getCardRevision(),
         );
     }
 

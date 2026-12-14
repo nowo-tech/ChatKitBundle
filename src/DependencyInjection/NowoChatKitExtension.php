@@ -25,6 +25,8 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentsInterface;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
+use Nowo\ChatKitBundle\Contract\ChatBotIdentityProviderInterface;
+use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
@@ -318,6 +320,10 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->registerForAutoconfiguration(ChatCardProviderInterface::class)->addTag(ChatCardProviderInterface::TAG);
         $container->registerForAutoconfiguration(ChatComposerActionProviderInterface::class)->addTag(ChatComposerActionProviderInterface::TAG);
         $container->registerForAutoconfiguration(ChatMessageMenuSlotProviderInterface::class)->addTag(ChatMessageMenuSlotProviderInterface::TAG);
+        // 2.16 (Beacon spec 275): card action handlers and per-conversation bot identities, likewise.
+        $container->registerForAutoconfiguration(ChatCardActionHandlerInterface::class)->addTag(ChatCardActionHandlerInterface::TAG);
+        $container->registerForAutoconfiguration(ChatBotIdentityProviderInterface::class)->addTag(ChatBotIdentityProviderInterface::TAG);
+        $container->setParameter(Configuration::ALIAS . '.bots', $profile['bots']);
 
         $loader = new PhpFileLoader($container, new FileLocator(__DIR__ . '/../Resources/config'));
         $loader->load('services.php');

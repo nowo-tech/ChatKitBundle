@@ -185,10 +185,11 @@ export function listTimeLabel(iso: string | null, locale: string, now: Date = ne
  * @returns True when the current message starts a new group.
  */
 export function startsGroup(
-  previous: { authorUuid: string | null; createdAt: string } | undefined,
-  current: { authorUuid: string | null; createdAt: string },
+  previous: { authorUuid: string | null; createdAt: string; authorBot?: string } | undefined,
+  current: { authorUuid: string | null; createdAt: string; authorBot?: string },
 ): boolean {
-  if (previous === undefined || previous.authorUuid !== current.authorUuid) {
+  // 2.16: a bot card never joins another author's group (nor a deleted user's, who has no uuid either).
+  if (previous === undefined || previous.authorUuid !== current.authorUuid || previous.authorBot !== current.authorBot) {
     return true;
   }
   const gap = new Date(current.createdAt).getTime() - new Date(previous.createdAt).getTime();

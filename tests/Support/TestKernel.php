@@ -27,6 +27,10 @@ use Nowo\ChatKitBundle\Tests\Support\Attachment\TestAttachmentPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestHostStorage;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestPreviewProvider;
 use Nowo\ChatKitBundle\Tests\Support\Attachment\TestScanner;
+use Nowo\ChatKitBundle\Tests\Support\Card\TestAlertActionHandler;
+use Nowo\ChatKitBundle\Tests\Support\Card\TestAlertCardProvider;
+use Nowo\ChatKitBundle\Tests\Support\Card\TestAlertStore;
+use Nowo\ChatKitBundle\Tests\Support\Card\TestBotIdentityProvider;
 use Nowo\ChatKitBundle\Tests\Support\Card\TestComposerActionProvider;
 use Nowo\ChatKitBundle\Tests\Support\Card\TestMenuSlotProvider;
 use Nowo\ChatKitBundle\Tests\Support\Card\TestNoteCardProvider;
@@ -139,6 +143,7 @@ final class TestKernel extends Kernel
         private readonly bool $cardProviders = false,
         private readonly bool $attachments = false,
         private readonly bool $settingsProvider = false,
+        private readonly bool $botCards = false,
     ) {
         // Own environment for the routing.controllers-only host: its container class must not collide with the
         // default one (PHP keeps the first declared class, whose lazy ghosts live in another cache dir). 2.0: likewise
@@ -222,7 +227,7 @@ final class TestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments, $this->settingsProvider])) . '/cache';
+        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments, $this->settingsProvider, $this->botCards])) . '/cache';
     }
 
     public function getLogDir(): string
@@ -315,6 +320,17 @@ final class TestKernel extends Kernel
             // when no `logger` service exists).
             $services->set('logger', RecordingLogger::class);
             $services->alias(LoggerInterface::class, 'logger');
+        }
+        // 2.16 (Beacon spec 275): the bot-only `alert` card, its action handler and the per-conversation bot identity.
+        if ($this->botCards) {
+            $services->set(TestAlertStore::class);
+            foreach ([TestAlertCardProvider::class, TestAlertActionHandler::class, TestBotIdentityProvider::class] as $class) {
+                $services->set($class)->autoconfigure();
+            }
+            if (!$this->cardProviders) {
+                $services->set('logger', RecordingLogger::class);
+                $services->alias(LoggerInterface::class, 'logger');
+            }
         }
         // 2.7 (spec 259): StorageKit's generic-file ports in memory, the test scanner, and the scan / removal messages on
         // an in-memory transport the tests drain themselves.

@@ -1,0 +1,39 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Tests\Support\Card;
+
+/**
+ * 2.16 (Beacon spec 275): the host state behind the `alert` test cards: who may see / triage them, each alert's status
+ * and assignee, the members that may be assigned, and switches that make the handler refuse or fail.
+ */
+final class TestAlertStore
+{
+    /** @var array<string, string> public id => `triage` or `view` (anyone else: the card is hidden) */
+    public array $roles = [];
+
+    /** @var array<string, string> alert id => status */
+    public array $status = [];
+
+    /** @var array<string, string> alert id => assignee value */
+    public array $assignee = [];
+
+    /** @var array<string, string> value => label of the assignable members */
+    public array $assignees = ['m-ana' => 'Ana', 'm-luis' => 'Luis'];
+
+    /** @var list<array{string, string, string|null}> handle() calls: id, action, value */
+    public array $runs = [];
+
+    /** isAllowed() answers false (the host's own refusal). */
+    public bool $refuse = false;
+
+    /** handle() throws. */
+    public bool $fail = false;
+
+    /** options() throws. */
+    public bool $failOptions = false;
+
+    /** The per-conversation bot name the identity provider answers (null: none). */
+    public ?string $tenantName = null;
+}
