@@ -316,6 +316,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Dependency updates (2026-12) and the code/test fixes the new tool versions require; no runtime change.
+- Dev tooling: eslint 10.16, jsdom 31.2, vite 8.4.2; committed asset build rebuilt.
+
 ## [2.16.1] - 2026-12-14
 
 ### Fixed
