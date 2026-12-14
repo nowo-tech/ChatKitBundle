@@ -5409,6 +5409,8 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  /* 2.17 (FR-017): the card's width decides how many actions stay inline (container query below). */
+  container: nowo-chat-card-actions / inline-size;
 }
 
 .nowo-chat-bubble .nowo-chat-card__action,
@@ -5462,6 +5464,145 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   color: var(--nowo-chat-ref-fg);
   font: inherit;
   font-size: 0.9em;
+}
+
+/* 2.17 (Beacon spec 275 FR-017): up to 5 actions. The first 3 inline (2 on a narrow card), the rest in the "More"
+   menu, which repeats every action from the third on: CSS shows each action in exactly one place. */
+.nowo-chat-bubble .nowo-chat-card__more {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-block-size: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--nowo-chat-border);
+  border-radius: var(--nowo-chat-radius-control);
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-ref-fg);
+  font: inherit;
+  font-size: 0.9em;
+  cursor: pointer;
+}
+
+.nowo-chat-bubble .nowo-chat-card__more::after {
+  content: "\25BE" / "";
+}
+
+.nowo-chat-bubble .nowo-chat-card__more:hover,
+.nowo-chat-bubble .nowo-chat-card__more:focus-visible,
+.nowo-chat-bubble .nowo-chat-card__more[aria-expanded="true"] {
+  border-color: var(--nowo-chat-accent);
+  box-shadow: 0 0 0 1px var(--nowo-chat-accent);
+}
+
+.nowo-chat-bubble .nowo-chat-card__more:focus-visible {
+  outline: 2px solid var(--nowo-chat-accent);
+  outline-offset: 1px;
+}
+
+.nowo-chat-card__menu {
+  box-sizing: border-box;
+  min-inline-size: 10rem;
+  max-inline-size: min(20rem, calc(100vw - 16px));
+  margin: 4px 0;
+  padding: 4px;
+  border: 1px solid var(--nowo-chat-border);
+  border-radius: var(--nowo-chat-radius-control);
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-ref-fg);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--nowo-chat-text) 18%, transparent);
+}
+
+@supports (position-area: block-end) {
+  .nowo-chat-card__menu {
+    position-area: block-end span-inline-end;
+    position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+    inset: auto;
+  }
+}
+
+.nowo-chat-card__menu-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.nowo-chat-bubble .nowo-chat-card__menu .nowo-chat-card__menu-item {
+  display: flex;
+  justify-content: flex-start;
+  inline-size: 100%;
+  box-sizing: border-box;
+  border-color: transparent;
+  text-align: start;
+}
+
+.nowo-chat-bubble .nowo-chat-card__menu .nowo-chat-card__menu-item:focus-visible,
+.nowo-chat-bubble .nowo-chat-card__menu .nowo-chat-card__menu-item:hover {
+  border-color: var(--nowo-chat-accent);
+}
+
+/* Wide card: slots 0-2 inline, 3-4 in the menu; "More" only when there is something in it. */
+.nowo-chat-bubble .nowo-chat-card__actions > .nowo-chat-card__action[data-card-slot="3"],
+.nowo-chat-bubble .nowo-chat-card__actions > .nowo-chat-card__action[data-card-slot="4"],
+.nowo-chat-bubble .nowo-chat-card__menu .nowo-chat-card__menu-item[data-card-slot="2"],
+.nowo-chat-bubble .nowo-chat-card__actions[data-card-actions="3"] > .nowo-chat-card__more {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .nowo-chat-card__menu {
+    opacity: 0;
+    transition: opacity 0.12s, display 0.12s, overlay 0.12s;
+    transition-behavior: allow-discrete;
+  }
+
+  .nowo-chat-card__menu:popover-open {
+    opacity: 1;
+
+    @starting-style {
+      opacity: 0;
+    }
+  }
+}
+
+/* A message whose card has actions takes the width it may use (its row's 82%), so the space available, not the length
+   of its text, decides how many actions stay inline. */
+.nowo-chat-msg__content:has(.nowo-chat-card__actions) {
+  flex-grow: 1;
+}
+
+.nowo-chat-msg__content:has(.nowo-chat-card__actions) > .nowo-chat-bubble {
+  align-self: stretch;
+}
+
+/* A narrow card (a phone, a split dock): 2 inline, the third moves into the menu. */
+@container nowo-chat-card-actions (max-width: 20rem) {
+  .nowo-chat-bubble .nowo-chat-card__actions > .nowo-chat-card__action[data-card-slot="2"] {
+    display: none;
+  }
+
+  .nowo-chat-bubble .nowo-chat-card__menu .nowo-chat-card__menu-item[data-card-slot="2"] {
+    display: flex;
+  }
+
+  .nowo-chat-bubble .nowo-chat-card__actions[data-card-actions="3"] > .nowo-chat-card__more {
+    display: inline-flex;
+  }
+}
+
+/* Without the Popover API (wireCardMenus()): every action inline, no menu. */
+.nowo-chat-bubble .nowo-chat-card__actions.nowo-chat-card__actions--flat > .nowo-chat-card__action[data-card-slot] {
+  display: inline-flex;
+}
+
+.nowo-chat-bubble .nowo-chat-card__actions.nowo-chat-card__actions--flat > .nowo-chat-card__more,
+.nowo-chat-bubble .nowo-chat-card__actions--flat > .nowo-chat-card__menu {
+  display: none;
+}
+
+/* An action (or "More") replaced by its open drop-down. */
+.nowo-chat-bubble .nowo-chat-card__actions > .nowo-chat-card__action[hidden][data-card-slot],
+.nowo-chat-bubble .nowo-chat-card__actions.nowo-chat-card__actions > .nowo-chat-card__more[hidden] {
+  display: none;
 }
 
 /* 2.6: the cards waiting in the composer, as removable chips above the text box. */
@@ -5538,6 +5679,7 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   }
 
   .nowo-chat-bubble .nowo-chat-card__action,
+  .nowo-chat-bubble .nowo-chat-card__more,
   .nowo-chat-bubble .nowo-chat-card__select {
     min-block-size: 44px;
   }

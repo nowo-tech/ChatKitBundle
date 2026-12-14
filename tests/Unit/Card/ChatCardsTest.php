@@ -7,10 +7,17 @@ namespace Nowo\ChatKitBundle\Tests\Unit\Card;
 use ArrayIterator;
 use LogicException;
 use Nowo\ChatKitBundle\Card\ChatCards;
+use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
+use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
+use Nowo\ChatKitBundle\Enum\ChatCardActionKind;
+use Nowo\ChatKitBundle\Enum\ChatCardState;
 use Nowo\ChatKitBundle\Enum\ChatMenuSlotTarget;
 use Nowo\ChatKitBundle\Model\ChatCard;
+use Nowo\ChatKitBundle\Model\ChatCardAction;
+use Nowo\ChatKitBundle\Model\ChatCardActionResult;
+use Nowo\ChatKitBundle\Model\ChatCardFact;
 use Nowo\ChatKitBundle\Model\ChatCardScope;
 use Nowo\ChatKitBundle\Model\ChatComposerAction;
 use Nowo\ChatKitBundle\Model\ChatComposerScope;
@@ -146,6 +153,57 @@ final class ChatCardsTest extends TestCase
         self::assertSame(['key' => 's1', 'label' => 'S', 'icon' => 'key', 'target' => 'message', 'cardTypes' => [], 'ownOnly' => false, 'dialogUrl' => '/s'], $menu[0]);
     }
 
+    public function testRenderDropsTheHandledActionsTheHostRefuses(): void
+    {
+        // 2.17 (Beacon spec 275 FR-017): each of the five actions is asked of isAllowed() for this reader; a `post` or
+        // `select` it refuses (or that throws) is dropped, links stay, a type without a handler is left as rendered.
+        $actions = [
+            ChatCardAction::post('resolve', 'Resolve'),
+            ChatCardAction::post('archive', 'Archive'),
+            ChatCardAction::select('assign', 'Assign'),
+            ChatCardAction::post('analyze', 'Analyze with AI'),
+            new ChatCardAction('open', 'Open issue', ChatCardActionKind::Open, '/issues/1'),
+            ChatCardAction::post('escalate', 'Escalate'),
+        ];
+        $provider = self::fixed('issue', $actions);
+        $handler  = self::handler('issue', ['archive' => false, 'analyze' => 'throw']);
+        $logger   = new RecordingLogger();
+        $cards    = new ChatCards([$provider, self::fixed('note', $actions)], [], [], $logger, [$handler]);
+
+        $card = $cards->render(self::scope(), 'issue', ['i1'])['i1'] ?? null;
+        self::assertInstanceOf(ChatCard::class, $card);
+        self::assertSame(['resolve', 'assign', 'open'], array_map(static fn (ChatCardAction $action): string => $action->key, $card->actions));
+        self::assertSame([['u1', 'i1', 'resolve'], ['u1', 'i1', 'archive'], ['u1', 'i1', 'assign'], ['u1', 'i1', 'analyze']], $handler->asked, 'the five kept by the cap, links not asked');
+        self::assertSame(['Title', 'Sub', 'Badge', 'danger', 'open'], [$card->title, $card->subtitle, $card->badge, $card->tone, $card->state->value]);
+        self::assertCount(1, $card->facts);
+        self::assertStringContainsString('RuntimeException', json_encode($logger->lines, JSON_THROW_ON_ERROR));
+        self::assertStringNotContainsString('i1', json_encode($logger->lines, JSON_THROW_ON_ERROR), 'no id in the log');
+
+        // Nothing refused: the very same card. A type without a handler: as rendered (the action route answers 404).
+        $all  = self::handler('issue', []);
+        $same = new ChatCards([$provider], [], [], null, self::lazy([$all]));
+        self::assertSame(['resolve', 'archive', 'assign', 'analyze', 'open'], array_map(static fn (ChatCardAction $action): string => $action->key, ($same->render(self::scope(), 'issue', ['i1'])['i1'] ?? self::fail())->actions));
+        $note = $cards->render(self::scope(), 'note', ['n1'])['n1'] ?? self::fail();
+        self::assertCount(ChatCard::MAX_ACTIONS, $note->actions);
+
+        // Every handled action refused: only the link is left.
+        $none = new ChatCards([$provider], [], [], null, [self::handler('issue', ['resolve' => false, 'archive' => false, 'assign' => false, 'analyze' => false])]);
+        self::assertSame(['open'], array_map(static fn (ChatCardAction $action): string => $action->key, ($none->render(self::scope(), 'issue', ['i1'])['i1'] ?? self::fail())->actions));
+    }
+
+    public function testInvalidOrRepeatedHandlerTypesFailLoudly(): void
+    {
+        $provider = self::fixed('issue', [ChatCardAction::post('resolve', 'Resolve')]);
+        foreach ([[self::handler('Bad Type', [])], [self::handler('issue', []), self::handler('issue', [])]] as $handlers) {
+            try {
+                (new ChatCards([$provider], [], [], null, $handlers))->render(self::scope(), 'issue', ['i1']);
+                self::fail('a broken handler list must fail');
+            } catch (LogicException $exception) {
+                self::assertStringContainsString('is invalid or already handled', $exception->getMessage());
+            }
+        }
+    }
+
     public function testScopes(): void
     {
         $scope = new ChatCardScope('u1', 'c1', 'channel', 'acme', 'ctx', true);
@@ -156,6 +214,106 @@ final class ChatCardsTest extends TestCase
     private static function scope(): ChatCardScope
     {
         return new ChatCardScope('u1', 'c1', 'direct');
+    }
+
+    /**
+     * A provider rendering every asked id with the same actions.
+     *
+     * @param list<ChatCardAction> $actions
+     */
+    private static function fixed(string $type, array $actions): ChatCardProviderInterface
+    {
+        return new class($type, $actions) implements ChatCardProviderInterface {
+            /**
+             * @param list<ChatCardAction> $actions
+             */
+            public function __construct(private readonly string $type, private readonly array $actions)
+            {
+            }
+
+            public function key(): string
+            {
+                return $this->type;
+            }
+
+            public function label(): string
+            {
+                return 'Issue';
+            }
+
+            public function icon(): string
+            {
+                return 'bell';
+            }
+
+            public function isSecret(): bool
+            {
+                return false;
+            }
+
+            public function canShare(ChatCardScope $authorScope, string $id): bool
+            {
+                return true;
+            }
+
+            public function render(ChatCardScope $readerScope, array $ids): array
+            {
+                $cards = [];
+                foreach ($ids as $id) {
+                    $cards[$id] = new ChatCard(ChatCardState::Open, 'Title', 'Sub', 'Badge', 'danger', [new ChatCardFact('Status', 'open')], $this->actions);
+                }
+
+                return $cards;
+            }
+        };
+    }
+
+    /**
+     * A handler answering isAllowed() per action key (missing: allowed; `throw`: an exception), recording each question.
+     *
+     * @param array<string, bool|string> $answers
+     *
+     * @return ChatCardActionHandlerInterface&object{asked: list<array{string, string, string}>}
+     */
+    private static function handler(string $type, array $answers): ChatCardActionHandlerInterface
+    {
+        return new class($type, $answers) implements ChatCardActionHandlerInterface {
+            /** @var list<array{string, string, string}> */
+            public array $asked = [];
+
+            /**
+             * @param array<string, bool|string> $answers
+             */
+            public function __construct(private readonly string $type, private readonly array $answers)
+            {
+            }
+
+            public function cardType(): string
+            {
+                return $this->type;
+            }
+
+            public function isAllowed(ChatCardScope $scope, string $id, string $action): bool
+            {
+                $this->asked[] = [$scope->viewerPublicId, $id, $action];
+                $answer        = $this->answers[$action] ?? true;
+                if ($answer === 'throw') {
+                    throw new RuntimeException('tracker down for ' . $id);
+                }
+
+                return $answer === true;
+            }
+
+            public function options(ChatCardScope $scope, string $id, string $action): iterable
+            {
+                return [];
+            }
+
+            public function handle(ChatCardScope $scope, string $id, string $action, ?string $value): ChatCardActionResult
+            {
+                return new ChatCardActionResult('');
+            }
+        };
     }
 
     private static function composer(): ChatComposerScope

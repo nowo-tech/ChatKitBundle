@@ -20,3 +20,15 @@
 - Double submits: a required `Idempotency-Key`, claimed and completed in the same ChatKit transaction as the run.
 - Updates: the conversation row lock serialises writers, the optional revision makes a stale writer fail.
 - No migration: `kind` is `varchar(16)`, the snapshot and the revision live in the JSON `meta`.
+
+## 2.17 (FR-017): five actions and the "More" menu
+
+- The cap stays in the `ChatCard` model (first 5 kept), so the render, the client API and the action route's
+  "offered by the viewer's render" check all agree; the sixth is refused without a new code path.
+- Host refusals are filtered in `ChatCards::render()` (handled kinds only; links stay the provider's decision; no
+  handler → unchanged). The route keeps its own `isAllowed()` check (defence in depth).
+- Overflow is pure markup + CSS: every action inline with its slot, repeated from the third on inside the menu; a
+  container query picks N (3, or 2 under 20rem). No width sniffing in script. The menu follows the Modern Web Guidance
+  `menu` pattern (invoker command / `popovertarget`, `popover="auto"`, `focusgroup="menu nomemory"` with a script
+  fallback, anchor positioning with a script fallback, all inline without the Popover API).
+- Menu items carry the same `data-card-*` attributes as inline actions, so `wireCardRuns()` wires both identically.

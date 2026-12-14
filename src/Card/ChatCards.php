@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Card;
 
 use LogicException;
+use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Model\ChatCard;
+use Nowo\ChatKitBundle\Model\ChatCardAction;
 use Nowo\ChatKitBundle\Model\ChatCardScope;
 use Nowo\ChatKitBundle\Model\ChatCardText;
 use Nowo\ChatKitBundle\Model\ChatComposerAction;
@@ -22,6 +24,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function array_chunk;
+use function array_filter;
 use function array_keys;
 use function array_slice;
 use function count;
@@ -41,7 +44,13 @@ use function usort;
  *   actions and slots with a repeated key keep the first; a slash alias that is a reference or card type, or repeated,
  *   is dropped (the action stays as a button).
  *
- * Stateless apart from the provider map built once from the container's immutable tagged services (worker mode).
+ * - 2.17 (Beacon spec 275 FR-017): a card's `post` / `select` actions are kept only when the card type's
+ *   ChatCardActionHandlerInterface::isAllowed() says yes for this reader (a refusal or an exception drops the action), so
+ *   an action the host refuses is never rendered, inline or in the dock's "More" menu, nor listed by the client API.
+ *   Without a handler for the type the actions stay as rendered (the card action route answers 404 for them).
+ *
+ * Stateless apart from the provider and handler maps built once from the container's immutable tagged services
+ * (worker mode).
  */
 final class ChatCards
 {
@@ -57,11 +66,16 @@ final class ChatCards
     /** @var array<string, ChatCardProviderInterface>|null */
     private ?array $byKey = null;
 
+    /** @var array<string, ChatCardActionHandlerInterface>|null */
+    private ?array $handlersByType = null;
+
     /**
      * @param iterable<ChatCardProviderInterface> $cardProviders The application's card providers
      * @param iterable<ChatComposerActionProviderInterface> $actionProviders The application's composer action providers
      * @param iterable<ChatMessageMenuSlotProviderInterface> $slotProviders The application's message menu slot providers
      * @param LoggerInterface|null $logger Where a failing provider is reported
+     * @param iterable<ChatCardActionHandlerInterface> $actionHandlers 2.17: the application's card action handlers (the
+     *                                                                 `post` / `select` actions they refuse are dropped)
      */
     public function __construct(
         #[AutowireIterator(ChatCardProviderInterface::TAG)]
@@ -71,6 +85,8 @@ final class ChatCards
         #[AutowireIterator(ChatMessageMenuSlotProviderInterface::TAG)]
         private readonly iterable $slotProviders = [],
         private readonly ?LoggerInterface $logger = null,
+        #[AutowireIterator(ChatCardActionHandlerInterface::TAG)]
+        private readonly iterable $actionHandlers = [],
     ) {
     }
 
@@ -228,7 +244,8 @@ final class ChatCards
 
     /**
      * The cards of one type the reader may see, batched by RENDER_BATCH; ids the provider did not answer (or answered
-     * with something else) are left out.
+     * with something else) are left out. 2.17: `post` / `select` actions the type's handler refuses for the reader are
+     * dropped (see the class comment).
      *
      * @param ChatCardScope $scope The reader's scope
      * @param string $type The card type
@@ -255,7 +272,7 @@ final class ChatCards
                 // Only what was asked, matched byte for byte (numeric ids may come back as int keys).
                 $card = $found[$id] ?? null;
                 if ($card instanceof ChatCard) {
-                    $cards[$id] = $card;
+                    $cards[$id] = $this->permitted($scope, $type, $id, $card);
                 }
             }
         }
@@ -327,6 +344,58 @@ final class ChatCards
         }
 
         return $view;
+    }
+
+    /**
+     * 2.17 (FR-017): the card without the `post` / `select` actions the type's handler refuses for the reader (deny on
+     * any failure). Links (`open`, `request_access`, `host`) are the provider's own decision and stay.
+     */
+    private function permitted(ChatCardScope $scope, string $type, string $id, ChatCard $card): ChatCard
+    {
+        $handler = $this->actionHandlers()[$type] ?? null;
+        if ($handler === null) {
+            return $card;
+        }
+        $kept = array_filter($card->actions, fn (ChatCardAction $action): bool => !$action->kind->isHandled() || $this->allows($handler, $scope, $id, $action->key));
+        if (count($kept) === count($card->actions)) {
+            return $card;
+        }
+
+        return new ChatCard($card->state, $card->title, $card->subtitle, $card->badge, $card->tone, $card->facts, $kept);
+    }
+
+    private function allows(ChatCardActionHandlerInterface $handler, ChatCardScope $scope, string $id, string $action): bool
+    {
+        try {
+            return $handler->isAllowed($scope, $id, $action);
+        } catch (Throwable $exception) {
+            $this->failed($handler, $exception);
+
+            return false;
+        }
+    }
+
+    /**
+     * Card action handlers by card type; an invalid or repeated type fails loudly (as in ChatCardActions).
+     *
+     * @return array<string, ChatCardActionHandlerInterface>
+     */
+    private function actionHandlers(): array
+    {
+        if ($this->handlersByType === null) {
+            $byType = [];
+            foreach ($this->actionHandlers as $handler) {
+                $type = $handler->cardType();
+                if (preg_match(ChatCardText::KEY_PATTERN, $type) !== 1 || isset($byType[$type])) {
+                    throw new LogicException(sprintf('Chat card action handler %s: the card type "%s" is invalid or already handled.', $handler::class, $type));
+                }
+                $byType[$type] = $handler;
+            }
+            // @igor-ignore - built once from the container's immutable handler list, not per-request state.
+            $this->handlersByType = $byType;
+        }
+
+        return $this->handlersByType;
     }
 
     /**

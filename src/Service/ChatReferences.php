@@ -95,6 +95,9 @@ final class ChatReferences implements ResetInterface
 
     private const string DOMAIN = 'NowoChatKitBundle';
 
+    /** 2.17 (FR-017): card actions shown inline on a narrow card; the ones after them are repeated in the "More" menu. */
+    private const int CARD_ACTIONS_INLINE_MIN = 2;
+
     /** @var array<string, ChatReferenceProviderInterface>|null */
     private ?array $byKey = null;
 
@@ -924,15 +927,42 @@ final class ChatReferences implements ResetInterface
             $facts .= '<span class="nowo-chat-card__fact" role="listitem"><span class="nowo-chat-card__fact-label">' . $this->escape($fact->label) . '</span> <span class="nowo-chat-card__fact-value">' . $this->escape($fact->value) . '</span></span>';
         }
         // 2.16 (Beacon spec 275): `post` / `select` actions are buttons the dock sends to the card action route (no URL).
-        $actions = implode('', array_map(fn (ChatCardAction $action): string => $action->kind->isHandled()
-            ? '<button type="button" class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" data-card-action="' . $action->key . '" data-card-run="' . $action->kind->value . '"' . ($action->kind === ChatCardActionKind::Select ? ' aria-expanded="false"' : '') . '>' . $this->escape($action->label) . '</button>'
-            : '<a class="nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . '" href="' . $this->escape($action->url) . '" data-card-action="' . $action->key . '"' . ($action->dialog ? ' data-card-dialog' : '') . '>' . $this->escape($action->label) . '</a>', $card->actions));
+        // 2.17 (FR-017): each action carries its slot; from the third on they are repeated in the "More" menu, and CSS
+        // (a container query) shows the first 3 inline (2 on a narrow card) and hides their copies in the menu.
+        $actions = '';
+        $menu    = '';
+        foreach ($card->actions as $slot => $action) {
+            $actions .= $this->cardActionHtml($action, $slot, false);
+            if ($slot >= self::CARD_ACTIONS_INLINE_MIN) {
+                $menu .= $this->cardActionHtml($action, $slot, true);
+            }
+        }
+        if ($menu !== '') {
+            $actions .= '<button type="button" class="nowo-chat-card__more" data-card-more aria-haspopup="menu" aria-expanded="false">' . $this->escape($this->translator->trans('chat.card_more', [], self::DOMAIN)) . '</button>'
+                . '<span class="nowo-chat-card__menu" popover="auto" data-card-menu><span class="nowo-chat-card__menu-list" focusgroup="menu nomemory" aria-label="' . $this->escape($this->translator->trans('chat.card_more_actions', [], self::DOMAIN)) . '">' . $menu . '</span></span>';
+        }
 
         return '<span class="nowo-chat-ref nowo-chat-card nowo-chat-card--' . $card->state->value . ($block ? ' nowo-chat-ref--block' : '') . '" data-ref-type="' . $this->escape($reference->type) . '" data-card-type="' . $this->escape($reference->type) . '" data-card-id="' . $this->escape($reference->id) . '" data-card-secret="' . ($type['secret'] ? '1' : '0') . '">'
             . '<span class="nowo-chat-card__head">' . $head . '</span>'
             . ($facts === '' ? '' : '<span class="nowo-chat-card__facts" role="list">' . $facts . '</span>')
-            . ($actions === '' ? '' : '<span class="nowo-chat-card__actions">' . $actions . '</span>')
+            . ($actions === '' ? '' : '<span class="nowo-chat-card__actions" data-card-actions="' . count($card->actions) . '">' . $actions . '</span>')
             . '</span>';
+    }
+
+    /**
+     * 2.17: one card action, inline or as an item of the "More" menu (same attributes, so the dock wires both the same
+     * way). Links stay links; `post` / `select` are buttons. A `select` item of the menu has no `aria-expanded` (its
+     * drop-down opens in place of the "More" button).
+     */
+    private function cardActionHtml(ChatCardAction $action, int $slot, bool $inMenu): string
+    {
+        $class = 'nowo-chat-card__action nowo-chat-card__action--' . $action->kind->value . ($inMenu ? ' nowo-chat-card__menu-item' : '');
+        $data  = ' data-card-action="' . $action->key . '" data-card-slot="' . $slot . '"';
+        if ($action->kind->isHandled()) {
+            return '<button type="button" class="' . $class . '"' . $data . ' data-card-run="' . $action->kind->value . '"' . ($action->kind === ChatCardActionKind::Select && !$inMenu ? ' aria-expanded="false"' : '') . '>' . $this->escape($action->label) . '</button>';
+        }
+
+        return '<a class="' . $class . '" href="' . $this->escape($action->url) . '"' . $data . ($action->dialog ? ' data-card-dialog' : '') . '>' . $this->escape($action->label) . '</a>';
     }
 
     /**

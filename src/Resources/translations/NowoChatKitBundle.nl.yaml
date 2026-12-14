@@ -66,6 +66,8 @@ chat:
   mention_list: 'Iemand vermelden'
   reference_restricted: 'Inhoud niet zichtbaar'
   card_secret: '🔑 Heeft een geheim gedeeld'
+  card_more: 'Meer'
+  card_more_actions: 'Meer acties'
   card_not_allowed: 'Een kaart in dit bericht kan hier niet worden gedeeld.'
   composer_cards: 'Te verzenden kaarten'
   card_remove: 'Kaart verwijderen'

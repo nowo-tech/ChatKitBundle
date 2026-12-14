@@ -28,6 +28,12 @@ final class TestAlertStore
     /** isAllowed() answers false (the host's own refusal). */
     public bool $refuse = false;
 
+    /** 2.17 (FR-017): the triager's card offers six actions (Resolve, Assign, Archive, Analyze, Open, Escalate). */
+    public bool $wide = false;
+
+    /** @var list<string> 2.17: action keys isAllowed() refuses (the others follow the role) */
+    public array $refused = [];
+
     /** handle() throws. */
     public bool $fail = false;
 

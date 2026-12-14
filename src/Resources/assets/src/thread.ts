@@ -5,7 +5,7 @@
  */
 import { ChatApiError, type ChatApi } from './api';
 import { authorBadges } from './badges';
-import { wireCardRuns } from './card-actions';
+import { wireCardMenus, wireCardRuns } from './card-actions';
 import { h, prefersReducedMotion, setBadge } from './dom';
 import { applyFormat, type Format, formatHelp, QuickRepliesMenu, shortcutFormat } from './composer-tools';
 import { emojiPicker, insertAtCaret } from './emoji';
@@ -2146,6 +2146,8 @@ export class ThreadView {
       this.host.templates.fillIcons(bubble);
       // 2.6: card actions marked for the dialog open the host page in the dock's dialog.
       this.wireCardActions(bubble);
+      // 2.17 (Beacon spec 275 FR-017): actions after the third (second on a narrow card) are in a "More" menu.
+      wireCardMenus(bubble);
       // 2.16 (Beacon spec 275): `post` / `select` card actions go to ChatKit's card action route.
       if (this.host.config.cardActions !== undefined) {
         wireCardRuns(bubble, this.summary.uuid, message.uuid, {

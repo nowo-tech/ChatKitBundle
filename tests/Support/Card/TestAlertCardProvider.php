@@ -59,9 +59,13 @@ final class TestAlertCardProvider implements ChatCardProviderInterface
         }
         $cards = [];
         foreach ($ids as $id) {
-            $status     = $this->store->status[$id] ?? 'unresolved';
-            $assignee   = $this->store->assignee[$id] ?? null;
-            $actions    = $role === 'triage' ? [ChatCardAction::post('resolve', 'Resolve'), ChatCardAction::select('assign', 'Assign'), new ChatCardAction('open', 'Open', ChatCardActionKind::Open, '/issues/' . $id)] : [];
+            $status   = $this->store->status[$id] ?? 'unresolved';
+            $assignee = $this->store->assignee[$id] ?? null;
+            $actions  = $role === 'triage' ? [ChatCardAction::post('resolve', 'Resolve'), ChatCardAction::select('assign', 'Assign'), new ChatCardAction('open', 'Open', ChatCardActionKind::Open, '/issues/' . $id)] : [];
+            if ($role === 'triage' && $this->store->wide) {
+                // 2.17 (FR-017): Beacon's issue card: five actions, and a sixth that is over the cap.
+                $actions = [ChatCardAction::post('resolve', 'Resolve'), ChatCardAction::post('archive', 'Archive'), ChatCardAction::select('assign', 'Assign'), ChatCardAction::post('analyze', 'Analyze with AI'), new ChatCardAction('open', 'Open issue', ChatCardActionKind::Open, '/issues/' . $id), ChatCardAction::post('escalate', 'Escalate')];
+            }
             $cards[$id] = new ChatCard(ChatCardState::Open, self::TITLE, 'checkout.php', $status, 'danger', [new ChatCardFact('Assignee', $assignee === null ? '—' : $this->store->assignees[$assignee] ?? $assignee)], $actions);
         }
 

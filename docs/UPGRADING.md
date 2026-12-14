@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.17.0](#to-2170)
 - [To 2.16.0](#to-2160)
 - [To 2.15.0](#to-2150)
 - [To 2.14.1](#to-2141)
@@ -122,6 +123,19 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.17.0
+
+From **2.16.1**. A minor release (Beacon spec 275 FR-017). **No migration**, no new dependency, no configuration.
+
+- A card now keeps up to **5** actions (was 3). If your `render()` listed more than 3 and relied on the cut, the 4th
+  and 5th now show (in the dock's **More** menu, and in client API `card.actions`): list only what each reader may use.
+- `post` / `select` actions your `ChatCardActionHandlerInterface::isAllowed()` refuses for a reader are no longer
+  rendered (before, they showed and the click answered `403`). `isAllowed()` now also runs while rendering, once per
+  handled action, card and reader: keep it cheap and side-effect free.
+- The card markup gained `data-card-slot` on each action, a **More** button (`data-card-more`) and its menu
+  (`data-card-menu`). If you style or script card actions, target `.nowo-chat-card__actions > .nowo-chat-card__action`
+  for the inline ones. Two new translation keys: `chat.card_more`, `chat.card_more_actions`.
 
 ## To 2.16.0
 

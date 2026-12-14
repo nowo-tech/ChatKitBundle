@@ -10,6 +10,9 @@ use Nowo\ChatKitBundle\Model\ChatCardActionResult;
 use Nowo\ChatKitBundle\Model\ChatCardScope;
 use RuntimeException;
 
+use function in_array;
+use function ucfirst;
+
 /**
  * 2.16 (Beacon spec 275): runs *Resolve* and *Assign* on the `alert` cards (idempotent: sets a state), allowed for the
  * `triage` role only (deny by default).
@@ -27,7 +30,7 @@ final class TestAlertActionHandler implements ChatCardActionHandlerInterface
 
     public function isAllowed(ChatCardScope $scope, string $id, string $action): bool
     {
-        return !$this->store->refuse && ($this->store->roles[$scope->viewerPublicId] ?? null) === 'triage';
+        return !$this->store->refuse && !in_array($action, $this->store->refused, true) && ($this->store->roles[$scope->viewerPublicId] ?? null) === 'triage';
     }
 
     public function options(ChatCardScope $scope, string $id, string $action): iterable
@@ -50,6 +53,12 @@ final class TestAlertActionHandler implements ChatCardActionHandlerInterface
             $this->store->status[$id] = 'resolved';
 
             return new ChatCardActionResult('Resolved');
+        }
+        if ($action !== 'assign') {
+            // 2.17: Archive, Analyze, Escalate (the wide card).
+            $this->store->status[$id] = $action;
+
+            return new ChatCardActionResult(ucfirst($action) . 'd');
         }
         $this->store->assignee[$id] = (string) $value;
 
