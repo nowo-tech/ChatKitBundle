@@ -1480,7 +1480,7 @@ final readonly class ChatClientApiController
             $body = match (true) {
                 $message->isDeleted()                   => null,
                 $message->isBot(), $message->isSystem() => ChatMessageTokens::plain($this->presenter->botText($message)),
-                default                                 => $this->tokens->of($message->getBody(), $user, $message->getConversation(), $contextKey),
+                default                                 => $this->tokens->of($message->getBody(), $user, $message->getConversation(), $contextKey, $message->getBotKey()),
             };
             $links = $body === null ? [] : array_slice(ChatMessageTokens::previewUrls($body), 0, self::PREVIEWS_PER_MESSAGE);
             foreach ($links as $url) {

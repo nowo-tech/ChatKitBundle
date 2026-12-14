@@ -576,14 +576,16 @@ final class ChatReferences implements ResetInterface
      * @param ChatConversation|null $conversation 2.6: the message's conversation (typed cards)
      * @param string|null $contextKey 2.6: the client API context of the request
      * @param bool $api 2.6: rendered for the client API (false: the dock)
+     * @param string|null $botKey 2.16.1 (audit ZJK-6): the bot that posted the message ({@see ChatMessage::getBotKey()});
+     *                            null for a person: a bot-only card type is then absent (the neutral placeholder)
      *
      * @return array<string, ChatReference> `type:id` => card
      */
-    public function cardsFor(ChatUserInterface $viewer, string $body, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = true): array
+    public function cardsFor(ChatUserInterface $viewer, string $body, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = true, ?string $botKey = null): array
     {
         $tokens = self::parse($body);
 
-        return $tokens === [] ? [] : $this->resolveFor($viewer, $tokens, $conversation instanceof ChatConversation && $this->cards?->isEnabled() === true ? ChatCards::scope($viewer, $conversation, $contextKey, $api) : null);
+        return $tokens === [] ? [] : $this->honoured($this->resolveFor($viewer, $tokens, $conversation instanceof ChatConversation && $this->cards?->isEnabled() === true ? ChatCards::scope($viewer, $conversation, $contextKey, $api) : null), $botKey);
     }
 
     /**
