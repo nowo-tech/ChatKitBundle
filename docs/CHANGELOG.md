@@ -335,6 +335,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Dependency updates (2026-12) and the code/test fixes the new tool versions require; no runtime change.
+- Dev tooling: eslint 10.16, jsdom 31.2, vite 8.4.2; committed asset build rebuilt.
 - **Actions the host refuses are no longer rendered (FR-017).** `ChatCards::render()` now asks the card type's
   `ChatCardActionHandlerInterface::isAllowed()` for each `post` / `select` action of the reader's card and drops the
   ones it refuses (or that throw, logged by class name): they appear neither inline nor in the **More** menu nor in the
