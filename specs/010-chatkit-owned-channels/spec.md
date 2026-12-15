@@ -1,7 +1,9 @@
 # Feature specification: ChatKit-owned channels (part A) — 2.19 / 2.20
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Draft (spec only; nothing implemented). Owner questions Q-A-1..Q-A-16 below are open.
+**Status**: 2.19.0 in progress (phase 1: model, lifecycle, web UI, client API v1, facade, import). Owner questions
+Q-A-1..Q-A-16 answered as recommended (2026-12-15); coordinator amendments 1–2 and the ZKC follow-ups are folded in
+[Amendments](#amendments-2026-12-15) and win over the older text below.
 **Request**: Beacon request 2026-12-14 "client API v1 writes and group conversations" (Beacon decision D-20261214-15,
 Beacon host spec 283), part A; Beacon additions "Explore / join" and "conversation header slot".
 **Owner decision (2026-12-15)**: ChatKit owns its channels: create, archive for everyone, leave, members and a channel
@@ -14,6 +16,7 @@ its first message; this spec assumes it everywhere).
 
 ## Table of contents
 
+- [Amendments (2026-12-15)](#amendments-2026-12-15)
 - [Summary](#summary)
 - [Today's model (2.18)](#todays-model-218)
 - [User scenarios](#user-scenarios)
@@ -36,6 +39,87 @@ its first message; this spec assumes it everywhere).
 - [Success criteria](#success-criteria)
 - [Out of scope](#out-of-scope)
 - [Owner questions](#owner-questions)
+
+## Amendments (2026-12-15)
+
+Owner answers Q-A-1..Q-A-16: all as recommended. The coordinator amendments below win over any older sentence of this
+spec.
+
+**B — host ports.**
+
+- Groups are looked up by the exact `(type, id)` pair, never by a label or a prefix.
+- `ChatChannelPolicyInterface::contextOf(scopeKey): ?string` maps a scope to the client API context; ChatKit never
+  assumes a scope key equals a context key. An owned channel is visible to a client API token only when
+  `contextOf(scope) === token context`.
+- Scope membership and reachability are checked again on every request (no cached membership in services).
+- The group picker has two levels: a project (`hasChildren`, not assignable), then its roles (`project_role`).
+- The people picker is host-owned: `peopleFor(actor, scope, query, limit)` (the host filters enabled, not anonymised,
+  in-scope people; for a non-member moderator it is host-filtered as well).
+- `membersCount` counts the people who pass the checks now (person and group rules, scope, reachable).
+
+**C — privacy.**
+
+- `ChatGroupSourceInterface::describe()` hides group labels from a viewer who cannot see the project (the rule shows
+  as "Group not visible to you").
+- Every URL handed to the browser is built from named routes.
+- Private channels never appear in Explore (2.20).
+
+**D — data and import.**
+
+- `archived_by` and `added_by` are nullable (`SET NULL`); the moderator is never named.
+- Import never refuses a name: a name ChatKit would refuse, or one already taken, is imported with `-2`, `-3` … (an
+  empty or unusable name becomes `channel-<uuid8>`) and listed as `renamed`. Only an invalid key is refused. SC-003
+  compares messages, mutes and per-viewer archives before and after.
+- A system line whose translation key is unknown renders `chat.system_line_unknown`.
+- `ChatChannelChangedEvent::$details` carries the subject's user reference (`subjectRef`) for member changes.
+- `ChatChannelOpeningEvent::$origin` is `open` (default), `create` or `import`.
+
+**E — UI and facade.**
+
+- `?new=channel` opens *Create channel*; `?browse=channels` is reserved for 2.20.
+- *Channel settings* and *Add members* sit in the conversation window header (2.19); the add-members flow has the
+  project → role step.
+- `ChatChannelsInterface` also offers `channelsOf(scope, limit)` and `canWrite(user, channelUuid)`.
+
+**Owner answers relayed with amendment 2 (all as recommended).**
+
+1. Beacon's channel quota counts only `project:` conversations with at least one message; `origin: list` rows are
+   ignored; `create_on_list` stays true.
+2. Deleted Beacon rooms are purged before the import; the importer may skip unknown rows.
+3. Scope → context always goes through `contextOf()`.
+4. Rejected names are imported with `-2` and reported.
+5. The people picker is host-owned (`peopleFor()`).
+6. A non-member moderator's picker is host-filtered; `describe()` hides the rest.
+
+**ZKC follow-ups (2.18.1 audit, Low).**
+
+- ZKC-L3: `ChatChannelConversations::ensure()` catches any `Throwable` per channel and logs only the class name.
+- ZKC-L1/L2: only real creations count toward the per-call cap (attempts stay bounded at three per creation); a key
+  refused earlier in the request is skipped for the rest of it.
+- ZKC-I5: the client API's first page may create conversation rows for channels outside the token's context
+  (documented in SECURITY.md; no message, no participant, hidden by the context filter).
+
+**Client API routes: confirmed decision (Beacon, 2026-12-15).** The client API routes are keyed by the channel uuid
+under `/chat/v1/channels…` (`POST channels`, `GET|PATCH channels/{uuid}`, `POST|DELETE channels/{uuid}/archive`,
+`POST channels/{uuid}/leave`, `GET|POST channels/{uuid}/members`, `DELETE channels/{uuid}/members/{ruleId}`,
+`POST …/{ruleId}/role`, `GET channels/scopes`, `GET channels/people`, `GET channels/groups`), mirroring the web routes.
+They replace the `conversations/{uuid}/channel…` rows of the [Client API v1](#client-api-v1) table. Beacon's three
+binding conditions, each coded and tested:
+
+1. **Links both ways:** every conversation payload (client API and web JSON) carries `channel: {uuid, visibility,
+   archived, myRole}` for a ChatKit-owned channel and `channel: null` otherwise; every channel payload carries
+   `conversationUuid`.
+2. **Feature flags gate the routes:** without `me.features.channelManagement` every channel route answers `404
+   not_found`; without `channelCreate` `POST channels` answers `403 create_forbidden`. docs/API.md lists every route
+   with its error codes.
+3. **Access on every request:** each route checks the token's context and VIEW (SEE) on each call, before reading the
+   body; a channel the caller cannot see (private, archived, out of context, unknown) answers `404`, never `403`.
+
+**Other implementation choices (2.19.0).**
+
+- Member changes write one system line with a count ("Ana added 3 members") instead of one line per person.
+- Without a page context the web API has no default scope (`defaultScope(…, null, null)`); the dock asks
+  `GET channels/scopes` and preselects the policy's default.
 
 ## Summary
 

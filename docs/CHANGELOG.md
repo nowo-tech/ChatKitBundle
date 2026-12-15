@@ -327,6 +327,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **ChatKit-owned channels, phase 1 (spec 010, Beacon request; behind `channels.enabled: false`).** ChatKit can now own
+  channels next to the host's `ChatChannelSourceInterface` ones: two new tables `nowo_chat_channel` and
+  `nowo_chat_channel_rule` (DDL in UPGRADING), keys under `channels.key_prefix` (default `chatkit:`; a host answer for
+  an owned key is ignored and logged once per request). New host ports `ChatChannelPolicyInterface` (scopes,
+  `contextOf()` scope → client API context, `canCreate()`, moderators, the `peopleFor()` people picker) and the optional
+  `ChatGroupSourceInterface` (groups as members, exact `(type, id)` lookups, a two-level picker: project, then role;
+  `describe()` per viewer). Lifecycle in `ChatChannelManager`: create (name normalised and look-alikes refused with 409
+  `name_taken` from the `(scope_key, name_key)` unique key), rename / description / public ⇄ private (409
+  `channel_conflict` on a stale `version`), archive for everyone (read-only for all), leave (409 `last_admin`, 422
+  `leave_through_group`), add / remove people and groups, promote / demote; channel row locked first, then the
+  conversation; system lines name the actor except moderators. `ChatChannelVoter`, `ChatChannelChangedEvent` (audit, the
+  subject's reference in `details`) and `ChatChannelDeniedEvent`; `ChatChannelOpeningEvent::$origin` (`open`, `create`,
+  `import`). Web: dock routes under `/api/channels…` (CSRF, 404 parity), *Create channel* (also `?new=channel`), and
+  *Channel settings* / *Add members* in the window header of an owned channel. Client API v1: `/channels…` routes,
+  `me.features.channelManagement` / `channelCreate`, the conversation `channel` block, `Idempotency-Key` on create and
+  add members, and the context of an owned channel taken from `contextOf()`. `ChatChannelsInterface` facade for host
+  code and MCP tools (`channelsOf()`, `canWrite()` …). `nowo:chat:channels:import` (idempotent, `--dry-run`; a name
+  ChatKit would refuse or that is taken is suffixed `-2`, `-3` … and reported, never refused). GDPR export and erasure
+  cover the new rows. Explore / join and the header slot follow in 2.20.
+
 - **`webUrl` in the client API v1 (Beacon Desktop, "Open in the browser").** Conversation rows (`GET conversations`,
   `GET conversations/{uuid}`, mentions), message rows (timeline, single message, thread pages, write answers, mentions),
   `thread.webUrl` on thread roots and `webUrl` of `GET …/thread` carry an absolute `http(s)` URL into the host's web UI,
@@ -366,6 +386,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- **Channel rows before the first message: hardening (audit ZKC-L1/L2/L3, follow-up to 2.18.1).** A host
+  `ChatChannelOpeningEvent` listener that throws (or a row written but not readable) no longer fails the conversation
+  list: the channel is left out and only the exception class is logged. Refused channels no longer use the
+  100-creations cap (only real creations count, attempts stay bounded), and a key refused earlier in the request is not
+  asked again. The client API's first page may still create rows for channels outside the token's context (ZKC-I5,
+  documented in SECURITY.md: no message, no participant, hidden by the context filter).
 - **A channel is listed before its first message (2.18.1; Beacon, owner-confirmed on 2.16.1).** A channel whose members
   come from its audience (a person, a group, a project role …) did not appear in the web list, the dock, the JSON API,
   client API `GET conversations` or `ChatQueryInterface::conversationsFor()` until someone posted in it, because its

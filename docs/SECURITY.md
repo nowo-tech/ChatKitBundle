@@ -289,6 +289,13 @@ dependencies current. Security fixes are released as patch versions of the suppo
   they are never submitted as HTML forms (the script posts JSON with the `X-CSRF-TOKEN` header, checked fail-closed by
   the API). Form CSRF is never turned off (REQ-SEC-005): the dock types use the API token id `nowo_chat`, and the
   full-page `ChatPageMessageType` uses `nowo_chat_page`.
+- **2.18.1 channel rows before the first message (audit ZKC-I5).** The first page of the client API's conversation list
+  creates the missing conversation rows of every channel `channelsFor()` offers the caller, before the token's context
+  filter runs. A context-bound token can therefore cause rows to be created for channels outside its context. These rows
+  hold no message and no participant, the same rows would be created by the person's next web list, and the context
+  filter still hides them from the call. If your `ChatChannelOpeningEvent` listeners have side effects, keep them
+  idempotent and free of context-specific work. Since 2.19 a listener that throws never fails the list (audit ZKC-L3;
+  only the exception class is logged), and refused channels no longer count toward the 100-creation cap (ZKC-L1/L2).
 
 ## AI security audit
 
