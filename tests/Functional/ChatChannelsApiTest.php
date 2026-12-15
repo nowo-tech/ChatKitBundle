@@ -135,9 +135,12 @@ final class ChatChannelsApiTest extends ChannelTestCase
     {
         $this->client->loginUser($user);
         $crawler = $this->client->request(Request::METHOD_GET, '/page');
-        /** @var array{csrf: string} $config */
+        /** @var array{csrf: string, channels: array{canCreate: bool, endpoints: array<string, string>}} $config */
         $config     = json_decode((string) $crawler->filter('[data-nowo-chat-config]')->attr('data-nowo-chat-config'), true, 512, JSON_THROW_ON_ERROR);
         $this->csrf = $config['csrf'];
+        // The dock gets the Create channel right and the named routes.
+        self::assertTrue($config['channels']['canCreate']);
+        self::assertSame('/chat/api/channels', $config['channels']['endpoints']['create']);
     }
 
     /**

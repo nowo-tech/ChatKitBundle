@@ -367,7 +367,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             + $this->slotsConfig()
             + $this->cardActionsConfig()
             + $this->attachmentsConfig()
-            + $this->unfurlsConfig();
+            + $this->unfurlsConfig()
+            + $this->channelsConfig($user);
     }
 
     /**

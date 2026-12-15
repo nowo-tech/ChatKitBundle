@@ -157,6 +157,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
     {
         $row = $this->visible($actor, $channelUuid);
 
+        // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
         return $this->views->rules($row, [$this->manager->setRole($actor, $row, $ruleId, $role, $origin)], $actor)[0];
     }
 

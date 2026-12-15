@@ -221,6 +221,7 @@ final readonly class ChatClientChannelsController
             $user              = $this->visible($request, $call, $uuid);
             [$people, $groups] = ChatChannelInput::members($this->body($request)['members'] ?? null, $this->maxRules);
 
+            // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
             return $this->json($this->channels->addRules($user, $uuid, $people, $groups, ChatChannelOrigin::ClientApi, $call->principal->tokenId . "\n" . $key));
         });
     }
@@ -236,6 +237,7 @@ final readonly class ChatClientChannelsController
         $call = $this->call($request, true);
 
         return $this->run($request, $call, function () use ($request, $call, $uuid, $ruleId): JsonResponse {
+            // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
             $this->channels->removeRule($this->visible($request, $call, $uuid), $uuid, $ruleId, ChatChannelOrigin::ClientApi);
 
             return $this->json(['ok' => true]);
@@ -255,6 +257,7 @@ final readonly class ChatClientChannelsController
         return $this->run($request, $call, function () use ($request, $call, $uuid, $ruleId): JsonResponse {
             $user = $this->visible($request, $call, $uuid);
 
+            // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
             return $this->json(['rule' => $this->channels->setRole($user, $uuid, $ruleId, ChatChannelInput::role($this->body($request)['role'] ?? false), ChatChannelOrigin::ClientApi)]);
         });
     }

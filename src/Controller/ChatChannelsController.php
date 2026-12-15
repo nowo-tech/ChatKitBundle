@@ -248,6 +248,7 @@ final class ChatChannelsController extends AbstractController
         return $this->run(function () use ($request, $user, $uuid, $ruleId): JsonResponse {
             $this->channels->visible($user, $uuid); // Beacon condition 3: 404 before reading the body
 
+            // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
             return $this->json(['rule' => $this->channels->setRole($user, $uuid, $ruleId, ChatChannelInput::role($this->body($request)['role'] ?? false), ChatChannelOrigin::Web)]);
         });
     }
