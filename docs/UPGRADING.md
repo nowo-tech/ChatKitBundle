@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.19.1](#to-2191)
 - [To 2.19.0](#to-2190)
 - [To 2.18.1](#to-2181)
 - [To 2.18.0](#to-2180)
@@ -126,6 +127,23 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.19.1
+
+From **2.19.0**. A patch release: no configuration, schema or dependency change. Three answers of ChatKit-owned
+channels change (audit ZKF); check them only if you call the channel routes or the `ChatChannelsInterface` facade:
+
+- **A create replay can be `404`.** Replaying `POST channels` (web, client API v1) or `ChatChannelsInterface::create()`
+  with the same `Idempotency-Key` answers `404 not_found` once the creator can no longer see the channel (removed from a
+  private channel), instead of returning the channel.
+- **`422 scope_required` on the client API names the context's scopes only, or becomes `403 create_forbidden`.** A
+  bound token that sends no `scope` gets `scopes` of its own context; when none of them allows a create the answer is
+  `403 create_forbidden`.
+- **Settings of an archived channel are `409 archived`.** `PATCH channels/{uuid}` (and the web / MCP update) refuses an
+  archived channel; unarchive it first.
+
+A replayed `POST channels/{uuid}/members` now writes nothing and lists the rules there now as `unchanged`, and the
+full page's conversations carry the `channel` block (it was null).
 
 ## To 2.19.0
 
