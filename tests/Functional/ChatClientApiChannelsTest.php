@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 
 use function array_column;
+use function array_intersect_key;
 use function array_replace_recursive;
 use function json_encode;
 use function str_repeat;
@@ -134,5 +135,42 @@ final class ChatClientApiChannelsTest extends ChannelTestCase
         self::assertSame(201, $created->getStatusCode(), (string) $created->getContent());
         $uuid = self::decode($created)['channel']['uuid'];
         self::assertError($this->call('DELETE', self::CREATE . '/' . $uuid . '/members/0190a1b2-0000-7000-8000-000000000000', 'ana-rw', 'org:acme'), 404, 'not_found');
+    }
+
+    public function testScopeRequiredNamesOnlyTheContextsScopes(): void
+    {
+        $ana = $this->user('Ana');
+        $vic = $this->user('Viewer Vic');
+        foreach ([$ana, $vic] as $user) {
+            $this->contexts()->acmeMembers[$user->getChatPublicId()] = true;
+            $this->tokens()->grant($user->getChatDisplayName(), $user, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE]);
+        }
+        // Audit ZKF-L2: org:beta maps to the org:acme context too; org:gamma belongs to no context of the token.
+        $this->policy()->extraScopes = ['Ana' => ['org:beta', 'org:gamma'], 'Viewer Vic' => ['org:beta', 'org:gamma']];
+        $this->policy()->contexts    = ['org:beta' => 'org:acme'];
+        $body                        = json_encode(['name' => 'Ops'], JSON_THROW_ON_ERROR);
+
+        $refused = $this->call('POST', self::CREATE, 'Ana', 'org:acme', $body, ['Idempotency-Key' => 's-1']);
+        self::assertSame(422, $refused->getStatusCode(), (string) $refused->getContent());
+        self::assertSame(['error' => 'scope_required', 'scopes' => ['org:acme', 'org:beta']], array_intersect_key(self::decode($refused), ['error' => true, 'scopes' => true]));
+        // Nobody may create in any scope of the context: 403, and no scope is named.
+        self::assertError($this->call('POST', self::CREATE, 'Viewer Vic', 'org:acme', $body, ['Idempotency-Key' => 's-2']), 403, 'create_forbidden');
+    }
+
+    public function testACreateReplayIsA404OnceTheCreatorCannotSeeTheChannel(): void
+    {
+        $ana = $this->user('Ana');
+        $bea = $this->user('Bea');
+        foreach ([$ana, $bea] as $user) {
+            $this->contexts()->acmeMembers[$user->getChatPublicId()] = true;
+            $this->tokens()->grant($user->getChatDisplayName(), $user, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE]);
+        }
+        $body    = json_encode(['name' => 'Board', 'visibility' => 'private', 'members' => ['people' => [['uuid' => $bea->getChatPublicId(), 'role' => 'admin']]]], JSON_THROW_ON_ERROR);
+        $channel = self::decode($this->call('POST', self::CREATE, 'Ana', 'org:acme', $body, ['Idempotency-Key' => 'r-1']))['channel'];
+        $anaRule = $this->ok('GET', self::CREATE . '/' . $channel['uuid'] . '/members', 'Bea', 'org:acme')['rules'][0]['ruleId'];
+        self::assertSame(200, $this->call('DELETE', self::CREATE . '/' . $channel['uuid'] . '/members/' . $anaRule, 'Bea', 'org:acme')->getStatusCode());
+
+        // Audit ZKF-L1: the replay does not show the channel Ana can no longer see.
+        self::assertError($this->call('POST', self::CREATE, 'Ana', 'org:acme', $body, ['Idempotency-Key' => 'r-1']), 404, 'not_found');
     }
 }

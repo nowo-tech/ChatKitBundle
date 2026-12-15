@@ -340,8 +340,8 @@ final readonly class ChatClientChannelsController
     }
 
     /**
-     * A bound token without a scope: the only scope of the caller in its context (none: 403 `create_forbidden`; several:
-     * null, the manager answers 422 `scope_required`).
+     * A bound token without a scope: the only scope of the caller in its context (none, or none to create in: 403
+     * `create_forbidden`; several: 422 `scope_required` naming the scopes of the context only).
      *
      * @throws ChatChannelActionException
      */
@@ -350,12 +350,21 @@ final readonly class ChatClientChannelsController
         if ($call->contextKey === null) {
             return null;
         }
-        $scopes = array_values(array_filter($this->owned->scopesOf($call->principal->user), fn (string $scope): bool => $this->inContext($call, $scope)));
+        $user   = $call->principal->user;
+        $scopes = array_values(array_filter($this->owned->scopesOf($user), fn (string $scope): bool => $this->inContext($call, $scope)));
         if ($scopes === []) {
             throw new ChatChannelActionException('create_forbidden', Response::HTTP_FORBIDDEN);
         }
+        if (count($scopes) === 1) {
+            return $scopes[0];
+        }
+        // Audit ZKF-L2: the choice names only the scopes of the token's context, and none to create in is a 403.
+        $creatable = array_values(array_filter($scopes, fn (string $scope): bool => $this->owned->policy()->canCreate($user, $scope)->allowed));
+        if ($creatable === []) {
+            throw new ChatChannelActionException('create_forbidden', Response::HTTP_FORBIDDEN);
+        }
 
-        return count($scopes) === 1 ? $scopes[0] : null;
+        throw new ChatChannelActionException('scope_required', Response::HTTP_UNPROCESSABLE_ENTITY, ['scopes' => $scopes]);
     }
 
     /** Whether a scope belongs to the token's context (always for an unbound token). */

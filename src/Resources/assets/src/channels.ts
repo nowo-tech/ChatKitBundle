@@ -331,7 +331,8 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
     description.value = channel.description ?? '';
     isPrivate.checked = channel.visibility === 'private';
     for (const field of [name, description, isPrivate, save]) {
-      field.disabled = !channel.permissions.manage;
+      // 2.19.1 (audit ZKF-I4): an archived channel's settings are read only (unarchive first).
+      field.disabled = !channel.permissions.manage || channel.archived;
     }
     details.hidden = !channel.permissions.manage && channel.description === null;
     adding.hidden = !channel.permissions.addMembers;
