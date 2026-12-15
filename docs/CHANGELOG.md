@@ -346,6 +346,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`?focus=composer` on the full-page chat (2.18.1).** `/chat/{uuid}?focus=composer` focuses the composer once the
   conversation is shown, as picking it from the list does, unless a modal dialog is open or focus is already elsewhere;
   the parameter is then removed from the address.
+- **Conversation lists break same-second ties by id (2.18.1).** The web list, the JSON API, client API `GET
+  conversations` and `ChatQueryInterface::conversationsFor()` merge their branches (direct and support, channels,
+  agent inbox) in PHP; that merge compared the last activity with the microseconds a conversation touched in the same
+  entity manager keeps, while the SQL order and the client API cursor use the stored whole seconds. Two conversations
+  active in the same second could then be ordered against their ids and a client API cursor page could skip or repeat
+  one. The merge now compares whole seconds, then the id (newest first), like the queries and the cursor.
 
 ### Security
 
@@ -377,6 +383,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - 2.18.1: a group-audience channel is listed for a member before any message (web list, page, client API,
   `conversationsFor()`), never for a non-member, a refused opening is left out without an error, later pages create
   nothing; ZKA-L1 URL cases; `?focus=composer` (focus, no steal, address cleanup).
+- 2.18.1: two conversations active in the same second (microseconds in the opposite order to their ids) are listed
+  id first and paged by the client API cursor without a skip or a repeat. `ChatArchivePinsApiTest::testClosingConversations`
+  no longer depends on the empty channel and the direct conversation sharing a second (the list order is newest
+  activity first; it checked the kinds in a fixed order and failed when the two fell in different seconds).
 
 ## [2.18.0] - 2026-12-15
 

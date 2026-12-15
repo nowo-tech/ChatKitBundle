@@ -19,6 +19,7 @@ use Symfony\Component\HttpFoundation\Request;
 use function array_filter;
 use function array_values;
 use function assert;
+use function sort;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -86,7 +87,10 @@ final class ChatArchivePinsApiTest extends DatabaseTestCase
         $chat->markRead($ana, $other, (int) $chat->send($bea, $other, 'read me')->getId());
         // 2.18.1: the empty Acme channel (listed since 2.18.1, nothing unread) is never closed by "close all read".
         self::assertSame(['archived' => 1], $this->send(Request::METHOD_POST, '/chat/api/conversations/archive-read', $csrf));
-        self::assertSame(['channel', 'direct'], array_column($this->getJson('/chat/api/conversations')['conversations'], 'kind'), 'the empty channel stays open');
+        // Newest activity first: the DM's last message and the channel's creation may fall in the same second or not.
+        $kinds = array_column($this->getJson('/chat/api/conversations')['conversations'], 'kind');
+        sort($kinds);
+        self::assertSame(['channel', 'direct'], $kinds, 'the empty channel stays open');
         self::assertSame([$dm->getUuid()], array_column(array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel')), 'uuid'));
 
         // The page lists them apart.

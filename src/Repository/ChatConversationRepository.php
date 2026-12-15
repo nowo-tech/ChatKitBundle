@@ -269,7 +269,10 @@ class ChatConversationRepository extends ServiceEntityRepository
             $unique[(int) $conversation->getId()] = $conversation;
         }
         $merged = array_values($unique);
-        usort($merged, static fn (ChatConversation $a, ChatConversation $b): int => [$b->getLastMessageAt(), $b->getId()] <=> [$a->getLastMessageAt(), $a->getId()]);
+        // 2.18.1: compared at the stored precision (whole seconds), as the SQL order and the client API cursor do: a row
+        // touched in this manager keeps its microseconds, which would otherwise break a same-second tie against the id
+        // order and let a cursor page skip or repeat a conversation.
+        usort($merged, static fn (ChatConversation $a, ChatConversation $b): int => [$b->getLastMessageAt()->getTimestamp(), $b->getId()] <=> [$a->getLastMessageAt()->getTimestamp(), $a->getId()]);
 
         return array_slice($merged, 0, $limit);
     }
