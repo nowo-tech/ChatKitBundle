@@ -19,3 +19,5 @@
       per-call cap), docs (USAGE, UPGRADING, CHANGELOG)
 - [x] T014 2.18.1: ZKA-L1 `webUrl` checks (FR-CAPI-018), ZKA-I1 batch handler PHPDoc, ZKA-I2 OpenAPI `422`; `?focus=composer`
       on the full-page chat
+- [x] T015 2.18.1 (owner decisions): "close all read" skips channels without messages; `ChatChannelOpeningEvent::$origin`;
+      `channels.create_on_list` (env-only); UPGRADING for quota listeners; tests

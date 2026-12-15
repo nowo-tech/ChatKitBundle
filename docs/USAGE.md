@@ -1060,6 +1060,16 @@ when the conversation does not exist yet: a channel already in use always opens.
 `canUse()` allows (at most 100 per list call), so a channel whose members come from its audience is listed before
 anyone posts. The event therefore also runs on a list, with the viewer as its user: a refusal there just leaves the
 channel out of that list (no error), and the next list asks again. Existing installations backfill lazily this way.
+`$event->origin` says why: `open` (`ChatChannelOpeningEvent::ORIGIN_OPEN`, someone opens the channel) or `list`
+(`ORIGIN_LIST`, a list is read; `create` and `import` are reserved for 2.19). A quota listener charges only on `open`:
+
+```php
+if (ChatChannelOpeningEvent::ORIGIN_OPEN !== $event->origin) {
+    return; // a list read: nobody asked for this channel, take no lock and charge nothing
+}
+```
+
+`channels.create_on_list: false` (env-only) turns the creation on lists off (the 2.18.0 behaviour).
 
 ```php
 #[AsEventListener]
@@ -2437,7 +2447,7 @@ Storage: four columns on `nowo_chat_user_settings` (see [UPGRADING](UPGRADING.md
 Each person tidies their own list (1.10): the **Close** button on a row of the dock (on hover, focus or touch; the
 `Delete` key on a row does the same) takes the conversation out of their list with an **Undo** notice; the **Closed**
 filter lists them, each with **Reopen**; the archive button next to the filters closes every conversation without
-unread messages ("Close all read"). The full-page chat has a *Closed* link and a Close / Reopen button per row
+unread messages ("Close all read"; 2.18.1: except channels nobody has written in yet). The full-page chat has a *Closed* link and a Close / Reopen button per row
 (`data-nowo-chat-archive` / `data-nowo-chat-unarchive="<uuid>"`, handled by the dock's script).
 
 **Mute (1.24).** The bell in a conversation's header mutes it for the person until they unmute it: no Web Push, no

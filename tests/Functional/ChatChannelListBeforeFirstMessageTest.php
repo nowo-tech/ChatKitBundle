@@ -9,6 +9,8 @@ use Nowo\ChatKitBundle\Contract\ChatQueryInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
 use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
+use Nowo\ChatKitBundle\Model\ChatChannel;
+use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
@@ -112,6 +114,7 @@ final class ChatChannelListBeforeFirstMessageTest extends DatabaseTestCase
         self::assertSame(0, $list['unreadTotal']);
         self::assertCount(1, $heard->events, 'the opening event runs once, for the first list');
         self::assertSame(TestChannelProvider::KEY, $heard->events[0]->channelKey);
+        self::assertSame(ChatChannelOpeningEvent::ORIGIN_LIST, $heard->events[0]->origin, 'a quota listener can tell a list from an opening');
 
         $this->client->request(Request::METHOD_GET, '/chat/');
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
@@ -141,6 +144,33 @@ final class ChatChannelListBeforeFirstMessageTest extends DatabaseTestCase
         self::assertSame([], $this->get(ChatQueryInterface::class)->conversationsFor($this->ana));
         self::assertCount(3, $heard->events, 'every list asks again');
         self::assertSame(0, $this->conversationRows());
+    }
+
+    public function testCloseAllReadNeverClosesAChannelNobodyHasWrittenIn(): void
+    {
+        $this->client->loginUser($this->ana);
+        $crawler = $this->client->request(Request::METHOD_GET, '/page');
+        /** @var array{csrf: string} $config */
+        $config      = json_decode((string) $crawler->filter('[data-nowo-chat-config]')->attr('data-nowo-chat-config'), true, 512, JSON_THROW_ON_ERROR);
+        $archiveRead = function () use ($config): mixed {
+            $this->client->request(Request::METHOD_POST, '/chat/api/conversations/archive-read', server: ['HTTP_X_CSRF_TOKEN' => $config['csrf'], 'CONTENT_TYPE' => 'application/json']);
+            self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+            return json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        };
+
+        self::assertSame(['archived' => 0], $archiveRead(), 'the empty channel stays in the list');
+        self::assertCount(1, $this->webList()['conversations']);
+
+        // Once someone wrote in it and Ana read everything, it is closed like any read conversation.
+        $this->em->clear();
+        $channel = $this->get(ChatService::class)->channelConversation($this->ana, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $ana     = $this->em->find(TestUser::class, $this->ana->getId());
+        self::assertInstanceOf(TestUser::class, $ana);
+        $sent = $this->get(ChatService::class)->send($ana, $channel, 'Hola');
+        $this->get(ChatService::class)->markRead($ana, $channel, (int) $sent->getId());
+        self::assertSame(['archived' => 1], $archiveRead());
+        self::assertSame([], $this->webList()['conversations']);
     }
 
     public function testLaterPagesCreateNothing(): void
