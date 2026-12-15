@@ -34,6 +34,9 @@ final class TestAlertStore
     /** @var list<string> 2.17: action keys isAllowed() refuses (the others follow the role) */
     public array $refused = [];
 
+    /** @var array<string, list<string>> 2.18: action keys isAllowed() refuses for one reader (public id => keys) */
+    public array $refusedFor = [];
+
     /** handle() throws. */
     public bool $fail = false;
 

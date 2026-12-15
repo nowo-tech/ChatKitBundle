@@ -353,7 +353,9 @@ describe('card "More" menu (2.17, FR-017)', () => {
     await flush();
     const select = bubble.querySelector('select') as HTMLSelectElement;
     expect(more.hidden).toBe(true);
-    expect(more.nextElementSibling).toBe(select);
+    // 2.18 (audit ZJS-I2): after the menu, so "More" and its popover stay adjacent.
+    expect(more.nextElementSibling).toBe(bubble.querySelector('[data-card-menu]'));
+    expect(bubble.querySelector('[data-card-menu]')?.nextElementSibling).toBe(select);
     expect(select.getAttribute('aria-label')).toBe('Assign');
     expect(document.activeElement).toBe(select);
     expect(item('assign').hasAttribute('aria-expanded')).toBe(false);
@@ -393,7 +395,8 @@ describe('card "More" menu (2.17, FR-017)', () => {
       expect(menu.querySelector('[role]')).toBeNull();
       more.click();
       expect(menu.style.position).toBe('fixed');
-      expect(menu.style.top).toBe('4px');
+      // 2.18 (audit ZJS-L2): jsdom's zero-size trigger sits at the top edge; the menu is kept 8 px inside the viewport.
+      expect(menu.style.top).toBe('8px');
       // Native focusgroup moves focus itself: the script leaves the arrows alone.
       const first = menu.querySelector<HTMLElement>('.nowo-chat-card__menu-item') as HTMLElement;
       first.focus();
@@ -410,6 +413,78 @@ describe('card "More" menu (2.17, FR-017)', () => {
       delete buttonProto.command;
       delete elementProto.focusGroup;
     }
+  });
+
+  it('names the menu by its trigger and closes it when focus lands outside (2.18, ZJS-I1)', () => {
+    uninstall = installPopover();
+    const bubble = wideCard();
+    const named = wideCard();
+    (named.querySelector('[data-card-more]') as HTMLButtonElement).id = 'host-more';
+    wireCardMenus(bubble);
+    wireCardMenus(named);
+    const more = bubble.querySelector<HTMLButtonElement>('[data-card-more]') as HTMLButtonElement;
+    const menu = bubble.querySelector<HTMLElement>('[data-card-menu]') as HTMLElement;
+    const list = menu.querySelector('[focusgroup]') as HTMLElement;
+    expect(more.id).toMatch(/^nowo-chat-card-more-\d+$/);
+    expect(list.getAttribute('aria-labelledby')).toBe(more.id);
+    expect(list.hasAttribute('aria-label')).toBe(false);
+    expect(named.querySelector('[focusgroup]')?.getAttribute('aria-labelledby')).toBe('host-more');
+
+    const outside = document.createElement('button');
+    document.body.append(outside);
+    keydown(more, 'ArrowDown');
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    // Focus inside the menu or on its trigger keeps it open.
+    const item = menu.querySelector<HTMLElement>('.nowo-chat-card__menu-item') as HTMLElement;
+    item.focus();
+    more.focus();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    // Anywhere else closes it, without moving focus back.
+    outside.focus();
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(outside);
+
+    // A focus event without a node target closes it too; a menu re-rendered while open is forgotten.
+    more.click();
+    expect(more.getAttribute('aria-expanded')).toBe('true');
+    document.dispatchEvent(new FocusEvent('focusin'));
+    expect(more.getAttribute('aria-expanded')).toBe('false');
+    more.click();
+    bubble.remove();
+    const hide = vi.spyOn(HTMLElement.prototype as unknown as { hidePopover: () => void }, 'hidePopover');
+    outside.blur();
+    outside.focus();
+    expect(hide).not.toHaveBeenCalled();
+    outside.blur();
+    outside.focus();
+    expect(hide).not.toHaveBeenCalled();
+  });
+
+  it('flips above its trigger and stays inside the viewport without anchor positioning (2.18, ZJS-L2)', () => {
+    uninstall = installPopover();
+    vi.spyOn(CSS, 'supports').mockReturnValue(false);
+    const bubble = wideCard();
+    wireCardMenus(bubble);
+    const more = bubble.querySelector<HTMLButtonElement>('[data-card-more]') as HTMLButtonElement;
+    const menu = bubble.querySelector<HTMLElement>('[data-card-menu]') as HTMLElement;
+    const place = (box: { top: number; bottom: number; left: number }, width: number, height: number): [string, string, string | undefined] => {
+      vi.spyOn(more, 'getBoundingClientRect').mockReturnValue({ ...box, right: box.left + 40, width: 40, height: box.bottom - box.top, x: box.left, y: box.top, toJSON: () => ({}) } as DOMRect);
+      Object.defineProperty(menu, 'offsetWidth', { configurable: true, value: width });
+      Object.defineProperty(menu, 'offsetHeight', { configurable: true, value: height });
+      more.click();
+      const placed: [string, string, string | undefined] = [menu.style.top, menu.style.left, menu.dataset.cardMenuSide];
+      more.click();
+      return placed;
+    };
+    // jsdom's viewport: 1024 × 768.
+    expect(place({ top: 100, bottom: 120, left: 50 }, 160, 120)).toEqual(['124px', '50px', 'below']);
+    // Near the bottom: above its trigger.
+    expect(place({ top: 680, bottom: 700, left: 50 }, 160, 200)).toEqual(['476px', '50px', 'above']);
+    // Near the right edge: pulled back inside.
+    expect(place({ top: 100, bottom: 120, left: 1000 }, 200, 120)).toEqual(['124px', '816px', 'below']);
+    // Fits neither side: the roomier side, clamped inside the viewport.
+    expect(place({ top: 100, bottom: 120, left: 0 }, 160, 700)).toEqual(['60px', '8px', 'below']);
+    expect(place({ top: 600, bottom: 620, left: 0 }, 160, 700)).toEqual(['8px', '8px', 'above']);
   });
 
   it('keeps every action inline without the Popover API, and ignores a stray "More"', () => {

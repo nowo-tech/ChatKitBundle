@@ -59,6 +59,19 @@ tokens filtered per reader. It is off unless the host configures a principal res
 - **FR-CAPI-013** (2.4.1, audit ZBWv): `unreadTotalCapped` only when more than 200 conversations exist (I2); the dock
   coalesces ids-only `status` list reloads (I3); docs name the person's own status on the hub (I1).
 - **FR-CAPI-009**: the profile option `realtime_events: ids` sends ids-only message events. The dock fetches the message.
+- **FR-CAPI-014** (2.18, Beacon Desktop): `webUrl` on conversation rows, message rows, `thread` summaries and the
+  thread read: an absolute `http(s)` URL into the host's web UI from the optional host port
+  `ChatWebUrlResolverInterface` (default: none, `null`). Asked only for items the caller may open in the request's
+  context (anything else is the same 404 as an unknown uuid and never reaches the port); unusable URLs (not absolute
+  `http(s)` with a host, credentials, whitespace / control characters, over 2048 bytes) and resolver exceptions give
+  `null`.
+- **FR-CAPI-016** (2.18, Beacon Desktop, request part A subset): `POST|DELETE conversations/{uuid}/close` closes or
+  reopens the conversation in the caller's list only, as the web UI's archive and through `ChatService::archive()`;
+  `chat:write`, `client_api.writes`, uniform 404; `GET conversations?closed=1`; `me.features.close`. Channel creation,
+  archive for everyone and leave have no web counterpart yet and wait for their own spec.
+- **FR-CAPI-015** (2.18, Beacon Desktop): deleted-message placeholders as the web UI shows them: `deletedReason`
+  (`author` | `moderator` | `null`) on message rows and on `lastMessage`; `lastMessage.mine` next to
+  `lastMessage.deleted`. The moderator is never named or identified (the web UI does not name them): no `removedBy`.
 
 ## Success criteria
 

@@ -20,6 +20,7 @@
 - [Typed cards and host slots (2.6)](#typed-cards-and-host-slots-26)
 - [Bot cards and card actions (2.16)](#bot-cards-and-card-actions-216)
   - [Card action limits and the "More" menu (2.17)](#card-action-limits-and-the-more-menu-217)
+  - [Batched permission checks and the menu's behaviour (2.18)](#batched-permission-checks-and-the-menus-behaviour-218)
 - [Attachments (2.7)](#attachments-27)
 - [Link previews](#link-previews)
 - [Profile pictures](#profile-pictures)
@@ -984,6 +985,13 @@ with Bearer tokens of your own token system. To turn it on:
 
 [API.md](API.md) is the reference: routes, token bodies, contexts, limits, errors, and a Beacon example.
 
+Since 2.18 every conversation, message and thread carries `webUrl` for "Open in the browser" once you alias
+`Nowo\ChatKitBundle\Contract\ChatWebUrlResolverInterface` to your own resolver (the default answers `null`). It gets a
+`ChatWebUrlTarget` (`type` `conversation`, `message` or `thread`, the reader's public id, the conversation, the message
+or thread root, the client context) for items the reader may open, and must return an absolute `https:` / `http:` URL
+or `null`; build it with the router, without a query. See [API.md, "Web links and deleted
+messages"](API.md#web-links-and-deleted-messages-218).
+
 Since 2.5 the API also writes (send, thread replies, reactions, edit and delete of one's own message) once you set
 `client_api.writes: true` and your resolver grants `chat:write`. Every write needs an `Idempotency-Key` and goes through
 the same service as the dock. See [API.md, "Writes"](API.md#writes-25).
@@ -1531,6 +1539,28 @@ Beacon spec 275 FR-017 (an issue card with *Resolve*, *Archive*, *Assign*, *Anal
 - **Native clients.** The client API v1 keeps `card.actions` a **flat** list of at most 5 `{key, label, kind, url,
   dialog}`, already filtered for the caller; it has no slot or menu field. Clients render their own overflow (for
   example 2 or 3 buttons and a "More" sheet), keeping the list order.
+
+### Batched permission checks and the menu's behaviour (2.18)
+
+Follow-ups of the 2.17 audit (ZJS).
+
+- **One permission question per batch.** Implement `Nowo\ChatKitBundle\Contract\ChatCardActionBatchHandlerInterface`
+  (it extends `ChatCardActionHandlerInterface`) and ChatKit asks `allowedActions($scope, [cardId => [actionKey, …]])`
+  once per card type and batch of cards (`ChatCards::RENDER_BATCH`, 50) while rendering, instead of `isAllowed()` once
+  per action and card. Return `[cardId => [allowedKey, …]]`: only the listed keys of an asked id stay (deny by default;
+  a missing id, a value that is not a list, or an exception refuses them). Numeric ids may arrive as integer keys, as
+  in `render()`. The card action routes (options and run) still call `isAllowed()` for their one action, so both must
+  agree. Optional: a handler without it works as before.
+- **A failing handler is logged once per render**, not once per action (class names only, as before); every action
+  it fails on is still refused.
+- **The menu** is named by its **More** button (`aria-labelledby`, set by the dock; the server's `aria-label` is the
+  fallback before the script runs) and closes when focus lands outside it and **More** (Modern Web Guidance: outside
+  focus). Without CSS anchor positioning it flips above **More** when it would overflow the bottom of the viewport and
+  is kept 8 px inside the viewport on both axes; CSS caps its height to the viewport, so a long menu scrolls.
+- **A `select` from the menu** shows its drop-down after the menu, so **More** and its popover stay next to each
+  other.
+- **Thread panel.** `post` / `select` actions of the cards in the thread panel (root and replies) now run like in the
+  timeline (same route, checks and `Idempotency-Key`); what happened shows in the panel's status line.
 
 ## Attachments (2.7)
 

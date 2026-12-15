@@ -28,7 +28,7 @@ import { handOffSecret, secretHandoffAvailable, showSecretWarning } from './secr
 import { beforeSend, type BeforeSendExtras, CardTray, type CardRef, type SendKind, dialogUrl, openSlotDialog, selectionIn, sendSlotPayload, setCardTarget, slashAction, slotFor, withCards } from './slots';
 import { customStatus, statusLabel } from './status';
 import { part, text, type Templates } from './templates';
-import type { AttachmentState, AttachmentStub, ChatConfig, ChatMessage, ComposerAction, ConversationSlots, ConversationSummary, MenuSlot, LinkPreview, PendingMessage, Reader, ThreadSummary } from './types';
+import type { AttachmentState, AttachmentStub, CardActionTarget, ChatConfig, ChatMessage, ComposerAction, ConversationSlots, ConversationSummary, MenuSlot, LinkPreview, PendingMessage, Reader, ThreadSummary } from './types';
 
 /** What a conversation window needs from the dock that hosts it (ChatDock). */
 export interface ThreadHost {
@@ -2744,6 +2744,15 @@ export class ThreadView {
         this.loadFilePreviews(list, files);
         return list;
       },
+      // 2.18 (audit ZJS-I3): `post` / `select` card actions run from the panel too.
+      ...(config.cardActions === undefined
+        ? {}
+        : {
+            cardActions: {
+              cardActionOptions: (target: CardActionTarget) => this.host.api.cardActionOptions(target),
+              runCardAction: (target: CardActionTarget, value: string | null, key: string) => this.host.api.runCardAction(target, value, key),
+            },
+          }),
       // 2.6 (audit ZCI-L4): the host's before-send check runs for thread replies too.
       beforeSend: (text, sendAnyway, clear, anchor) => beforeSend(this.dockRoot(), this.summary.uuid, text, sendAnyway, 'thread', this.secretExtras(text, 'thread', clear ?? ((): void => undefined), anchor ?? this.composer)),
       closed: () => {

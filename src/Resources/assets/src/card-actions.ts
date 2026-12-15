@@ -15,6 +15,10 @@
  * route, CSRF header, a fresh `Idempotency-Key`, the same server checks); a `select` item opens its drop-down in place of
  * "More". Without the Popover API every action stays inline (no menu).
  *
+ * 2.18 (audit ZJS follow-ups): the menu is named by its trigger (`aria-labelledby`), closes when focus lands outside it
+ * and its trigger, flips above its trigger and stays inside the viewport without anchor positioning, and the drop-down
+ * of a menu `select` goes after the menu (the trigger and its popover stay adjacent).
+ *
  * The server checks everything again (the person, the card, the action, the value). The card itself is rendered again
  * for every reader by the `message_updated` event that follows; this module only tells the person what happened.
  * Text always goes through textContent.
@@ -166,15 +170,40 @@ async function openSelect(button: HTMLButtonElement, target: CardActionTarget, h
     button.setAttribute('aria-expanded', 'true');
   }
   anchor.hidden = true;
-  anchor.after(select);
+  // 2.18 (audit ZJS-I2): after "More", the drop-down goes after its menu, so the trigger and its popover stay adjacent.
+  const menu = inline ? null : anchor.nextElementSibling;
+  (menu instanceof HTMLElement && menu.hasAttribute('data-card-menu') ? menu : anchor).after(select);
   select.focus();
 }
 
 /** Keys that move within an open menu. */
 const MOVE_KEYS: readonly string[] = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
 
-/** Ids given to the card menus of the page (the trigger points at its menu). */
+/** Ids given to the card menus of the page (the trigger points at its menu, the menu is named by its trigger). */
 let menuIds = 0;
+
+/** 2.18 (audit ZJS-I1): the open card menus and their triggers (closed when focus lands outside both). */
+const openMenus = new Map<HTMLElement, HTMLButtonElement>();
+
+/** Whether the document listener closing menus on outside focus is installed (once per page). */
+let focusWatch = false;
+
+/**
+ * Closes every open card menu when focus lands outside it and its trigger (Modern Web Guidance `menu`: outside focus).
+ *
+ * @param event The document's `focusin`.
+ */
+function closeOnOutsideFocus(event: FocusEvent): void {
+  const target = event.target instanceof Node ? event.target : null;
+  for (const [menu, trigger] of openMenus) {
+    if (!menu.isConnected) {
+      // Re-rendered while open: nothing to close.
+      openMenus.delete(menu);
+    } else if (target === null || (!menu.contains(target) && !trigger.contains(target))) {
+      menu.hidePopover();
+    }
+  }
+}
 
 /**
  * The "More" button of the menu an item belongs to (null for an inline action).
@@ -230,6 +259,13 @@ export function wireCardMenus(bubble: HTMLElement): void {
 function wireMenu(trigger: HTMLButtonElement, menu: HTMLElement): void {
   menuIds += 1;
   menu.id = `nowo-chat-card-menu-${menuIds}`;
+  if (trigger.id === '') {
+    trigger.id = `nowo-chat-card-more-${menuIds}`;
+  }
+  if (!focusWatch) {
+    focusWatch = true;
+    document.addEventListener('focusin', closeOnOutsideFocus);
+  }
   // The browser toggles the popover on click, Enter and Space, and keeps the trigger in its light-dismiss group.
   if ('command' in HTMLButtonElement.prototype) {
     trigger.setAttribute('commandfor', menu.id);
@@ -238,6 +274,9 @@ function wireMenu(trigger: HTMLButtonElement, menu: HTMLElement): void {
     trigger.setAttribute('popovertarget', menu.id);
   }
   const list = menu.querySelector<HTMLElement>('[focusgroup]') ?? menu;
+  // 2.18 (audit ZJS-I1): the menu is named by its trigger (the server's `aria-label` is the fallback before wiring).
+  list.setAttribute('aria-labelledby', trigger.id);
+  list.removeAttribute('aria-label');
   const nativeFocusgroup = 'focusGroup' in HTMLElement.prototype;
   if (!nativeFocusgroup) {
     // Without native focusgroup: the roles it would infer, one tab stop (arrows move, see below).
@@ -277,6 +316,11 @@ function wireMenu(trigger: HTMLButtonElement, menu: HTMLElement): void {
   menu.addEventListener('toggle', (event) => {
     const open = (event as ToggleEvent).newState === 'open';
     trigger.setAttribute('aria-expanded', open ? 'true' : 'false');
+    if (open) {
+      openMenus.set(menu, trigger);
+    } else {
+      openMenus.delete(menu);
+    }
     if (open) {
       placeMenu(trigger, menu);
       if (enter) {
@@ -321,8 +365,14 @@ function wireMenu(trigger: HTMLButtonElement, menu: HTMLElement): void {
   });
 }
 
+/** Space kept between the menu and the viewport's edges, and between the menu and its trigger (px). */
+const EDGE = 8;
+const GAP = 4;
+
 /**
- * Without CSS anchor positioning the menu is placed under its trigger from script (kept inside the viewport).
+ * Without CSS anchor positioning the menu is placed from script (Modern Web Guidance `menu`): below its trigger, or
+ * above it when it would overflow the viewport and fits there better (2.18, audit ZJS-L2), then clamped inside the
+ * viewport on both axes (CSS caps its height to the viewport, so a long menu scrolls instead).
  *
  * @param trigger The "More" button.
  * @param menu The open menu.
@@ -333,10 +383,17 @@ function placeMenu(trigger: HTMLElement, menu: HTMLElement): void {
   }
   const box = trigger.getBoundingClientRect();
   const width = menu.offsetWidth;
-  const left = Math.max(8, Math.min(box.left, window.innerWidth - width - 8));
+  const height = menu.offsetHeight;
+  const below = box.bottom + GAP;
+  const above = box.top - GAP - height;
+  const fitsBelow = below + height <= window.innerHeight - EDGE;
+  const flip = !fitsBelow && (above >= EDGE || box.top > window.innerHeight - box.bottom);
+  const top = Math.max(EDGE, Math.min(flip ? above : below, window.innerHeight - height - EDGE));
+  const left = Math.max(EDGE, Math.min(box.left, window.innerWidth - width - EDGE));
+  menu.dataset.cardMenuSide = flip ? 'above' : 'below';
   menu.style.position = 'fixed';
   menu.style.margin = '0';
   menu.style.inset = 'auto';
   menu.style.left = `${left}px`;
-  menu.style.top = `${box.bottom + 4}px`;
+  menu.style.top = `${top}px`;
 }

@@ -58,6 +58,7 @@ use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
+use Nowo\ChatKitBundle\WebUrl\ChatWebUrls;
 use Psr\Clock\ClockInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
@@ -206,6 +207,7 @@ final readonly class ChatClientApiController
      * @param bool|null $linksTab 2.14: `me.features.links` (the links route's own rule); null: the same rule from
      *                            $links and `files_tab` (without $links: `files_tab` only)
      * @param ChatLinks|null $links 2.14: `links.enabled`, for the fallback of `me.features.links` when $linksTab is null
+     * @param ChatWebUrls|null $webUrls 2.18: `webUrl` of conversations, messages and threads (null without it)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -249,6 +251,7 @@ final readonly class ChatClientApiController
         private ?ChatNotifier $notifier = null,
         private ?bool $linksTab = null,
         private ?ChatLinks $links = null,
+        private ?ChatWebUrls $webUrls = null,
     ) {
     }
 
@@ -316,7 +319,9 @@ final readonly class ChatClientApiController
                 'links' => $this->linksTab ?? ($this->links?->isEnabled() !== false && $this->attachmentOptions?->filesTab !== false),
                 // 2.13: POST|DELETE conversations/{uuid}/mute (chat:write), GET conversations/{uuid}/members and
                 // /references, GET mentions.
-                'mute'    => $this->guard->writes(),
+                'mute' => $this->guard->writes(),
+                // 2.18: POST|DELETE conversations/{uuid}/close (chat:write) and GET conversations?closed=1.
+                'close'   => $this->guard->writes(),
                 'members' => true,
                 // Audit ZEY-I1: true only while the host has at least one reference provider.
                 'references' => $this->references?->isEnabled() === true,
@@ -357,9 +362,10 @@ final readonly class ChatClientApiController
     #[Route('/conversations', name: 'conversations', methods: ['GET'])]
     public function conversations(Request $request): JsonResponse
     {
-        $call     = $this->guard->authenticate($request);
-        $user     = $call->principal->user;
-        $archived = $request->query->getBoolean('archived');
+        $call = $this->guard->authenticate($request);
+        $user = $call->principal->user;
+        // 2.18: `closed=1` is the client name of `archived=1` (the caller's closed conversations).
+        $archived = $request->query->getBoolean('archived') || $request->query->getBoolean('closed');
         $limit    = $this->limit($request, self::CONVERSATIONS_PAGE, self::CONVERSATIONS_PAGE_MAX);
         $cursor   = $request->query->get('cursor');
         $position = null;
@@ -550,6 +556,8 @@ final readonly class ChatClientApiController
             'replyCount' => $root->getThreadReplyCount(),
             'readUpTo'   => $page['readUpTo'],
             'following'  => $page['following'],
+            // 2.18: the thread panel in the web UI (the reader may open the conversation; null without a resolver).
+            'webUrl' => $this->webUrls?->thread($user, $root, $call->contextKey),
         ]);
     }
 
@@ -588,6 +596,39 @@ final readonly class ChatClientApiController
         $this->guard->written($request, $call, $until instanceof DateTimeImmutable ? ChatClientApiWriteEvent::MUTE : ChatClientApiWriteEvent::UNMUTE, $conversation->getUuid(), null, false);
 
         return $this->json(['ok' => true, 'mutedUntil' => $until?->format(DATE_ATOM)]);
+    }
+
+    /**
+     * 2.18 (Beacon Desktop): closes the conversation in the caller's own list (`POST`) or reopens it (`DELETE`), exactly
+     * as the web UI's `POST|DELETE conversations/{uuid}/archive`: ChatService::archive() for the caller only (nothing is
+     * deleted, the others keep it), under the conversation's lock. Same access as reading the conversation in the
+     * request's context (anything else 404). Needs `chat:write` and `client_api.writes` (404 otherwise); idempotent by
+     * itself, so no `Idempotency-Key`. The caller's other tabs and devices refresh their list; ChatClientApiWriteEvent
+     * `close` / `reopen` is dispatched after the commit. Closed conversations are listed with `GET conversations?closed=1`
+     * (alias of `archived=1`).
+     *
+     * @param string $uuid Conversation uuid
+     * @param Request $request The request (no body)
+     *
+     * @return JsonResponse `{ok, closed}`
+     */
+    #[Route('/conversations/{uuid}/close', name: 'close', requirements: ['uuid' => self::UUID], methods: ['POST', 'DELETE'])]
+    public function close(string $uuid, Request $request): JsonResponse
+    {
+        $call         = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_WRITE, ChatClientApiGuard::BUDGET_ACTION);
+        $user         = $call->principal->user;
+        $conversation = $this->find($request, $call, $uuid);
+        $closed       = $request->getMethod() === Request::METHOD_POST;
+        $chat         = $this->chat;
+        $this->writing(static function () use ($chat, $user, $conversation, $closed): bool {
+            $chat->archive($user, [$conversation], $closed);
+
+            return $closed;
+        });
+        $this->notifier?->listChanged($user);
+        $this->guard->written($request, $call, $closed ? ChatClientApiWriteEvent::CLOSE : ChatClientApiWriteEvent::REOPEN, $conversation->getUuid(), null, false);
+
+        return $this->json(['ok' => true, 'closed' => $closed]);
     }
 
     /**
@@ -1422,7 +1463,12 @@ final readonly class ChatClientApiController
                 true,
             );
             $ticket = is_array($view['ticket']) ? $view['ticket'] : null;
-            $out[]  = [
+            $last   = $view['lastMessage'];
+            if (is_array($last)) {
+                // 2.18: why the last message is gone (`mine` already tells "You deleted this message").
+                $last['deletedReason'] = $this->deletedReason($last['deleted'] === true, $last['moderated'] === true);
+            }
+            $out[] = [
                 'uuid'            => $view['uuid'],
                 'kind'            => $view['kind'],
                 'title'           => $view['title'],
@@ -1447,7 +1493,9 @@ final readonly class ChatClientApiController
                 'mutedUntil'    => isset($muted[$id]) ? $muted[$id]->format(DATE_ATOM) : null,
                 'lastMessageAt' => $view['lastMessageAt'],
                 'lastMessageId' => $view['lastMessageId'],
-                'lastMessage'   => $view['lastMessage'],
+                'lastMessage'   => $last,
+                // 2.18: the conversation in the web UI (only visible conversations are listed; null without a resolver).
+                'webUrl' => $this->webUrls?->conversation($user, $conversation, $call->contextKey),
             ];
         }
 
@@ -1486,7 +1534,7 @@ final readonly class ChatClientApiController
             foreach ($links as $url) {
                 $urls[$url] = $url;
             }
-            $row = $this->messageRow($message, $view, $body, $reactions[(int) $message->getId()] ?? [], $user);
+            $row = $this->messageRow($message, $view, $body, $reactions[(int) $message->getId()] ?? [], $user, $contextKey);
             if ($files !== null) {
                 $row['attachments'] = $this->signedFiles($user, $files[(int) $message->getId()] ?? [], $tokenId, $contextKey);
             }
@@ -1512,7 +1560,7 @@ final readonly class ChatClientApiController
      *
      * @return array<string, mixed>
      */
-    private function messageRow(ChatMessage $message, array $view, ?array $body, array $reactions, ChatUserInterface $user): array
+    private function messageRow(ChatMessage $message, array $view, ?array $body, array $reactions, ChatUserInterface $user, ?string $contextKey): array
     {
         $counts = $this->reactionCounts($reactions, $user);
         $row    = [
@@ -1528,16 +1576,20 @@ final readonly class ChatClientApiController
                 'bot'    => $message->isBot() || $message->isBotCard(),
                 'badges' => $view['authorBadges'] ?? [],
             ],
-            'mine'          => $view['mine'],
-            'createdAt'     => $view['createdAt'],
-            'edited'        => $view['edited'],
-            'deleted'       => $view['deleted'],
-            'moderated'     => $view['moderated'],
+            'mine'      => $view['mine'],
+            'createdAt' => $view['createdAt'],
+            'edited'    => $view['edited'],
+            'deleted'   => $view['deleted'],
+            'moderated' => $view['moderated'],
+            // 2.18: `author` or `moderator` for a deleted message (as the web UI's placeholder), null otherwise.
+            'deletedReason' => $this->deletedReason($view['deleted'] === true, $view['moderated'] === true),
             'pinned'        => $view['pinned'],
             'pinnedMessage' => $view['pinnedMessage'],
             'mentionsMe'    => $view['mentionsMe'],
             'reactions'     => $counts,
             'body'          => $body,
+            // 2.18: the message in the web UI (only messages the reader may read are presented; null without a resolver).
+            'webUrl' => $this->webUrls?->message($user, $message, $contextKey),
         ];
         // `mentionAll` is the enum `channel` | `here` (anything else stored in a row's meta is left out).
         if (in_array($view['mentionAll'] ?? null, self::MENTION_ALL, true)) {
@@ -1552,8 +1604,26 @@ final readonly class ChatClientApiController
                 $row[$optional] = $view[$optional];
             }
         }
+        if (isset($row['thread']) && is_array($row['thread'])) {
+            // 2.18: the root's thread panel in the web UI, while threads are on.
+            $row['thread']['webUrl'] = $this->threads instanceof ChatThreads && $this->threads->enabled() ? $this->webUrls?->thread($user, $message, $contextKey) : null;
+        }
 
         return $row;
+    }
+
+    /**
+     * 2.18: why a message is gone, as the web UI's placeholder tells it ("Removed by a moderator" or "… deleted …").
+     *
+     * @return 'author'|'moderator'|null Null for a message that is not deleted
+     */
+    private function deletedReason(bool $deleted, bool $moderated): ?string
+    {
+        if (!$deleted) {
+            return null;
+        }
+
+        return $moderated ? 'moderator' : 'author';
     }
 
     /**
