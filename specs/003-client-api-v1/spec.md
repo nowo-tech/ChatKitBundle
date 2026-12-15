@@ -72,6 +72,13 @@ tokens filtered per reader. It is off unless the host configures a principal res
 - **FR-CAPI-015** (2.18, Beacon Desktop): deleted-message placeholders as the web UI shows them: `deletedReason`
   (`author` | `moderator` | `null`) on message rows and on `lastMessage`; `lastMessage.mine` next to
   `lastMessage.deleted`. The moderator is never named or identified (the web UI does not name them): no `removedBy`.
+- **FR-CAPI-017** (2.18.1, Beacon, owner-confirmed bug on 2.16.1): `GET conversations` (and every other conversation
+  list: web page, dock, JSON API, `ChatQueryInterface::conversationsFor()`) includes every channel the caller may read
+  today (`channelsFor()` and the VIEW rule), before its first message and without a participant row: `unread` 0,
+  `lastMessage` null. Access, the context filter, `archived` / `closed`, the cursor and the unread totals are unchanged.
+- **FR-CAPI-018** (2.18.1, audit ZKA-L1): `webUrl` also refuses a backslash, Unicode control / format / separator
+  characters, invalid UTF-8 and a non-ASCII host (punycode only); a `@` after the host is accepted. ZKA-I2: `422` is
+  documented on close / reopen.
 
 ## Success criteria
 

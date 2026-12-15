@@ -51,6 +51,7 @@ use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
+use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
@@ -208,6 +209,7 @@ final readonly class ChatClientApiController
      *                            $links and `files_tab` (without $links: `files_tab` only)
      * @param ChatLinks|null $links 2.14: `links.enabled`, for the fallback of `me.features.links` when $linksTab is null
      * @param ChatWebUrls|null $webUrls 2.18: `webUrl` of conversations, messages and threads (null without it)
+     * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -252,6 +254,7 @@ final readonly class ChatClientApiController
         private ?bool $linksTab = null,
         private ?ChatLinks $links = null,
         private ?ChatWebUrls $webUrls = null,
+        private ?ChatChannelConversations $channelConversations = null,
     ) {
     }
 
@@ -373,8 +376,14 @@ final readonly class ChatClientApiController
             $position = ChatClientCursor::read((string) $cursor);
             $this->deny($position === null, 'invalid_cursor', Response::HTTP_BAD_REQUEST);
         }
-        $isAgent     = $this->access->isSupportAgent($user);
-        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $isAgent  = $this->access->isSupportAgent($user);
+        $channels = $this->channels->channelsFor($user);
+        if ($position === null) {
+            // 2.18.1: a channel the caller may read is listed before its first message (no participant row needed); only
+            // on the first page, so a row created now never lands above a later page's cursor.
+            $this->channelConversations?->ensure($user, $channels);
+        }
+        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
         // Audit ZBWv-I2: the first page reads one row more than it counts, so `unreadTotalCapped` is true only when more exist.
         $scan   = $this->conversations->findListForUser($user, $channelKeys, $isAgent, $position === null ? self::UNREAD_SCAN + 1 : $limit + 1, $position[0] ?? null, $position[1] ?? null);
         $capped = $position === null ? count($scan) > self::UNREAD_SCAN : null;

@@ -208,6 +208,48 @@ describe('ChatDock page mode', () => {
     expect(view.classList.contains('is-minimised')).toBe(false);
   });
 
+  it('2.18.1: ?focus=composer focuses the composer of the deep-linked conversation once, then leaves the address', async () => {
+    window.history.replaceState(null, '', '/chat/b?focus=composer&x=1#end');
+    const { dock, q } = mountPage([summary('a'), summary('b')], { current: 'b' });
+    expect(`${window.location.pathname}${window.location.search}${window.location.hash}`).toBe('/chat/b?x=1#end');
+    await dock.start();
+    await flush();
+    const input = q<HTMLTextAreaElement>('.nowo-chat-pagemode__thread [data-part="input"]');
+    expect(document.activeElement).toBe(input);
+  });
+
+  it('2.18.1: ?focus=composer never steals focus from an open dialog or a control the person chose', async () => {
+    window.history.replaceState(null, '', '/chat/b?focus=composer');
+    const modal = document.createElement('div');
+    modal.setAttribute('aria-modal', 'true');
+    document.body.append(modal);
+    const first = mountPage([summary('a'), summary('b')], { current: 'b' });
+    await first.dock.start();
+    await flush();
+    expect(document.activeElement).not.toBe(first.q('.nowo-chat-pagemode__thread [data-part="input"]'));
+    mounted.splice(0).forEach((dock) => dock.destroy());
+    document.body.replaceChildren();
+
+    window.history.replaceState(null, '', '/chat/b?focus=composer');
+    const search = document.createElement('input');
+    document.body.append(search);
+    search.focus();
+    const second = mountPage([summary('a'), summary('b')], { current: 'b' });
+    await second.dock.start();
+    await flush();
+    expect(document.activeElement).toBe(search);
+
+    // Without a conversation in the address there is nothing to focus.
+    mounted.splice(0).forEach((dock) => dock.destroy());
+    document.body.replaceChildren();
+    window.history.replaceState(null, '', '/chat/?focus=composer');
+    const third = mountPage([summary('a')]);
+    await third.dock.start();
+    await flush();
+    expect(document.activeElement).toBe(document.body);
+    expect(window.location.search).toBe('');
+  });
+
   it('switches conversations with pushState and follows Back / Forward', async () => {
     const push = vi.spyOn(window.history, 'pushState');
     const { dock, q, row } = mountPage([summary('a'), summary('b')], { current: 'a' });

@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_column;
 use function assert;
 
 use const JSON_THROW_ON_ERROR;
@@ -99,8 +100,11 @@ final class ChatApiTest extends DatabaseTestCase
         $luisCsrf = $this->login($luis)['csrf'];
         $list     = $this->getJson('/chat/api/conversations');
         self::assertSame(1, $list['unreadTotal']);
-        self::assertSame('Ana', $list['conversations'][0]['title']);
-        self::assertSame('Hola Luis', $list['conversations'][0]['lastMessage']['preview']);
+        // 2.18.1: the Acme channel (Luis is a member) is listed too, empty, on top (created by this list).
+        self::assertSame(['channel', 'direct'], array_column($list['conversations'], 'kind'));
+        self::assertNull($list['conversations'][0]['lastMessage']);
+        self::assertSame('Ana', $list['conversations'][1]['title']);
+        self::assertSame('Hola Luis', $list['conversations'][1]['lastMessage']['preview']);
         $page = $this->getJson('/chat/api/conversations/' . $uuid . '/messages');
         self::assertCount(1, $page['messages']);
         self::assertFalse($page['messages'][0]['mine']);
@@ -116,7 +120,8 @@ final class ChatApiTest extends DatabaseTestCase
         $after = $this->getJson('/chat/api/conversations/' . $uuid . '/messages?after=' . $sent['id']);
         self::assertSame([$reply['id']], array_column($after['messages'], 'id'));
         // 1.26.1: the summary names the newest message, so an open window can tell it missed one (?after= catches up).
-        self::assertSame($reply['id'], $this->getJson('/chat/api/conversations')['conversations'][0]['lastMessageId']);
+        $rows = array_column($this->getJson('/chat/api/conversations')['conversations'], 'lastMessageId', 'uuid');
+        self::assertSame($reply['id'], $rows[$uuid]);
         self::assertSame($uuid, $this->getJson('/chat/api/conversations/' . $uuid)['conversation']['uuid']);
 
         // Ana sees Luis's read cursor and the reaction, then deletes her message.
@@ -281,7 +286,7 @@ final class ChatApiTest extends DatabaseTestCase
         // Luis is online (heartbeat) and both show presence.
         $this->get(ChatPresence::class)->heartbeat($luis, true);
         self::assertSame(['online' => [$luis->getChatPublicId()], 'statuses' => [$luis->getChatPublicId() => ['status' => 'available', 'text' => null, 'emoji' => null]], 'me' => ['status' => 'available', 'text' => null, 'emoji' => null, 'expiresAt' => null]], $this->postJson('/chat/api/presence', ['visible' => false], $csrf));
-        self::assertTrue($this->getJson('/chat/api/conversations')['conversations'][0]['peerOnline']);
+        self::assertTrue($this->getJson('/chat/api/conversations')['conversations'][1]['peerOnline'], 'the direct row, after the 2.18.1 empty channel');
 
         // A body announced larger than the limit is ignored.
         $this->client->request(Request::METHOD_POST, '/chat/api/conversations/' . $dm->getUuid() . '/messages', server: ['HTTP_X_CSRF_TOKEN' => $csrf, 'CONTENT_TYPE' => 'application/json', 'CONTENT_LENGTH' => '999999'], content: '{"body":"hi"}');

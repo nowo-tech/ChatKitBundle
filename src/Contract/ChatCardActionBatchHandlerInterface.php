@@ -23,10 +23,13 @@ interface ChatCardActionBatchHandlerInterface extends ChatCardActionHandlerInter
      * The `post` / `select` actions the person may run, for several cards of this handler's type at once.
      *
      * @param ChatCardScope $scope The person and the conversation
-     * @param array<string, list<string>> $actions Card id (opaque, matched byte for byte) => the action keys rendered
-     *                                             on that card (never empty)
+     * @param array<array-key, list<string>> $actions Card id (opaque, matched byte for byte) => the action keys
+     *                                                rendered on that card (never empty). 2.18.1 (audit ZKA-I1): PHP
+     *                                                turns a decimal card id such as `"42"` into the int key `42`; cast
+     *                                                the key with `(string)` before comparing it with your own ids
      *
-     * @return array<array-key, mixed> Card id => list of the allowed action keys (a subset of what was asked)
+     * @return array<array-key, mixed> Card id => list of the allowed action keys (a subset of what was asked); an int key
+     *                                 answers for the same decimal id
      */
     public function allowedActions(ChatCardScope $scope, array $actions): array;
 }

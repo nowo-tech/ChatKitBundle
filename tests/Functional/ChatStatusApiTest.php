@@ -14,6 +14,8 @@ use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_filter;
+use function array_values;
 use function assert;
 
 use const JSON_THROW_ON_ERROR;
@@ -60,7 +62,7 @@ final class ChatStatusApiTest extends DatabaseTestCase
         // Luis sees it in his list, his heartbeat answer and the page header.
         $csrfLuis = $this->login($luis)['csrf'];
         $this->get(ChatPresence::class)->heartbeat($luis, true);
-        $row = $this->getJson('/chat/api/conversations')['conversations'][0];
+        $row = array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'))[0]; // 2.18.1: the empty Acme channel is listed too
         self::assertSame(['busy', 'In a meeting', '📅', true], [$row['peerStatus'], $row['peerStatusText'], $row['peerStatusEmoji'], $row['peerOnline']]);
         $presence = $this->post('/chat/api/presence', ['visible' => true], $csrfLuis);
         self::assertSame(['status' => 'busy', 'text' => 'In a meeting', 'emoji' => '📅'], $presence['statuses'][$ana->getChatPublicId()]);
@@ -86,7 +88,7 @@ final class ChatStatusApiTest extends DatabaseTestCase
         $answer = $this->post('/chat/api/presence', ['visible' => true], $csrfLuis);
         self::assertSame([], $answer['online']);
         self::assertSame(['status' => 'offline', 'text' => null, 'emoji' => null], $answer['statuses'][$ana->getChatPublicId()]);
-        $row = $this->getJson('/chat/api/conversations')['conversations'][0];
+        $row = array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'))[0]; // 2.18.1: the empty Acme channel is listed too
         self::assertSame(['offline', null, false], [$row['peerStatus'], $row['peerStatusText'], $row['peerOnline']]);
 
         // A viewer who hides their own presence sees no dots, but still the custom text.
@@ -94,7 +96,7 @@ final class ChatStatusApiTest extends DatabaseTestCase
         $this->post('/chat/api/status', ['status' => 'dnd', 'text' => 'Focus time'], $csrf);
         $this->login($luis);
         $this->post('/chat/api/settings', ['key' => 'presenceVisible', 'value' => false], $csrfLuis);
-        $row = $this->getJson('/chat/api/conversations')['conversations'][0];
+        $row = array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'))[0]; // 2.18.1: the empty Acme channel is listed too
         self::assertSame(['offline', 'Focus time'], [$row['peerStatus'], $row['peerStatusText']]);
     }
 

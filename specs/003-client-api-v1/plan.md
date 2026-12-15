@@ -38,3 +38,13 @@
   item.
 - `deletedReason` is derived from `deleted` + `moderated` (`ChatMessage::isModerated()`, which survives the moderator's
   erasure); nothing about the moderator is read.
+
+## 2.18.1: channels before their first message, stricter `webUrl`
+
+- The lists create the missing channel conversation rows (`ChatChannelConversations::ensure()` before the list query)
+  instead of synthesising rows: clients keep a real conversation uuid to open, read and post in. Creation goes through
+  `ChatService::channelConversation()`, the existing idempotent path (ChatChannelOpeningEvent, DBAL insert in a
+  savepoint, read of the winner's row); a refusal or transient failure leaves the channel out of that list only.
+- Only the first page creates rows (a row created at "now" never lands above a later page's cursor); at most 100 per
+  call. No participant row is written, so closed / muted / unread state needs no backfill.
+- `webUrl`: `[\p{C}\p{Z}]` with `/u` (invalid UTF-8 fails the match), no `\`, host restricted to printable ASCII.
