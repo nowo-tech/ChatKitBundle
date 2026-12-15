@@ -151,6 +151,50 @@ final class ChatClientApiConversationToolsTest extends DatabaseTestCase
         self::assertNull($this->get(ChatParticipantRepository::class)->findOneFor($direct, $this->ana)?->getMutedUntil());
     }
 
+    public function testCloseAndReopenForTheCallerOnlyAsTheWebUisArchive(): void
+    {
+        // 2.18 (Beacon Desktop): the web UI's per-viewer archive, through the same service.
+        self::assertTrue($this->ok('GET', self::API . '/me', 'ana-rw')['features']['close']);
+        $direct = $this->get(ChatService::class)->openDirect($this->ana, $this->luis);
+        $url    = self::API . '/conversations/' . $direct->getUuid() . '/close';
+        $uuids  = fn (string $query): array => array_column($this->ok('GET', self::API . '/conversations' . $query, 'ana-rw')['conversations'], 'uuid');
+
+        self::assertSame(['ok' => true, 'closed' => true], $this->ok('POST', $url, 'ana-rw'));
+        self::assertSame(['ok' => true, 'closed' => true], $this->ok('POST', $url, 'ana-rw'));
+        self::assertSame([], $uuids(''));
+        self::assertSame([$direct->getUuid()], $uuids('?closed=1'));
+        self::assertSame([$direct->getUuid()], $uuids('?archived=1'));
+        self::assertTrue($this->ok('GET', self::API . '/conversations/' . $direct->getUuid(), 'ana-rw')['conversation']['archived']);
+        // Only Ana's list: Luis still has it open.
+        self::assertNotNull($this->get(ChatParticipantRepository::class)->findOneFor($direct, $this->ana)?->getArchivedAt());
+        self::assertNull($this->get(ChatParticipantRepository::class)->findOneFor($direct, $this->luis)?->getArchivedAt());
+
+        self::assertSame(['ok' => true, 'closed' => false], $this->ok('DELETE', $url, 'ana-rw'));
+        self::assertSame([$direct->getUuid()], $uuids(''));
+        self::assertSame([], $uuids('?closed=1'));
+        self::assertSame(
+            [ChatClientApiWriteEvent::CLOSE, ChatClientApiWriteEvent::CLOSE, ChatClientApiWriteEvent::REOPEN],
+            array_map(static fn (ChatClientApiWriteEvent $event): string => $event->action, $this->writes),
+        );
+        self::assertSame([$direct->getUuid(), null, 'tok-ana-rw', 'personal'], [$this->writes[0]->conversationUuid, $this->writes[0]->messageUuid, $this->writes[0]->tokenId, $this->writes[0]->contextKey]);
+    }
+
+    public function testCloseRefusalsMatchTheOtherRoutes(): void
+    {
+        $direct  = $this->get(ChatService::class)->openDirect($this->ana, $this->luis);
+        $channel = $this->channel($this->ana);
+        $url     = self::API . '/conversations/' . $direct->getUuid() . '/close';
+
+        self::assertError($this->call('POST', $url, 'ana-read'), 403, 'insufficient_scope');
+        // Out of the request's context, foreign or unknown: the uniform 404 (a private conversation is never revealed).
+        self::assertError($this->call('POST', self::API . '/conversations/' . $channel->getUuid() . '/close', 'ana-rw', 'personal'), 404, 'not_found');
+        $this->tokens()->grant('bea-rw', $this->bea, self::RW, null, 'tok-bea-rw');
+        self::assertError($this->call('POST', $url, 'bea-rw'), 404, 'not_found');
+        self::assertError($this->call('DELETE', self::API . '/conversations/00000000-0000-4000-8000-000000000000/close', 'ana-rw'), 404, 'not_found');
+        self::assertSame([], $this->writes, 'nothing written');
+        self::assertNull($this->get(ChatParticipantRepository::class)->findOneFor($direct, $this->ana)?->getArchivedAt());
+    }
+
     public function testTheMemberSearchIsTheWebUis(): void
     {
         $channel = $this->channel($this->ana);

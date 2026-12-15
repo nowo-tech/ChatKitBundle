@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.18.0](#to-2180)
 - [To 2.17.0](#to-2170)
 - [To 2.16.0](#to-2160)
 - [To 2.15.0](#to-2150)
@@ -123,6 +124,27 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.18.0
+
+From **2.17.0**. A minor release (audit ZJS follow-ups and small client API v1 items for Beacon Desktop). **No
+migration**, no new dependency, no configuration. Everything new is optional.
+
+- **Client API v1** responses gain fields; strict generated clients must accept them: `webUrl` on conversation rows,
+  message rows, `thread` summaries and `GET …/thread`; `deletedReason` (`author` | `moderator` | `null`) on message rows
+  and on `lastMessage`. `webUrl` stays `null` until you alias
+  `Nowo\ChatKitBundle\Contract\ChatWebUrlResolverInterface` to your resolver (return an absolute `http(s)` URL or
+  `null`; build it without a query, it runs once per item of a response).
+- **Client API v1 close / reopen.** New write route `POST|DELETE conversations/{uuid}/close` (the web UI's per-viewer
+  archive), `me.features.close`, `GET conversations?closed=1`. `ChatClientApiWriteEvent` listeners may now see the
+  actions `close` and `reopen`.
+- **Card handlers.** Nothing to do. To ask permissions once per batch instead of once per action, implement
+  `ChatCardActionBatchHandlerInterface::allowedActions()` next to `isAllowed()` (both must agree: the routes still call
+  `isAllowed()`).
+- **Dock.** If you script the card "More" menu: the menu list now has `aria-labelledby` (the trigger gets an id
+  `nowo-chat-card-more-N` when it has none) instead of `aria-label`, and a `select` opened from the menu is inserted
+  after the menu (`[data-card-menu]`), not right after **More**. The thread panel takes an optional `cardActions` option
+  (the dock passes it when card actions are on).
 
 ## To 2.17.0
 

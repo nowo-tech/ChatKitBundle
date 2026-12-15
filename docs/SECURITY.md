@@ -208,6 +208,12 @@ dependencies current. Security fixes are released as patch versions of the suppo
 - **SearchKit palette.** ChatKit registers its provider only with revalidated recents
   (`nowo_search_kit.recent.revalidate: true`, or recents off), so no message excerpt stays in the browser (audit VA-3);
   the palette has its own search budget per user and relies on SearchKit's input debounce.
+- **Client API `webUrl` (2.18):** `ChatWebUrlResolverInterface` is asked only for conversations, messages and threads
+  the caller may open in the request's context; everything else answers the same `404` as an unknown uuid and never
+  reaches it. Only absolute `https:` / `http:` URLs with a host and no user info, whitespace or control characters (at
+  most 2048 bytes) are emitted; a failing resolver is logged by class name only. Do not put a bearer signature in the
+  URL: the page it opens must check access itself. Deleted messages expose `deletedReason` (`author` | `moderator`)
+  only; the moderator is never identified, as in the web UI.
 - **Profile pictures (1.16):** `ChatAvatarUrlResolverInterface` must return stable URLs that your application checks when
   the browser fetches them. They travel in Mercure events and stay in the page, so a URL that carries a bearer
   signature (a pre-signed storage link) is unsupported: anyone who sees the payload can use it until it expires, and the

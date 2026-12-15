@@ -26,6 +26,8 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Notification previews and the desktop heartbeat (2.11)](#notification-previews-and-the-desktop-heartbeat-211)
 - [Files, previews and link cards (2.12)](#files-previews-and-link-cards-212)
 - [Mute, members, references and mentions (2.13)](#mute-members-references-and-mentions-213)
+- [Close and reopen (2.18)](#close-and-reopen-218)
+- [Web links and deleted messages (2.18)](#web-links-and-deleted-messages-218)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -127,11 +129,11 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | Method and path | Answer |
 |---|---|
 | `GET me` | `{apiVersion, user, scopes, context, contexts, features, limits}` |
-| `GET conversations?archived=&cursor=&limit=` | `{conversations, nextCursor, unreadTotal, unreadTotalCapped}` |
+| `GET conversations?archived=&closed=&cursor=&limit=` (`closed` 2.18, same as `archived`) | `{conversations, nextCursor, unreadTotal, unreadTotalCapped}` |
 | `GET conversations/{uuid}` | `{conversation}`, with `membersCount`, `permissions` and (2.6) `composerActions` |
 | `GET conversations/{uuid}/messages?before=&after=&limit=` | `{messages, hasMore, readUpTo}` (oldest first) |
 | `GET conversations/{uuid}/messages/{messageUuid}` | `{message}` |
-| `GET conversations/{uuid}/messages/{messageUuid}/thread?before=&after=` | `{root, replies, hasMore, replyCount, readUpTo, following}`. Needs `message_menu.threads.enabled` (404 otherwise); a reply's uuid opens its root's thread |
+| `GET conversations/{uuid}/messages/{messageUuid}/thread?before=&after=` | `{root, replies, hasMore, replyCount, readUpTo, following, webUrl}` (`webUrl` 2.18). Needs `message_menu.threads.enabled` (404 otherwise); a reply's uuid opens its root's thread |
 | `POST conversations/{uuid}/read` `{messageId}` | `{ok, readUpTo}` |
 | `GET realtime` | `{enabled, hubUrl, token, topic, expiresAt, events}` |
 | `POST logout` (2.4.1) | `204`, no body. See [Logout](#logout) |
@@ -148,6 +150,7 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `DELETE conversations/{uuid}/messages/{messageUuid}/unfurls` (2.12, `chat:write`) | `{ok: true}` |
 | `POST` / `DELETE conversations/{uuid}/mute` `{minutes?}` (2.13, `chat:write`) | `{ok, mutedUntil}`. See [Mute, members, references and mentions](#mute-members-references-and-mentions-213) |
 | `GET conversations/{uuid}/members?q=` (2.13) | `{ok, members}` |
+| `POST` / `DELETE conversations/{uuid}/close` (2.18, `chat:write`) | `{ok, closed}`. See [Close and reopen](#close-and-reopen-218) |
 | `GET conversations/{uuid}/references?type=&q=` (2.13) | `{ok, types, references}` |
 | `GET mentions?unread=&cursor=&limit=` (2.13) | `{ok, mentions, nextCursor}` (newest first) |
 
@@ -197,7 +200,9 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
     shows the first 3 inline (2 on a narrow card) and the rest in a "More" menu; a client renders its own overflow the
     same way (keep the order). `post` / `select` actions the host's handler refuses for the caller are already left out.
   - References inside code are never resolved, and their titles are never shown.
-- Deleted messages have `body: null`. Bot and system lines are one translated paragraph.
+- Deleted messages have `body: null` and (2.18) `deletedReason` `author` or `moderator` (see
+  [Web links and deleted messages](#web-links-and-deleted-messages-218)). Bot and system lines are one translated
+  paragraph.
 - **2.16 bot cards** have `kind: "card"`, `author.uuid: null`, `author.bot: true`, `author.botKey` (the configured bot)
   and the bot's name and avatar, plus `cardRevision` (1, then one more per in-place update; the update arrives as
   `message_updated`). They are never `mine` and cannot be edited or deleted. Their body is the card's reference token.
@@ -606,6 +611,44 @@ Every route checks the conversation as the others do (ChatVoter::VIEW for the to
 - Attachment metadata in message payloads (name, size, mime, signed link) exists since 2.7 (`attachments` on every
   message row); nothing was needed for it.
 
+## Close and reopen (2.18)
+
+`POST conversations/{uuid}/close` closes the conversation in the caller's own list and `DELETE` reopens it: the web
+UI's `POST|DELETE conversations/{uuid}/archive`, through the same service (`ChatService::archive()`, the caller's
+participant row only, under the conversation's lock). Nothing is deleted and the other members keep it open. List the
+closed ones with `GET conversations?closed=1` (same as `archived=1`); each row has `archived`.
+
+- Needs `chat:write` and `client_api.writes` (`404` otherwise); `me.features.close` says whether it is offered. It
+  spends the per-token write budget and the person's action budget. Idempotent by itself: no `Idempotency-Key`.
+- Same access as reading the conversation in the request's context: a foreign, out-of-context or unknown uuid answers
+  the same `404` and writes nothing. A token without `chat:write`: `403 insufficient_scope`.
+- After the commit the caller's other tabs and devices get a `list` hint, and `ChatClientApiWriteEvent` is dispatched
+  with the action `close` or `reopen` (no message uuid).
+
+## Web links and deleted messages (2.18)
+
+For Beacon Desktop's "Open in the browser" and its deleted-message placeholders.
+
+- **`webUrl`** is an absolute `http(s)` URL into the host's web UI, or `null`:
+  - each conversation row (`GET conversations`, `GET conversations/{uuid}`, the `conversation` of a mention): the
+    conversation;
+  - each message row (timeline, `GET …/messages/{messageUuid}`, thread pages, write answers, the `message` of a
+    mention): the message (a thread reply points into its root's thread);
+  - `thread.webUrl` on a thread root, and `webUrl` of `GET …/thread`: the thread panel (`null` while threads are off).
+
+  The host builds it through `Nowo\ChatKitBundle\Contract\ChatWebUrlResolverInterface` (Beacon: its Messages page
+  for that conversation, plus a message or thread anchor). It is only asked for what the caller may open in the
+  request's context: anything else answers the same `404` as an unknown uuid and never reaches the resolver. The
+  default resolver answers nothing, so every `webUrl` is `null` until the host aliases its own. A URL that is not
+  absolute `https:` / `http:` with a host (or that carries credentials, whitespace or more than 2048 bytes) is dropped,
+  and a resolver that throws gives `null` (logged by class name only). The page behind the URL checks access again.
+- **`deletedReason`** on each message row and on `lastMessage` of a conversation row: `author` (the author deleted it),
+  `moderator` (someone else removed it; the web UI reads "Removed by a moderator") or `null` (not deleted). It is the
+  explicit form of `deleted` + `moderated`, which stay. The moderator is never named or identified, because the web UI
+  never names them either: there is no `removedBy`.
+- **`lastMessage.mine`** (since 2.4) is `true` when the caller wrote the last message, so a deleted one reads "You
+  deleted this message" in the list, as in the web UI.
+
 ## Implementing the ports (Beacon)
 
 ```php
@@ -629,6 +672,23 @@ final readonly class ClientContexts implements ChatClientContextPolicyInterface
     public function contextsFor(ChatClientPrincipal $p): array { /* personal + each organization the user belongs to */ }
     public function allows(ChatClientPrincipal $p, string $key): bool { /* membership now */ }
     public function includes(ChatClientPrincipal $p, string $key, ChatClientConversationRef $c): bool { /* project channel of that organization; direct + support everywhere */ }
+}
+```
+
+```php
+// 2.18: `webUrl`. Build the URL from the target with the router (no query); return null for none.
+final readonly class ChatWebUrls implements ChatWebUrlResolverInterface
+{
+    public function urlFor(ChatWebUrlTarget $target): ?string
+    {
+        $url = $this->router->generate('app_messages', ['conversation' => $target->conversationUuid], UrlGeneratorInterface::ABSOLUTE_URL);
+
+        return match ($target->type) {
+            ChatWebUrlTarget::MESSAGE => $url . '#message-' . $target->messageUuid,
+            ChatWebUrlTarget::THREAD  => $url . '#thread-' . $target->threadRootUuid,
+            default                   => $url,
+        };
+    }
 }
 ```
 

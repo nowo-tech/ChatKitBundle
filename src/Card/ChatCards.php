@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Card;
 
 use LogicException;
+use Nowo\ChatKitBundle\Contract\ChatCardActionBatchHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
@@ -30,6 +31,7 @@ use function array_slice;
 use function count;
 use function get_debug_type;
 use function in_array;
+use function is_array;
 use function is_countable;
 use function preg_match;
 use function sprintf;
@@ -48,6 +50,8 @@ use function usort;
  *   ChatCardActionHandlerInterface::isAllowed() says yes for this reader (a refusal or an exception drops the action), so
  *   an action the host refuses is never rendered, inline or in the dock's "More" menu, nor listed by the client API.
  *   Without a handler for the type the actions stay as rendered (the card action route answers 404 for them).
+ * - 2.18 (audit ZJS-L1): a handler that implements ChatCardActionBatchHandlerInterface is asked once per type and
+ *   batch of cards (allowedActions()); a failing handler is logged once per render() call.
  *
  * Stateless apart from the provider and handler maps built once from the container's immutable tagged services
  * (worker mode).
@@ -260,6 +264,8 @@ final class ChatCards
             return [];
         }
         $cards = [];
+        // 2.18 (audit ZJS-L1): a failing action handler is logged once per render() call, not once per action.
+        $handlerFailed = false;
         foreach (array_chunk($ids, self::RENDER_BATCH) as $chunk) {
             try {
                 $found = $provider->render($scope, $chunk);
@@ -268,12 +274,16 @@ final class ChatCards
 
                 continue;
             }
+            $rendered = [];
             foreach ($chunk as $id) {
                 // Only what was asked, matched byte for byte (numeric ids may come back as int keys).
                 $card = $found[$id] ?? null;
                 if ($card instanceof ChatCard) {
-                    $cards[$id] = $this->permitted($scope, $type, $id, $card);
+                    $rendered[] = [$id, $card];
                 }
+            }
+            foreach ($this->permitted($scope, $type, $rendered, $handlerFailed) as [$id, $card]) {
+                $cards[$id] = $card;
             }
         }
 
@@ -347,31 +357,111 @@ final class ChatCards
     }
 
     /**
-     * 2.17 (FR-017): the card without the `post` / `select` actions the type's handler refuses for the reader (deny on
-     * any failure). Links (`open`, `request_access`, `host`) are the provider's own decision and stay.
+     * 2.17 (FR-017): the cards without the `post` / `select` actions the type's handler refuses for the reader (deny on
+     * any failure). Links (`open`, `request_access`, `host`) are the provider's own decision and stay. 2.18 (audit
+     * ZJS-L1): one allowedActions() call for the whole batch when the handler implements
+     * ChatCardActionBatchHandlerInterface, isAllowed() per action otherwise; either way a failure is logged once per
+     * render() call ($handlerFailed).
+     *
+     * @param list<array{0: string, 1: ChatCard}> $cards Card id and card, in order
+     *
+     * @return list<array{0: string, 1: ChatCard}>
      */
-    private function permitted(ChatCardScope $scope, string $type, string $id, ChatCard $card): ChatCard
+    private function permitted(ChatCardScope $scope, string $type, array $cards, bool &$handlerFailed): array
     {
         $handler = $this->actionHandlers()[$type] ?? null;
         if ($handler === null) {
-            return $card;
+            return $cards;
         }
-        $kept = array_filter($card->actions, fn (ChatCardAction $action): bool => !$action->kind->isHandled() || $this->allows($handler, $scope, $id, $action->key));
-        if (count($kept) === count($card->actions)) {
-            return $card;
+        /** @var array<string, list<string>> $asked */
+        $asked = [];
+        foreach ($cards as [$id, $card]) {
+            foreach ($card->actions as $action) {
+                if ($action->kind->isHandled()) {
+                    $asked[$id][] = $action->key;
+                }
+            }
+        }
+        if ($asked === []) {
+            return $cards;
+        }
+        $allowed = $handler instanceof ChatCardActionBatchHandlerInterface
+            ? $this->allowedInBatch($handler, $scope, $asked, $handlerFailed)
+            : $this->allowedOneByOne($handler, $scope, $asked, $handlerFailed);
+        $permitted = [];
+        foreach ($cards as [$id, $card]) {
+            $kept        = array_filter($card->actions, static fn (ChatCardAction $action): bool => !$action->kind->isHandled() || isset($allowed[$id][$action->key]));
+            $permitted[] = [$id, count($kept) === count($card->actions) ? $card : new ChatCard($card->state, $card->title, $card->subtitle, $card->badge, $card->tone, $card->facts, $kept)];
         }
 
-        return new ChatCard($card->state, $card->title, $card->subtitle, $card->badge, $card->tone, $card->facts, $kept);
+        return $permitted;
     }
 
-    private function allows(ChatCardActionHandlerInterface $handler, ChatCardScope $scope, string $id, string $action): bool
+    /**
+     * isAllowed() for each asked action (an exception refuses that action).
+     *
+     * @param array<string, list<string>> $asked Card id => action keys
+     *
+     * @return array<string, array<string, true>> Card id => allowed action keys
+     */
+    private function allowedOneByOne(ChatCardActionHandlerInterface $handler, ChatCardScope $scope, array $asked, bool &$handlerFailed): array
+    {
+        $allowed = [];
+        foreach ($asked as $id => $keys) {
+            foreach ($keys as $key) {
+                try {
+                    $yes = $handler->isAllowed($scope, (string) $id, $key);
+                } catch (Throwable $exception) {
+                    $this->handlerFailed($handler, $exception, $handlerFailed);
+                    $yes = false;
+                }
+                if ($yes) {
+                    $allowed[$id][$key] = true;
+                }
+            }
+        }
+
+        return $allowed;
+    }
+
+    /**
+     * One allowedActions() call; only the asked keys it lists for an asked id are kept (an exception refuses them all).
+     *
+     * @param array<string, list<string>> $asked Card id => action keys
+     *
+     * @return array<string, array<string, true>> Card id => allowed action keys
+     */
+    private function allowedInBatch(ChatCardActionBatchHandlerInterface $handler, ChatCardScope $scope, array $asked, bool &$handlerFailed): array
     {
         try {
-            return $handler->isAllowed($scope, $id, $action);
+            $answer = $handler->allowedActions($scope, $asked);
         } catch (Throwable $exception) {
-            $this->failed($handler, $exception);
+            $this->handlerFailed($handler, $exception, $handlerFailed);
 
-            return false;
+            return [];
+        }
+        $allowed = [];
+        foreach ($asked as $id => $keys) {
+            $listed = $answer[$id] ?? null;
+            if (!is_array($listed)) {
+                continue;
+            }
+            foreach ($keys as $key) {
+                if (in_array($key, $listed, true)) {
+                    $allowed[$id][$key] = true;
+                }
+            }
+        }
+
+        return $allowed;
+    }
+
+    /** Logs a failing action handler once per render() call. */
+    private function handlerFailed(ChatCardActionHandlerInterface $handler, Throwable $exception, bool &$handlerFailed): void
+    {
+        if (!$handlerFailed) {
+            $handlerFailed = true;
+            $this->failed($handler, $exception);
         }
     }
 

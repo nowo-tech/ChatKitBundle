@@ -1,7 +1,7 @@
 # Feature specification: bot cards, thread replies and card actions (2.16.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Implemented (2.16.0); FR-017 in 2.17.0 (unreleased)
+**Status**: Implemented (2.16.0); FR-017 in 2.17.0; FR-018 in 2.18.0 (unreleased)
 **Request**: Beacon `specs/275-issue-alerts-chat-channels` T008 (issue alerts in organisation chat channels): post an
 alert card as a bot, follow-ups as thread replies, *Resolve* / *Assign* from the card, the card kept current in place.
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md) · **Reference**: [`docs/USAGE.md`](../../docs/USAGE.md#bot-cards-and-card-actions-216)
@@ -53,6 +53,14 @@ rendered per viewer by the host's card provider (2.6).
   Enter / Space / arrows / Home / End / Escape with focus return; works at 390 px). A menu item follows exactly the
   inline path (same route, CSRF header, required `Idempotency-Key`, `isAllowed()`, select options, `handle()`). The
   client API v1 keeps `card.actions` flat; clients render their own overflow.
+
+- **FR-018** (2.18, audit ZJS follow-ups): render-time permission checks can be batched
+  (`ChatCardActionBatchHandlerInterface::allowedActions()`, once per card type and batch; deny by default) and a
+  failing handler is logged once per render (ZJS-L1). Without anchor positioning the "More" menu flips above its
+  trigger and is clamped inside the viewport; CSS caps its height (ZJS-L2). The menu is named by its trigger
+  (`aria-labelledby`) and closes on outside focus (ZJS-I1). A menu `select` is inserted after the menu (ZJS-I2). Card
+  `post` / `select` actions run from the thread panel (ZJS-I3). Tests cover a refused `select` (options and value 403)
+  and two readers of one card (ZJS-I4).
 
 ## Success criteria
 

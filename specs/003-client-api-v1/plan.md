@@ -28,3 +28,13 @@
 - The person's read and action budgets are shared with the web UI. The IP and token budgets are separate limiters.
 - The conversation list scans `limit + 1` rows, so a page may be short. The cursor always advances.
 - Rendering format: tokens (Q-BD-16). The bundle never sends HTML to native clients.
+
+## 2.18: `webUrl` and deleted-message reasons
+
+- The web pages are the host's, so the URL comes from a host port taking a scalar `ChatWebUrlTarget` (REQ-ARCH-001);
+  the default answers `null` and is short-circuited (no target is built).
+- No new access rule: `webUrl` is computed only inside the presenters the controller already reaches through
+  `find()` / `isVisible()`, so 404 parity holds by construction; tests assert the port is never asked for a refused
+  item.
+- `deletedReason` is derived from `deleted` + `moderated` (`ChatMessage::isModerated()`, which survives the moderator's
+  erasure); nothing about the moderator is read.

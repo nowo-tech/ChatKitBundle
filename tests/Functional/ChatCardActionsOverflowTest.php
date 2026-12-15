@@ -18,6 +18,7 @@ use Symfony\Component\HttpFoundation\Request;
 use function array_filter;
 use function array_values;
 use function assert;
+use function is_array;
 use function is_string;
 use function json_decode;
 use function json_encode;
@@ -172,6 +173,47 @@ final class ChatCardActionsOverflowTest extends DatabaseTestCase
         $card                   = $this->card();
         self::assertSame('3', $card->filter('.nowo-chat-card__actions')->attr('data-card-actions'));
         self::assertSame(['open'], $card->filter('.nowo-chat-card__menu-item')->each(static fn (Crawler $node): string => (string) $node->attr('data-card-action')));
+        self::assertSame([], $this->store()->runs);
+    }
+
+    public function testARefusedSelectIsRefusedForItsOptionsAndItsValue(): void
+    {
+        // 2.18 (audit ZJS-I4): the host refuses the menu's `select` for this triager: no options, no run, 403 both.
+        $this->store()->refused = ['assign'];
+        $this->client->request(Request::METHOD_GET, $this->url('assign') . '/options');
+        self::assertSame(403, $this->httpStatus());
+        self::assertSame('card_action_forbidden', $this->decode()['error']);
+        $this->client->request(Request::METHOD_POST, $this->url('assign'), server: ['HTTP_X_CSRF_TOKEN' => $this->csrf, 'HTTP_IDEMPOTENCY_KEY' => 'card-rs1', 'CONTENT_TYPE' => 'application/json'], content: json_encode(['value' => 'm-luis'], JSON_THROW_ON_ERROR));
+        self::assertSame(403, $this->httpStatus());
+        self::assertSame('card_action_forbidden', $this->decode()['error']);
+        self::assertSame([], $this->store()->runs);
+        self::assertArrayNotHasKey('a1', $this->store()->assignee);
+    }
+
+    public function testTwoReadersOfOneCardEachGetTheirOwnActions(): void
+    {
+        // 2.18 (audit ZJS-I4): two triagers read the same card in turn, in one kernel (worker mode); the host refuses
+        // three actions to the second one only. Each render asks the host for that reader, nothing of one reader's
+        // answer reaches the other, and the route refuses what the second reader does not see.
+        $vera = $this->user('Vera');
+        $this->get(ChatService::class)->openChannel($vera, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $this->store()->roles[$vera->getChatPublicId()]      = 'triage';
+        $this->store()->refusedFor[$vera->getChatPublicId()] = ['resolve', 'archive', 'analyze'];
+        $inline                                              = static fn (Crawler $card): array => $card->filter('.nowo-chat-card__actions > .nowo-chat-card__action')->each(static fn (Crawler $node): string => (string) $node->attr('data-card-action'));
+        foreach ([1, 2] as $round) {
+            $this->client->loginUser($this->ana);
+            self::assertSame(self::FIVE, $inline($this->card()), 'Ana, round ' . $round);
+            $this->client->loginUser($vera);
+            $card = $this->card();
+            self::assertSame(['assign', 'open'], $inline($card), 'Vera, round ' . $round);
+            self::assertCount(0, $card->filter('[data-card-more], [data-card-menu]'));
+        }
+        $config = json_decode((string) $this->client->request(Request::METHOD_GET, '/page')->filter('[data-nowo-chat-config]')->attr('data-nowo-chat-config'), true, 512, JSON_THROW_ON_ERROR);
+        assert(is_array($config) && is_string($config['csrf']));
+        $this->client->request(Request::METHOD_POST, $this->url('analyze'), server: ['HTTP_X_CSRF_TOKEN' => $config['csrf'], 'HTTP_IDEMPOTENCY_KEY' => 'card-two1', 'CONTENT_TYPE' => 'application/json'], content: '{}');
+        self::assertSame(403, $this->httpStatus());
+        $this->client->request(Request::METHOD_GET, $this->url('assign') . '/options');
+        self::assertSame(200, $this->httpStatus());
         self::assertSame([], $this->store()->runs);
     }
 

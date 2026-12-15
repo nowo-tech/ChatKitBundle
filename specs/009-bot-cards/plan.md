@@ -32,3 +32,11 @@
   `menu` pattern (invoker command / `popovertarget`, `popover="auto"`, `focusgroup="menu nomemory"` with a script
   fallback, anchor positioning with a script fallback, all inline without the Popover API).
 - Menu items carry the same `data-card-*` attributes as inline actions, so `wireCardRuns()` wires both identically.
+
+## 2.18 (FR-018): audit ZJS follow-ups
+
+- Batching is an opt-in sub-interface, so existing handlers keep working; the routes keep the per-action
+  `isAllowed()` (defence in depth). "Log once" is a local flag per `render()` call, never a memo across requests
+  (worker mode).
+- Menu placement follows Modern Web Guidance `menu` (script fallback: below, flip, clamp; CSS `max-block-size`).
+  Outside-focus close is one document `focusin` listener for all card menus, tracking the open ones.

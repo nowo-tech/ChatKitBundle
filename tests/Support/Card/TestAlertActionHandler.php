@@ -30,7 +30,7 @@ final class TestAlertActionHandler implements ChatCardActionHandlerInterface
 
     public function isAllowed(ChatCardScope $scope, string $id, string $action): bool
     {
-        return !$this->store->refuse && !in_array($action, $this->store->refused, true) && ($this->store->roles[$scope->viewerPublicId] ?? null) === 'triage';
+        return !$this->store->refuse && !in_array($action, $this->store->refused, true) && !in_array($action, $this->store->refusedFor[$scope->viewerPublicId] ?? [], true) && ($this->store->roles[$scope->viewerPublicId] ?? null) === 'triage';
     }
 
     public function options(ChatCardScope $scope, string $id, string $action): iterable
