@@ -110,7 +110,7 @@ final readonly class ChatOwnedChannels
             return [];
         }
 
-        return $this->memo->remember('scopes:' . self::userKey($user), fn (): array => array_values(array_filter(
+        return $this->memo->remember('scopes:' . $this->userKey($user), fn (): array => array_values(array_filter(
             $this->policy()->scopesOf($user),
             static fn (mixed $scope): bool => is_string($scope) && ChatChannelKey::isValid($scope),
         )));
@@ -142,7 +142,7 @@ final readonly class ChatOwnedChannels
         }
         $groups = $this->groups;
 
-        return $this->memo->remember('groups:' . self::userKey($user) . ':' . strlen($scopeKey) . '#' . $scopeKey, static fn (): array => array_values(array_filter(
+        return $this->memo->remember('groups:' . $this->userKey($user) . ':' . strlen($scopeKey) . '#' . $scopeKey, static fn (): array => array_values(array_filter(
             $groups->groupsOf($user, $scopeKey),
             static fn (mixed $ref): bool => $ref instanceof ChatGroupRef,
         )));
@@ -157,7 +157,7 @@ final readonly class ChatOwnedChannels
     public function isModerator(ChatUserInterface $user, ChannelRow $channel): bool
     {
         return $this->enabled() && $this->reachable($user)
-            && $this->memo->remember('moderator:' . self::userKey($user) . ':' . strlen($channel->getScopeKey()) . '#' . $channel->getScopeKey(), fn (): bool => $this->policy()->isModerator($user, $channel->getScopeKey()));
+            && $this->memo->remember('moderator:' . $this->userKey($user) . ':' . strlen($channel->getScopeKey()) . '#' . $channel->getScopeKey(), fn (): bool => $this->policy()->isModerator($user, $channel->getScopeKey()));
     }
 
     /**
@@ -226,7 +226,7 @@ final readonly class ChatOwnedChannels
      */
     public function isMember(ChatUserInterface $user, ChannelRow $channel): bool
     {
-        return $this->membershipOf($user, $channel) !== null;
+        return $this->membershipOf($user, $channel) instanceof ChatChannelRule;
     }
 
     /**
@@ -336,7 +336,7 @@ final readonly class ChatOwnedChannels
         return ChatUserReferences::key($user) !== null && !$user instanceof UnresolvedChatUser && $this->access->isReachable($user);
     }
 
-    private static function userKey(ChatUserInterface $user): string
+    private function userKey(ChatUserInterface $user): string
     {
         $key = (string) ChatUserReferences::key($user);
 
@@ -353,6 +353,6 @@ final readonly class ChatOwnedChannels
     {
         $row = $this->policy instanceof ChatChannelPolicyInterface ? $this->row($key) : null;
 
-        return $row === null ? null : $this->policy?->contextOf($row->getScopeKey());
+        return $row instanceof ChannelRow ? $this->policy?->contextOf($row->getScopeKey()) : null;
     }
 }

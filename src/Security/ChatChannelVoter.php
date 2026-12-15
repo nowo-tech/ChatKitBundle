@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Security;
 
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Model\ChatChannelScope;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Port\ChatCurrentUserPort;
@@ -86,12 +87,12 @@ final class ChatChannelVoter extends Voter
         $membership = $this->channels->membershipOf($user, $subject);
 
         return match ($attribute) {
-            self::SEE => $membership !== null || (!$subject->isPrivate() && $this->channels->inScope($user, $subject->getScopeKey()))
+            self::SEE => $membership instanceof ChatChannelRule || (!$subject->isPrivate() && $this->channels->inScope($user, $subject->getScopeKey()))
                 || $this->channels->isModerator($user, $subject),
-            self::JOIN => $membership === null && !$subject->isPrivate() && !$subject->isArchived()
+            self::JOIN => !$membership instanceof ChatChannelRule && !$subject->isPrivate() && !$subject->isArchived()
                 && $this->channels->inScope($user, $subject->getScopeKey()),
-            self::LEAVE => $membership !== null && $membership->isPerson(),
-            default     => ($membership !== null && $membership->isPerson() && $membership->isAdmin()) || $this->channels->isModerator($user, $subject), // MANAGE, ARCHIVE
+            self::LEAVE => $membership instanceof ChatChannelRule && $membership->isPerson(),
+            default     => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $this->channels->isModerator($user, $subject), // MANAGE, ARCHIVE
         };
     }
 }

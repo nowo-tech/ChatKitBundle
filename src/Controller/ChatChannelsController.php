@@ -263,7 +263,7 @@ final class ChatChannelsController extends AbstractController
     {
         $user = $this->reader();
 
-        return $this->run(fn (): JsonResponse => $this->json(['people' => $this->channels->people($user, (string) $request->query->get('scope', ''), self::query($request), 20, self::channel($request))]));
+        return $this->run(fn (): JsonResponse => $this->json(['people' => $this->channels->people($user, (string) $request->query->get('scope', ''), $this->query($request), 20, $this->channel($request))]));
     }
 
     /**
@@ -279,10 +279,10 @@ final class ChatChannelsController extends AbstractController
         return $this->run(fn (): JsonResponse => $this->json(['groups' => $this->channels->groups(
             $user,
             (string) $request->query->get('scope', ''),
-            self::query($request),
+            $this->query($request),
             20,
             ChatChannelInput::parent($request->query->get('parentType'), $request->query->get('parentId')),
-            self::channel($request),
+            $this->channel($request),
         )]));
     }
 
@@ -300,14 +300,14 @@ final class ChatChannelsController extends AbstractController
         return $response;
     }
 
-    private static function query(Request $request): ?string
+    private function query(Request $request): ?string
     {
         $query = $request->query->get('q');
 
         return $query === null ? null : (string) $query;
     }
 
-    private static function channel(Request $request): ?string
+    private function channel(Request $request): ?string
     {
         $channel = $request->query->get('channel');
 

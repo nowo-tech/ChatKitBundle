@@ -32,6 +32,10 @@ final class ChatChannelsImportCommand extends Command
     /** Largest `--batch`. */
     public const int MAX_BATCH = 1000;
 
+    /**
+     * @param ChatChannelImporter $importer Imports one page of host channels
+     * @param ChatOwnedChannels $channels Whether ChatKit-owned channels are enabled
+     */
     public function __construct(
         private readonly ChatChannelImporter $importer,
         private readonly ChatOwnedChannels $channels,

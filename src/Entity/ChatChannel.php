@@ -47,7 +47,7 @@ class ChatChannel
     private string $nameKey;
 
     #[ORM\Column(length: self::DESCRIPTION_MAX_LENGTH, nullable: true)]
-    private ?string $description = null;
+    private ?string $description;
 
     #[ORM\Column(length: 16, enumType: ChatChannelVisibility::class)]
     private ChatChannelVisibility $visibility;
@@ -334,11 +334,11 @@ class ChatChannel
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->archivedAt = $at;
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
-        $this->archivedBy = $at === null ? null : $by;
+        $this->archivedBy = $at instanceof DateTimeImmutable ? $by : null;
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->archivedByRef = ChatUserReferences::reference($this->archivedBy);
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
-        $this->archivedByModerator = $at !== null && $moderator;
+        $this->archivedByModerator = $at instanceof DateTimeImmutable && $moderator;
         $this->changed($now);
     }
 

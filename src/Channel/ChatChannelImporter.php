@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Channel;
 
+use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelImportSourceInterface;
@@ -42,6 +43,14 @@ final readonly class ChatChannelImporter
     public const string SKIPPED = 'skipped';
     public const string REFUSED = 'refused';
 
+    /**
+     * @param EntityManagerInterface $entityManager ChatKit's entity manager
+     * @param ChatChannelManager $manager Creates the channel rows and their conversations
+     * @param ChatOwnedChannels $owned Key prefix and ownership
+     * @param ChatChannelRepository $channels The channel rows (existing keys and uuids)
+     * @param ChatConversationRepository $conversations The channel conversations
+     * @param ChatChannelImportSourceInterface|null $source The host import source; null: nothing to import
+     */
     public function __construct(
         private EntityManagerInterface $entityManager,
         private ChatChannelManager $manager,
@@ -104,7 +113,7 @@ final readonly class ChatChannelImporter
             $row = $this->manager->write(function () use ($channel, $name): ChannelRow {
                 $conversation = $this->conversation($channel, $name);
                 $row          = new ChannelRow($conversation, $channel->scopeKey, $name, $this->description($channel->description), $channel->visibility, $channel->createdBy, $channel->createdAt, $channel->uuid);
-                if ($channel->archivedAt !== null) {
+                if ($channel->archivedAt instanceof DateTimeImmutable) {
                     $row->archive($channel->archivedBy, false, $channel->archivedAt, $channel->createdAt);
                 }
                 $this->entityManager->persist($row);
@@ -113,8 +122,8 @@ final readonly class ChatChannelImporter
                     $entity = $rule->user instanceof ChatUserInterface
                         ? ChatChannelRule::person($row, $rule->user, $rule->role, $rule->addedBy, $channel->createdAt)
                         : ($rule->group === null ? null : ChatChannelRule::group($row, $rule->group, $rule->addedBy, $channel->createdAt));
-                    $id = $entity === null ? null : ($rule->user instanceof ChatUserInterface ? 'u' . $entity->getUserReference() : 'g' . $rule->group?->key());
-                    if ($entity !== null && !isset($seen[$id])) {
+                    $id = $entity instanceof ChatChannelRule ? $rule->user instanceof ChatUserInterface ? 'u' . $entity->getUserReference() : 'g' . $rule->group?->key() : (null);
+                    if ($entity instanceof ChatChannelRule && !isset($seen[$id])) {
                         $seen[$id] = true;
                         $this->entityManager->persist($entity);
                     }

@@ -38,6 +38,14 @@ use function trim;
  */
 final readonly class ChatChannels implements ChatChannelsInterface
 {
+    /**
+     * @param ChatOwnedChannels $owned The owned-channel store (feature switch, ownership, membership)
+     * @param ChatChannelManager $manager The write side (locks, audit, events)
+     * @param ChatChannelVoter $voter The per-channel rights
+     * @param ChatChannelViews $views The JSON shapes
+     * @param ChatChannelRepository $channels The channel rows
+     * @param ChatChannelRuleRepository $rules The membership rules
+     */
     public function __construct(
         private ChatOwnedChannels $owned,
         private ChatChannelManager $manager,
@@ -48,6 +56,9 @@ final readonly class ChatChannels implements ChatChannelsInterface
     ) {
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function enabled(): bool
     {
         return $this->owned->enabled();
@@ -63,11 +74,17 @@ final readonly class ChatChannels implements ChatChannelsInterface
         return $this->owned;
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function channelsFor(ChatUserInterface $actor): array
     {
         return array_map(fn (ChannelRow $row): array => $this->views->channel($row, $actor), $this->owned->rowsFor($actor));
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function channelsOf(string $scopeKey, int $limit = 200): array
     {
         if (!$this->owned->enabled()) {
@@ -85,6 +102,9 @@ final readonly class ChatChannels implements ChatChannelsInterface
         ], array_values(array_filter($this->channels->findInScope($scopeKey, min(1000, max(1, $limit))), fn (ChannelRow $row): bool => $this->owned->owns($row->getKey())))));
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function canWrite(ChatUserInterface $user, string $channelUuid): bool
     {
         $row = $this->owned->enabled() ? $this->channels->findOneByChannelUuid($channelUuid) : null;
@@ -92,35 +112,53 @@ final readonly class ChatChannels implements ChatChannelsInterface
         return $row instanceof ChannelRow && $this->owned->owns($row->getKey()) && !$row->isArchived() && $this->owned->isMember($user, $row);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function get(ChatUserInterface $actor, string $channelUuid): array
     {
         return $this->views->channel($this->visible($actor, $channelUuid), $actor);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function create(ChatUserInterface $actor, ChatChannelDraft $draft, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp, ?string $idempotencyKey = null): array
     {
         $this->assertEnabled();
-        $hash             = ChatIdempotency::hash(['channel_create', $draft->name, $draft->description, $draft->visibility->value, $draft->scope, array_map(static fn (ChatChannelRole $role): string => $role->value, $draft->people), array_map(static fn ($group): array => [$group->type, $group->id], $draft->groups)]);
+        $hash             = ChatIdempotency::hash(['channel_create', $draft->name, $draft->description, $draft->visibility->value, $draft->scope, array_map(static fn (ChatChannelRole $role): string => $role->value, $draft->people), array_map(static fn (ChatGroupRef $group): array => [$group->type, $group->id], $draft->groups)]);
         [$row, $replayed] = $this->manager->create($actor, $draft, $origin, $idempotencyKey === null ? null : ChatChannelManager::idempotencyKey($origin->value, $idempotencyKey), $hash);
 
         return ['channel' => $this->views->channel($row, $actor), 'replayed' => $replayed];
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function update(ChatUserInterface $actor, string $channelUuid, ?string $name = null, string|false|null $description = false, ?ChatChannelVisibility $visibility = null, ?int $expectedVersion = null, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
     {
         return $this->views->channel($this->manager->update($actor, $this->visible($actor, $channelUuid), $name, $description, $visibility, $expectedVersion, $origin), $actor);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function archive(ChatUserInterface $actor, string $channelUuid, bool $archived = true, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
     {
         return $this->views->channel($this->manager->archive($actor, $this->visible($actor, $channelUuid), $archived, $origin), $actor);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function leave(ChatUserInterface $actor, string $channelUuid, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): void
     {
         $this->manager->leave($actor, $this->visible($actor, $channelUuid), $origin);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function rules(ChatUserInterface $actor, string $channelUuid, ?string $afterRuleId = null, int $limit = 50): array
     {
         $row   = $this->visible($actor, $channelUuid);
@@ -133,10 +171,13 @@ final readonly class ChatChannels implements ChatChannelsInterface
         return ['rules' => $this->views->rules($row, $page, $actor), 'next' => $more && $page !== [] ? $page[count($page) - 1]->getUuid() : null];
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function addRules(ChatUserInterface $actor, string $channelUuid, array $people, array $groups, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp, ?string $idempotencyKey = null): array
     {
         $row  = $this->visible($actor, $channelUuid);
-        $hash = ChatIdempotency::hash(['channel_members', $channelUuid, array_map(static fn (ChatChannelRole $role): string => $role->value, $people), array_map(static fn ($group): array => [$group->type, $group->id], $groups)]);
+        $hash = ChatIdempotency::hash(['channel_members', $channelUuid, array_map(static fn (ChatChannelRole $role): string => $role->value, $people), array_map(static fn (ChatGroupRef $group): array => [$group->type, $group->id], $groups)]);
         // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
         $result = $this->manager->addRules($actor, $row, $people, $groups, $origin, $idempotencyKey === null ? null : ChatChannelManager::idempotencyKey($origin->value . "\n" . $channelUuid, $idempotencyKey), $hash);
 
@@ -147,12 +188,18 @@ final readonly class ChatChannels implements ChatChannelsInterface
         ];
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function removeRule(ChatUserInterface $actor, string $channelUuid, string $ruleId, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): void
     {
         // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
         $this->manager->removeRule($actor, $this->visible($actor, $channelUuid), $ruleId, $origin);
     }
 
+    /**
+     * {@inheritDoc}
+     */
     public function setRole(ChatUserInterface $actor, string $channelUuid, string $ruleId, ChatChannelRole $role, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
     {
         $row = $this->visible($actor, $channelUuid);

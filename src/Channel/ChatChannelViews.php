@@ -26,6 +26,11 @@ use const DATE_ATOM;
  */
 final readonly class ChatChannelViews
 {
+    /**
+     * @param ChatOwnedChannels $owned Ownership and membership
+     * @param ChatChannelVoter $voter The viewer's rights on the channel
+     * @param ChatPresenter|null $presenter Avatars of the listed people (null: no avatar URLs)
+     */
     public function __construct(
         private ChatOwnedChannels $owned,
         private ChatChannelVoter $voter,
@@ -65,7 +70,7 @@ final readonly class ChatChannelViews
             'scope'        => $channel->getScopeKey(),
             'version'      => $channel->getVersion(),
             'membersCount' => count($this->owned->members($channel)),
-            'myRole'       => $membership?->isPerson() === true ? $membership->getRole()->value : ($membership === null ? null : 'member'),
+            'myRole'       => $membership?->isPerson() === true ? $membership->getRole()->value : ($membership instanceof ChatChannelRule ? 'member' : null),
             'permissions'  => [
                 'manage'     => $manage,
                 'archive'    => $this->voter->decide(ChatChannelVoter::ARCHIVE, $channel, $viewer),
@@ -91,7 +96,7 @@ final readonly class ChatChannelViews
             'uuid'       => $channel->getUuid(),
             'visibility' => $channel->getVisibility()->value,
             'archived'   => $channel->isArchived(),
-            'myRole'     => $membership?->isPerson() === true ? $membership->getRole()->value : ($membership === null ? null : 'member'),
+            'myRole'     => $membership?->isPerson() === true ? $membership->getRole()->value : ($membership instanceof ChatChannelRule ? 'member' : null),
         ];
     }
 
