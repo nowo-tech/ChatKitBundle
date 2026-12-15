@@ -25,8 +25,10 @@ Owner answers Q-A-1..Q-A-16: as recommended (2026-12-15). Amendments: [`spec.md`
 
       Playwright 390 px + desktop and axe run in CI on this PR (Vitest covers the dialogs; page-mode forms reuse the
       dock dialogs); the PR ships only with every job green.
-- T007: the multi-database and worker-mode CI jobs of this PR are the two-worker check (MySQL / MariaDB / PostgreSQL);
-  single-process tests cover replays, the unique-key race answer and the lock order.
+- T007 (corrected after audit ZKF-L5): 2.19 has **no** two-connection test. The multi-database CI jobs run the
+  single-process suite on MySQL / MariaDB / PostgreSQL; the race losers are staged in one process with a test runner
+  (`ChatChannelRacesTest`: a key claimed meanwhile, a lost unique-key race, a right or a scope lost before the lock, a
+  lost import key). Real two-connection cases in `tests/Database` are T027 (2.20).
 - T001 note: schema checked through the schema tool on MySQL 8 and PostgreSQL platforms and SQLite in tests.
 
 ## 2.19.0 — client API v1 and MCP facade (after T010)
@@ -48,3 +50,13 @@ Owner answers Q-A-1..Q-A-16: as recommended (2026-12-15). Amendments: [`spec.md`
       UiKit `header_slot` (fallback partial without UiKit 2.84), optional UiKit adapter
 - [ ] T020 `headerActions` in `GET conversations/{uuid}`, `me.features.channelExplore` / `headerActions`; OpenAPI
 - [ ] T021 Docs, CHANGELOG, house audit
+- [ ] T022 Audit ZKF-L3: look-alike names beyond the 2.19 skeleton — zero-width joiners, non-Latin/Greek/Cyrillic
+      scripts, the Hangul filler, the Braille blank; consider `Spoofchecker::getSkeleton()` (intl) behind the same
+      `name_key`, with a migration note for rows whose key changes
+- [ ] T023 Audit ZKF-L4: the `name_taken` oracle — document it (SECURITY.md) and dispatch `ChatChannelDeniedEvent`
+      when the holder of the name is not SEE-visible to the actor
+- [ ] T024 Audit ZKF-I1: the moderator flag on archives brought in by the import (`archivedBy` never names a moderator)
+- [ ] T025 Audit ZKF-I2: GDPR export of the archived channels a person created or archived
+- [ ] T026 Audit ZKF-I5: `membersCount` without expanding every group rule (count query or cached count)
+- [ ] T027 Audit ZKF-L5: real two-connection cases in `tests/Database` (look-alike creates, two last admins leaving,
+      demote vs leave, archive vs send, replays, parallel import) in the database matrix

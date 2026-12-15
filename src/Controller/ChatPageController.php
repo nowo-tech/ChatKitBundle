@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Controller;
 use InvalidArgumentException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
+use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\DependencyInjection\Configuration;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -70,6 +71,7 @@ final class ChatPageController extends AbstractController
      * @param ChatCurrentUserPort|null $currentUser 1.24: the signed-in user's chat participant; null: the security user when it implements ChatUserInterface
      * @param ChatMessageActions|null $menu 1.35: the Saved list (`message_menu.save`); null: no Saved page
      * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
+     * @param ChatChannels|null $ownedChannels 2.19.1 (audit ZKF-L7): the `channel` block of ChatKit-owned channels
      */
     public function __construct(
         private readonly ChatServiceInterface $chat,
@@ -100,6 +102,7 @@ final class ChatPageController extends AbstractController
         private readonly ?ChatAttachments $attachments = null,
         private readonly ?ChatAttachmentViews $attachmentViews = null,
         private readonly ?ChatChannelConversations $channelConversations = null,
+        private readonly ?ChatChannels $ownedChannels = null,
     ) {
     }
 
@@ -326,7 +329,7 @@ final class ChatPageController extends AbstractController
             );
         }
 
-        return $this->presenter->conversation(
+        $summary = $this->presenter->conversation(
             $conversation,
             $user,
             $peer,
@@ -338,6 +341,10 @@ final class ChatPageController extends AbstractController
             $status !== null && $status['status'] !== 'offline',
             $status,
         );
+        // Audit ZKF-L7 (Beacon condition 1): the page's conversations carry the `channel` block like the JSON API.
+        $summary['channel'] = $conversation->isChannel() ? $this->ownedChannels?->blockFor($conversation, $user) : null;
+
+        return $summary;
     }
 
     private function chatUser(): ChatUserInterface

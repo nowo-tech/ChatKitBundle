@@ -184,4 +184,12 @@ describe('ChatKit-owned channels (2.19)', () => {
     expect(part(dialog, 'channel-archive').hidden).toBe(true);
     expect(dialog.querySelector('[data-part="channel-remove"]')).toBeNull();
   });
+
+  it('keeps an archived channel read only for an admin until it is unarchived (2.19.1)', async () => {
+    const { host } = fakeHost(view({ archived: true }));
+    const dialog = await openChannelSettings(host, 'ch-1', null, vi.fn());
+    expect((part(dialog, 'channel-name') as HTMLInputElement).disabled).toBe(true);
+    expect((part(dialog, 'channel-save') as HTMLButtonElement).disabled).toBe(true);
+    expect(part(dialog, 'channel-archive').textContent).not.toBe('');
+  });
 });

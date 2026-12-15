@@ -39,6 +39,9 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface
 
     public int $scopeCalls = 0;
 
+    /** @var array<string, string> Client contexts of further scopes (`org:acme` maps to the `org:acme` context) */
+    public array $contexts = [];
+
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
     ) {
@@ -63,7 +66,7 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface
 
     public function contextOf(string $scopeKey): ?string
     {
-        return $scopeKey === self::SCOPE ? 'org:acme' : null;
+        return $scopeKey === self::SCOPE ? 'org:acme' : $this->contexts[$scopeKey] ?? null;
     }
 
     public function canCreate(ChatUserInterface $user, string $scopeKey): ChatChannelDecision

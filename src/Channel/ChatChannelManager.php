@@ -219,6 +219,10 @@ final readonly class ChatChannelManager
         try {
             [$capacity, $changes] = $this->write(function () use ($actor, &$channel, $name, $description, $visibility, $expectedVersion): array {
                 $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
+                if ($channel->isArchived()) {
+                    // Audit ZKF-I4: an archived channel is read only, its settings too (unarchive first).
+                    throw new ChatChannelActionException('archived', 409);
+                }
                 if ($expectedVersion !== null && $expectedVersion !== $channel->getVersion()) {
                     throw new ChatChannelActionException('channel_conflict', 409, ['version' => $channel->getVersion()]);
                 }
@@ -340,19 +344,23 @@ final readonly class ChatChannelManager
         if (count($people) + count($groups) > $this->maxRulesPerRequest) {
             throw new ChatChannelActionException('too_many_rules', 422, ['max' => $this->maxRulesPerRequest]);
         }
-        $replayed                                  = $idempotencyKey !== null && $this->claimed($actor, $idempotencyKey, (string) $requestHash);
-        $persons                                   = $this->people($actor, $people, $channel->getScopeKey());
-        $refs                                      = $this->groups($actor, $groups, $channel->getScopeKey());
+        $replayed = $idempotencyKey !== null && $this->claimed($actor, $idempotencyKey, (string) $requestHash);
+        $persons  = $this->people($actor, $people, $channel->getScopeKey());
+        $refs     = $this->groups($actor, $groups, $channel->getScopeKey());
+        if ($replayed) {
+            // Audit ZKF-L6: a replay writes nothing (no rule, no line, no event): the rules there now are reported unchanged.
+            return ['added' => [], 'unchanged' => $this->existingRules($channel, $persons, $refs), 'replayed' => true];
+        }
         $before                                    = $this->owned->members($channel);
-        [$capacity, $added, $unchanged, $replayed] = $this->write(function () use ($actor, &$channel, $persons, $refs, $idempotencyKey, $requestHash, $replayed): array {
+        [$capacity, $added, $unchanged, $replayed] = $this->write(function () use ($actor, &$channel, $persons, $refs, $idempotencyKey, $requestHash): array {
             $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
             if ($channel->isArchived()) {
                 throw new ChatChannelActionException('archived', 409);
             }
             $now = $this->clock->now();
-            if ($idempotencyKey !== null && !$replayed && !$this->keys->claim($actor, $idempotencyKey, (string) $requestHash, $now)) {
-                // A request with the same key is running or committed: its rules are there now (reported unchanged).
-                $replayed = true;
+            if ($idempotencyKey !== null && !$this->keys->claim($actor, $idempotencyKey, (string) $requestHash, $now)) {
+                // A request with the same key is running or committed: a replay, nothing is written (audit ZKF-L6).
+                return [$capacity, [], $this->existingRules($channel, $persons, $refs), true];
             }
             $added     = [];
             $unchanged = [];
@@ -379,8 +387,7 @@ final readonly class ChatChannelManager
                 $this->line($channel, $actor, $capacity, 'added', ['count' => (string) count($added)], $now);
             }
 
-            // The claim lost above is reported as a replay (returned: the closure holds a copy of $replayed).
-            return [$capacity, $added, $unchanged, $replayed];
+            return [$capacity, $added, $unchanged, false];
         });
         $this->after($channel, $actor, $capacity, $origin, array_map(fn (ChatChannelRule $rule): array => [ChatChannelChange::MemberAdded, $this->ruleDetails($rule)], $added), $before);
 
@@ -624,6 +631,33 @@ final readonly class ChatChannelManager
     }
 
     /**
+     * The rules the channel holds now for the requested people and groups (a replayed add reports them unchanged).
+     *
+     * @param list<array{ChatUserInterface, ChatChannelRole}> $persons
+     * @param list<ChatGroupRef> $refs
+     *
+     * @return list<ChatChannelRule>
+     */
+    private function existingRules(ChannelRow $channel, array $persons, array $refs): array
+    {
+        $rules = [];
+        foreach ($persons as [$person]) {
+            $rule = $this->rules->personRule($channel, $person);
+            if ($rule instanceof ChatChannelRule) {
+                $rules[] = $rule;
+            }
+        }
+        foreach ($refs as $ref) {
+            $rule = $this->rules->groupRule($channel, $ref);
+            if ($rule instanceof ChatChannelRule) {
+                $rules[] = $rule;
+            }
+        }
+
+        return $rules;
+    }
+
+    /**
      * The first of the actor's groups the channel names (they would stay a member through it); null when none.
      */
     private function groupMembership(ChatUserInterface $actor, ChannelRow $channel): ?ChatGroupRef
@@ -790,7 +824,8 @@ final readonly class ChatChannelManager
     /**
      * What an earlier create with this key made; null when the key is new.
      *
-     * @throws ChatChannelActionException 422 `idempotency_mismatch` when the key was used for another request
+     * @throws ChatChannelActionException 422 `idempotency_mismatch` when the key was used for another request; 404 when
+     *                                    the creator can no longer see the channel
      */
     private function replayCreate(ChatUserInterface $actor, string $key, string $hash, bool $lock = false): ?ChannelRow
     {
@@ -801,9 +836,17 @@ final readonly class ChatChannelManager
         if ($row->getRequestHash() !== $hash) {
             throw new ChatChannelActionException('idempotency_mismatch', 422);
         }
-        $uuid = $row->getResult()[0] ?? null;
+        $uuid    = $row->getResult()[0] ?? null;
+        $channel = is_string($uuid) ? $this->channels->findOneByChannelUuid($uuid) : null;
+        if ($channel instanceof ChannelRow) {
+            // Audit ZKF-L1: a replay shows the channel only while the creator may still see it (the same 404 otherwise).
+            $this->memo->reset();
+            if (!$this->voter->decide(ChatChannelVoter::SEE, $channel, $actor)) {
+                throw ChatChannelActionException::notFound();
+            }
+        }
 
-        return is_string($uuid) ? $this->channels->findOneByChannelUuid($uuid) : null;
+        return $channel;
     }
 
     /**

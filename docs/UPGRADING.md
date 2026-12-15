@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.19.1](#to-2191)
 - [To 2.19.0](#to-2190)
 - [To 2.18.1](#to-2181)
 - [To 2.18.0](#to-2180)
@@ -127,6 +128,23 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
+## To 2.19.1
+
+From **2.19.0**. A patch release: no configuration, schema or dependency change. Three answers of ChatKit-owned
+channels change (audit ZKF); check them only if you call the channel routes or the `ChatChannelsInterface` facade:
+
+- **A create replay can be `404`.** Replaying `POST channels` (web, client API v1) or `ChatChannelsInterface::create()`
+  with the same `Idempotency-Key` answers `404 not_found` once the creator can no longer see the channel (removed from a
+  private channel), instead of returning the channel.
+- **`422 scope_required` on the client API names the context's scopes only, or becomes `403 create_forbidden`.** A
+  bound token that sends no `scope` gets `scopes` of its own context; when none of them allows a create the answer is
+  `403 create_forbidden`.
+- **Settings of an archived channel are `409 archived`.** `PATCH channels/{uuid}` (and the web / MCP update) refuses an
+  archived channel; unarchive it first.
+
+A replayed `POST channels/{uuid}/members` now writes nothing and lists the rules there now as `unchanged`, and the
+full page's conversations carry the `channel` block (it was null).
+
 ## To 2.19.0
 
 From **2.18.x**. A minor release. **Nothing changes until you set `channels.enabled: true`**: no new required
@@ -173,8 +191,8 @@ ALTER TABLE nowo_chat_channel_rule ADD CONSTRAINT FK_873A75A4A76ED395 FOREIGN KE
 ALTER TABLE nowo_chat_channel_rule ADD CONSTRAINT FK_873A75A455B127A4 FOREIGN KEY (added_by_id) REFERENCES <user> (id) ON DELETE SET NULL NOT DEFERRABLE;
 ```
 
-With `doctrine.user_reference: id` the four user columns (`archived_by_id`, `created_by_id`, `user_id`, `added_by_id`)
-are `VARCHAR(255)` references without foreign keys, as in the other ChatKit tables (run the schema tool or
+With `doctrine.user_reference: id` or `string` the four user columns (`archived_by_id`, `created_by_id`, `user_id`,
+`added_by_id`) are `string` references (`VARCHAR(64)`) without foreign keys, as in the other ChatKit tables (run the schema tool or
 `doctrine:migrations:diff` to get them). With a `doctrine.table_name_prefix` the table names change like every other
 ChatKit name.
 

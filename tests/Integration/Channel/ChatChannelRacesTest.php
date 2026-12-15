@@ -10,9 +10,11 @@ use Nowo\ChatKitBundle\Channel\ChatChannelImporter;
 use Nowo\ChatKitBundle\Channel\ChatChannelManager;
 use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
 use Nowo\ChatKitBundle\Model\ChatChannelImport;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
@@ -43,6 +45,11 @@ final class ChatChannelRacesTest extends ChannelTestCase
         $config['profiles']['default']['channels']['import_source'] = TestChannelImportSource::class;
 
         return $config;
+    }
+
+    protected function runsOnServerDatabase(): bool
+    {
+        return true;
     }
 
     protected function setUp(): void
@@ -91,9 +98,16 @@ final class ChatChannelRacesTest extends ChannelTestCase
             $this->manager()->write(fn (): bool => $this->get(ChatIdempotencyKeyRepository::class)->claim($ana, 'add-race', 'hash', new DateTimeImmutable()));
         };
 
+        $lines = $this->em->getRepository(ChatMessage::class)->count(['conversation' => $channel->getConversation()]);
+        $heard = $this->record(ChatChannelChangedEvent::class);
+
         $result = $this->racing->addRules($ana, $channel, [$luis->getChatPublicId() => ChatChannelRole::Member], [], ChatChannelOrigin::Web, 'add-race', 'hash');
 
-        self::assertTrue($result['replayed']);
+        // The winner's request has not added Luis yet: the replay writes no rule, no line and no event (audit ZKF-L6).
+        self::assertSame(['added' => [], 'unchanged' => [], 'replayed' => true], $result);
+        self::assertFalse($this->get(ChatOwnedChannels::class)->isMember($luis, $channel));
+        self::assertSame($lines, $this->em->getRepository(ChatMessage::class)->count(['conversation' => $channel->getConversation()]));
+        self::assertSame([], $heard->events);
     }
 
     public function testARightLostBeforeTheLockIsForbidden(): void
