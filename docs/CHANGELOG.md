@@ -365,6 +365,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ChatCardActionBatchHandlerInterface::allowedActions()` documents that decimal card ids arrive as int keys
   (`array<array-key, list<string>>`, audit ZKA-I1). The OpenAPI file lists `422` for `POST` / `DELETE
   conversations/{uuid}/close` (audit ZKA-I2).
+- **Spec 011: Import API (Slack import, planned for 2.21).** `specs/011-import-api/` describes the host-side
+  `ChatImportInterface` facade (no HTTP) that imports Slack history into ChatKit-owned channels: external keys and an
+  import mapping table, guest authors without accounts, original timestamps, thread replies whose parent comes later,
+  reactions, files through the storage port with host quota, pins, no side effects, a read floor so history starts
+  read, chunked idempotent resumable upserts, the seal system line and count-only audit events, GDPR, concurrency,
+  limits, the DDL, the tests plan and the owner questions Q-I-1..20. Nothing is implemented yet.
 
 ### Tests
 
