@@ -36,6 +36,18 @@ describe('thread panel (1.36)', () => {
     document.body.replaceChildren();
   });
 
+  it('2.20: shows "via agent" next to the author of a reply written through an agent', async () => {
+    const client = api({ thread: vi.fn().mockResolvedValue(page({ replies: [message(5, { threadRootUuid: 'm-1', origin: 'mcp' }), message(7, { threadRootUuid: 'm-1', editedOrigin: 'mcp', deleted: true }), message(8, { threadRootUuid: 'm-1' })], hasMore: false })) });
+    const panel = new ThreadPanel({ api: client, i18n: { ...i18n, 'origin.agent': 'via agent', 'origin.sr': 'By an agent (%label%)' }, locale: 'en', conversationUuid: 'c', message: root, canSend: true, maxLength: 100, returnTo: document.body, closed: vi.fn(), originLabels: { mcp: 'Assistant' } });
+    await vi.waitFor(() => expect(replies(panel)).toEqual(['5', '7', '8']));
+    const badges = panel.dialog.querySelectorAll<HTMLElement>('.nowo-chat-origin-badge');
+    expect(badges).toHaveLength(1);
+    expect(badges[0]?.closest('[data-id]')?.getAttribute('data-id')).toBe('5');
+    expect(badges[0]?.parentElement?.classList.contains('nowo-chat-thread-panel__author')).toBe(true);
+    expect(badges[0]?.textContent).toBe('AssistantBy an agent (Assistant)');
+    panel.close();
+  });
+
   it('loads the thread, marks it read, loads older replies and closes', async () => {
     const client = api();
     const closed = vi.fn();

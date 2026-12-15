@@ -36,12 +36,15 @@ use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMentionInboxInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageActionsInterface;
+use Nowo\ChatKitBundle\Contract\ChatMessageActionsWithOriginInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
+use Nowo\ChatKitBundle\Contract\ChatMessagingWithOriginInterface;
 use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface;
 use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatQueryInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
+use Nowo\ChatKitBundle\Contract\ChatServiceWithOriginInterface;
 use Nowo\ChatKitBundle\Contract\ChatSupportInboxInterface;
 use Nowo\ChatKitBundle\Contract\ChatSupportTopicProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatWebUrlResolverInterface;
@@ -282,6 +285,10 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(ChatChannelPort::class, NullChannelProvider::class);
     // 1.24: the application service as a port (decorate or replace the interface).
     $services->alias(ChatServiceInterface::class, ChatService::class);
+    // 2.20 (CK-MCP-ORIGIN): the same services with a message origin (send, edit, thread reply).
+    $services->alias(ChatServiceWithOriginInterface::class, ChatService::class);
+    $services->alias(ChatMessagingWithOriginInterface::class, ChatMessaging::class);
+    $services->alias(ChatMessageActionsWithOriginInterface::class, ChatMessageMenu::class);
     // 1.27: the same service by public uuid, answering with views (REQ-ARCH-001 rule 1; DDD hosts).
     $services->alias(ChatMessagingInterface::class, ChatMessaging::class);
     // 2.2 (DDD-host checklist B1/B7/B8): host query ports — read models, access by uuid and the support inbox by id.
@@ -424,7 +431,9 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$messageContextMenu', param('nowo_chat_kit.web_ui.message_context_menu'))
         ->arg('$messageMenu', param('nowo_chat_kit.message_menu'))
         ->arg('$searchDockEntry', param('nowo_chat_kit.search.dock_link'))
-        ->arg('$searchConversationEntry', param('nowo_chat_kit.search.conversation_link'));
+        ->arg('$searchConversationEntry', param('nowo_chat_kit.search.conversation_link'))
+        // 2.20 (CK-MCP-ORIGIN): the "via agent" badge labels.
+        ->arg('$originLabels', param('nowo_chat_kit.origins.labels'));
     // 1.25: the host sections of the sidebar (UX icon names rendered with the dock's icon set).
     $services->get(ChatSidebar::class)
         ->arg('$iconRenderer', service(IconRendererInterface::class)->nullOnInvalid())

@@ -164,6 +164,8 @@ final readonly class ChatPersonalData
             'text'              => $message->getBody(),
             'sent_at'           => $message->getCreatedAt()->format(DATE_ATOM),
             'edited_at'         => $message->getEditedAt()?->format(DATE_ATOM),
+            'origin'            => $message->getOrigin(),
+            'edited_origin'     => $message->getEditedOrigin(),
         ], static fn (ChatMessage $message): bool => !$message->getDeletedAt() instanceof DateTimeImmutable && ChatUserReferences::same($message->getAuthor(), $user));
         $settings = $this->settings->forUser($user);
         $now      = $this->clock->now();

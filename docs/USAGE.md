@@ -26,6 +26,7 @@
 - [Link previews](#link-previews)
 - [Profile pictures](#profile-pictures)
 - [Author badges](#author-badges)
+- [Messages written through an agent (2.20)](#messages-written-through-an-agent-220)
 - [Email digest](#email-digest)
 - [Customising the markup](#customising-the-markup)
 - [Theme tokens](#theme-tokens)
@@ -2073,6 +2074,40 @@ the `.nowo-chat-author-badge` classes.
 **JSON.** `authorBadges: [{label, variant, title}]` on a message whose author has badges (absent otherwise), in every
 message answer of the [JSON API](#json-api) and in the realtime `message` / `message_updated` events. Bot and system
 lines, deleted accounts and erased authors never have badges.
+
+## Messages written through an agent (2.20)
+
+A host that writes for a person through an agent (an MCP server, an assistant) can say so on the message. The origin is
+a lowercase slug (`^[a-z][a-z0-9_-]{0,31}$`, e.g. `mcp`) stored on the message; it is **a label for readers, never a
+credential**: permissions, rate limits and policies never read it, and it is whatever your code passed.
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatMessageActionsWithOriginInterface;
+use Nowo\ChatKitBundle\Contract\ChatMessagingWithOriginInterface;
+
+public function __construct(
+    private ChatMessagingWithOriginInterface $messaging,
+    private ChatMessageActionsWithOriginInterface $actions,
+) {}
+
+$sent   = $this->messaging->send($user, $conversationUuid, $text, 'mcp');          // $sent->origin === 'mcp'
+$reply  = $this->actions->replyInThread($user, $conversationUuid, $parentUuid, $text, $idempotencyKey, 'mcp');
+$edited = $this->messaging->edit($user, $conversationUuid, $messageUuid, $text, 'mcp'); // ->editedOrigin === 'mcp'
+```
+
+- `origin` is set once, on send or thread reply, and never changes; an edit records its own origin in `editedOrigin`
+  (`null` when a person made the latest edit). A thread reply's idempotency hash includes the origin.
+- The payloads (web, realtime, client API v1, search hits) carry `origin` / `editedOrigin` only when set.
+- Readers see a "via agent" badge next to the author (dock bubble, full page, thread panel, search results) with a
+  screen-reader sentence. Pick the label per origin with `origins.labels` (slug → translation key in the
+  `NowoChatKitBundle` domain); without one it is `chat.origin.agent`. The badge's markup is
+  `_origin_badge.html.twig` (block `nowo_chat_origin_badge`) and `origin.ts` in the dock; tokens
+  `--nowo-chat-origin-badge-*` ([Theme tokens](#theme-tokens)).
+- An MCP search tool narrows message search to the conversations the tool may show:
+  `$search->query($text, conversationUuids: $allowed)` (`null` = all readable, `[]` = none). It never widens access.
+- To send realtime events, push and ChatKit events only once the application's transaction commits (an MCP tool that
+  writes its audit row and the message in one transaction), turn on `defer_side_effects_to_commit`
+  ([CONCURRENCY](CONCURRENCY.md#side-effects-after-the-applications-commit-220)).
 
 ## Email digest
 

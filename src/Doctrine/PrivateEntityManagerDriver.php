@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Doctrine;
 use Doctrine\DBAL\Driver;
 use Doctrine\DBAL\Driver\Connection;
 use Doctrine\DBAL\Driver\Middleware\AbstractDriverMiddleware;
+use Nowo\ChatKitBundle\Transaction\ChatAfterCommit;
 use SensitiveParameter;
 
 /**
@@ -19,10 +20,12 @@ final class PrivateEntityManagerDriver extends AbstractDriverMiddleware
     /**
      * @param Driver $driver The driver
      * @param ChatKitEntityManager $entityManager The private manager
+     * @param ChatAfterCommit|null $afterCommit 2.20: the held side effects (`defer_side_effects_to_commit`)
      */
     public function __construct(
         Driver $driver,
         private readonly ChatKitEntityManager $entityManager,
+        private readonly ?ChatAfterCommit $afterCommit = null,
     ) {
         parent::__construct($driver);
     }
@@ -36,6 +39,6 @@ final class PrivateEntityManagerDriver extends AbstractDriverMiddleware
      */
     public function connect(#[SensitiveParameter] array $params): Connection
     {
-        return new PrivateEntityManagerConnection(parent::connect($params), $this->entityManager);
+        return new PrivateEntityManagerConnection(parent::connect($params), $this->entityManager, $this->afterCommit);
     }
 }

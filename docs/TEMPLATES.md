@@ -83,6 +83,10 @@ override of `page_legacy.html.twig` is no longer rendered.
 fall back to the 1.x light / dark palette. A host that sets its own `--nowo-chat-*` values keeps them (the defaults
 sit in `:where(:root)`, zero specificity).
 
+2.20: the "via agent" badge (`.nowo-chat-origin-badge`, partial `_origin_badge.html.twig`, block
+`nowo_chat_origin_badge`) reads `--nowo-chat-origin-badge-bg` (default `--nowo-chat-mist`), `-color` (`--nowo-chat-text`),
+`-border` (transparent), `-radius` (`--nowo-chat-radius-pill`) and `-font-size` (`0.625rem`).
+
 ## Allowed exceptions
 
 None: the contract test (`tests/Integration/PageContractTest.php`) runs with the default allow-list.

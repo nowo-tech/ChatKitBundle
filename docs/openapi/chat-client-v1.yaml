@@ -1799,6 +1799,14 @@ components:
         mine: { type: boolean }
         createdAt: { type: string, format: date-time }
         edited: { type: boolean }
+        origin:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,31}$'
+          description: 2.20 — how the message was written (e.g. `mcp`, through an agent); absent when typed by a person. A label for readers, never a credential.
+        editedOrigin:
+          type: string
+          pattern: '^[a-z][a-z0-9_-]{0,31}$'
+          description: 2.20 — the origin of the latest edit; absent when a person made it (or the message was never edited).
         deleted: { type: boolean }
         moderated: { type: boolean }
         deletedReason:

@@ -85,6 +85,15 @@ final readonly class ChatMessageSearchSql
         if ($query->conversation !== null) {
             $qb->andWhere('c.' . $this->meta(ChatConversation::class)->getColumnName('uuid') . ' = :conversation')->setParameter('conversation', $query->conversation);
         }
+        // 2.20 (CK-MCP-ORIGIN): the host's allowed conversations, ANDed onto the permission filter above (it narrows,
+        // never widens), in the SQL so the keyset pages stay exact. An empty list matches nothing.
+        if ($query->conversationUuids !== null) {
+            if ($query->conversationUuids === []) {
+                return [];
+            }
+            $qb->andWhere('c.' . $this->meta(ChatConversation::class)->getColumnName('uuid') . ' IN (:allowedConversations)')
+                ->setParameter('allowedConversations', $query->conversationUuids, ArrayParameterType::STRING);
+        }
         if ($query->after instanceof DateTimeImmutable) {
             $qb->andWhere('m.' . $messages->getColumnName('createdAt') . ' >= :after')->setParameter('after', $query->after, Types::DATETIME_IMMUTABLE);
         }

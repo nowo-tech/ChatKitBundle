@@ -119,6 +119,8 @@ final class ChatKitSettings
         'runtime.retention_days.on_error'              => ['type' => 'enum', 'default' => 'fail_closed', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.runtime.retention_days.on_error', 'env' => null],
         'realtime'                                     => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.realtime', 'env' => null],
         'realtime_events'                              => ['type' => 'enum', 'default' => 'full', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.realtime_events', 'env' => null],
+        'defer_side_effects_to_commit'                 => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.defer_side_effects_to_commit', 'env' => null],
+        'origins.labels'                               => ['type' => 'map', 'default' => [], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.origins.labels', 'env' => null],
         'push'                                         => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push', 'env' => null],
         'push_desktop_dedupe'                          => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.push_desktop_dedupe', 'env' => null],
         'presence_cache_pool'                          => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.presence_cache_pool', 'env' => null],

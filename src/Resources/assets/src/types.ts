@@ -102,6 +102,10 @@ export interface ChatMessage {
   threadRootUuid?: string;
   /** 1.36: a thread root: its replies. */
   thread?: { count: number; lastReplyAt: string | null };
+  /** 2.20 (CK-MCP-ORIGIN): written through an agent (`mcp`, `api`, …); absent when a person typed it. */
+  origin?: string;
+  /** 2.20: the latest edit was made through an agent; absent otherwise. */
+  editedOrigin?: string;
 }
 
 /** 1.36: the viewer's view of a thread on a page (`threads` of `GET …/messages`). */
@@ -675,6 +679,8 @@ export interface ChatConfig {
   /** 2.16 (Beacon spec 275): the card action addresses (absent: no action handler). */
   cardActions?: CardActionSettings;
   i18n: Record<string, string>;
+  /** 2.20 (CK-MCP-ORIGIN): the "via agent" badge label of each configured origin (`origins.labels`); others: `origin.agent`. */
+  originLabels?: Record<string, string>;
 }
 
 /**

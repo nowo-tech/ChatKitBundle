@@ -197,6 +197,17 @@ Upload bytes stay in PHP's own temporary file (read, never moved); nothing is bu
 contract forbids keeping the stream. `ChatAttachmentsWorkerTest` uploads, scans, sends and downloads for 300 rounds on
 one kernel with a block every other round: access follows the rows on every request and memory stays flat. Igor: 0 KO.
 
+## 2.20.0 additions: after-commit side effects (2026-12-15)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatAfterCommit` (only with `defer_side_effects_to_commit`) | held / ready closures of the current transaction; dropped on rollback and at an unseen end, run at the safe points, and **emptied** (with a warning when something was left) at the main `kernel.request` and by `kernel.reset` | Safe |
+| `ChatAfterCommitEventDispatcher` | none (decorates the dispatcher for ChatKit's services only) | Safe |
+| `ChatMessageOrigin`, `ChatDockExtension::$originLabels` | constants; the label map is container data | Safe |
+
+`ChatAfterCommitKernelTest::testANewRequestStartsWithNothingHeld` leaves a transaction open with a held effect and
+starts the next request on the same kernel: nothing crosses.
+
 ## Rules for future code
 
 - Keep presence, typing and counters in storage (database / cache pool / Mercure), never in service properties.

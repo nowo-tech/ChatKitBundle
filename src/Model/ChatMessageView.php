@@ -41,6 +41,8 @@ final readonly class ChatMessageView
      * @param bool $forwarded 1.36: whether the message is a forward
      * @param string|null $botKey 2.16: the bot of a bot card (kind `card`); null otherwise
      * @param int $cardRevision 2.16: the card revision of a bot card (ChatBotCardsInterface::update()); 0 otherwise
+     * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin: `mcp`, `api`, …); null: typed by a person
+     * @param string|null $editedOrigin 2.20: the origin of the latest edit; null when never edited or edited by a person
      */
     public function __construct(
         public int $id,
@@ -62,6 +64,8 @@ final readonly class ChatMessageView
         public bool $forwarded = false,
         public ?string $botKey = null,
         public int $cardRevision = 0,
+        public ?string $origin = null,
+        public ?string $editedOrigin = null,
     ) {
     }
 
@@ -99,6 +103,8 @@ final readonly class ChatMessageView
             $message->isForwarded(),
             $message->getBot()['key'] ?? null,
             $message->getCardRevision(),
+            $message->getOrigin(),
+            $message->getEditedOrigin(),
         );
     }
 

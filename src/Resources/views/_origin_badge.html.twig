@@ -1,0 +1,15 @@
+{#-
+    2.20 (CK-MCP-ORIGIN, Beacon D-20261214-08): the "via agent" badge of a message written (or last edited) through an
+    agent, on the full chat page (page.html.twig) and in the search results (_search_results.html.twig). The label is
+    the host's (`origins.labels`) or chat.origin.agent, printed escaped; screen readers get chat.origin.sr instead.
+    The dock draws the same markup from its script (origin.ts). Theme it with the --nowo-chat-origin-badge-* tokens.
+
+    To draw it differently, create templates/bundles/NowoChatKitBundle/_origin_badge.html.twig, extend
+    '@!NowoChatKitBundle/_origin_badge.html.twig' and redefine the block nowo_chat_origin_badge.
+
+    Included with with_context = false. Variables: origin (the slug).
+-#}
+{%- block nowo_chat_origin_badge -%}
+    {%- set _label = nowo_chat_origin_label(origin) -%}
+    <span class="nowo-chat-origin-badge" data-origin="{{ origin }}" data-part="origin"><span aria-hidden="true">{{ _label }}</span><span class="nowo-chat-sr-only">{{ 'chat.origin.sr'|trans({'%label%': _label}, 'NowoChatKitBundle') }}</span></span>
+{%- endblock -%}

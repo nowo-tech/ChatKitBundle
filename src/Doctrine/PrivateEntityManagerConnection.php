@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Doctrine;
 
 use Doctrine\DBAL\Driver\Connection;
 use Doctrine\DBAL\Driver\Middleware\AbstractConnectionMiddleware;
+use Nowo\ChatKitBundle\Transaction\ChatAfterCommit;
 use Throwable;
 
 use function preg_match;
@@ -33,12 +34,23 @@ final class PrivateEntityManagerConnection extends AbstractConnectionMiddleware
     /**
      * @param Connection $connection The driver connection
      * @param ChatKitEntityManager $entityManager The private manager told about rollbacks and commits
+     * @param ChatAfterCommit|null $afterCommit 2.20 (`defer_side_effects_to_commit`): the held side effects, told the same
      */
     public function __construct(
         Connection $connection,
         private readonly ChatKitEntityManager $entityManager,
+        private readonly ?ChatAfterCommit $afterCommit = null,
     ) {
         parent::__construct($connection);
+    }
+
+    /**
+     * 2.20: begins the outermost transaction (savepoints go through exec()).
+     */
+    public function beginTransaction(): void
+    {
+        parent::beginTransaction();
+        $this->afterCommit?->begun();
     }
 
     /**
@@ -50,10 +62,12 @@ final class PrivateEntityManagerConnection extends AbstractConnectionMiddleware
             parent::commit();
         } catch (Throwable $exception) {
             $this->entityManager->connectionRolledBack(1);
+            $this->afterCommit?->rolledBack(1);
 
             throw $exception;
         }
         $this->entityManager->connectionCommitted();
+        $this->afterCommit?->committed();
     }
 
     /**
@@ -65,6 +79,7 @@ final class PrivateEntityManagerConnection extends AbstractConnectionMiddleware
             parent::rollBack();
         } finally {
             $this->entityManager->connectionRolledBack(1);
+            $this->afterCommit?->rolledBack(1);
         }
     }
 
@@ -80,9 +95,12 @@ final class PrivateEntityManagerConnection extends AbstractConnectionMiddleware
         $result = parent::exec($sql);
         if (preg_match(self::SAVEPOINT_ROLLBACK, $sql, $match) === 1 && !str_starts_with(strtolower($match[1]), ChatKitSavepoint::PREFIX)) {
             // A savepoint of unknown level (opened by the application itself): treated as undoing everything pending.
-            $this->entityManager->connectionRolledBack(preg_match(self::NESTED, $match[1], $level) === 1 ? (int) $level[1] : null);
+            $rolledBack = preg_match(self::NESTED, $match[1], $level) === 1 ? (int) $level[1] : null;
+            $this->entityManager->connectionRolledBack($rolledBack);
+            $this->afterCommit?->rolledBack($rolledBack);
         } elseif (preg_match(self::SAVEPOINT_RELEASE, $sql, $match) === 1 && preg_match(self::NESTED, $match[1], $level) === 1) {
             $this->entityManager->savepointReleased((int) $level[1]);
+            $this->afterCommit?->released((int) $level[1]);
         }
 
         return $result;

@@ -123,16 +123,19 @@ final readonly class ChatMessageSearch
      * @param DateTimeImmutable|null $before Created before
      * @param bool $hasLink Only messages with a link
      * @param string|null $cursor The previous page's `next`
+     * @param list<string>|null $conversationUuids 2.20 (CK-MCP-ORIGIN): only these conversations (null: every one the
+     *                                             viewer may read, []: none); it narrows what the viewer may read, never
+     *                                             widens it
      *
-     * @throws ChatSearchQueryException When the text is too short or too long
+     * @throws ChatSearchQueryException When the text is too short or too long, or (2.20) the list is too long
      *
      * @return ChatMessageSearchQuery The query
      */
-    public function query(string $text, ?string $conversation = null, ?string $author = null, ?DateTimeImmutable $after = null, ?DateTimeImmutable $before = null, bool $hasLink = false, ?string $cursor = null): ChatMessageSearchQuery
+    public function query(string $text, ?string $conversation = null, ?string $author = null, ?DateTimeImmutable $after = null, ?DateTimeImmutable $before = null, bool $hasLink = false, ?string $cursor = null, ?array $conversationUuids = null): ChatMessageSearchQuery
     {
         $config = $this->runtimeSettings?->current();
 
-        return ChatMessageSearchQuery::create($text, $config?->limit(ChatKitSettings::SEARCH_MIN_QUERY_LENGTH) ?? $this->minQueryLength, $config?->limit(ChatKitSettings::SEARCH_MAX_QUERY_LENGTH) ?? $this->maxQueryLength, $conversation, $author, $after, $before, $hasLink, $cursor);
+        return ChatMessageSearchQuery::create($text, $config?->limit(ChatKitSettings::SEARCH_MIN_QUERY_LENGTH) ?? $this->minQueryLength, $config?->limit(ChatKitSettings::SEARCH_MAX_QUERY_LENGTH) ?? $this->maxQueryLength, $conversation, $author, $after, $before, $hasLink, $cursor, $conversationUuids);
     }
 
     /**
@@ -201,7 +204,8 @@ final readonly class ChatMessageSearch
             foreach ($rows as $message) {
                 $cursor       = (int) $message->getId();
                 $conversation = $message->getConversation();
-                if (!$this->access->canView($conversation, $viewer)) {
+                // 2.20: and the host's allowed conversations, compared byte for byte (the SQL `IN` may fold).
+                if (!$this->access->canView($conversation, $viewer) || ($query->conversationUuids !== null && !in_array($conversation->getUuid(), $query->conversationUuids, true))) {
                     // Defence in depth (the SQL already filters, 1.38 the direct pair too): never hand out the uuid of a
                     // row the viewer cannot read (a look-alike pair under a folding collation, house rule LQ).
                     continue; // @codeCoverageIgnore
@@ -404,6 +408,8 @@ final readonly class ChatMessageSearch
             $message->getCreatedAt(),
             $snippet,
             ChatSearchText::segments($snippet, $words),
+            // The badge follows the message view: written by an agent, or its current text edited by one.
+            $message->getOrigin() ?? $message->getEditedOrigin(),
         );
     }
 

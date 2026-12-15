@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentRefused;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatThreadRead;
+use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatThreadReadRepository;
@@ -112,14 +113,16 @@ final readonly class ChatThreads
      * @param string|null $cardContext 2.6 (audit ZCI-M1): the client API context of the write (card `canShare()` scope)
      * @param bool $cardApi 2.6 (audit ZCI-M1): written through the client API (card `canShare()` scope)
      * @param list<string> $attachments 2.14.1: draft uuids (unique), in order; refused while attachments are off
+     * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin); null: typed by a person
      *
-     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, `not_threadable`, `idempotency_mismatch`, (2.6) `card_not_allowed`
+     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, `not_threadable`, `idempotency_mismatch`, (2.6) `card_not_allowed`, (2.20) `invalid_origin`
      * @throws ChatAttachmentRefused (2.14.1) `too_many_attachments`, `attachment_not_ready`, `attachment_invalid`, `attachments_not_allowed`
      *
      * @return array{ChatMessage, bool} The reply, and whether an earlier request with the key created it
      */
-    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false, array $attachments = []): array
+    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false, array $attachments = [], ?string $origin = null): array
     {
+        ChatMessageOrigin::check($origin);
         $root = self::rootOf($root);
         if (!$root->canStartThread()) {
             throw new InvalidArgumentException('not_threadable');
@@ -128,12 +131,17 @@ final readonly class ChatThreads
         if ($attachments !== [] && !$files instanceof ChatAttachments) {
             throw new ChatAttachmentRefused(ChatAttachmentRefused::INVALID);
         }
-        $draft                 = new ChatDraft($root->getConversation(), $body, $root, null, $cardContext, $cardApi);
+        $draft = new ChatDraft($root->getConversation(), $body, $root, null, $cardContext, $cardApi, false, $origin);
+        // A reply without files keeps 2.14.0's hash (a key replayed across the upgrade still matches); 2.20: one with an
+        // origin adds it, so a replay with another origin is a mismatch.
+        $request = $attachments === [] ? ['thread', $root->getUuid(), $body] : ['thread', $root->getUuid(), $body, $attachments];
+        if ($origin !== null) {
+            $request[] = 'origin:' . $origin;
+        }
         [$messages, $replayed] = $this->idempotency->run(
             $author,
             $key,
-            // A reply without files keeps 2.14.0's hash (a key replayed across the upgrade still matches).
-            ChatIdempotency::hash($attachments === [] ? ['thread', $root->getUuid(), $body] : ['thread', $root->getUuid(), $body, $attachments]),
+            ChatIdempotency::hash($request),
             fn (Closure $before, Closure $after): array => $attachments === [] || !$files instanceof ChatAttachments
                 ? $this->chat->post($author, [$draft], $before, $after)
                 : $files->postWith($author, $draft, $attachments, $before, $after),

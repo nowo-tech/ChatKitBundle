@@ -29,6 +29,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Close and reopen (2.18)](#close-and-reopen-218)
 - [Web links and deleted messages (2.18)](#web-links-and-deleted-messages-218)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
+- [Message origin (2.20)](#message-origin-220)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -684,6 +685,13 @@ but may not change.
 
 The writes spend the per-token write budget and the person's action budget. Explore and join (`GET channels`,
 `POST channels/{key|uuid}/join`) come in 2.20. Shapes: `docs/openapi/chat-client-v1.yaml`.
+
+## Message origin (2.20)
+
+A message written through an agent carries `origin` (e.g. `"mcp"`, set once when it was sent) and, after an edit made
+through an agent, `editedOrigin`. Both are absent otherwise, so a 2.19 client sees no change. Both follow
+`^[a-z][a-z0-9_-]{0,31}$`. Show them as a label ("via agent"); never base a decision on them: the server sets them from
+the host's code, and the client API's own writes (`POST .../messages`, thread replies, `PATCH`) never set an origin.
 
 ## Implementing the ports (Beacon)
 

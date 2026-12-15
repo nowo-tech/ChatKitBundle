@@ -11,7 +11,7 @@ use Symfony\Contracts\EventDispatcher\Event;
  * refusals): ids and codes only — never the token, the context header as sent, a full IP or chat data. Dispatched
  * before the refusal is answered; a listener must not throw.
  */
-final class ChatClientApiDeniedEvent extends Event
+final class ChatClientApiDeniedEvent extends Event implements ChatImmediateEventInterface
 {
     /**
      * @param string $reason Why: `invalid_token`, `account_inactive` (401: a disabled or anonymised account), `module_forbidden` (2.9, 403: the host's resolver threw ChatModuleForbiddenException, a permission lost after pairing), `insufficient_scope`, `rate_limited`, `invalid_context`, `context_required`, `context_forbidden`, `context_unverifiable` (a token bound to a context with no context policy) or `not_found` (an unknown, foreign or out-of-context uuid)

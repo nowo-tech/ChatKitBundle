@@ -13,7 +13,7 @@ use InvalidArgumentException;
 use LogicException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\AutoReply\ChatAutoReplier;
-use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
+use Nowo\ChatKitBundle\Contract\ChatServiceWithOriginInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserLookAlikeException;
@@ -38,6 +38,7 @@ use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatBotIdentity;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
+use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -82,7 +83,7 @@ use function ksort;
  * the same conversation queue instead of deadlocking. A first opening (a direct conversation, a channel membership, a
  * read cursor) that loses an insert race to another request re-reads the row the other one wrote.
  */
-final readonly class ChatService implements ChatServiceInterface
+final readonly class ChatService implements ChatServiceWithOriginInterface
 {
     private TransactionRunnerInterface $transactions;
 
@@ -243,14 +244,15 @@ final readonly class ChatService implements ChatServiceInterface
      * @param ChatUserInterface $author The writer
      * @param ChatConversation $conversation The conversation
      * @param string $body Raw Markdown text
+     * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin: `mcp`, `api`, …); null: typed by a person
      *
-     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link` or (2.6) `card_not_allowed` (1.19: a link card with a link that is not accepted)
+     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, (2.6) `card_not_allowed` (1.19: a link card with a link that is not accepted) or (2.20) `invalid_origin`
      *
      * @return ChatMessage The stored message
      */
-    public function send(ChatUserInterface $author, ChatConversation $conversation, string $body): ChatMessage
+    public function send(ChatUserInterface $author, ChatConversation $conversation, string $body, ?string $origin = null): ChatMessage
     {
-        return $this->sendWith($author, $conversation, $body);
+        return $this->sendWith($author, $conversation, $body, origin: $origin);
     }
 
     /**
@@ -264,16 +266,17 @@ final readonly class ChatService implements ChatServiceInterface
      * @param string|null $cardContext 2.6 (audit ZCI-M1): the client API context of the write (card `canShare()` scope)
      * @param bool $cardApi 2.6 (audit ZCI-M1): written through the client API (card `canShare()` scope)
      * @param bool $allowEmpty 2.7 (spec 259): an empty text is accepted (the caller attaches files in `$after`)
+     * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin); null: typed by a person
      *
-     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link` or (2.6) `card_not_allowed`
+     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, (2.6) `card_not_allowed` or (2.20) `invalid_origin`
      *
      * @return ChatMessage The stored message
      *
      * @internal
      */
-    public function sendWith(ChatUserInterface $author, ChatConversation $conversation, string $body, ?Closure $before = null, ?Closure $after = null, ?string $cardContext = null, bool $cardApi = false, bool $allowEmpty = false): ChatMessage
+    public function sendWith(ChatUserInterface $author, ChatConversation $conversation, string $body, ?Closure $before = null, ?Closure $after = null, ?string $cardContext = null, bool $cardApi = false, bool $allowEmpty = false, ?string $origin = null): ChatMessage
     {
-        [[$message, $mentioned]] = $this->postAll($author, [new ChatDraft($conversation, $body, null, null, $cardContext, $cardApi, $allowEmpty)], $before, $after);
+        [[$message, $mentioned]] = $this->postAll($author, [new ChatDraft($conversation, $body, null, null, $cardContext, $cardApi, $allowEmpty, $origin)], $before, $after);
         // 1.11: automatic replies of the other person (direct) or of the people mentioned (channels), after the commit.
         try {
             $this->autoReplies?->afterSend($message, array_values($mentioned));
@@ -347,12 +350,14 @@ final readonly class ChatService implements ChatServiceInterface
      *
      * @param ChatMessage $message The message to edit
      * @param string $body New raw Markdown text
+     * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how this edit was made (ChatMessageOrigin); null: by a person. The
+     *                            message keeps its first origin; this one is its `edited_origin`
      *
-     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link` or (2.6) `card_not_allowed`
+     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, (2.6) `card_not_allowed` or (2.20) `invalid_origin`
      */
-    public function edit(ChatMessage $message, string $body): void
+    public function edit(ChatMessage $message, string $body, ?string $origin = null): void
     {
-        $this->editWith($message, $body);
+        $this->editWith($message, $body, origin: $origin);
     }
 
     /**
@@ -366,14 +371,17 @@ final readonly class ChatService implements ChatServiceInterface
      * @param string $body New raw Markdown text
      * @param (Closure(): bool)|null $before First statement of the unit; false aborts it (ChatIdempotencyConflict)
      * @param (Closure(list<ChatMessage>): void)|null $after Last statement of the unit, with the message
+     * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how this edit was made (ChatMessageOrigin); null: by a person
      *
-     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link` or (2.6) `card_not_allowed`
+     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, (2.6) `card_not_allowed` or (2.20) `invalid_origin`
      * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @internal
      */
-    public function editWith(ChatMessage $message, string $body, ?Closure $before = null, ?Closure $after = null): void
+    public function editWith(ChatMessage $message, string $body, ?Closure $before = null, ?Closure $after = null, ?string $origin = null): void
     {
+        // 2.20: an origin outside the slug rule is refused before anything else.
+        ChatMessageOrigin::check($origin);
         $body   = $this->normalize($body);
         $body   = $this->links?->normalizeCards($body) ?? $body;
         $author = $message->getAuthor();
@@ -395,7 +403,7 @@ final readonly class ChatService implements ChatServiceInterface
         $html                                   = $this->markdown->render($body);
         $now                                    = $this->clock->now();
         $history                                = $this->menuOptions?->historyEnabled() === true ? $this->revisions : null;
-        [$message, $added, $revision, $changed] = $this->write(function () use ($message, $body, $html, $now, $mentioned, $group, $history, $before, $after): array {
+        [$message, $added, $revision, $changed] = $this->write(function () use ($message, $body, $html, $now, $mentioned, $group, $history, $before, $after, $origin): array {
             if ($before instanceof Closure && $before() !== true) {
                 throw new ChatIdempotencyConflict();
             }
@@ -407,7 +415,7 @@ final readonly class ChatService implements ChatServiceInterface
             $result = [$message, [], null, false];
             if ($body !== $message->getBody() && !$message->isDeleted()) {
                 $revision = $history?->record($message, $message->getBody(), $now, $this->menuOptions?->maxRevisions() ?? 20);
-                $message->edit($body, $html, $now);
+                $message->edit($body, $html, $now, $origin);
                 $message->mentionAll($group);
                 $added = $this->mentions?->sync($message, $mentioned) ?? [];
                 $this->links?->index($message);
@@ -995,6 +1003,8 @@ final readonly class ChatService implements ChatServiceInterface
     {
         $prepared = [];
         foreach ($drafts as $draft) {
+            // 2.20: an origin outside the slug rule is refused before anything else.
+            ChatMessageOrigin::check($draft->origin);
             $conversation = $draft->conversation;
             $forward      = $draft->forwardOf instanceof ChatMessage;
             $body         = $this->normalize($draft->body, $draft->allowEmpty);
@@ -1041,6 +1051,7 @@ final readonly class ChatService implements ChatServiceInterface
                 $conversation = $attached[(int) $draft->conversation->getId()];
                 $participant  = $this->participants->claim($conversation, $author, $now);
                 $message      = new ChatMessage($conversation, $author, $body, $html, $now);
+                $message->originate($draft->origin);
                 $message->mentionAll($group);
                 $root = $draft->threadRoot instanceof ChatMessage ? ChatKitWrites::attach($this->entityManager, $draft->threadRoot) : null;
                 if ($root instanceof ChatMessage) {
