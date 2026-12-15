@@ -55,7 +55,7 @@ final class ChatQueryPortsWorkerTest extends DatabaseTestCase
             foreach ([0, 1] as $pass) {
                 self::assertSame(!$blocked, $access->canView($luis->getChatPublicId(), $direct->uuid), 'round ' . $round . ' pass ' . $pass);
                 self::assertSame($blocked ? [] : [$direct->uuid], $access->viewableConversationUuids($luis, [$direct->uuid]));
-                self::assertCount($blocked ? 0 : 1, $query->conversationsFor($luis));
+                self::assertCount($blocked ? 0 : 1, $query->conversationsFor($luis, kinds: ['direct'])); // 2.18.1: the Acme channel is listed too
                 self::assertCount($blocked ? 0 : 1, $query->messages($luis, $direct->uuid));
                 self::assertSame($blocked ? 0 : 1, $inbox->countOpen($agent));
                 self::assertCount($blocked ? 0 : 1, $inbox->tickets($agent->getChatPublicId()));

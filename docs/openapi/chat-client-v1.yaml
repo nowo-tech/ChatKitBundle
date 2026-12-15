@@ -505,6 +505,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
         '429': { $ref: '#/components/responses/RateLimited' }
     delete:
       operationId: reopen
@@ -518,6 +519,7 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /conversations/{uuid}/members:
     get:

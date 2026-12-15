@@ -46,6 +46,9 @@ interface ChatQueryInterface
      * (ChatChannelSourceInterface::channelsFor()), every support thread holding a message for a support agent; then only
      * what the user may read now. A page may hold fewer than `$limit` rows (rows the user closed or may no longer read are
      * dropped after the page is read): continue with the last row's `lastMessageAt` as `$before` until a page is empty.
+     * 2.18.1: the first page (`$before` null) also lists the channels the user may read that nobody has written in yet;
+     * their conversation rows are created then (ChatChannelOpeningEvent first; no participant row), so this read may
+     * write.
      *
      * @param ChatUserInterface|string $user The user, or its public id
      * @param int $limit Page size (clamped to 1–100)

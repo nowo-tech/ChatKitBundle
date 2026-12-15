@@ -36,7 +36,9 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\HttpKernel\TerminableInterface;
 
 use function array_column;
+use function array_filter;
 use function array_map;
+use function array_values;
 use function assert;
 use function json_decode;
 use function json_encode;
@@ -115,12 +117,13 @@ final class ChatStringReferenceHostTest extends DatabaseTestCase
         $bobSession  = $this->signIn('bob');
         $bigBSession = $this->signIn('Bob');
         $bob2Session = $this->signIn('bób');
-        $list        = $this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $bobSession))['conversations'];
+        // 2.18.1: the empty Acme channel the viewer belongs to is listed too (left out here).
+        $list = array_values(array_filter($this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $bobSession))['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'));
         self::assertSame([$withBob], array_column($list, 'uuid'));
         self::assertSame('Ana', $list[0]['title']);
         self::assertSame(1, $list[0]['unread']);
-        self::assertSame([$withBigB], array_column($this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $bigBSession))['conversations'], 'uuid'));
-        self::assertSame([], $this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $bob2Session))['conversations']);
+        self::assertSame([$withBigB], array_column(array_values(array_filter($this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $bigBSession))['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel')), 'uuid'));
+        self::assertSame([], array_values(array_filter($this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $bob2Session))['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel')));
         self::assertSame(404, $this->raw(Request::METHOD_GET, '/chat/api/conversations/' . $withBob . '/messages', $bigBSession)->getStatusCode(), 'Bob never reads bob\'s thread');
         self::assertSame(404, $this->raw(Request::METHOD_GET, '/chat/api/conversations/' . $withBob . '/messages', $bob2Session)->getStatusCode());
         $messages = $this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations/' . $withBob . '/messages', $bobSession))['messages'];

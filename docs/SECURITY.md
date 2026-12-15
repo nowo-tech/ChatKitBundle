@@ -211,7 +211,11 @@ dependencies current. Security fixes are released as patch versions of the suppo
 - **Client API `webUrl` (2.18):** `ChatWebUrlResolverInterface` is asked only for conversations, messages and threads
   the caller may open in the request's context; everything else answers the same `404` as an unknown uuid and never
   reaches it. Only absolute `https:` / `http:` URLs with a host and no user info, whitespace or control characters (at
-  most 2048 bytes) are emitted; a failing resolver is logged by class name only. Do not put a bearer signature in the
+  most 2048 bytes) are emitted; since 2.18.1 (audit ZKA-L1) also no backslash anywhere, no Unicode control, format or
+  separator character anywhere (`[\p{C}\p{Z}]`: bidi overrides such as U+202E, U+2028, U+0085, zero-width spaces), and
+  an ASCII host only (give internationalised hosts in punycode, `xn--…`; a homoglyph host such as Cyrillic `аррӏе.com`
+  is dropped). A `@` after the host (path, query, fragment: `https://good.example/#@evil.example`) is accepted because
+  it cannot change the host; one before it is user info and refused. A failing resolver is logged by class name only. Do not put a bearer signature in the
   URL: the page it opens must check access itself. Deleted messages expose `deletedReason` (`author` | `moderator`)
   only; the moderator is never identified, as in the web UI.
 - **Profile pictures (1.16):** `ChatAvatarUrlResolverInterface` must return stable URLs that your application checks when

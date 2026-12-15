@@ -16,6 +16,7 @@ use function is_array;
 use function is_string;
 use function parse_url;
 use function preg_match;
+use function str_contains;
 use function strlen;
 use function strtolower;
 
@@ -87,14 +88,22 @@ final class ChatWebUrls
     }
 
     /**
-     * Whether a URL may be handed to a client: absolute `https:` / `http:`, with a host, no whitespace or control
-     * characters, at most MAX_LENGTH bytes.
+     * Whether a URL may be handed to a client: absolute `https:` / `http:`, with a host and no user info, at most
+     * MAX_LENGTH bytes, and (2.18.1, audit ZKA-L1) nothing a client could read another way:
+     * - no whitespace, control, format or separator character anywhere (ASCII and Unicode: `[\p{C}\p{Z}]`, which covers
+     *   U+202E RIGHT-TO-LEFT OVERRIDE, U+2028 LINE SEPARATOR and U+0085 NEXT LINE); a URL that is not valid UTF-8 is refused;
+     * - no backslash anywhere (WHATWG parsers read `\` as `/` in an http URL: `https://evil.example\good.example`);
+     * - an ASCII host only (an internationalised host must be given in punycode, `xn--…`): a homoglyph host such as
+     *   Cyrillic `аррӏе.com` is refused.
+     * A `@` after the host (path, query or fragment, e.g. `https://good.example/#@evil.example`) is accepted: every parser
+     * reads the host before it, so it cannot change where the link goes; a `@` before the host is user info and refused.
      *
      * @param string $url The URL
      */
     public static function isAcceptable(string $url): bool
     {
-        if ($url === '' || strlen($url) > self::MAX_LENGTH || preg_match('/[\s\x00-\x1F\x7F]/', $url) !== 0) {
+        if ($url === '' || strlen($url) > self::MAX_LENGTH || str_contains($url, '\\') || preg_match('/[\s\x00-\x1F\x7F]/', $url) !== 0
+            || preg_match('/[\p{C}\p{Z}]/u', $url) !== 0) {
             return false;
         }
         $parts = parse_url($url);
@@ -102,8 +111,9 @@ final class ChatWebUrls
             return false;
         }
         $scheme = is_string($parts['scheme'] ?? null) ? strtolower($parts['scheme']) : '';
+        $host   = $parts['host'] ?? '';
 
-        return ($scheme === 'https' || $scheme === 'http') && ($parts['host'] ?? '') !== '' && !isset($parts['user']);
+        return ($scheme === 'https' || $scheme === 'http') && $host !== '' && preg_match('/^[\x21-\x7E]+$/', $host) === 1 && !isset($parts['user']);
     }
 
     private function resolve(string $type, ChatUserInterface $reader, ChatConversation $conversation, ?string $messageUuid, ?string $threadRootUuid, ?string $contextKey): ?string

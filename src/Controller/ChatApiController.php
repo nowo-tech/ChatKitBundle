@@ -45,6 +45,7 @@ use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
+use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatChannelDeniedException;
 use Nowo\ChatKitBundle\Service\ChatEditHistory;
 use Nowo\ChatKitBundle\Service\ChatForwarder;
@@ -123,6 +124,7 @@ final class ChatApiController extends AbstractController
      * @param ChatCards|null $cards 2.6: typed cards
      * @param ChatAttachments|null $attachments 2.7 (spec 259): sends with files; null while attachments are off
      * @param ChatAttachmentViews|null $attachmentViews 2.7: the files of presented messages; null while attachments are off
+     * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
      */
     public function __construct(
         private readonly ChatServiceInterface $chat,
@@ -168,6 +170,7 @@ final class ChatApiController extends AbstractController
         private readonly ?ChatCards $cards = null,
         private readonly ?ChatAttachments $attachments = null,
         private readonly ?ChatAttachmentViews $attachmentViews = null,
+        private readonly ?ChatChannelConversations $channelConversations = null,
     ) {
     }
 
@@ -183,9 +186,12 @@ final class ChatApiController extends AbstractController
     #[Route('/conversations', name: 'conversations', methods: ['GET'])]
     public function conversations(Request $request): JsonResponse
     {
-        $user        = $this->reader();
-        $archived    = $request->query->getBoolean('archived');
-        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $user     = $this->reader();
+        $archived = $request->query->getBoolean('archived');
+        $channels = $this->channels->channelsFor($user);
+        // 2.18.1: a channel the user may read is listed before its first message (no participant row needed).
+        $this->channelConversations?->ensure($user, $channels);
+        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
         // Participant rows outlive access (left channel, demoted agent): list only what the user may read today.
         $list = array_values(array_filter(
             $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT),

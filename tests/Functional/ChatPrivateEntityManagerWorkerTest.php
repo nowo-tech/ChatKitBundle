@@ -16,6 +16,8 @@ use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Component\HttpKernel\TerminableInterface;
 
+use function array_filter;
+use function array_values;
 use function assert;
 use function gc_collect_cycles;
 use function json_decode;
@@ -89,9 +91,10 @@ final class ChatPrivateEntityManagerWorkerTest extends DatabaseTestCase
             $response = $this->raw(Request::METHOD_POST, '/chat/api/conversations/' . $withEve . '/messages', $eveS, ['body' => 'eve ' . $round]);
             self::assertLessThan(300, $response->getStatusCode(), (string) $response->getContent());
 
-            $ana = $this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $anaS))['conversations'];
+            // 2.18.1: the empty Acme channel the viewer belongs to is listed too (left out here).
+            $ana = array_values(array_filter($this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $anaS))['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'));
             self::assertSame([$withLuis], array_column($ana, 'uuid'), 'round ' . $round . ': Ana sees only her conversation');
-            $eve = $this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $eveS))['conversations'];
+            $eve = array_values(array_filter($this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $eveS))['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'));
             self::assertSame([$withEve], array_column($eve, 'uuid'), 'round ' . $round . ': Eve sees only hers');
             $denied = $this->raw(Request::METHOD_GET, '/chat/api/conversations/' . $withLuis . '/messages', $eveS);
             self::assertSame(404, $denied->getStatusCode(), 'round ' . $round . ': Eve never reads Ana\'s conversation');
@@ -105,7 +108,7 @@ final class ChatPrivateEntityManagerWorkerTest extends DatabaseTestCase
                 $baseline = memory_get_usage();
             }
         }
-        $luisView = $this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $luisS))['conversations'];
+        $luisView = array_values(array_filter($this->json($this->raw(Request::METHOD_GET, '/chat/api/conversations', $luisS))['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'));
         self::assertCount(2, $luisView);
 
         self::assertSame(3, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM test_user'), 'the pending application insert was never flushed');
