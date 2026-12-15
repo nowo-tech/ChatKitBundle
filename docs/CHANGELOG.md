@@ -391,6 +391,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Documentation
 
+- **Spec 010: ChatKit-owned channels (part A, planned for 2.19 / 2.20).** `specs/010-chatkit-owned-channels/`
+  describes channels stored by ChatKit (create, rename, privacy, archive for everyone, leave, members through a host
+  group port, a channel admin role), their coexistence with `ChatChannelSourceInterface` channels and the import of
+  host channels, the client API v1 routes, explore / join, the conversation header slot and the owner questions
+  Q-A-1..16. Nothing is implemented yet.
 - `ChatCardActionBatchHandlerInterface::allowedActions()` documents that decimal card ids arrive as int keys
   (`array<array-key, list<string>>`, audit ZKA-I1). The OpenAPI file lists `422` for `POST` / `DELETE
   conversations/{uuid}/close` (audit ZKA-I2).
