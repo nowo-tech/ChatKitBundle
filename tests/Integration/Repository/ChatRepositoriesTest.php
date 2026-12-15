@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Tests\Integration\Repository;
 
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Nowo\ChatKitBundle\ClientApi\ChatClientCursor;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
@@ -129,6 +130,43 @@ final class ChatRepositoriesTest extends DatabaseTestCase
         self::assertSame(0, $messages->purgeOlderThan(new DateTimeImmutable('-365 days'), 100));
         self::assertSame(5, $messages->purgeOlderThan(new DateTimeImmutable('+1 day'), 5));
         self::assertCount(0, $em->getRepository(ChatReaction::class)->findAll());
+    }
+
+    /**
+     * 2.18.1: two conversations active in the same second, the older id with the later microseconds (kept in memory by
+     * the manager that touched them, never stored): newest id first, as the SQL order and the client API cursor, and a
+     * cursor page of one never skips or repeats either.
+     */
+    public function testSameSecondTieIsBrokenByIdAcrossBranchesAndCursor(): void
+    {
+        $ana     = $this->user('Ana');
+        $luis    = $this->user('Luis');
+        $dm      = ChatConversation::direct($ana, $luis);
+        $channel = ChatConversation::channel('project:acme');
+        $this->em->persist($dm);
+        $this->em->persist($channel);
+        $this->em->persist(new ChatParticipant($dm, $ana));
+        $this->em->flush();
+        self::assertLessThan((int) $channel->getId(), (int) $dm->getId());
+
+        $base = new DateTimeImmutable('-1 hour');
+        $at   = static fn (int $microseconds): DateTimeImmutable => $base->setTime((int) $base->format('G'), (int) $base->format('i'), (int) $base->format('s'), $microseconds);
+        $dm->touch($at(900000));
+        $channel->touch($at(100000));
+        $this->em->flush();
+
+        $conversations = $this->em->getRepository(ChatConversation::class);
+        self::assertInstanceOf(ChatConversationRepository::class, $conversations);
+        self::assertSame([$channel, $dm], $conversations->findListForUser($ana, ['project:acme'], false, 10));
+
+        $first = $conversations->findListForUser($ana, ['project:acme'], false, 1);
+        self::assertSame([$channel], $first);
+        $position = ChatClientCursor::read(ChatClientCursor::after($first[0]));
+        self::assertNotNull($position);
+        self::assertSame([$dm], $conversations->findListForUser($ana, ['project:acme'], false, 1, $position[0], $position[1]));
+        $position = ChatClientCursor::read(ChatClientCursor::after($dm));
+        self::assertNotNull($position);
+        self::assertSame([], $conversations->findListForUser($ana, ['project:acme'], false, 1, $position[0], $position[1]));
     }
 
     public function testOneDirectConversationPerPair(): void
