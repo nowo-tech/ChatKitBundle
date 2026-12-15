@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Service;
 use ArrayObject;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
+use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -28,8 +29,9 @@ use function substr;
  * first message, and the lists (web sidebar, JSON API, client API, ChatQueryInterface::conversationsFor()) had nothing to
  * show. The lists now call ensure() first: the channels of `channelsFor()` the user may use (ChatAccess::canUseChannel(),
  * the VIEW rule) whose row does not exist yet are created through ChatService::channelConversation() — the same idempotent,
- * race-safe path as the first opening (ChatChannelOpeningEvent first; losing to a simultaneous creation reads the winner's
- * row). No participant row is written, so the new conversation is neither closed nor muted and has no unread message.
+ * race-safe path as the first opening (ChatChannelOpeningEvent first, with `$origin` `list`; losing to a simultaneous
+ * creation reads the winner's row). No participant row is written, so the new conversation is neither closed nor muted
+ * and has no unread message. `channels.create_on_list: false` turns this off (nothing is written on a list).
  *
  * Access never widens: only channels the provider lists for the user AND lets the user use are created, and the lists
  * still filter every row through the same rules. A refused opening (a listener's deny()), a transient storage failure or
@@ -57,6 +59,9 @@ final readonly class ChatChannelConversations
      * @param int $maxPerCall Most rows one call creates (default {@see self::MAX_PER_CALL})
      * @param ChatChannelRequestMemo|null $memo 2.19: remembers the keys refused earlier in the request
      * @param LoggerInterface|null $logger 2.19: logs the class of an unexpected failure
+     * @param bool $createOnList `channels.create_on_list` (env-only, default true); false: ensure() writes nothing and a
+     *                           channel without a conversation row stays out of the lists until someone opens it (the
+     *                           2.18.0 behaviour)
      */
     public function __construct(
         private ChatConversationRepository $conversations,
@@ -65,6 +70,7 @@ final readonly class ChatChannelConversations
         private int $maxPerCall = self::MAX_PER_CALL,
         private ?ChatChannelRequestMemo $memo = null,
         private ?LoggerInterface $logger = null,
+        private bool $createOnList = true,
     ) {
     }
 
@@ -76,6 +82,9 @@ final readonly class ChatChannelConversations
      */
     public function ensure(ChatUserInterface $user, array $channels): void
     {
+        if (!$this->createOnList) {
+            return;
+        }
         /** @var array<string, ChatChannel> $missing */
         $missing = [];
         foreach ($channels as $channel) {
@@ -108,7 +117,8 @@ final readonly class ChatChannelConversations
             }
             ++$attempts;
             try {
-                $this->service->channelConversation($user, $channel);
+                // ChatChannelOpeningEvent::$origin `list`: nobody asked to open it (a listener should not charge for it).
+                $this->service->channelConversation($user, $channel, ChatChannelOpeningEvent::ORIGIN_LIST);
                 ++$created;
             } catch (ChatChannelDeniedException|TransientStorageFailure|UniqueConstraintViolationException) {
                 // Not listed this time (as before 2.18.1); the next request asks again.

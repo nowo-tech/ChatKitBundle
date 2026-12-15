@@ -80,6 +80,7 @@ final class ConfigurationTest extends TestCase
             ],
             'bots'     => [],
             'channels' => [
+                'create_on_list'        => true,
                 'enabled'               => false,
                 'key_prefix'            => 'chatkit:',
                 'policy'                => null,

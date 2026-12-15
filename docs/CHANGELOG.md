@@ -8,103 +8,106 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - [[Unreleased]](#unreleased)
   - [Added](#added)
-  - [Changed](#changed)
   - [Fixed](#fixed)
   - [Security](#security)
   - [Documentation](#documentation)
   - [Tests](#tests)
-- [[2.17.0] - 2026-12-14](#2170---2026-12-14)
+- [[2.18.0] - 2026-12-15](#2180---2026-12-15)
   - [Added](#added-1)
+  - [Changed](#changed)
+  - [Tests](#tests-1)
+- [[2.17.0] - 2026-12-14](#2170---2026-12-14)
+  - [Added](#added-2)
   - [Changed](#changed-1)
 - [[2.16.1] - 2026-12-14](#2161---2026-12-14)
   - [Fixed](#fixed-1)
 - [[2.16.0] - 2026-12-14](#2160---2026-12-14)
-  - [Added](#added-2)
+  - [Added](#added-3)
   - [Fixed](#fixed-2)
   - [Documentation](#documentation-1)
-  - [Tests](#tests-1)
+  - [Tests](#tests-2)
 - [[2.15.2] - 2026-12-01](#2152---2026-12-01)
-  - [Added](#added-3)
+  - [Added](#added-4)
 - [[2.15.1] - 2026-12-01](#2151---2026-12-01)
   - [Fixed](#fixed-3)
 - [[2.15.0] - 2026-12-01](#2150---2026-12-01)
-  - [Added](#added-4)
+  - [Added](#added-5)
   - [Changed](#changed-2)
   - [Documentation](#documentation-2)
-  - [Tests](#tests-2)
+  - [Tests](#tests-3)
 - [[2.14.1] - 2026-11-30](#2141---2026-11-30)
   - [Fixed](#fixed-4)
 - [[2.14.0] - 2026-11-30](#2140---2026-11-30)
-  - [Added](#added-5)
+  - [Added](#added-6)
   - [Fixed](#fixed-5)
   - [Documentation](#documentation-3)
-  - [Tests](#tests-3)
+  - [Tests](#tests-4)
 - [[2.13.0] - 2026-11-30](#2130---2026-11-30)
-  - [Added](#added-6)
+  - [Added](#added-7)
   - [Changed](#changed-3)
   - [Fixed](#fixed-6)
   - [Documentation](#documentation-4)
-  - [Tests](#tests-4)
+  - [Tests](#tests-5)
 - [[2.12.0] - 2026-11-29](#2120---2026-11-29)
-  - [Added](#added-7)
+  - [Added](#added-8)
   - [Changed](#changed-4)
 - [[2.11.0] - 2026-11-29](#2110---2026-11-29)
-  - [Added](#added-8)
+  - [Added](#added-9)
   - [Changed](#changed-5)
   - [Documentation](#documentation-5)
 - [[2.10.0] - 2026-11-27](#2100---2026-11-27)
   - [Changed](#changed-6)
 - [[2.9.0] - 2026-11-27](#290---2026-11-27)
   - [Changed](#changed-7)
-  - [Tests](#tests-5)
-- [[2.8.0] - 2026-11-27](#280---2026-11-27)
-  - [Added](#added-9)
   - [Tests](#tests-6)
-- [[2.7.0] - 2026-11-26](#270---2026-11-26)
+- [[2.8.0] - 2026-11-27](#280---2026-11-27)
   - [Added](#added-10)
+  - [Tests](#tests-7)
+- [[2.7.0] - 2026-11-26](#270---2026-11-26)
+  - [Added](#added-11)
   - [Changed](#changed-8)
   - [Fixed](#fixed-7)
-  - [Tests](#tests-7)
+  - [Tests](#tests-8)
 - [[2.6.0] - 2026-11-26](#260---2026-11-26)
-  - [Added](#added-11)
+  - [Added](#added-12)
   - [Changed](#changed-9)
   - [Security](#security-1)
-  - [Tests](#tests-8)
-- [[2.5.0] - 2026-11-26](#250---2026-11-26)
-  - [Added](#added-12)
-  - [Changed](#changed-10)
   - [Tests](#tests-9)
-- [[2.4.1] - 2026-11-26](#241---2026-11-26)
+- [[2.5.0] - 2026-11-26](#250---2026-11-26)
   - [Added](#added-13)
+  - [Changed](#changed-10)
+  - [Tests](#tests-10)
+- [[2.4.1] - 2026-11-26](#241---2026-11-26)
+  - [Added](#added-14)
   - [Fixed](#fixed-8)
   - [Documentation](#documentation-6)
   - [Changed](#changed-11)
-  - [Tests](#tests-10)
-- [[2.4.0] - 2026-11-25](#240---2026-11-25)
-  - [Added](#added-14)
   - [Tests](#tests-11)
+- [[2.4.0] - 2026-11-25](#240---2026-11-25)
+  - [Added](#added-15)
+  - [Tests](#tests-12)
   - [Changed](#changed-12)
 - [[2.3.1] - 2026-11-23](#231---2026-11-23)
   - [Fixed](#fixed-9)
-  - [Tests](#tests-12)
+  - [Tests](#tests-13)
 - [[2.3.0] - 2026-11-23](#230---2026-11-23)
   - [Fixed](#fixed-10)
   - [Changed](#changed-13)
-  - [Tests](#tests-13)
+  - [Tests](#tests-14)
   - [Documentation](#documentation-7)
-  - [Added](#added-15)
+  - [Added](#added-16)
 - [[2.2.2] - 2026-11-22](#222---2026-11-22)
   - [Fixed](#fixed-11)
 - [[2.2.1] - 2026-11-22](#221---2026-11-22)
   - [Fixed](#fixed-12)
 - [[2.2.0] - 2026-11-22](#220---2026-11-22)
-  - [Added](#added-16)
+  - [Added](#added-17)
 - [[2.1.0] - 2026-11-22](#210---2026-11-22)
   - [Changed](#changed-14)
 - [[2.0.1] - 2026-11-22](#201---2026-11-22)
   - [Fixed](#fixed-13)
 - [[2.0.0] - 2026-11-22](#200---2026-11-22)
-  - [Added](#added-17)
+  - [Added](#added-18)
   - [Removed](#removed)
   - [Changed](#changed-15)
   - [Security](#security-2)
@@ -113,122 +116,122 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[1.40.1] - 2026-11-20](#1401---2026-11-20)
   - [Fixed](#fixed-15)
 - [[1.40.0] - 2026-11-20](#1400---2026-11-20)
-  - [Added](#added-18)
+  - [Added](#added-19)
 - [[1.39.1] - 2026-11-20](#1391---2026-11-20)
   - [Fixed](#fixed-16)
 - [[1.39.0] - 2026-11-20](#1390---2026-11-20)
-  - [Added](#added-19)
+  - [Added](#added-20)
   - [Deprecated](#deprecated)
   - [Changed](#changed-16)
 - [[1.38.1] - 2026-11-20](#1381---2026-11-20)
   - [Fixed](#fixed-17)
   - [Changed](#changed-17)
 - [[1.38.0] - 2026-11-19](#1380---2026-11-19)
-  - [Added](#added-20)
+  - [Added](#added-21)
   - [Changed](#changed-18)
   - [Deprecated](#deprecated-1)
 - [[1.37.0] - 2026-11-19](#1370---2026-11-19)
-  - [Added](#added-21)
+  - [Added](#added-22)
   - [Security](#security-3)
   - [Changed](#changed-19)
 - [[1.36.1] - 2026-11-19](#1361---2026-11-19)
   - [Fixed](#fixed-18)
 - [[1.36.0] - 2026-11-19](#1360---2026-11-19)
-  - [Added](#added-22)
+  - [Added](#added-23)
   - [Changed](#changed-20)
 - [[1.35.0] - 2026-11-18](#1350---2026-11-18)
-  - [Added](#added-23)
+  - [Added](#added-24)
   - [Changed](#changed-21)
 - [[1.34.1] - 2026-11-18](#1341---2026-11-18)
   - [Fixed](#fixed-19)
 - [[1.34.0] - 2026-11-18](#1340---2026-11-18)
   - [Changed](#changed-22)
-  - [Added](#added-24)
-- [[1.33.0] - 2026-11-17](#1330---2026-11-17)
   - [Added](#added-25)
+- [[1.33.0] - 2026-11-17](#1330---2026-11-17)
+  - [Added](#added-26)
   - [Security](#security-4)
   - [Changed](#changed-23)
   - [Documentation](#documentation-8)
   - [Demo](#demo)
 - [[1.32.0] - 2026-11-16](#1320---2026-11-16)
-  - [Added](#added-26)
+  - [Added](#added-27)
   - [Changed](#changed-24)
 - [[1.31.1] - 2026-11-15](#1311---2026-11-15)
   - [Fixed](#fixed-20)
   - [Documentation](#documentation-9)
 - [[1.31.0] - 2026-11-15](#1310---2026-11-15)
   - [Fixed](#fixed-21)
-  - [Added](#added-27)
-- [[1.30.0] - 2026-11-15](#1300---2026-11-15)
   - [Added](#added-28)
+- [[1.30.0] - 2026-11-15](#1300---2026-11-15)
+  - [Added](#added-29)
   - [Changed](#changed-25)
   - [Fixed](#fixed-22)
 - [[1.29.0] - 2026-11-14](#1290---2026-11-14)
-  - [Added](#added-29)
-- [[1.28.0] - 2026-11-14](#1280---2026-11-14)
   - [Added](#added-30)
+- [[1.28.0] - 2026-11-14](#1280---2026-11-14)
+  - [Added](#added-31)
   - [Changed](#changed-26)
   - [Security](#security-5)
 - [[1.27.1] - 2026-11-13](#1271---2026-11-13)
   - [Fixed](#fixed-23)
 - [[1.27.0] - 2026-11-13](#1270---2026-11-13)
-  - [Added](#added-31)
+  - [Added](#added-32)
   - [Deprecated](#deprecated-2)
-  - [Tests](#tests-14)
+  - [Tests](#tests-15)
 - [[1.26.4] - 2026-11-13](#1264---2026-11-13)
   - [Security](#security-6)
 - [[1.26.3] - 2026-11-11](#1263---2026-11-11)
   - [Security](#security-7)
 - [[1.26.2] - 2026-11-11](#1262---2026-11-11)
   - [Fixed](#fixed-24)
-  - [Tests](#tests-15)
+  - [Tests](#tests-16)
   - [CI](#ci)
 - [[1.26.1] - 2026-11-11](#1261---2026-11-11)
   - [Fixed](#fixed-25)
-  - [Added](#added-32)
-  - [Tests](#tests-16)
+  - [Added](#added-33)
+  - [Tests](#tests-17)
   - [Documentation](#documentation-10)
 - [[1.26.0] - 2026-11-10](#1260---2026-11-10)
-  - [Added](#added-33)
+  - [Added](#added-34)
   - [Fixed](#fixed-26)
 - [[1.25.1] - 2026-11-10](#1251---2026-11-10)
   - [Fixed](#fixed-27)
   - [Changed](#changed-27)
   - [Demo](#demo-1)
 - [[1.25.0] - 2026-11-10](#1250---2026-11-10)
-  - [Added](#added-34)
+  - [Added](#added-35)
   - [Changed](#changed-28)
   - [Security / robustness (audit KJ, before the tag)](#security--robustness-audit-kj-before-the-tag)
 - [[1.24.0] - 2026-11-10](#1240---2026-11-10)
-  - [Added](#added-35)
+  - [Added](#added-36)
   - [Security / privacy (audit KC, before the tag)](#security--privacy-audit-kc-before-the-tag)
   - [Documentation](#documentation-11)
 - [[1.23.0] - 2026-11-09](#1230---2026-11-09)
-  - [Added](#added-36)
+  - [Added](#added-37)
   - [Fixed](#fixed-28)
 - [[1.22.1] - 2026-11-08](#1221---2026-11-08)
   - [Fixed](#fixed-29)
 - [[1.22.0] - 2026-11-07](#1220---2026-11-07)
   - [Changed](#changed-29)
 - [[1.21.0] - 2026-11-06](#1210---2026-11-06)
-  - [Added](#added-37)
+  - [Added](#added-38)
   - [Fixed](#fixed-30)
 - [[1.20.0] - 2026-11-06](#1200---2026-11-06)
   - [Changed](#changed-30)
 - [[1.19.0] - 2026-11-05](#1190---2026-11-05)
-  - [Added](#added-38)
+  - [Added](#added-39)
   - [Changed](#changed-31)
 - [[1.18.0] - 2026-11-05](#1180---2026-11-05)
-  - [Added](#added-39)
+  - [Added](#added-40)
   - [Changed](#changed-32)
 - [[1.17.0] - 2026-11-04](#1170---2026-11-04)
-  - [Added](#added-40)
+  - [Added](#added-41)
   - [Changed](#changed-33)
   - [Documentation](#documentation-12)
 - [[1.16.1] - 2026-11-04](#1161---2026-11-04)
   - [Fixed](#fixed-31)
 - [[1.16.0] - 2026-11-04](#1160---2026-11-04)
-  - [Added](#added-41)
+  - [Added](#added-42)
 - [[1.15.3] - 2026-11-04](#1153---2026-11-04)
   - [Fixed](#fixed-32)
 - [[1.15.2] - 2026-11-03](#1152---2026-11-03)
@@ -237,7 +240,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Fixed](#fixed-33)
   - [Changed](#changed-34)
 - [[1.15.0] - 2026-11-03](#1150---2026-11-03)
-  - [Added](#added-42)
+  - [Added](#added-43)
   - [Changed](#changed-35)
   - [Fixed](#fixed-34)
 - [[1.14.1] - 2026-10-31](#1141---2026-10-31)
@@ -249,11 +252,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[1.13.1] - 2026-10-30](#1131---2026-10-30)
   - [Fixed](#fixed-36)
 - [[1.13.0] - 2026-10-30](#1130---2026-10-30)
-  - [Added](#added-43)
-  - [Changed](#changed-38)
-  - [Tests](#tests-17)
-- [[1.12.0] - 2026-10-30](#1120---2026-10-30)
   - [Added](#added-44)
+  - [Changed](#changed-38)
+  - [Tests](#tests-18)
+- [[1.12.0] - 2026-10-30](#1120---2026-10-30)
+  - [Added](#added-45)
   - [Changed](#changed-39)
 - [[1.11.3] - 2026-10-30](#1113---2026-10-30)
   - [Fixed](#fixed-37)
@@ -262,30 +265,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[1.11.1] - 2026-10-29](#1111---2026-10-29)
   - [Fixed](#fixed-39)
 - [[1.11.0] - 2026-10-29](#1110---2026-10-29)
-  - [Added](#added-45)
+  - [Added](#added-46)
   - [Fixed](#fixed-40)
 - [[1.10.1] - 2026-10-29](#1101---2026-10-29)
-  - [Added](#added-46)
+  - [Added](#added-47)
   - [Fixed](#fixed-41)
 - [[1.10.0] - 2026-10-29](#1100---2026-10-29)
-  - [Added](#added-47)
+  - [Added](#added-48)
   - [Changed](#changed-40)
 - [[1.9.2] - 2026-10-29](#192---2026-10-29)
   - [Fixed](#fixed-42)
 - [[1.9.1] - 2026-10-29](#191---2026-10-29)
-  - [Added](#added-48)
+  - [Added](#added-49)
   - [Fixed](#fixed-43)
 - [[1.9.0] - 2026-10-29](#190---2026-10-29)
-  - [Added](#added-49)
+  - [Added](#added-50)
   - [Fixed](#fixed-44)
 - [[1.8.0] - 2026-10-29](#180---2026-10-29)
-  - [Added](#added-50)
+  - [Added](#added-51)
   - [Changed](#changed-41)
 - [[1.7.0] - 2026-10-29](#170---2026-10-29)
-  - [Added](#added-51)
+  - [Added](#added-52)
   - [Changed](#changed-42)
 - [[1.6.0] - 2026-10-23](#160---2026-10-23)
-  - [Added](#added-52)
+  - [Added](#added-53)
 - [[1.5.5] - 2026-10-21](#155---2026-10-21)
   - [Fixed](#fixed-45)
 - [[1.5.4] - 2026-10-20](#154---2026-10-20)
@@ -296,32 +299,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Changed](#changed-44)
 - [[1.5.2] - 2026-10-18](#152---2026-10-18)
   - [Fixed](#fixed-48)
-  - [Added](#added-53)
+  - [Added](#added-54)
 - [[1.5.1] - 2026-10-18](#151---2026-10-18)
   - [Fixed](#fixed-49)
 - [[1.5.0] - 2026-10-18](#150---2026-10-18)
-  - [Added](#added-54)
+  - [Added](#added-55)
   - [Changed](#changed-45)
   - [Deprecated](#deprecated-3)
 - [[1.4.1] - 2026-10-18](#141---2026-10-18)
   - [Fixed](#fixed-50)
 - [[1.4.0] - 2026-10-16](#140---2026-10-16)
-  - [Added](#added-55)
+  - [Added](#added-56)
   - [Changed](#changed-46)
   - [Fixed](#fixed-51)
 - [[1.3.0] - 2026-10-16](#130---2026-10-16)
-  - [Added](#added-56)
+  - [Added](#added-57)
   - [Changed](#changed-47)
 - [[1.2.0] - 2026-10-16](#120---2026-10-16)
-  - [Added](#added-57)
+  - [Added](#added-58)
   - [Fixed](#fixed-52)
 - [[1.1.1] - 2026-10-16](#111---2026-10-16)
   - [Fixed](#fixed-53)
 - [[1.1.0] - 2026-10-16](#110---2026-10-16)
-  - [Added](#added-58)
+  - [Added](#added-59)
   - [Fixed](#fixed-54)
 - [[1.0.0] - 2026-10-16](#100---2026-10-16)
-  - [Added](#added-59)
+  - [Added](#added-60)
 
 ## [Unreleased]
 
@@ -338,14 +341,75 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `channel_conflict` on a stale `version`), archive for everyone (read-only for all), leave (409 `last_admin`, 422
   `leave_through_group`), add / remove people and groups, promote / demote; channel row locked first, then the
   conversation; system lines name the actor except moderators. `ChatChannelVoter`, `ChatChannelChangedEvent` (audit, the
-  subject's reference in `details`) and `ChatChannelDeniedEvent`; `ChatChannelOpeningEvent::$origin` (`open`, `create`,
-  `import`). Web: dock routes under `/api/channels…` (CSRF, 404 parity), *Create channel* (also `?new=channel`), and
+  subject's reference in `details`) and `ChatChannelDeniedEvent`; `ChatChannelOpeningEvent::$origin` gains `create` and
+  `import`. Web: dock routes under `/api/channels…` (CSRF, 404 parity), *Create channel* (also `?new=channel`), and
   *Channel settings* / *Add members* in the window header of an owned channel. Client API v1: `/channels…` routes,
   `me.features.channelManagement` / `channelCreate`, the conversation `channel` block, `Idempotency-Key` on create and
   add members, and the context of an owned channel taken from `contextOf()`. `ChatChannelsInterface` facade for host
   code and MCP tools (`channelsOf()`, `canWrite()` …). `nowo:chat:channels:import` (idempotent, `--dry-run`; a name
   ChatKit would refuse or that is taken is suffixed `-2`, `-3` … and reported, never refused). GDPR export and erasure
   cover the new rows. Explore / join and the header slot follow in 2.20.
+
+### Fixed
+
+- **Channel rows before the first message: hardening (audit ZKC-L1/L2/L3, follow-up to 2.18.1).** A host
+  `ChatChannelOpeningEvent` listener that throws (or a row written but not readable) no longer fails the conversation
+  list: the channel is left out and only the exception class is logged. Refused channels no longer use the
+  100-creations cap (only real creations count, attempts stay bounded), and a key refused earlier in the request is not
+  asked again. The client API's first page may still create rows for channels outside the token's context (ZKC-I5,
+  documented in SECURITY.md: no message, no participant, hidden by the context filter).
+- **A channel is listed before its first message (2.18.1; Beacon, owner-confirmed on 2.16.1).** A channel whose members
+  come from its audience (a person, a group, a project role …) did not appear in the web list, the dock, the JSON API,
+  client API `GET conversations` or `ChatQueryInterface::conversationsFor()` until someone posted in it, because its
+  conversation row was only written when someone opened it. The lists now create the missing rows of the channels
+  `channelsFor()` offers and `canUse()` allows (new `ChatChannelConversations`, through the new
+  `ChatService::channelConversation()`: the same idempotent, race-safe creation as the first opening, with
+  `ChatChannelOpeningEvent` first and no participant row). Such a channel shows with `unread` 0 and no last message,
+  ordered by its creation time. Access is unchanged (only channels the viewer may read; the client API's context
+  filter still applies); `archived` / `closed`, pagination (only the first page creates rows, so nothing lands above
+  a cursor) and the unread totals stay as they were. A refused opening leaves that channel out of the list without an
+  error. Existing channels are backfilled lazily, at most 100 per list call. "Close all read" never closes a channel
+  nobody has written in yet. `ChatChannelOpeningEvent::$origin` (`open`, `list`; `create` / `import` reserved) tells
+  listeners why the row is created (a quota listener skips `list`); `channels.create_on_list: false` (env-only) turns
+  the creation on lists off.
+- **`?focus=composer` on the full-page chat (2.18.1).** `/chat/{uuid}?focus=composer` focuses the composer once the
+  conversation is shown, as picking it from the list does, unless a modal dialog is open or focus is already elsewhere;
+  the parameter is then removed from the address.
+
+### Security
+
+- **Client API `webUrl` (audit ZKA-L1, Low).** `ChatWebUrls::isAcceptable()` also refuses a backslash anywhere, any
+  Unicode control, format or separator character (`[\p{C}\p{Z}]`: bidi overrides such as U+202E, U+2028, U+0085,
+  zero-width spaces), invalid UTF-8 and a non-ASCII host (internationalised hosts must be punycode), so a resolver
+  cannot hand Beacon Desktop a URL that reads as another host. A `@` after the host (path, query or fragment) stays
+  accepted: it cannot change the host.
+
+### Documentation
+
+- **Spec 010: ChatKit-owned channels (part A, planned for 2.19 / 2.20).** `specs/010-chatkit-owned-channels/`
+  describes channels stored by ChatKit (create, rename, privacy, archive for everyone, leave, members through a host
+  group port, a channel admin role), their coexistence with `ChatChannelSourceInterface` channels and the import of
+  host channels, the client API v1 routes, explore / join, the conversation header slot and the owner questions
+  Q-A-1..16. Nothing is implemented yet.
+- `ChatCardActionBatchHandlerInterface::allowedActions()` documents that decimal card ids arrive as int keys
+  (`array<array-key, list<string>>`, audit ZKA-I1). The OpenAPI file lists `422` for `POST` / `DELETE
+  conversations/{uuid}/close` (audit ZKA-I2).
+- **Spec 011: Import API (Slack import, planned for 2.21).** `specs/011-import-api/` describes the host-side
+  `ChatImportInterface` facade (no HTTP) that imports Slack history into ChatKit-owned channels: external keys and an
+  import mapping table, guest authors without accounts, original timestamps, thread replies whose parent comes later,
+  reactions, files through the storage port with host quota, pins, no side effects, a read floor so history starts
+  read, chunked idempotent resumable upserts, the seal system line and count-only audit events, GDPR, concurrency,
+  limits, the DDL, the tests plan and the owner questions Q-I-1..20. Nothing is implemented yet.
+
+### Tests
+
+- 2.18.1: a group-audience channel is listed for a member before any message (web list, page, client API,
+  `conversationsFor()`), never for a non-member, a refused opening is left out without an error, later pages create
+  nothing; ZKA-L1 URL cases; `?focus=composer` (focus, no steal, address cleanup).
+
+## [2.18.0] - 2026-12-15
+
+### Added
 
 - **`webUrl` in the client API v1 (Beacon Desktop, "Open in the browser").** Conversation rows (`GET conversations`,
   `GET conversations/{uuid}`, mentions), message rows (timeline, single message, thread pages, write answers, mentions),
@@ -384,53 +448,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   CSS caps its height to the viewport (`max-block-size`, scrolls). The drop-down of a menu `select` is inserted after
   the menu, so **More** and its popover stay adjacent.
 
-### Fixed
-
-- **Channel rows before the first message: hardening (audit ZKC-L1/L2/L3, follow-up to 2.18.1).** A host
-  `ChatChannelOpeningEvent` listener that throws (or a row written but not readable) no longer fails the conversation
-  list: the channel is left out and only the exception class is logged. Refused channels no longer use the
-  100-creations cap (only real creations count, attempts stay bounded), and a key refused earlier in the request is not
-  asked again. The client API's first page may still create rows for channels outside the token's context (ZKC-I5,
-  documented in SECURITY.md: no message, no participant, hidden by the context filter).
-- **A channel is listed before its first message (2.18.1; Beacon, owner-confirmed on 2.16.1).** A channel whose members
-  come from its audience (a person, a group, a project role …) did not appear in the web list, the dock, the JSON API,
-  client API `GET conversations` or `ChatQueryInterface::conversationsFor()` until someone posted in it, because its
-  conversation row was only written when someone opened it. The lists now create the missing rows of the channels
-  `channelsFor()` offers and `canUse()` allows (new `ChatChannelConversations`, through the new
-  `ChatService::channelConversation()`: the same idempotent, race-safe creation as the first opening, with
-  `ChatChannelOpeningEvent` first and no participant row). Such a channel shows with `unread` 0 and no last message,
-  ordered by its creation time. Access is unchanged (only channels the viewer may read; the client API's context
-  filter still applies); `archived` / `closed`, pagination (only the first page creates rows, so nothing lands above
-  a cursor) and the unread totals stay as they were. A refused opening leaves that channel out of the list without an
-  error. Existing channels are backfilled lazily, at most 100 per list call.
-- **`?focus=composer` on the full-page chat (2.18.1).** `/chat/{uuid}?focus=composer` focuses the composer once the
-  conversation is shown, as picking it from the list does, unless a modal dialog is open or focus is already elsewhere;
-  the parameter is then removed from the address.
-
-### Security
-
-- **Client API `webUrl` (audit ZKA-L1, Low).** `ChatWebUrls::isAcceptable()` also refuses a backslash anywhere, any
-  Unicode control, format or separator character (`[\p{C}\p{Z}]`: bidi overrides such as U+202E, U+2028, U+0085,
-  zero-width spaces), invalid UTF-8 and a non-ASCII host (internationalised hosts must be punycode), so a resolver
-  cannot hand Beacon Desktop a URL that reads as another host. A `@` after the host (path, query or fragment) stays
-  accepted: it cannot change the host.
-
-### Documentation
-
-- **Spec 010: ChatKit-owned channels (part A, planned for 2.19 / 2.20).** `specs/010-chatkit-owned-channels/`
-  describes channels stored by ChatKit (create, rename, privacy, archive for everyone, leave, members through a host
-  group port, a channel admin role), their coexistence with `ChatChannelSourceInterface` channels and the import of
-  host channels, the client API v1 routes, explore / join, the conversation header slot and the owner questions
-  Q-A-1..16. Nothing is implemented yet.
-- `ChatCardActionBatchHandlerInterface::allowedActions()` documents that decimal card ids arrive as int keys
-  (`array<array-key, list<string>>`, audit ZKA-I1). The OpenAPI file lists `422` for `POST` / `DELETE
-  conversations/{uuid}/close` (audit ZKA-I2).
-
 ### Tests
 
-- 2.18.1: a group-audience channel is listed for a member before any message (web list, page, client API,
-  `conversationsFor()`), never for a non-member, a refused opening is left out without an error, later pages create
-  nothing; ZKA-L1 URL cases; `?focus=composer` (focus, no steal, address cleanup).
 - Audit ZJS-I4: a `select` the host refuses answers `403` for its options and its value; two readers of one card in one
   kernel get each their own actions and the route refuses what the second one does not see; batch handler, log-once,
   flip / clamp, focus-out and `aria-labelledby` cases; client API `webUrl` (per reader and context, `404` parity with
@@ -3386,7 +3405,7 @@ Chat page on the UiKit 2.2 page contract (REQ-UI-003) and dock tokens from `--no
   Spec Kit baseline (100% code inventory), Symfony 8.1 FrankenPHP demo with seeded accounts, Playwright e2e and
   screenshot.
 
-[Unreleased]: https://github.com/nowo-tech/ChatKitBundle/compare/v2.17.0...HEAD
+[Unreleased]: https://github.com/nowo-tech/ChatKitBundle/compare/v2.18.0...HEAD
 [1.2.0]: https://github.com/nowo-tech/ChatKitBundle/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/nowo-tech/ChatKitBundle/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nowo-tech/ChatKitBundle/compare/v1.0.0...v1.1.0

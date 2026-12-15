@@ -194,6 +194,7 @@ final class ChatKitSettings
         'search_kit.priority'                              => ['type' => 'int', 'default' => 30, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.priority', 'env' => null],
         'search_kit.messages.enabled'                      => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.messages.enabled', 'env' => null],
         'search_kit.messages.max_candidates'               => ['type' => 'int', 'default' => 100, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.messages.max_candidates', 'env' => null],
+        'channels.create_on_list'                          => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.create_on_list', 'env' => null],
         'search_kit.channels.enabled'                      => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.channels.enabled', 'env' => null],
         'search_kit.channels.priority'                     => ['type' => 'int', 'default' => 35, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.channels.priority', 'env' => null],
         'search_kit.channels.max_candidates'               => ['type' => 'int', 'default' => 100, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.search_kit.channels.max_candidates', 'env' => null],

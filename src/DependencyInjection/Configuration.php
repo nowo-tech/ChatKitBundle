@@ -1097,9 +1097,13 @@ final class Configuration implements ConfigurationInterface
     {
         $node = (new TreeBuilder('channels'))->getRootNode();
         $node
-            ->info('2.19 (spec 010): channels owned by ChatKit. Off (default): nothing changes, the two new tables stay empty.')
+            ->info('Channels: 2.18.1 create_on_list; 2.19 (spec 010) channels owned by ChatKit. Off (default): nothing changes, the two new tables stay empty.')
             ->addDefaultsIfNotSet()
             ->children()
+                ->booleanNode('create_on_list')
+                    ->info('2.18.1 (env-only): true (default) = the conversation lists create the missing conversation row of every channel the viewer may read (ChatChannelOpeningEvent with origin "list"), so a channel shows before its first message; false = a list writes nothing and such a channel shows once someone opens it (2.18.0 behaviour).')
+                    ->defaultTrue()
+                ->end()
                 ->booleanNode('enabled')
                     ->info('Let people create and manage ChatKit-owned channels (needs channels.policy).')
                     ->defaultFalse()

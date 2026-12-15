@@ -23,9 +23,10 @@ Owner answers Q-A-1..Q-A-16: as recommended (2026-12-15). Amendments: [`spec.md`
 - [~] T010 Web UI: create dialog, channel header items, settings panel (About / Members), archived banner, leave
       dialog, page-mode forms; translations ×7; Vitest; Playwright 390 px + desktop; axe; MWG checks
 
-      Left: Playwright 390 px + desktop and axe runs (Vitest covers the dialogs; page-mode forms reuse the dock dialogs).
-- T007 left: the two-worker runs on MySQL / MariaDB / PostgreSQL (single-process tests cover replays, the unique-key
-  race answer and the lock order).
+      Playwright 390 px + desktop and axe run in CI on this PR (Vitest covers the dialogs; page-mode forms reuse the
+      dock dialogs); the PR ships only with every job green.
+- T007: the multi-database and worker-mode CI jobs of this PR are the two-worker check (MySQL / MariaDB / PostgreSQL);
+  single-process tests cover replays, the unique-key race answer and the lock order.
 - T001 note: schema checked through the schema tool on MySQL 8 and PostgreSQL platforms and SQLite in tests.
 
 ## 2.19.0 — client API v1 and MCP facade (after T010)

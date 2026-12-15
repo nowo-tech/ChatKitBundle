@@ -144,6 +144,7 @@ nowo_chat_kit:
 | `profiles.<name>.icons` | map | Tabler set | UX Icons name per dock icon (`chat`, `compose`, `chevronUp`, `chevronDown`, `tuck`, `close`, `send`, `back`, `arrowDown`, `search`, `hash`, `lifebuoy`, `retry`, `buzz`, `smile`, `check`, `edit`, `trash`, `link`, `external`; 1.24: `bell`, `bellOff` = `tabler:bell` / `tabler:bell-off`, the mute button; 1.25: `lock`, `plus` = `tabler:lock` / `tabler:plus`, private channels and add actions of the sidebar). Any other key adds a name the sidebar rows and actions may use as `icon`. |
 | `profiles.<name>.presence_ttl` | int ≥ 30 | `90` | Seconds a heartbeat keeps someone online. |
 | `profiles.<name>.auto_reply_interval_hours` | int ≥ 1 | `4` | At most one automatic reply per conversation and person in this many hours (1.11). |
+| `profiles.<name>.channels.create_on_list` | bool | `true` | 2.18.1 (env-only): the conversation lists create the missing conversation row of every channel the viewer may read, so a channel shows before its first message. `ChatChannelOpeningEvent` runs with `$origin` `list` (a listener that counts or charges channels should skip that origin). `false`: a list writes nothing; such a channel shows once someone opens it (the 2.18.0 behaviour). |
 | `profiles.<name>.max_pins` | int ≥ 1 | `20` | Pinned messages per conversation (1.10). |
 | `profiles.<name>.auto_away_minutes` | int ≥ 0 | `10` | Minutes without keyboard or pointer input (in every tab) before an available user shows as away. `0`: never. |
 | `profiles.<name>.dock.overlay` | `hide` \| `inert` \| `none` | `hide` | 1.17: what the floating dock does while the page shows a modal overlay (`nowo:overlay-open` / `-close` events, `html[data-nowo-overlay]`): `hide` = invisible and inert, `inert` = painted but inert, `none` = 1.16 behaviour. Page mode is never affected ([USAGE](USAGE.md#stacking-with-drawers-and-modals)). |
@@ -464,6 +465,7 @@ default profile.
 | `search_kit.priority` | int | `30` | no | yes | `profiles.*.search_kit.priority` | wiring or display switch, read when the container is built |
 | `search_kit.messages.enabled` | bool | `true` | no | yes | `profiles.*.search_kit.messages.enabled` | wiring or display switch, read when the container is built |
 | `search_kit.messages.max_candidates` | int | `100` | no | yes | `profiles.*.search_kit.messages.max_candidates` | wiring or display switch, read when the container is built |
+| `channels.create_on_list` | bool | `true` | no | yes | `profiles.*.channels.create_on_list` | 2.18.1: the lists create missing channel rows (`ChatChannelOpeningEvent` origin `list`); false = no write on a list |
 | `search_kit.channels.enabled` | bool | `true` | no | yes | `profiles.*.search_kit.channels.enabled` | wiring or display switch, read when the container is built |
 | `search_kit.channels.priority` | int | `35` | no | yes | `profiles.*.search_kit.channels.priority` | wiring or display switch, read when the container is built |
 | `search_kit.channels.max_candidates` | int | `100` | no | yes | `profiles.*.search_kit.channels.max_candidates` | wiring or display switch, read when the container is built |
@@ -767,6 +769,7 @@ key above (`user_class`, `retention_days`, `realtime`, `push`, `push_url`, `push
 `reactions`, `icon_set`, `icons`, `presence_ttl`, `auto_away_minutes`, `status_presets`, `max_pins`, `auto_reply_interval_hours`, `limits`, `digest`, `support`, `dock`, and `support.<key>` for each support key).
 Since 2.4: `nowo_chat_kit.realtime_events`, `nowo_chat_kit.client_api.enabled` (a principal resolver is configured), `nowo_chat_kit.client_api.prefix`, `nowo_chat_kit.client_api.v1_path_prefix` (`<prefix>/chat/v1`, for `security.yaml` patterns) and `nowo_chat_kit.client_api.context_header`. Since 2.5: `nowo_chat_kit.client_api.writes` (writes on, with the API on).
 Since 1.32, `nowo_chat_kit.runtime.retention_days` holds the `runtime.retention_days` setting id (null when not set).
+Since 2.18.1: `nowo_chat_kit.channels.create_on_list`.
 Since 2.14: `nowo_chat_kit.runtime_settings.source`, `nowo_chat_kit.runtime_settings.allowed_hosts` and `nowo_chat_kit.attachments.pending_ttl_hours`. These parameters are the configured values: services that read a runtime setting ask `ChatKitConfigProviderInterface` instead.
 
 ## Timeouts

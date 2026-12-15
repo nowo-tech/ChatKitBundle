@@ -310,6 +310,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             $container->setParameter(Configuration::ALIAS . '.message_menu.' . $key, $value);
         }
         $container->setParameter(Configuration::ALIAS . '.accepted_reactions', $accepted);
+        // 2.18.1: whether the conversation lists create the missing channel rows.
+        $container->setParameter(Configuration::ALIAS . '.channels.create_on_list', $profile['channels']['create_on_list']);
         // 1.37: message search and its optional SearchKit provider.
         foreach ($profile['search'] as $key => $value) {
             $container->setParameter(Configuration::ALIAS . '.search.' . $key, $value);

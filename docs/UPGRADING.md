@@ -187,8 +187,8 @@ To turn the feature on:
 2. Optionally move your own channels in: implement `ChatChannelImportSourceInterface`, set `channels.import_source`,
    run `bin/console nowo:chat:channels:import --dry-run`, then without `--dry-run` (idempotent; refused or taken names
    are imported with `-2`, `-3` … and listed as `renamed`).
-3. If you listen to `ChatChannelOpeningEvent`, read its new `$origin` (`open`, `create`, `import`): for example, do not
-   count `import` against a creation quota.
+3. If you listen to `ChatChannelOpeningEvent`, its `$origin` (2.18.1: `open`, `list`) gains `create` and `import`
+   for ChatKit-owned channels: for example, do not count `import` (or `list`) against a creation quota.
 4. Translations: new keys `chat.channel_line.*`, `chat.system_line_unknown` and the `chat.channel_*` dialog strings (all
    7 bundled languages). A system line whose key your application does not translate shows `chat.system_line_unknown`.
 
@@ -199,11 +199,18 @@ From **2.18.0**. A patch release. **No migration**, no new dependency, no config
 - **Channels show before their first message.** The conversation lists (web page and dock, JSON API, client API `GET
   conversations`, `ChatQueryInterface::conversationsFor()`) now create the conversation row of every channel
   `channelsFor()` offers and `canUse()` allows, so lists (and tests of yours that count or index them) also hold the
-  user's empty channels, with `unread` 0 and `lastMessage` null, ordered by creation time (existing channels show at
-  the top of the next list, once). `ChatChannelOpeningEvent` therefore also runs on a list, with the viewer as its
-  user: a `deny()` there leaves the channel out of that list without an error, and the next list asks again. If your
-  listener counts or records openings, count the conversation rows instead (as documented, the event is not a record
-  that the channel exists).
+  user's empty channels, with `unread` 0 and `lastMessage` null, ordered by creation time. **One-time effect after the
+  upgrade:** the first list of each person backfills their existing empty channels "now", so those channels show at the
+  top of that list once; they move down as soon as other conversations get newer messages. "Close all read" never
+  closes a channel nobody has written in yet. `ChatChannelOpeningEvent` therefore also runs on a list, with the viewer as its
+  user: a `deny()` there leaves the channel out of that list without an error, and the next list asks again. **For
+  listeners:** the event now has `$origin` (`ChatChannelOpeningEvent::ORIGIN_OPEN` = `open`, someone opens the channel;
+  `ORIGIN_LIST` = `list`, a list is read; `create` / `import` are reserved for 2.19). A listener that counts, charges or
+  limits channels (a plan quota) **must check `$origin`**: on `list` nobody asked for the channel, the event may come
+  for up to 100 channels in one list and again on every list for a channel you keep denying, so do not take locks or
+  charge there (return early, or deny without side effects). Count conversation rows, not events.
+- **Opt-out.** `channels.create_on_list: false` (env-only, per profile) restores the 2.18.0 behaviour: a list writes
+  nothing, and a channel without a conversation row shows once someone opens it.
 - **Client API `webUrl`.** A URL with a backslash, a Unicode control / format / separator character or a non-ASCII host
   is now dropped (`webUrl: null`): return internationalised hosts in punycode.
 - **Card batch handlers.** `ChatCardActionBatchHandlerInterface::allowedActions()` is documented as

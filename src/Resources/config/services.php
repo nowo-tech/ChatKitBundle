@@ -84,6 +84,7 @@ use Nowo\ChatKitBundle\Search\ChatSearchIndex;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatUuidAccess;
 use Nowo\ChatKitBundle\Security\SecurityChatUserResolver;
+use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatMentionInbox;
 use Nowo\ChatKitBundle\Service\ChatMentions;
 use Nowo\ChatKitBundle\Service\ChatMenuOptions;
@@ -392,6 +393,9 @@ return static function (ContainerConfigurator $container): void {
     $services->get(ChatMessageActions::class)
         ->arg('$save', param('nowo_chat_kit.message_menu.save'))
         ->arg('$markUnread', param('nowo_chat_kit.message_menu.mark_unread'));
+    // 2.18.1: `channels.create_on_list` (the lists create the missing channel rows).
+    $services->get(ChatChannelConversations::class)
+        ->arg('$createOnList', param('nowo_chat_kit.channels.create_on_list'));
     $services->get(ChatService::class)
         ->arg('$reactions', param('nowo_chat_kit.accepted_reactions'))
         ->arg('$maxPins', param('nowo_chat_kit.max_pins'));

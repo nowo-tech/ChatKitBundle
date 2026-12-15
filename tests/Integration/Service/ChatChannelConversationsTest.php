@@ -89,6 +89,13 @@ final class ChatChannelConversationsTest extends DatabaseTestCase
         self::assertSame([], $asked->getArrayCopy());
     }
 
+    public function testCreateOnListOffWritesNothing(): void
+    {
+        $ensure = new ChatChannelConversations($this->get(ChatConversationRepository::class), $this->get(ChatAccess::class), $this->get(ChatService::class), createOnList: false);
+        $ensure->ensure($this->user('Ana'), [new ChatChannel(TestChannelProvider::KEY, 'Acme')]);
+        self::assertSame([], $this->keys());
+    }
+
     /**
      * @return list<string>
      */
