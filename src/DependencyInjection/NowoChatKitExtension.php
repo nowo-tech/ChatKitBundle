@@ -845,6 +845,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             ->addTag('kernel.reset', ['method' => 'reset'])
             ->addTag('kernel.event_listener', ['event' => KernelEvents::REQUEST, 'method' => 'onKernelRequest', 'priority' => 2048])
             ->addTag('kernel.event_listener', ['event' => KernelEvents::RESPONSE, 'method' => 'onKernelResponse', 'priority' => -2048])
+            ->addTag('kernel.event_listener', ['event' => KernelEvents::TERMINATE, 'method' => 'onKernelTerminate', 'priority' => -2048])
             ->addTag('kernel.event_listener', ['event' => ConsoleEvents::TERMINATE, 'method' => 'flush', 'priority' => 2048])
             ->addTag('kernel.event_listener', ['event' => WorkerMessageHandledEvent::class, 'method' => 'flush', 'priority' => 2048])
             ->addTag('kernel.event_listener', ['event' => WorkerMessageFailedEvent::class, 'method' => 'flush', 'priority' => 2048]);

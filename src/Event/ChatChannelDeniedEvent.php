@@ -12,7 +12,7 @@ use Symfony\Contracts\EventDispatcher\Event;
  * the actor can see, `create_forbidden`, a look-alike name), so the host can rate-alert. Ids only. The client API also
  * dispatches its ChatClientApiDeniedEvent.
  */
-final class ChatChannelDeniedEvent extends Event
+final class ChatChannelDeniedEvent extends Event implements ChatImmediateEventInterface
 {
     /**
      * @param string $error The error code

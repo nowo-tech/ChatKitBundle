@@ -13,6 +13,7 @@ use Symfony\Component\HttpFoundation\Request;
 
 use function assert;
 use function json_decode;
+use function sort;
 use function str_contains;
 use function trim;
 
@@ -77,14 +78,17 @@ final class ChatOriginBadgePageTest extends DatabaseTestCase
         $results = $this->client->request(Request::METHOD_GET, '/chat/search?q=zebra');
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
         $badges = $results->filter('.nowo-chat-search__author .nowo-chat-origin-badge');
-        self::assertCount(1, $badges, 'search hits carry the origin of the message');
-        self::assertSame('mcp', $badges->attr('data-origin'));
+        self::assertCount(2, $badges, 'search hits carry the origin of the message, or of its latest edit');
+        $origins = $badges->each(static fn (Crawler $badge): string => (string) $badge->attr('data-origin'));
+        sort($origins);
+        self::assertSame(['import', 'mcp'], $origins);
 
         // The modal's fragment (the dock and the conversation window's search).
         $fragment = $this->client->request(Request::METHOD_GET, '/chat/search/results?q=zebra');
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
         $badges = $fragment->filter('.nowo-chat-msearch__author .nowo-chat-origin-badge');
-        self::assertCount(1, $badges);
+        self::assertCount(2, $badges);
+        $badges = $badges->reduce(static fn (Crawler $badge): bool => $badge->attr('data-origin') === 'mcp');
         self::assertSame('Written through an agent (via agent)', trim($badges->filter('.nowo-chat-sr-only')->text()));
     }
 

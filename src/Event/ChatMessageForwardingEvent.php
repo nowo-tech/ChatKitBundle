@@ -14,7 +14,7 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
  * A listener calls deny() (with a reason key for the client) to refuse it: then the whole forward is refused
  * (403 `forward_forbidden`) and nothing is written.
  */
-final class ChatMessageForwardingEvent
+final class ChatMessageForwardingEvent implements ChatImmediateEventInterface
 {
     private bool $denied   = false;
     private string $reason = '';

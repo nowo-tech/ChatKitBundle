@@ -125,6 +125,13 @@ savepoint and its commit is not the real one. `defer_side_effects_to_commit: tru
 effects (`Nowo\ChatKitBundle\Event\*` report events, realtime publishes, push / notification dispatch) until the
 outermost transaction ends:
 
+Never held, whatever the transaction state: the two decision events (`ChatChannelOpeningEvent`,
+`ChatMessageForwardingEvent`, whose answer ChatKit reads) and the refusals and security signals
+(`ChatChannelDeniedEvent`, `ChatClientApiDeniedEvent`). Every one implements
+`Nowo\ChatKitBundle\Event\ChatImmediateEventInterface`, so a probing caller is seen even when the host's transaction
+rolls back after the refusal. Held effects that became ready run at the next safe point: a ChatKit side effect outside a
+transaction, `kernel.response`, `kernel.terminate`, `console.terminate` and a handled or failed Messenger message.
+
 | How the transaction ends | Held side effects |
 |---|---|
 | Outermost `COMMIT` succeeds | Ready; they run at the next safe point (never from inside DBAL's `commit()`) |

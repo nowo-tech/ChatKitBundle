@@ -6,7 +6,9 @@ namespace Nowo\ChatKitBundle\Tests\Unit\Transaction;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
+use Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatConversationMarkedUnreadEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageForwardingEvent;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingLogger;
@@ -20,6 +22,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
+use Symfony\Component\HttpKernel\Event\TerminateEvent;
 use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
@@ -159,6 +162,17 @@ final class ChatAfterCommitTest extends TestCase
         self::assertSame(1, $this->logged('left at a request boundary'), 'nothing to log when empty');
     }
 
+    public function testTheEndOfAMainRequestAfterTheResponseIsASafePoint(): void
+    {
+        $this->level = 1;
+        $this->hold('post-response');
+        $this->afterCommit->committed();
+        $this->level = 0;
+        $this->afterCommit->onKernelTerminate(new TerminateEvent($this->kernel(), Request::create('/'), new Response()));
+
+        self::assertSame(['post-response'], $this->ran);
+    }
+
     public function testTheDispatcherHoldsOnlyChatKitReportEvents(): void
     {
         $inner = $this->createStub(EventDispatcherInterface::class);
@@ -173,16 +187,20 @@ final class ChatAfterCommitTest extends TestCase
         $opening     = (new ReflectionClass(ChatChannelOpeningEvent::class))->newInstanceWithoutConstructor();
         $forwarding  = (new ReflectionClass(ChatMessageForwardingEvent::class))->newInstanceWithoutConstructor();
         $foreign     = new stdClass();
+        $denied      = (new ReflectionClass(ChatChannelDeniedEvent::class))->newInstanceWithoutConstructor();
+        $apiDenied   = (new ReflectionClass(ChatClientApiDeniedEvent::class))->newInstanceWithoutConstructor();
 
         self::assertSame($report, $dispatcher->dispatch($report));
         self::assertSame($opening, $dispatcher->dispatch($opening));
         self::assertSame($forwarding, $dispatcher->dispatch($forwarding));
         self::assertSame($foreign, $dispatcher->dispatch($foreign, 'host.event'));
-        self::assertSame([ChatChannelOpeningEvent::class, ChatMessageForwardingEvent::class, stdClass::class], $this->ran, 'decisions and foreign events at once');
+        self::assertSame($denied, $dispatcher->dispatch($denied));
+        self::assertSame($apiDenied, $dispatcher->dispatch($apiDenied));
+        self::assertSame([ChatChannelOpeningEvent::class, ChatMessageForwardingEvent::class, stdClass::class, ChatChannelDeniedEvent::class, ChatClientApiDeniedEvent::class], $this->ran, 'decisions, refusals and foreign events at once');
         $this->afterCommit->committed();
         $this->level = 0;
         $this->afterCommit->flush();
-        self::assertSame([ChatChannelOpeningEvent::class, ChatMessageForwardingEvent::class, stdClass::class, ChatConversationMarkedUnreadEvent::class], $this->ran, 'the report event after the commit');
+        self::assertSame([ChatChannelOpeningEvent::class, ChatMessageForwardingEvent::class, stdClass::class, ChatChannelDeniedEvent::class, ChatClientApiDeniedEvent::class, ChatConversationMarkedUnreadEvent::class], $this->ran, 'the report event after the commit');
     }
 
     private function hold(string $name): void

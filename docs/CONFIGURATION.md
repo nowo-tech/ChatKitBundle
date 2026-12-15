@@ -531,7 +531,10 @@ nowo_chat_kit:
   a label shows `chat.origin.agent`. See [USAGE](USAGE.md#messages-written-through-an-agent-220).
 - `defer_side_effects_to_commit` (default `false`): hold ChatKit's report events, realtime publishes and push /
   notification dispatch caused by a write inside the application's open transaction until the outermost commit, and drop
-  them on rollback. See [CONCURRENCY](CONCURRENCY.md#side-effects-after-the-applications-commit-220). Requires DBAL 4.
+  them on rollback. See [CONCURRENCY](CONCURRENCY.md#side-effects-after-the-applications-commit-220). Requires DBAL 4. Refusals
+  and security signals (`ChatImmediateEventInterface`) are never held. **Not compatible with DBAL `autoCommit: false`
+  on the application's connection:** the nesting level never returns to 0 there, so no safe point runs and the held
+  effects are dropped at the next request (logged as a warning). Leave the option off for such a connection.
 
 ## Rate limits
 

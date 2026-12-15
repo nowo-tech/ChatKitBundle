@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Transaction;
 
 use Closure;
 use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
+use Nowo\ChatKitBundle\Event\ChatImmediateEventInterface;
 use Nowo\ChatKitBundle\Event\ChatMessageForwardingEvent;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
@@ -31,7 +32,7 @@ use function str_starts_with;
 final readonly class ChatAfterCommitEventDispatcher implements EventDispatcherInterface
 {
     /** ChatKit's events. */
-    private const string NAMESPACE = 'Nowo\ChatKitBundle\Event\\';
+    private const string EVENT_PREFIX = 'Nowo\ChatKitBundle\Event\\';
 
     /** Events a listener answers (ChatKit reads the answer right away): never held. */
     public const array SYNCHRONOUS = [ChatChannelOpeningEvent::class, ChatMessageForwardingEvent::class];
@@ -51,7 +52,7 @@ final readonly class ChatAfterCommitEventDispatcher implements EventDispatcherIn
      */
     public function dispatch(object $event, ?string $eventName = null): object
     {
-        if (!str_starts_with($event::class, self::NAMESPACE) || in_array($event::class, self::SYNCHRONOUS, true)) {
+        if (!str_starts_with($event::class, self::EVENT_PREFIX) || $event instanceof ChatImmediateEventInterface || in_array($event::class, self::SYNCHRONOUS, true)) {
             return $this->inner->dispatch($event, $eventName);
         }
         $this->afterCommit->defer($this->deferred($event, $eventName));

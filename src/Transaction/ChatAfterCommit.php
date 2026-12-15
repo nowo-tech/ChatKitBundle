@@ -11,6 +11,7 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpKernel\Event\RequestEvent;
 use Symfony\Component\HttpKernel\Event\ResponseEvent;
+use Symfony\Component\HttpKernel\Event\TerminateEvent;
 use Symfony\Contracts\Service\ResetInterface;
 use Throwable;
 
@@ -164,6 +165,16 @@ final class ChatAfterCommit implements ResetInterface
     }
 
     /**
+     * After the response is sent: a safe point for effects made ready by a commit in post-response work.
+     *
+     * @param TerminateEvent $event The terminate event
+     */
+    public function onKernelTerminate(TerminateEvent $event): void
+    {
+        $this->flush();
+    }
+
+    /**
      * The start of a main request: nothing of a previous request survives (worker mode).
      *
      * @param RequestEvent $event The request event
@@ -191,7 +202,7 @@ final class ChatAfterCommit implements ResetInterface
     public function reset(): void
     {
         if ($this->hasPending()) {
-            $this->logger->info('ChatKit: side effects left at a request boundary were dropped.', ['count' => count($this->held) + count($this->ready)]);
+            $this->logger->warning('ChatKit: side effects left at a request boundary were dropped.', ['count' => count($this->held) + count($this->ready)]);
         }
         $this->held    = [];
         $this->ready   = [];

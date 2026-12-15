@@ -16,7 +16,7 @@ use Symfony\Contracts\EventDispatcher\Event;
  * @author Héctor Franco Aceituno <hectorfranco@nowo.tech>
  * @copyright 2026 Nowo.tech
  */
-final class ChatChannelOpeningEvent extends Event
+final class ChatChannelOpeningEvent extends Event implements ChatImmediateEventInterface
 {
     /** 2.18.1: a person opens the channel (ChatService::openChannel(), the dock's people picker, a `data-nowo-chat-open` link). */
     public const string ORIGIN_OPEN = 'open';

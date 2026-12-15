@@ -367,7 +367,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   held until the outermost transaction commits and run at the next safe point (the next ChatKit effect outside a
   transaction, the main `kernel.response`, `console.terminate`, a handled or failed Messenger message). A rollback — the
   outer one, a savepoint around the write, a failed commit, a transaction that ended unseen (the lost-savepoint repair
-  closes the connection) — drops them: nothing is sent. Requires DBAL 4.
+  closes the connection) — drops them: nothing is sent. Requires DBAL 4. Refusals and security signals
+  (`ChatChannelDeniedEvent`, `ChatClientApiDeniedEvent`, and the two decision events) implement the new
+  `ChatImmediateEventInterface` and are never held, so a denial survives a rollback of the host's transaction. Effects
+  made ready by a commit in post-response work also run on `kernel.terminate`. Not compatible with DBAL
+  `autoCommit: false` (see CONFIGURATION).
+- The personal data export lists `origin` and `edited_origin` of each message; a search hit shows the "via agent" badge
+  for an agent edit too (`origin ?? editedOrigin`, as the bubble and the thread panel).
 
 ### Security
 

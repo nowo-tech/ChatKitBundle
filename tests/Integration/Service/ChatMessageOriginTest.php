@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Model\ChatMessageView;
+use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Search\ChatMessageSearch;
@@ -205,6 +206,20 @@ final class ChatMessageOriginTest extends DatabaseTestCase
         $messaging->edit($ana, $dm->getUuid(), $message->getUuid(), 'z', 'mcp');
     }
 
+    public function testTheExportCarriesTheOrigins(): void
+    {
+        $chat = $this->get(ChatService::class);
+        $ana  = $this->user('Ana');
+        $dm   = $chat->openDirect($ana, $this->user('Luis'));
+        $chat->send($ana, $dm, 'by agent', 'mcp');
+        $typed = $chat->send($ana, $dm, 'typed');
+        $chat->edit($typed, 'typed, agent edit', 'mcp');
+
+        $rows = $this->get(ChatPersonalData::class)->export($ana)['messages'];
+        self::assertSame(['mcp', null], array_column($rows, 'origin'));
+        self::assertSame([null, 'mcp'], array_column($rows, 'edited_origin'));
+    }
+
     public function testSearchNarrowsToTheAllowedConversations(): void
     {
         $chat   = $this->get(ChatService::class);
@@ -229,6 +244,10 @@ final class ChatMessageOriginTest extends DatabaseTestCase
         self::assertSame('mcp', $only->hits[0]->origin);
         self::assertSame('mcp', $only->hits[0]->toArray()['origin'] ?? null);
         self::assertArrayNotHasKey('origin', $search->search($ana, $search->query('zebra two'))->hits[0]->toArray());
+        // ZKM-L-4: a person's message whose current text an agent wrote shows the badge too.
+        $edited = $chat->send($ana, $two, 'quokka original');
+        $chat->edit($edited, 'quokka by agent', 'mcp');
+        self::assertSame('mcp', $search->search($ana, $search->query('quokka'))->hits[0]->origin);
         // Never widens: a conversation Ana cannot read stays out, even when named.
         self::assertSame([], $search->search($ana, $search->query('zebra', conversationUuids: [$others->getUuid()]))->hits);
         self::assertSame([$room->getUuid()], $conversations($search->search($ana, $search->query('zebra', conversationUuids: [$others->getUuid(), $room->getUuid()]))->hits));

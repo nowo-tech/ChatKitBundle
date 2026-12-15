@@ -408,7 +408,8 @@ final readonly class ChatMessageSearch
             $message->getCreatedAt(),
             $snippet,
             ChatSearchText::segments($snippet, $words),
-            $message->getOrigin(),
+            // The badge follows the message view: written by an agent, or its current text edited by one.
+            $message->getOrigin() ?? $message->getEditedOrigin(),
         );
     }
 
