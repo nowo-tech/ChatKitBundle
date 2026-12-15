@@ -264,20 +264,22 @@ final class ChatClientApiTest extends DatabaseTestCase
         $peer   = $this->user('Oldest');
         $oldest = $this->direct($this->ana, $peer);
         $this->send($peer, $oldest, 'unread');
-        for ($i = 1; $i < ChatClientApiController::UNREAD_SCAN; ++$i) {
+        // 2.18.1: the first list also creates Ana's Acme channel row (the newest activity): one direct conversation less,
+        // and the lists run in org:acme, where that row is visible.
+        for ($i = 1; $i < ChatClientApiController::UNREAD_SCAN - 1; ++$i) {
             $this->direct($this->ana, $this->user('Peer ' . $i));
         }
         $connection = $this->em->getConnection();
         $connection->executeStatement('UPDATE nowo_chat_conversation SET last_message_at = ?', ['2026-11-25 10:00:00']);
         $connection->executeStatement('UPDATE nowo_chat_conversation SET last_message_at = ? WHERE id = ?', ['2026-11-24 10:00:00', $oldest->getId()]);
 
-        $first = $this->ok('GET', self::API . '/conversations?limit=1', 'ana-token');
+        $first = $this->ok('GET', self::API . '/conversations?limit=1', 'ana-token', 'org:acme');
         self::assertFalse($first['unreadTotalCapped']);
         self::assertSame(1, $first['unreadTotal']);
 
         $newest = $this->direct($this->ana, $this->user('Newest'));
         $connection->executeStatement('UPDATE nowo_chat_conversation SET last_message_at = ? WHERE id = ?', ['2026-11-25 10:00:00', $newest->getId()]);
-        $capped = $this->ok('GET', self::API . '/conversations?limit=1', 'ana-token');
+        $capped = $this->ok('GET', self::API . '/conversations?limit=1', 'ana-token', 'org:acme');
         self::assertTrue($capped['unreadTotalCapped']);
         // The oldest conversation is the 201st now: its unread message is not counted.
         self::assertSame(0, $capped['unreadTotal']);

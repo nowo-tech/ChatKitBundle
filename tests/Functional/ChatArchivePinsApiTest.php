@@ -16,6 +16,8 @@ use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_filter;
+use function array_values;
 use function assert;
 
 use const JSON_THROW_ON_ERROR;
@@ -55,13 +57,14 @@ final class ChatArchivePinsApiTest extends DatabaseTestCase
         $realtime->published = [];
         self::assertSame(['archived' => true], $this->send(Request::METHOD_POST, '/chat/api/conversations/' . $dm->getUuid() . '/archive', $csrf));
         self::assertSame(['list'], $this->get(RecordingRealtime::class)->types(), 'the other tabs reload the list');
-        self::assertSame([$other->getUuid()], array_column($this->getJson('/chat/api/conversations')['conversations'], 'uuid'));
+        // 2.18.1: the empty Acme channel the viewer belongs to is listed too (left out here).
+        self::assertSame([$other->getUuid()], array_column(array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel')), 'uuid'));
         $closed = $this->getJson('/chat/api/conversations?archived=1')['conversations'];
         self::assertSame([[$dm->getUuid(), true]], array_map(static fn (array $row): array => [$row['uuid'], $row['archived']], $closed));
 
         // Only for Ana: Luis still lists it.
         $this->login($luis);
-        self::assertSame([$dm->getUuid()], array_column($this->getJson('/chat/api/conversations')['conversations'], 'uuid'));
+        self::assertSame([$dm->getUuid()], array_column(array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel')), 'uuid'));
 
         // A new message brings it back.
         [$luis, $dm, $ana, $bea, $other] = [$this->fresh($luis), $this->fresh($dm), $this->fresh($ana), $this->fresh($bea), $this->fresh($other)];
@@ -81,14 +84,16 @@ final class ChatArchivePinsApiTest extends DatabaseTestCase
         self::assertSame(['archived' => false], $this->send(Request::METHOD_DELETE, '/chat/api/conversations/' . $dm->getUuid() . '/archive', $csrf));
         [$ana, $bea, $other] = [$this->fresh($ana), $this->fresh($bea), $this->fresh($other)];
         $chat->markRead($ana, $other, (int) $chat->send($bea, $other, 'read me')->getId());
+        // 2.18.1: the empty Acme channel (listed since 2.18.1, nothing unread) is never closed by "close all read".
         self::assertSame(['archived' => 1], $this->send(Request::METHOD_POST, '/chat/api/conversations/archive-read', $csrf));
-        self::assertSame([$dm->getUuid()], array_column($this->getJson('/chat/api/conversations')['conversations'], 'uuid'));
+        self::assertSame(['channel', 'direct'], array_column($this->getJson('/chat/api/conversations')['conversations'], 'kind'), 'the empty channel stays open');
+        self::assertSame([$dm->getUuid()], array_column(array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel')), 'uuid'));
 
         // The page lists them apart.
         $page = $this->client->request(Request::METHOD_GET, '/chat/?archived=1');
-        self::assertSame($other->getUuid(), $page->filter('[data-nowo-chat-unarchive]')->attr('data-nowo-chat-unarchive'));
+        self::assertSame([$other->getUuid()], $page->filter('[data-nowo-chat-unarchive]')->each(static fn ($node): ?string => $node->attr('data-nowo-chat-unarchive')));
         $page = $this->client->request(Request::METHOD_GET, '/chat/');
-        self::assertSame($dm->getUuid(), $page->filter('[data-nowo-chat-archive]')->attr('data-nowo-chat-archive'));
+        self::assertContains($dm->getUuid(), $page->filter('[data-nowo-chat-archive]')->each(static fn ($node): ?string => $node->attr('data-nowo-chat-archive')));
 
         // A foreign conversation: 404; no CSRF: 403.
         [$luis, $bea] = [$this->fresh($luis), $this->fresh($bea)];
@@ -131,7 +136,7 @@ final class ChatArchivePinsApiTest extends DatabaseTestCase
         self::assertSame(['message_updated', 'message', 'pins'], $this->get(RecordingRealtime::class)->types());
         $line = $this->getJson('/chat/api/conversations/' . $dm->getUuid() . '/messages')['messages'];
         self::assertSame(['pin', $message->getUuid()], [$line[1]['kind'], $line[1]['pinnedMessage']]);
-        self::assertTrue($this->getJson('/chat/api/conversations')['conversations'][0]['lastMessage']['pin']);
+        self::assertTrue(array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'))[0]['lastMessage']['pin']);
         $this->send(Request::METHOD_POST, $url, $csrf);
         self::assertCount(2, $this->getJson('/chat/api/conversations/' . $dm->getUuid() . '/messages')['messages'], 'pinning twice adds no line');
 

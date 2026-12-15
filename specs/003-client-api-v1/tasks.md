@@ -14,3 +14,10 @@
       `deletedReason` / `lastMessage.mine` (FR-CAPI-015); docs (API.md, USAGE, OpenAPI, CHANGELOG, UPGRADING)
 - [x] T012 2.18: `POST|DELETE conversations/{uuid}/close` and `?closed=1` (FR-CAPI-016): route, event actions, feature,
       OpenAPI, docs, tests (parity with the web archive, scope, 404 parity)
+- [x] T013 2.18.1: channels listed before their first message (FR-CAPI-017): `ChatChannelConversations`,
+      `ChatService::channelConversation()`, every list path, tests (group member vs non-member, refusal, later pages,
+      per-call cap), docs (USAGE, UPGRADING, CHANGELOG)
+- [x] T014 2.18.1: ZKA-L1 `webUrl` checks (FR-CAPI-018), ZKA-I1 batch handler PHPDoc, ZKA-I2 OpenAPI `422`; `?focus=composer`
+      on the full-page chat
+- [x] T015 2.18.1 (owner decisions): "close all read" skips channels without messages; `ChatChannelOpeningEvent::$origin`;
+      `channels.create_on_list` (env-only); UPGRADING for quota listeners; tests

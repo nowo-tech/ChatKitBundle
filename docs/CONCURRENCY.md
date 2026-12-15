@@ -55,7 +55,7 @@ Every user action that writes runs as **one unit of work** through ChatKit's own
 | 1.36 thread read | savepoint insert on the unique `(root, user)` key; the cursor moves forward in one statement | forward-only |
 | 1.36 edit + revision | the conversation row lock, then the message is read again under it: the text another edit committed is the previous text; the revision insert and the prune happen in the same unit | the same text again is no edit |
 | 1.36 send with `Idempotency-Key` | the key claim first in the send's unit | a replay answers the first message |
-| Participant rows, direct conversations, channel conversations | unique keys and a savepoint insert; the loser re-reads the winner's row | — |
+| Participant rows, direct conversations, channel conversations | unique keys and a savepoint insert; the loser re-reads the winner's row. 2.18.1: conversation lists create missing channel rows through the same path (`ChatService::channelConversation()`); a lost race whose row the caller's snapshot cannot read, a refusal or a transient failure leaves that channel out of that list only | — |
 | Ticket numbers | a dedicated counter row with an atomic update | — |
 | GDPR erasure | one unit for the whole erasure | — |
 | `nowo:chat:purge` | small batches, each in its own statement or unit | re-run safe |

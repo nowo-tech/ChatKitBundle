@@ -17,6 +17,8 @@ use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_filter;
+use function array_values;
 use function assert;
 use function json_decode;
 use function json_encode;
@@ -103,7 +105,8 @@ final class ChatBotOnlyCardsTest extends DatabaseTestCase
         self::assertStringContainsString('nowo-chat-ref--restricted', $view['html']);
         self::assertStringNotContainsString(TestAlertCardProvider::TITLE, $view['html']);
         self::assertStringNotContainsString('data-card-run', $view['html']);
-        $preview = $this->getJson('/chat/api/conversations')['conversations'][0]['lastMessage']['preview'];
+        // 2.18.1: the empty Acme channel the viewer belongs to is listed too (left out here).
+        $preview = array_values(array_filter($this->getJson('/chat/api/conversations')['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'))[0]['lastMessage']['preview'];
         self::assertStringNotContainsString(TestAlertCardProvider::TITLE, $preview);
 
         // Its actions are not found, even for a triager the card itself would offer them to.

@@ -25,6 +25,7 @@ use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
+use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatMessageActions;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
@@ -68,6 +69,7 @@ final class ChatPageController extends AbstractController
      * @param bool $fullHeight Whether the page fills the host content area (`web_ui.page.full_height`, 1.21)
      * @param ChatCurrentUserPort|null $currentUser 1.24: the signed-in user's chat participant; null: the security user when it implements ChatUserInterface
      * @param ChatMessageActions|null $menu 1.35: the Saved list (`message_menu.save`); null: no Saved page
+     * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
      */
     public function __construct(
         private readonly ChatServiceInterface $chat,
@@ -97,6 +99,7 @@ final class ChatPageController extends AbstractController
         private readonly ?ChatMessageActions $menu = null,
         private readonly ?ChatAttachments $attachments = null,
         private readonly ?ChatAttachmentViews $attachmentViews = null,
+        private readonly ?ChatChannelConversations $channelConversations = null,
     ) {
     }
 
@@ -252,7 +255,10 @@ final class ChatPageController extends AbstractController
      */
     private function context(ChatUserInterface $user, ?ChatConversation $current, bool $archived = false, array $page = []): array
     {
-        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $channels = $this->channels->channelsFor($user);
+        // 2.18.1: a channel the user may read is listed before its first message (no participant row needed).
+        $this->channelConversations?->ensure($user, $channels);
+        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
         $list        = array_values(array_filter(
             $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT),
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),

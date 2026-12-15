@@ -47,6 +47,7 @@ final class ConfigurationTest extends TestCase
             'icons'                     => Configuration::DEFAULT_ICONS,
             'presence_ttl'              => 90,
             'auto_reply_interval_hours' => 4,
+            'channels'                  => ['create_on_list' => true],
             'max_pins'                  => 20,
             'auto_away_minutes'         => 10,
             'dock'                      => ['overlay' => 'hide', 'watch_aria_modal' => false, 'secret_handoff' => false],

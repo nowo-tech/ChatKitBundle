@@ -671,7 +671,7 @@ ticket page on `canViewTicket()`, and the inbox's own thread view on `ticket()`.
 | Kind | Who | Notes |
 | --- | --- | --- |
 | Direct | two people the policy allows | Stays readable for both when the policy stops allowing it; writable again only if allowed (or replying to a support agent). |
-| Channel | everyone `canUse()` allows | One per key. |
+| Channel | everyone `canUse()` allows | One per key. 2.18.1: listed (web list, JSON API, client API, `conversationsFor()`) as soon as `channelsFor()` offers it and `canUse()` allows it, before its first message: the lists create the missing conversation row (`ChatChannelOpeningEvent` first, no participant row; unread 0, no last message). |
 | Support | the owner and every support agent | Agents resolve; the owner's next message reopens it. |
 
 Messages: Markdown rendered and sanitised on the server (escape first, closed tag set, http(s) links only). The author
@@ -800,6 +800,10 @@ without JavaScript. The floating dock hides while the page is mounted.
 
 - `/chat/{uuid}` opens that conversation; picking another one updates the address (`history.pushState`), Back / Forward
   show the previous one; `/chat/?archived=1` starts on **Closed**.
+- 2.18.1: `/chat/{uuid}?focus=composer` also puts the focus in the composer once the conversation is shown, as picking
+  it from the list does (e.g. redirect there right after your page created a channel). It never steals focus: nothing
+  happens while a modal dialog is open or when the person already moved focus elsewhere. The parameter is removed from
+  the address (`history.replaceState`), so a reload or Back does not focus again.
 - Phones (≤ 768px): one column, the list or the conversation with a back button.
 - Page mode needs the dock on the page: include `dock.html.twig` in the layout (as on every signed-in page). The
   bundle's `nowo-chat.js` starts it automatically. A host that mounts the dock itself keeps calling `mount(root)` (it
@@ -1047,9 +1051,25 @@ the events are deprecated since 2.0 and removed in 3.0.
 
 ### Refusing to open a channel
 
-`ChatChannelOpeningEvent` (1.21) runs in `ChatService::openChannel()`, the only place a channel conversation is created,
-after the access check and before anything is written. It runs only when the conversation does not exist yet: a channel
-already in use always opens.
+`ChatChannelOpeningEvent` (1.21) runs in `ChatService::openChannel()` and (2.18.1) `ChatService::channelConversation()`,
+the only places a channel conversation is created, after the access check and before anything is written. It runs only
+when the conversation does not exist yet: a channel already in use always opens.
+
+2.18.1: the conversation lists (web page and dock, JSON API, client API `GET conversations` first page,
+`ChatQueryInterface::conversationsFor()` first page) create the missing rows of the channels `channelsFor()` offers and
+`canUse()` allows (at most 100 per list call), so a channel whose members come from its audience is listed before
+anyone posts. The event therefore also runs on a list, with the viewer as its user: a refusal there just leaves the
+channel out of that list (no error), and the next list asks again. Existing installations backfill lazily this way.
+`$event->origin` says why: `open` (`ChatChannelOpeningEvent::ORIGIN_OPEN`, someone opens the channel) or `list`
+(`ORIGIN_LIST`, a list is read; `create` and `import` are reserved for 2.19). A quota listener charges only on `open`:
+
+```php
+if (ChatChannelOpeningEvent::ORIGIN_OPEN !== $event->origin) {
+    return; // a list read: nobody asked for this channel, take no lock and charge nothing
+}
+```
+
+`channels.create_on_list: false` (env-only) turns the creation on lists off (the 2.18.0 behaviour).
 
 ```php
 #[AsEventListener]
@@ -2427,7 +2447,7 @@ Storage: four columns on `nowo_chat_user_settings` (see [UPGRADING](UPGRADING.md
 Each person tidies their own list (1.10): the **Close** button on a row of the dock (on hover, focus or touch; the
 `Delete` key on a row does the same) takes the conversation out of their list with an **Undo** notice; the **Closed**
 filter lists them, each with **Reopen**; the archive button next to the filters closes every conversation without
-unread messages ("Close all read"). The full-page chat has a *Closed* link and a Close / Reopen button per row
+unread messages ("Close all read"; 2.18.1: except channels nobody has written in yet). The full-page chat has a *Closed* link and a Close / Reopen button per row
 (`data-nowo-chat-archive` / `data-nowo-chat-unarchive="<uuid>"`, handled by the dock's script).
 
 **Mute (1.24).** The bell in a conversation's header mutes it for the person until they unmute it: no Web Push, no

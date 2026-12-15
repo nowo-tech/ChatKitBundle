@@ -32,4 +32,28 @@ final class ChatWebUrlsTest extends TestCase
             self::assertFalse(ChatWebUrls::isAcceptable($url), $url);
         }
     }
+
+    /**
+     * 2.18.1 (audit ZKA-L1): no backslash, an ASCII (punycode) host, no Unicode control, format or separator character.
+     */
+    public function testLookAlikeAndInvisibleCharactersAreRefused(): void
+    {
+        foreach ([
+            'https://evil.example\\good.example',
+            'https://good.example/a\\b',
+            "https://\u{0430}\u{0440}\u{0440}\u{04CF}\u{0435}.com/",
+            "https://good.example/\u{202E}moc.live",
+            "https://good.example/\u{2028}x",
+            "https://good.example/\u{0085}x",
+            "https://good.example/\u{200B}x",
+            "https://good.example/\u{00A0}x",
+            "https://good.example/\xC3",
+        ] as $url) {
+            self::assertFalse(ChatWebUrls::isAcceptable($url), $url);
+        }
+        // Punycode hosts and non-ASCII paths stay valid; a `@` after the host never changes it (documented in PHPDoc).
+        foreach (['https://xn--80ak6aa92e.com/', "https://good.example/caf\u{00E9}", 'https://good.example#@evil.example', 'https://good.example/#@evil.example', 'https://good.example/?to=@evil.example'] as $url) {
+            self::assertTrue(ChatWebUrls::isAcceptable($url), $url);
+        }
+    }
 }

@@ -32,6 +32,13 @@ final class ChatChannelOpeningEventTest extends TestCase
         self::assertSame($scope, $event->scope);
     }
 
+    public function testTheOriginDefaultsToOpen(): void
+    {
+        $channel = new ChatChannel('project:x', 'Acme');
+        self::assertSame(ChatChannelOpeningEvent::ORIGIN_OPEN, (new ChatChannelOpeningEvent($channel, new TestUser('Ana')))->origin);
+        self::assertSame('list', (new ChatChannelOpeningEvent($channel, new TestUser('Ana'), ChatChannelOpeningEvent::ORIGIN_LIST))->origin);
+    }
+
     public function testDenyRecordsTheReasonAndStopsTheOtherListeners(): void
     {
         $user  = new TestUser('Ana');

@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.18.1](#to-2181)
 - [To 2.18.0](#to-2180)
 - [To 2.17.0](#to-2170)
 - [To 2.16.0](#to-2160)
@@ -124,6 +125,32 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.18.1
+
+From **2.18.0**. A patch release. **No migration**, no new dependency, no configuration.
+
+- **Channels show before their first message.** The conversation lists (web page and dock, JSON API, client API `GET
+  conversations`, `ChatQueryInterface::conversationsFor()`) now create the conversation row of every channel
+  `channelsFor()` offers and `canUse()` allows, so lists (and tests of yours that count or index them) also hold the
+  user's empty channels, with `unread` 0 and `lastMessage` null, ordered by creation time. **One-time effect after the
+  upgrade:** the first list of each person backfills their existing empty channels "now", so those channels show at the
+  top of that list once; they move down as soon as other conversations get newer messages. "Close all read" never
+  closes a channel nobody has written in yet. `ChatChannelOpeningEvent` therefore also runs on a list, with the viewer as its
+  user: a `deny()` there leaves the channel out of that list without an error, and the next list asks again. **For
+  listeners:** the event now has `$origin` (`ChatChannelOpeningEvent::ORIGIN_OPEN` = `open`, someone opens the channel;
+  `ORIGIN_LIST` = `list`, a list is read; `create` / `import` are reserved for 2.19). A listener that counts, charges or
+  limits channels (a plan quota) **must check `$origin`**: on `list` nobody asked for the channel, the event may come
+  for up to 100 channels in one list and again on every list for a channel you keep denying, so do not take locks or
+  charge there (return early, or deny without side effects). Count conversation rows, not events.
+- **Opt-out.** `channels.create_on_list: false` (env-only, per profile) restores the 2.18.0 behaviour: a list writes
+  nothing, and a channel without a conversation row shows once someone opens it.
+- **Client API `webUrl`.** A URL with a backslash, a Unicode control / format / separator character or a non-ASCII host
+  is now dropped (`webUrl: null`): return internationalised hosts in punycode.
+- **Card batch handlers.** `ChatCardActionBatchHandlerInterface::allowedActions()` is documented as
+  `array<array-key, list<string>>` (decimal card ids are int keys, as PHP always made them): if PHPStan checks your
+  implementation, widen its `@param` the same way.
+- **Full-page chat.** `/chat/{uuid}?focus=composer` focuses the composer (e.g. redirect there after creating a channel).
 
 ## To 2.18.0
 

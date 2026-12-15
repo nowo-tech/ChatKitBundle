@@ -13,6 +13,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
 use function assert;
+use function min;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -87,7 +88,8 @@ final class ChatApiQueryCountTest extends DatabaseTestCase
 
         /** @var array<string, list<mixed>> $data */
         $data = json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR);
-        self::assertCount($rows, $data[$listKey], 'every seeded row is listed');
+        // 2.18.1: the conversation list also holds the empty Acme channel the viewer belongs to (within its 50 rows).
+        self::assertCount($listKey === 'conversations' ? min($rows + 1, 50) : $rows, $data[$listKey], 'every seeded row is listed');
         $this->lastQueries = $counter->queries();
 
         return $counter->count();
