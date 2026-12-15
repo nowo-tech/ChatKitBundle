@@ -13,6 +13,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentRefused;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
 use Nowo\ChatKitBundle\Card\ChatCards;
+use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
@@ -171,6 +172,7 @@ final class ChatApiController extends AbstractController
         private readonly ?ChatAttachments $attachments = null,
         private readonly ?ChatAttachmentViews $attachmentViews = null,
         private readonly ?ChatChannelConversations $channelConversations = null,
+        private readonly ?ChatChannels $ownedChannels = null,
     ) {
     }
 
@@ -1718,6 +1720,8 @@ final class ChatApiController extends AbstractController
             $status,
         );
         $summary['canPin'] = $this->access->canPin($conversation, $user);
+        // 2.19 (spec 010, Beacon condition 1): `{uuid, visibility, archived, myRole}` of a ChatKit-owned channel, else null.
+        $summary['channel'] = $conversation->isChannel() ? $this->ownedChannels?->blockFor($conversation, $user) : null;
         if ($conversation->isSupportDraft() && $this->owns($conversation, $user)) {
             // The requester's draft: the topic question (or "continue or new?") and their earlier tickets.
             $summary['intake'] = $this->tickets->intake($user);

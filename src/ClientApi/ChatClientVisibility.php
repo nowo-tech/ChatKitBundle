@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\ClientApi;
 
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Model\ChatClientConversationRef;
@@ -27,11 +28,13 @@ final readonly class ChatClientVisibility
      * @param ChatVoter $voter The web UI's rules
      * @param ChatAccess $access The peer of a direct conversation
      * @param ChatClientApiGuard $guard The host's context policy
+     * @param ChatOwnedChannels|null $ownedChannels 2.19: a ChatKit-owned channel is in the context its scope maps to
      */
     public function __construct(
         private ChatVoter $voter,
         private ChatAccess $access,
         private ChatClientApiGuard $guard,
+        private ?ChatOwnedChannels $ownedChannels = null,
     ) {
     }
 
@@ -52,6 +55,12 @@ final readonly class ChatClientVisibility
         $policy = $this->guard->contexts();
         if (!$policy instanceof ChatClientContextPolicyInterface || $call->contextKey === null) {
             return true;
+        }
+        // 2.19 (spec 010, amendment B): a ChatKit-owned channel belongs to the context ChatChannelPolicyInterface::contextOf()
+        // maps its scope to (scopes and contexts are never assumed equal); the host's context policy is not asked.
+        $key = $conversation->isChannel() ? (string) $conversation->getChannelKey() : null;
+        if ($key !== null && $this->ownedChannels?->enabled() === true && $this->ownedChannels->owns($key)) {
+            return $this->ownedChannels->contextOfKey($key) === $call->contextKey;
         }
 
         return $policy->includes($call->principal, $call->contextKey, $this->reference($conversation, $user));
