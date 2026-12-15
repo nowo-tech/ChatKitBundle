@@ -331,6 +331,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   group port, a channel admin role), their coexistence with `ChatChannelSourceInterface` channels and the import of
   host channels, the client API v1 routes, explore / join, the conversation header slot and the owner questions
   Q-A-1..16. Nothing is implemented yet.
+- **Spec 011: Import API (Slack import, planned for 2.21).** `specs/011-import-api/` describes the host-side
+  `ChatImportInterface` facade (no HTTP) that imports Slack history into ChatKit-owned channels: external keys and an
+  import mapping table, guest authors without accounts, original timestamps, thread replies whose parent comes later,
+  reactions, files through the storage port with host quota, pins, no side effects, a read floor so history starts
+  read, chunked idempotent resumable upserts, the seal system line and count-only audit events, GDPR, concurrency,
+  limits, the DDL, the tests plan and the owner questions Q-I-1..20. Nothing is implemented yet.
 
 ## [2.18.0] - 2026-12-15
 
