@@ -76,6 +76,9 @@ tokens filtered per reader. It is off unless the host configures a principal res
   list: web page, dock, JSON API, `ChatQueryInterface::conversationsFor()`) includes every channel the caller may read
   today (`channelsFor()` and the VIEW rule), before its first message and without a participant row: `unread` 0,
   `lastMessage` null. Access, the context filter, `archived` / `closed`, the cursor and the unread totals are unchanged.
+  "Close all read" never closes a channel nobody has written in. `ChatChannelOpeningEvent::$origin` (`open` | `list`;
+  `create` / `import` reserved for 2.19) lets quota listeners skip list reads; `channels.create_on_list: false`
+  (env-only) turns the creation on lists off.
 - **FR-CAPI-018** (2.18.1, audit ZKA-L1): `webUrl` also refuses a backslash, Unicode control / format / separator
   characters, invalid UTF-8 and a non-ASCII host (punycode only); a `@` after the host is accepted. ZKA-I2: `422` is
   documented on close / reopen.

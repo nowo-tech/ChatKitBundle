@@ -191,6 +191,7 @@ final readonly class ChatService implements ChatServiceInterface
      *
      * @param ChatUserInterface $actor The user the channel is resolved for (the opening event's user)
      * @param ChatChannel $channel The application channel
+     * @param string $origin The opening event's origin (ChatChannelOpeningEvent::ORIGIN_*; the lists pass `list`)
      *
      * @throws ChatChannelDeniedException When a listener refuses to create it; nothing is written
      * @throws LogicException When the channel key breaks the ChatChannelKey format rule; nothing is written
@@ -199,11 +200,11 @@ final readonly class ChatService implements ChatServiceInterface
      *
      * @return ChatConversation The channel conversation
      */
-    public function channelConversation(ChatUserInterface $actor, ChatChannel $channel): ChatConversation
+    public function channelConversation(ChatUserInterface $actor, ChatChannel $channel, string $origin = ChatChannelOpeningEvent::ORIGIN_OPEN): ChatConversation
     {
         ChatChannelKey::assertValid($channel->key);
 
-        return $this->conversations->findChannel($channel->key) ?? $this->createChannel($actor, $channel);
+        return $this->conversations->findChannel($channel->key) ?? $this->createChannel($actor, $channel, $origin);
     }
 
     /**
@@ -1277,7 +1278,7 @@ final readonly class ChatService implements ChatServiceInterface
      * @throws ChatChannelDeniedException When a listener refused and the channel still does not exist
      * @throws UniqueConstraintViolationException When another opening won and its row cannot be read here (a caller's own transaction on a repeatable read)
      */
-    private function createChannel(ChatUserInterface $actor, ChatChannel $channel): ChatConversation
+    private function createChannel(ChatUserInterface $actor, ChatChannel $channel, string $origin): ChatConversation
     {
         // A listener's `SELECT … FOR UPDATE` lasts until this commit. The connection's transaction, not the
         // EntityManager's: that one flushes pending changes whatever happened (audit GZ-L2: a refusal never flushes
@@ -1288,8 +1289,8 @@ final readonly class ChatService implements ChatServiceInterface
         // nothing of this unit to flush or discard.
         $runner = ChatKitTransactionRunner::forConnection($this->entityManager->getConnection());
         // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
-        [$opening, $failure, $lost] = $runner->run(function () use ($actor, $channel): array {
-            $opening = new ChatChannelOpeningEvent($channel, $actor);
+        [$opening, $failure, $lost] = $runner->run(function () use ($actor, $channel, $origin): array {
+            $opening = new ChatChannelOpeningEvent($channel, $actor, $origin);
             try {
                 $this->events?->dispatch($opening);
             } catch (Throwable $thrown) {

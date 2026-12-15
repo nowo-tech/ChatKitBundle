@@ -326,7 +326,8 @@ final class ChatApiController extends AbstractController
     }
 
     /**
-     * 1.10: "Close all read" — closes every conversation of the caller's list without unread messages.
+     * 1.10: "Close all read" — closes every conversation of the caller's list without unread messages. 2.18.1: never a
+     * channel nobody has written in yet (listed since 2.18.1), or every new channel would be hidden without a word.
      *
      * @param Request $request The request (CSRF header)
      *
@@ -344,7 +345,10 @@ final class ChatApiController extends AbstractController
         $ids      = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
         $unread   = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
         [$closed] = $this->participantStates($user, $ids);
-        $read     = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => ($unread[(int) $conversation->getId()] ?? 0) === 0 && !isset($closed[(int) $conversation->getId()])));
+        $latest   = $this->messages->findLatestByConversationIds($ids);
+        $read     = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => ($unread[(int) $conversation->getId()] ?? 0) === 0
+            && !isset($closed[(int) $conversation->getId()])
+            && (!$conversation->isChannel() || isset($latest[(int) $conversation->getId()]))));
         $this->chat->archive($user, $read, true);
         $this->notifier->listChanged($user);
 

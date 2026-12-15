@@ -59,6 +59,7 @@ final class ChatChannelOpeningTest extends DatabaseTestCase
 
         self::assertCount(1, $heard->events);
         self::assertSame(TestChannelProvider::KEY, $heard->events[0]->channelKey);
+        self::assertSame(ChatChannelOpeningEvent::ORIGIN_OPEN, $heard->events[0]->origin, '2.18.1: an opening, not a list');
         self::assertSame('project', $heard->events[0]->scope);
         self::assertSame($ana->getChatPublicId(), $heard->events[0]->user->getChatPublicId());
         $this->em->clear();

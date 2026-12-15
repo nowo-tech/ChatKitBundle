@@ -376,7 +376,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   ordered by its creation time. Access is unchanged (only channels the viewer may read; the client API's context
   filter still applies); `archived` / `closed`, pagination (only the first page creates rows, so nothing lands above
   a cursor) and the unread totals stay as they were. A refused opening leaves that channel out of the list without an
-  error. Existing channels are backfilled lazily, at most 100 per list call.
+  error. Existing channels are backfilled lazily, at most 100 per list call. "Close all read" never closes a channel
+  nobody has written in yet. `ChatChannelOpeningEvent::$origin` (`open`, `list`; `create` / `import` reserved) tells
+  listeners why the row is created (a quota listener skips `list`); `channels.create_on_list: false` (env-only) turns
+  the creation on lists off.
 - **`?focus=composer` on the full-page chat (2.18.1).** `/chat/{uuid}?focus=composer` focuses the composer once the
   conversation is shown, as picking it from the list does, unless a modal dialog is open or focus is already elsewhere;
   the parameter is then removed from the address.
