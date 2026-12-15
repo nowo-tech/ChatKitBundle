@@ -340,11 +340,11 @@ final readonly class ChatChannelManager
         if (count($people) + count($groups) > $this->maxRulesPerRequest) {
             throw new ChatChannelActionException('too_many_rules', 422, ['max' => $this->maxRulesPerRequest]);
         }
-        $replayed                       = $idempotencyKey !== null && $this->claimed($actor, $idempotencyKey, (string) $requestHash);
-        $persons                        = $this->people($actor, $people, $channel->getScopeKey());
-        $refs                           = $this->groups($actor, $groups, $channel->getScopeKey());
-        $before                         = $this->owned->members($channel);
-        [$capacity, $added, $unchanged] = $this->write(function () use ($actor, &$channel, $persons, $refs, $idempotencyKey, $requestHash, $replayed): array {
+        $replayed                                  = $idempotencyKey !== null && $this->claimed($actor, $idempotencyKey, (string) $requestHash);
+        $persons                                   = $this->people($actor, $people, $channel->getScopeKey());
+        $refs                                      = $this->groups($actor, $groups, $channel->getScopeKey());
+        $before                                    = $this->owned->members($channel);
+        [$capacity, $added, $unchanged, $replayed] = $this->write(function () use ($actor, &$channel, $persons, $refs, $idempotencyKey, $requestHash, $replayed): array {
             $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
             if ($channel->isArchived()) {
                 throw new ChatChannelActionException('archived', 409);
@@ -379,7 +379,8 @@ final readonly class ChatChannelManager
                 $this->line($channel, $actor, $capacity, 'added', ['count' => (string) count($added)], $now);
             }
 
-            return [$capacity, $added, $unchanged];
+            // The claim lost above is reported as a replay (returned: the closure holds a copy of $replayed).
+            return [$capacity, $added, $unchanged, $replayed];
         });
         $this->after($channel, $actor, $capacity, $origin, array_map(fn (ChatChannelRule $rule): array => [ChatChannelChange::MemberAdded, $this->ruleDetails($rule)], $added), $before);
 

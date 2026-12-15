@@ -1249,15 +1249,11 @@ final readonly class ChatClientApiController
         return $this->ownedChannels?->enabled() === true && $this->guard->writes();
     }
 
-    /** 2.19: whether the caller may create a channel in a scope of the request's context. */
+    /** 2.19: whether the caller may create a channel in a scope of the request's context (after channelManagement()). */
     private function canCreateChannel(ChatClientCall $call): bool
     {
-        $channels = $this->ownedChannels;
-        if (!$channels instanceof ChatChannels) {
-            return false;
-        }
-        foreach ($channels->scopes($call->principal->user, null, $call->contextKey)['scopes'] as $scope) {
-            if ($scope['canCreate'] && ($call->contextKey === null || $channels->contextOf($scope['key']) === $call->contextKey)) {
+        foreach ($this->ownedChannels?->scopes($call->principal->user, null, $call->contextKey)['scopes'] ?? [] as $scope) {
+            if ($scope['canCreate'] && ($call->contextKey === null || $this->ownedChannels->contextOf($scope['key']) === $call->contextKey)) {
                 return true;
             }
         }
