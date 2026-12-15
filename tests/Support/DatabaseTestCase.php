@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use PHPUnit\Framework\TestCase;
 use Psr\Cache\CacheItemPoolInterface;
+use RuntimeException;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
@@ -18,7 +19,13 @@ use Symfony\Component\HttpFoundation\Session\Storage\MockArraySessionStorage;
 use Twig\Environment;
 
 use function assert;
+use function ltrim;
+use function parse_url;
+use function preg_match;
 use function preg_replace;
+use function sprintf;
+
+use const PHP_URL_PATH;
 
 /**
  * Boots the test kernel on in-memory SQLite with the full schema (bundle entities + test user).
@@ -36,10 +43,29 @@ abstract class DatabaseTestCase extends TestCase
         $em = $this->kernel->getContainer()->get(TestKernel::ENTITY_MANAGER_ALIAS);
         assert($em instanceof EntityManagerInterface);
         $this->em = $em;
-        (new SchemaTool($em))->createSchema($em->getMetadataFactory()->getAllMetadata());
+        $tool     = new SchemaTool($em);
+        $url      = TestKernel::databaseUrl();
+        if ($url !== null && $this->runsOnServerDatabase()) {
+            // 2.19.1: a server database (CHAT_KIT_RACE_DATABASE_URL) is emptied first; only a throwaway one is accepted.
+            $database = ltrim((string) parse_url($url, PHP_URL_PATH), '/');
+            if (preg_match('/(?:^|_)(?:test|race|throwaway)(?:_|$)/', $database) !== 1) {
+                throw new RuntimeException(sprintf('Refusing to use database "%s": setup drops everything in it.', $database));
+            }
+            $tool->dropDatabase();
+        }
+        $tool->createSchema($em->getMetadataFactory()->getAllMetadata());
         $cache = $this->kernel->getContainer()->get('cache.app');
         assert($cache instanceof CacheItemPoolInterface);
         $cache->clear();
+    }
+
+    /**
+     * 2.19.1: whether the test may run on the server database of CHAT_KIT_RACE_DATABASE_URL (the CI database matrix);
+     * setUp() then drops everything in it before creating the schema.
+     */
+    protected function runsOnServerDatabase(): bool
+    {
+        return false;
     }
 
     /**
