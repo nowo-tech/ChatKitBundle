@@ -671,7 +671,7 @@ ticket page on `canViewTicket()`, and the inbox's own thread view on `ticket()`.
 | Kind | Who | Notes |
 | --- | --- | --- |
 | Direct | two people the policy allows | Stays readable for both when the policy stops allowing it; writable again only if allowed (or replying to a support agent). |
-| Channel | everyone `canUse()` allows | One per key. |
+| Channel | everyone `canUse()` allows | One per key. 2.18.1: listed (web list, JSON API, client API, `conversationsFor()`) as soon as `channelsFor()` offers it and `canUse()` allows it, before its first message: the lists create the missing conversation row (`ChatChannelOpeningEvent` first, no participant row; unread 0, no last message). |
 | Support | the owner and every support agent | Agents resolve; the owner's next message reopens it. |
 
 Messages: Markdown rendered and sanitised on the server (escape first, closed tag set, http(s) links only). The author
@@ -800,6 +800,10 @@ without JavaScript. The floating dock hides while the page is mounted.
 
 - `/chat/{uuid}` opens that conversation; picking another one updates the address (`history.pushState`), Back / Forward
   show the previous one; `/chat/?archived=1` starts on **Closed**.
+- 2.18.1: `/chat/{uuid}?focus=composer` also puts the focus in the composer once the conversation is shown, as picking
+  it from the list does (e.g. redirect there right after your page created a channel). It never steals focus: nothing
+  happens while a modal dialog is open or when the person already moved focus elsewhere. The parameter is removed from
+  the address (`history.replaceState`), so a reload or Back does not focus again.
 - Phones (≤ 768px): one column, the list or the conversation with a back button.
 - Page mode needs the dock on the page: include `dock.html.twig` in the layout (as on every signed-in page). The
   bundle's `nowo-chat.js` starts it automatically. A host that mounts the dock itself keeps calling `mount(root)` (it
@@ -1047,9 +1051,15 @@ the events are deprecated since 2.0 and removed in 3.0.
 
 ### Refusing to open a channel
 
-`ChatChannelOpeningEvent` (1.21) runs in `ChatService::openChannel()`, the only place a channel conversation is created,
-after the access check and before anything is written. It runs only when the conversation does not exist yet: a channel
-already in use always opens.
+`ChatChannelOpeningEvent` (1.21) runs in `ChatService::openChannel()` and (2.18.1) `ChatService::channelConversation()`,
+the only places a channel conversation is created, after the access check and before anything is written. It runs only
+when the conversation does not exist yet: a channel already in use always opens.
+
+2.18.1: the conversation lists (web page and dock, JSON API, client API `GET conversations` first page,
+`ChatQueryInterface::conversationsFor()` first page) create the missing rows of the channels `channelsFor()` offers and
+`canUse()` allows (at most 100 per list call), so a channel whose members come from its audience is listed before
+anyone posts. The event therefore also runs on a list, with the viewer as its user: a refusal there just leaves the
+channel out of that list (no error), and the next list asks again. Existing installations backfill lazily this way.
 
 ```php
 #[AsEventListener]

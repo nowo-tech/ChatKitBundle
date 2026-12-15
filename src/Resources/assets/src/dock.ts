@@ -163,6 +163,8 @@ export class ChatDock implements ThreadHost {
   private readonly mobileQuery: MediaQueryList;
   /** 1.13: page mode (the full-page chat), or null for the floating dock. */
   private readonly page: PageMode | null;
+  /** 2.18.1: page mode opened with `?focus=composer`: the conversation whose composer takes focus once shown. */
+  private pendingFocus: string | null = null;
   /** 1.25: the grouped sidebar (page mode with `sidebar.page`, the dock with `sidebar.dock`), or null: the 1.24 list. */
   private readonly sidebar: ChatSidebarView | null;
   /** 1.25: the sidebar action that opened the dialog last (its focus comes back after the sidebar reloads). */
@@ -302,7 +304,14 @@ export class ChatDock implements ThreadHost {
       this.setFilter('archived');
     }
     // Every history entry of the page knows its conversation: Back / Forward show it again (popstate).
-    window.history.replaceState({ ...(window.history.state as object | null), [PAGE_STATE_KEY]: current }, '');
+    // 2.18.1: `?focus=composer` (e.g. right after the host created a channel) focuses the composer once the conversation
+    // is shown, as opening it from the list does; the parameter leaves the address so a reload or Back does not repeat it.
+    const address = new URL(window.location.href);
+    if (address.searchParams.get('focus') === 'composer') {
+      this.pendingFocus = current === '' ? null : current;
+      address.searchParams.delete('focus');
+    }
+    window.history.replaceState({ ...(window.history.state as object | null), [PAGE_STATE_KEY]: current }, '', `${address.pathname}${address.search}${address.hash}`);
     return { element, app, thread, empty, hidden, active: current === '' ? null : current };
   }
 
@@ -676,6 +685,20 @@ export class ChatDock implements ThreadHost {
     }
     signal.addEventListener('abort', () => this.setOverlaySuppressed(false, mode));
     apply();
+  }
+
+  /**
+   * 2.18.1 (`?focus=composer`): focuses the composer, unless a modal dialog is open or the person already moved focus
+   * somewhere else on the page (no focus steal).
+   *
+   * @param view The conversation shown.
+   */
+  private focusRequested(view: ThreadView): void {
+    const active = document.activeElement;
+    if (this.modalOutside() || this.root.querySelector('dialog[open]') !== null || (active !== null && active !== document.body && !view.element.contains(active))) {
+      return;
+    }
+    view.focusComposer();
   }
 
   /** A modal `<dialog>` or a shown `[aria-modal="true"]` element outside the dock root (1.17 watcher). */
@@ -1872,6 +1895,12 @@ export class ChatDock implements ThreadHost {
     this.syncReserve();
     // New windows are attached now: show their latest messages.
     created.forEach((view) => view.scrollToLatest());
+    // 2.18.1 (`?focus=composer`): the deep-linked conversation's composer, once it is attached.
+    const focused = this.pendingFocus === null ? undefined : created.find((view) => view.element.dataset.uuid === this.pendingFocus);
+    if (focused !== undefined) {
+      this.pendingFocus = null;
+      this.focusRequested(focused);
+    }
     this.renderBadge();
   }
 

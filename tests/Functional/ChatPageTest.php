@@ -62,7 +62,8 @@ final class ChatPageTest extends DatabaseTestCase
         $crawler = $this->client->request(Request::METHOD_GET, '/chat/');
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
         self::assertSame('Messages', $crawler->filter('title')->text());
-        self::assertSame(['Luis'], $crawler->filter('.nowo-chat-page__row-title')->each(static fn ($node): string => $node->text()));
+        // 2.18.1: the Acme channel Ana belongs to is listed before its first message (on top: created by this list).
+        self::assertSame(['#Acme', 'Luis'], $crawler->filter('.nowo-chat-page__row-title')->each(static fn ($node): string => $node->text()));
         self::assertCount(1, $crawler->filter('.nowo-chat-page__row.is-unread'));
         self::assertSame('Pick a conversation.', $crawler->filter('.nowo-chat-page__thread .nowo-chat-page__empty')->text());
         // 1.13 page mode: the element the dock script renders into; no conversation open, not the "Closed" filter.
@@ -153,7 +154,7 @@ final class ChatPageTest extends DatabaseTestCase
         $this->client->loginUser($ana);
         $crawler = $this->client->request(Request::METHOD_GET, '/chat/' . $dm->getUuid());
         self::assertSame(200, $this->client->getResponse()->getStatusCode());
-        self::assertSame('Removed by a moderator', $crawler->filter('.nowo-chat-page__row-preview')->text());
+        self::assertSame('Removed by a moderator', $crawler->filter('.nowo-chat-page__row-preview')->last()->text(), 'the direct row, after the 2.18.1 empty channel');
         self::assertSame(
             ['This message was deleted', 'Removed by a moderator'],
             $crawler->filter('.nowo-chat-bubble--deleted')->each(static fn ($node): string => $node->text()),

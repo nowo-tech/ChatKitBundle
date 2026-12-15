@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatActorResolver;
 use Nowo\ChatKitBundle\Security\ChatVoter;
+use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
@@ -60,6 +61,7 @@ final readonly class ChatQuery implements ChatQueryInterface
      * @param ChatActorResolver $actors Users by public id
      * @param ClockInterface $clock Mute and close state at read time
      * @param ChatMarkdownRenderer|null $markdown Renders the HTML of the message views; null keeps the stored render
+     * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the first page
      */
     public function __construct(
         private ChatConversationRepository $conversations,
@@ -71,6 +73,7 @@ final readonly class ChatQuery implements ChatQueryInterface
         private ChatActorResolver $actors,
         private ClockInterface $clock = new Clock(),
         private ?ChatMarkdownRenderer $markdown = null,
+        private ?ChatChannelConversations $channelConversations = null,
     ) {
     }
 
@@ -83,8 +86,13 @@ final readonly class ChatQuery implements ChatQueryInterface
         if (!$actor instanceof ChatUserInterface || !$this->access->isReachable($actor)) {
             return [];
         }
-        $kinds = array_values(array_filter($kinds, static fn (string $kind): bool => in_array($kind, self::KINDS, true)));
-        $keys  = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($actor));
+        $kinds    = array_values(array_filter($kinds, static fn (string $kind): bool => in_array($kind, self::KINDS, true)));
+        $channels = $this->channels->channelsFor($actor);
+        if (!$before instanceof DateTimeImmutable) {
+            // 2.18.1: a channel the user may read is listed before its first message (no participant row needed).
+            $this->channelConversations?->ensure($actor, $channels);
+        }
+        $keys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
         // Participant rows outlive access (left channel, demoted agent): only what the user may read today.
         $list = array_values(array_filter(
             $this->conversations->findListForUser($actor, $keys, $this->access->isSupportAgent($actor), $this->clamp($limit), $before),

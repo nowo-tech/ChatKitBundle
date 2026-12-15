@@ -157,9 +157,9 @@ final readonly class ChatService implements ChatServiceInterface
     }
 
     /**
-     * Returns the channel's conversation (created on first use) and makes sure the actor has a participant row. This is
-     * the only place a channel conversation is created: ChatChannelOpeningEvent (1.21) runs before it, in the same
-     * transaction, once per attempt, and a channel already in use always opens.
+     * Returns the channel's conversation (created on first use) and makes sure the actor has a participant row. Channel
+     * conversations are created only here and in channelConversation() (2.18.1, the lists): ChatChannelOpeningEvent
+     * (1.21) runs before it, in the same transaction, once per attempt, and a channel already in use always opens.
      *
      * @param ChatUserInterface $actor The user who opens it
      * @param ChatChannel $channel The application channel
@@ -171,8 +171,7 @@ final readonly class ChatService implements ChatServiceInterface
      */
     public function openChannel(ChatUserInterface $actor, ChatChannel $channel): ChatConversation
     {
-        ChatChannelKey::assertValid($channel->key);
-        $conversation = $this->conversations->findChannel($channel->key) ?? $this->createChannel($actor, $channel);
+        $conversation = $this->channelConversation($actor, $channel);
         // 1.28: the look-alike refusal before any write. 1.30: one unit of work; a membership another request of the
         // same person wrote first is read instead (the insert runs in a savepoint: nothing else is undone, audit QD-M2).
         $this->checkMember($conversation, $actor);
@@ -183,6 +182,28 @@ final readonly class ChatService implements ChatServiceInterface
 
             return $conversation;
         });
+    }
+
+    /**
+     * 2.18.1: the channel's conversation, created when it does not exist yet (ChatChannelOpeningEvent first, exactly as
+     * openChannel()), without a participant row for the actor. Conversation lists call it (ChatChannelConversations) so
+     * a channel whose members come from its audience is listed before its first message. The caller checks access.
+     *
+     * @param ChatUserInterface $actor The user the channel is resolved for (the opening event's user)
+     * @param ChatChannel $channel The application channel
+     *
+     * @throws ChatChannelDeniedException When a listener refuses to create it; nothing is written
+     * @throws LogicException When the channel key breaks the ChatChannelKey format rule; nothing is written
+     * @throws UniqueConstraintViolationException When another creation won and its row cannot be read here (a caller's own transaction on a repeatable read)
+     * @throws TransientStorageFailure When the storage failed transiently (the connection is repaired; retry later)
+     *
+     * @return ChatConversation The channel conversation
+     */
+    public function channelConversation(ChatUserInterface $actor, ChatChannel $channel): ChatConversation
+    {
+        ChatChannelKey::assertValid($channel->key);
+
+        return $this->conversations->findChannel($channel->key) ?? $this->createChannel($actor, $channel);
     }
 
     /**

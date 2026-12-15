@@ -41,7 +41,8 @@ final class ChatPageUiKitTest extends DatabaseTestCase
         self::assertSame('Luis', $crawler->filter('title')->text());
         self::assertCount(1, $crawler->filter('main[data-nowo-ui-bundle="NowoChatKitBundle"]'));
         // Host override of nowo_chat_page_list; the thread still comes from the bundle.
-        self::assertSame('1 conversations', $crawler->filter('[data-host-list]')->text());
+        // 2.18.1: Luis and the empty Acme channel the viewer belongs to.
+        self::assertSame('2 conversations', $crawler->filter('[data-host-list]')->text());
         self::assertCount(1, $crawler->filter('.nowo-chat-page__thread .nowo-chat-page__composer'));
         self::assertStringContainsString('nowo-ui-btn--primary', (string) $crawler->filter('.nowo-chat-page__composer button')->attr('class'));
         // Chat assets once (in the head), dock included by the layout without its own copies.

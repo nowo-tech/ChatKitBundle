@@ -21,6 +21,8 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_filter;
+use function array_values;
 use function assert;
 
 use const JSON_THROW_ON_ERROR;
@@ -92,7 +94,8 @@ final class ChatDddHostTest extends DatabaseTestCase
         $this->em->clear();
         $csrf = $this->login('Luis');
         $list = $this->getJson('/chat/api/conversations');
-        self::assertSame([1, 'Ana'], [$list['unreadTotal'], $list['conversations'][0]['title']]);
+        // 2.18.1: the empty Acme channel the viewer belongs to is listed too (left out here).
+        self::assertSame([1, 'Ana'], [$list['unreadTotal'], array_values(array_filter($list['conversations'], static fn (array $row): bool => $row['kind'] !== 'channel'))[0]['title']]);
         $messages = $this->getJson('/chat/api/conversations/' . $conversation['uuid'] . '/messages')['messages'];
         self::assertSame([$ana->getChatPublicId(), false, true], [$messages[0]['authorUuid'], $messages[0]['mine'], $messages[0]['mentionsMe']]);
         $this->send(Request::METHOD_POST, '/chat/api/conversations/' . $conversation['uuid'] . '/read', $csrf, ['messageId' => $messages[0]['id']]);
