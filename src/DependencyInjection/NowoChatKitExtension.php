@@ -21,6 +21,11 @@ use Nowo\ChatKitBundle\Attachment\ChatSharedFiles;
 use Nowo\ChatKitBundle\Attachment\Message\RemoveChatAttachmentObjects;
 use Nowo\ChatKitBundle\Attachment\Message\ScanChatAttachment;
 use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
+use Nowo\ChatKitBundle\Channel\ChatChannelImporter;
+use Nowo\ChatKitBundle\Channel\ChatChannelManager;
+use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
+use Nowo\ChatKitBundle\Channel\ChatChannelResolver;
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentsInterface;
@@ -49,6 +54,7 @@ use Nowo\ChatKitBundle\Event\ChatMessageSentEvent;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\ChatUserReferenceInterface;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
+use Nowo\ChatKitBundle\Port\ChatChannelPort;
 use Nowo\ChatKitBundle\RuntimeSetting\RuntimeSettingRetentionPolicyProvider;
 use Nowo\ChatKitBundle\Search\ChatSearchSchemaListener;
 use Nowo\ChatKitBundle\SearchKit\ChatConversationSearchDefinition;
@@ -383,6 +389,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         // 1.33: the message context menu (null = UiKit's theme flag).
         $container->setParameter(Configuration::ALIAS . '.web_ui.message_context_menu', $profile['web_ui']['message_context_menu']);
         $this->registerClientApi($container, $profile['client_api'], $profile['realtime_events']);
+        $this->registerChannels($container, $profile['channels']);
         $this->registerAttachments($container, $profile['attachments']);
         $this->registerUnfurls($container, $profile['unfurls']);
         /** @var array{source: string, allowed_hosts: list<string>} $runtimeSettings */
@@ -633,6 +640,34 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         // 2.5: the write routes (deny by default: client_api.writes).
         $guard->setArgument('$writes', $clientApi['principal_resolver'] !== null && $clientApi['writes']);
         $container->setParameter(Configuration::ALIAS . '.client_api.writes', $clientApi['principal_resolver'] !== null && $clientApi['writes']);
+    }
+
+    /**
+     * 2.19 (spec 010): ChatKit-owned channels. Off, the store answers nothing and the routes answer 404; on, the
+     * resolver decorates the channel port (owned prefix first) and the host's policy, group source and import source are
+     * wired in.
+     *
+     * @param array{enabled: bool, key_prefix: string, policy: string|null, group_source: string|null, import_source: string|null, max_rules_per_request: int} $channels The processed `channels` options
+     */
+    private function registerChannels(ContainerBuilder $container, array $channels): void
+    {
+        foreach ($channels as $key => $value) {
+            $container->setParameter(Configuration::ALIAS . '.channels.' . $key, $value);
+        }
+        $container->getDefinition(ChatOwnedChannels::class)
+            ->setArgument('$enabled', $channels['enabled'])
+            ->setArgument('$prefix', $channels['key_prefix'])
+            ->setArgument('$policy', $channels['policy'] === null ? null : new Reference($channels['policy']))
+            ->setArgument('$groups', $channels['group_source'] === null ? null : new Reference($channels['group_source']));
+        $container->getDefinition(ChatChannelManager::class)
+            ->setArgument('$maxRulesPerRequest', $channels['max_rules_per_request']);
+        $container->getDefinition(ChatChannelImporter::class)
+            ->setArgument('$source', $channels['import_source'] === null ? null : new Reference($channels['import_source']));
+        if ($channels['enabled']) {
+            $container->register(ChatChannelResolver::class, ChatChannelResolver::class)
+                ->setDecoratedService(ChatChannelPort::class)
+                ->setArguments([new Reference('.inner'), new Reference(ChatOwnedChannels::class), new Reference(ChatChannelRequestMemo::class), new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
+        }
     }
 
     /**

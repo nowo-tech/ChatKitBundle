@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Security;
 
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -70,6 +72,7 @@ final class ChatVoter extends Voter
      * @param ChatMessageActions|null $menu 1.35: which message menu items are offered; null: SAVE, MARK_UNREAD and INFO are never granted
      * @param ChatMenuOptions|null $options 1.36: whether forward, threads and edit history are offered; null: FORWARD, THREAD and HISTORY are never granted
      * @param ChatEditHistory|null $history 1.36: who reads previous texts (author, moderators, the application's policy)
+     * @param ChatOwnedChannels|null $ownedChannels 2.19 (spec 010): the moderators of ChatKit-owned channels also MODERATE them
      */
     public function __construct(
         private readonly ChatAccess $access,
@@ -79,6 +82,7 @@ final class ChatVoter extends Voter
         private readonly ?ChatMessageActions $menu = null,
         private readonly ?ChatMenuOptions $options = null,
         private readonly ?ChatEditHistory $history = null,
+        private readonly ?ChatOwnedChannels $ownedChannels = null,
     ) {
     }
 
@@ -120,7 +124,7 @@ final class ChatVoter extends Voter
         return match ($attribute) {
             self::VIEW     => $this->canView($subject, $user),
             self::SEND     => $this->canSend($subject, $user),
-            self::MODERATE => !$subject->isDirect() && $this->access->isSupportAgent($user) && $this->canView($subject, $user),
+            self::MODERATE => !$subject->isDirect() && ($this->access->isSupportAgent($user) || $this->moderatesChannel($subject, $user)) && $this->canView($subject, $user),
             default        => $subject->isSupport() && $this->access->isSupportAgent($user), // RESOLVE
         };
     }
@@ -131,7 +135,8 @@ final class ChatVoter extends Voter
         if ($message->isDeleted()) {
             return false;
         }
-        $ownInWindow = $message->isAuthoredBy($user) && $message->isWithinEditWindow($this->clock->now());
+        // 2.19 (spec 010): a channel line names its actor as author, but it is nobody's message to edit or delete.
+        $ownInWindow = !$message->isSystem() && $message->isAuthoredBy($user) && $message->isWithinEditWindow($this->clock->now());
 
         return match ($attribute) {
             self::EDIT => $ownInWindow && !$message->isBuzz() && $this->canSend($conversation, $user),
@@ -150,6 +155,16 @@ final class ChatVoter extends Voter
             // 1.24: system lines take no reactions either.
             default => !$message->isBuzz() && !$message->isSystem() && $this->canSend($conversation, $user), // REACT
         };
+    }
+
+    /**
+     * 2.19 (spec 010): the host's moderator of a ChatKit-owned channel's scope.
+     */
+    private function moderatesChannel(ChatConversation $conversation, ChatUserInterface $user): bool
+    {
+        $row = $conversation->isChannel() ? $this->ownedChannels?->row((string) $conversation->getChannelKey()) : null;
+
+        return $row instanceof ChatChannel && $this->ownedChannels?->isModerator($user, $row) === true;
     }
 
     private function canView(ChatConversation $conversation, ChatUserInterface $user): bool

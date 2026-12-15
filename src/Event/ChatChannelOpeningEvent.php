@@ -28,10 +28,10 @@ final class ChatChannelOpeningEvent extends Event
      */
     public const string ORIGIN_LIST = 'list';
 
-    /** Reserved (2.19): the channel is being created explicitly. */
+    /** 2.19 (spec 010): a ChatKit-owned channel being created (ChatChannelManager::create()). */
     public const string ORIGIN_CREATE = 'create';
 
-    /** Reserved (2.19): the channel is being imported. */
+    /** 2.19 (spec 010): a host channel being imported by `nowo:chat:channels:import`. */
     public const string ORIGIN_IMPORT = 'import';
 
     /** The channel's stable key, such as `project:<uuid>`. */
@@ -51,7 +51,7 @@ final class ChatChannelOpeningEvent extends Event
         public readonly ChatChannel $channel,
         /** @deprecated since 2.0, use the id getters (a private entity manager does not manage this user); removed in 3.0 */
         public readonly ChatUserInterface $user,
-        /** 2.18.1: `open`, `list` (`create` and `import` are reserved for 2.19). */
+        /** 2.18.1: `open`, `list`; 2.19: `create`, `import` (ChatKit-owned channels). */
         public readonly string $origin = self::ORIGIN_OPEN,
     ) {
         $this->channelKey = $channel->key;

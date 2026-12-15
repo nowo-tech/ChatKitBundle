@@ -5911,3 +5911,81 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* 2.19 (spec 010): ChatKit-owned channels — Create channel and Channel settings dialogs. */
+.nowo-chat-channel__form {
+  display: grid;
+  gap: 0.5rem;
+}
+.nowo-chat-channel__label,
+.nowo-chat-channel__subtitle {
+  margin: 0.5rem 0 0;
+  font-weight: 600;
+  font-size: 0.875rem;
+}
+.nowo-chat-channel__name,
+.nowo-chat-channel__description,
+.nowo-chat-channel__search {
+  inline-size: 100%;
+  box-sizing: border-box;
+}
+.nowo-chat-channel__toggle {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+}
+.nowo-chat-channel__hint,
+.nowo-chat-channel__status {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--nowo-chat-muted, #5f6b7a);
+}
+.nowo-chat-channel__archived {
+  margin: 0 0 0.5rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 6px;
+  background: var(--nowo-chat-notice-bg, #fff4e5);
+}
+.nowo-chat-channel__results,
+.nowo-chat-channel__groups,
+.nowo-chat-channel__members,
+.nowo-chat-channel__chips {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-block-size: 12rem;
+  overflow-y: auto;
+}
+.nowo-chat-channel__chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  max-block-size: none;
+}
+.nowo-chat-channel__chip {
+  display: inline-flex;
+  gap: 0.25rem;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  background: var(--nowo-chat-chip-bg, #eef1f5);
+}
+.nowo-chat-channel__group,
+.nowo-chat-channel__member {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 2rem;
+}
+.nowo-chat-channel__role {
+  font-size: 0.75rem;
+  color: var(--nowo-chat-muted, #5f6b7a);
+}
+.nowo-chat-channel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}

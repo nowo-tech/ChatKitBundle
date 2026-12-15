@@ -1,0 +1,352 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Entity;
+
+use DateTimeImmutable;
+use Doctrine\ORM\Mapping as ORM;
+use Nowo\ChatKitBundle\Channel\ChatChannelName;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
+use Symfony\Component\Uid\Uuid;
+
+/**
+ * 2.19 (spec 010): a channel owned by ChatKit (name, description, visibility, archive for everyone); its members are
+ * its rules (ChatChannelRule). Its conversation is a `ConversationKind::Channel` row whose `channel_key` is
+ * `<channels.key_prefix><uuid>` (imported channels keep their host key), created in the same unit of work.
+ *
+ * `(scope_key, name_key)` is unique: `name_key` is the look-alike skeleton of the name (ChatChannelName), so two
+ * concurrent creates of `design-review` and `Design_Review` cannot both win. Archived channels keep their name.
+ */
+#[ORM\Entity(repositoryClass: ChatChannelRepository::class)]
+#[ORM\Table(name: 'nowo_chat_channel')]
+#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_uuid', columns: ['uuid'])]
+#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_conversation', columns: ['conversation_id'])]
+#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_name', columns: ['scope_key', 'name_key'])]
+#[ORM\Index(name: 'idx_nowo_chat_channel_explore', columns: ['scope_key', 'visibility', 'archived_at'])]
+class ChatChannel
+{
+    /** Longest description (characters). */
+    public const int DESCRIPTION_MAX_LENGTH = 250;
+
+    #[ORM\Id]
+    #[ORM\GeneratedValue]
+    #[ORM\Column]
+    private ?int $id = null;
+
+    #[ORM\Column(length: 36)]
+    private string $uuid;
+
+    #[ORM\Column(length: 60)]
+    private string $name;
+
+    #[ORM\Column(name: 'name_key', length: 240)]
+    private string $nameKey;
+
+    #[ORM\Column(length: self::DESCRIPTION_MAX_LENGTH, nullable: true)]
+    private ?string $description;
+
+    #[ORM\Column(length: 16, enumType: ChatChannelVisibility::class)]
+    private ChatChannelVisibility $visibility;
+
+    #[ORM\Column(name: 'archived_at', nullable: true)]
+    private ?DateTimeImmutable $archivedAt = null;
+
+    #[ORM\ManyToOne(targetEntity: ChatUserInterface::class)]
+    #[ORM\JoinColumn(name: 'archived_by_id', nullable: true, onDelete: 'SET NULL')]
+    private ?ChatUserInterface $archivedBy = null;
+
+    /** Whether a moderator (not an admin) archived it: the archived banner says "a moderator". */
+    #[ORM\Column(name: 'archived_by_moderator', options: ['default' => false])]
+    private bool $archivedByModerator = false;
+
+    #[ORM\ManyToOne(targetEntity: ChatUserInterface::class)]
+    #[ORM\JoinColumn(name: 'created_by_id', nullable: true, onDelete: 'SET NULL')]
+    private ?ChatUserInterface $createdBy;
+
+    #[ORM\Column(name: 'created_at')]
+    private DateTimeImmutable $createdAt;
+
+    #[ORM\Column(name: 'updated_at')]
+    private DateTimeImmutable $updatedAt;
+
+    /** Bumped by every settings change (`expectedVersion` of the edits). */
+    #[ORM\Column(options: ['default' => 1])]
+    private int $version = 1;
+
+    /** `archivedBy` as a reference (`doctrine.user_reference: id` / `string`). */
+    private ?string $archivedByRef = null;
+
+    /** `createdBy` as a reference (`doctrine.user_reference: id` / `string`). */
+    private ?string $createdByRef;
+
+    /**
+     * A new channel (unpersisted).
+     *
+     * @param ChatConversation $conversation Its conversation (`ConversationKind::Channel`)
+     * @param string $scopeKey The host scope
+     * @param string $name A name ChatChannelName::normalise() accepted
+     * @param string|null $description The description (at most DESCRIPTION_MAX_LENGTH characters)
+     * @param ChatChannelVisibility $visibility Public or private
+     * @param ChatUserInterface|null $createdBy The creator (audit only; grants nothing)
+     * @param DateTimeImmutable $now Creation time
+     * @param string|null $uuid A kept uuid (import); null for a new one
+     */
+    public function __construct(
+        #[ORM\OneToOne(targetEntity: ChatConversation::class)]
+        #[ORM\JoinColumn(name: 'conversation_id', nullable: false, onDelete: 'CASCADE')]
+        private ChatConversation $conversation,
+        #[ORM\Column(name: 'scope_key', length: 120)]
+        private string $scopeKey,
+        string $name,
+        ?string $description,
+        ChatChannelVisibility $visibility,
+        ?ChatUserInterface $createdBy,
+        DateTimeImmutable $now,
+        ?string $uuid = null,
+    ) {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->uuid         = $uuid ?? Uuid::v7()->toRfc4122();
+        $this->name         = $name;
+        $this->nameKey      = ChatChannelName::skeleton($name);
+        $this->description  = $description;
+        $this->visibility   = $visibility;
+        $this->createdBy    = $createdBy;
+        $this->createdByRef = ChatUserReferences::reference($createdBy);
+        $this->createdAt    = $now;
+        $this->updatedAt    = $now;
+    }
+
+    /**
+     * Doctrine identifier.
+     */
+    public function getId(): ?int
+    {
+        return $this->id;
+    }
+
+    /**
+     * Public id (`channel.uuid`).
+     */
+    public function getUuid(): string
+    {
+        return $this->uuid;
+    }
+
+    /**
+     * Its conversation.
+     */
+    public function getConversation(): ChatConversation
+    {
+        return $this->conversation;
+    }
+
+    /**
+     * Its conversation's channel key.
+     */
+    public function getKey(): string
+    {
+        return (string) $this->conversation->getChannelKey();
+    }
+
+    /**
+     * The host scope it belongs to.
+     */
+    public function getScopeKey(): string
+    {
+        return $this->scopeKey;
+    }
+
+    /**
+     * The name (without `#`).
+     */
+    public function getName(): string
+    {
+        return $this->name;
+    }
+
+    /**
+     * The look-alike skeleton of the name.
+     */
+    public function getNameKey(): string
+    {
+        return $this->nameKey;
+    }
+
+    /**
+     * The description; null when none.
+     */
+    public function getDescription(): ?string
+    {
+        return $this->description;
+    }
+
+    /**
+     * Public or private.
+     */
+    public function getVisibility(): ChatChannelVisibility
+    {
+        return $this->visibility;
+    }
+
+    /**
+     * Whether the channel is private.
+     */
+    public function isPrivate(): bool
+    {
+        return $this->visibility === ChatChannelVisibility::Private;
+    }
+
+    /**
+     * Archived for everyone since; null when not archived.
+     */
+    public function getArchivedAt(): ?DateTimeImmutable
+    {
+        return $this->archivedAt;
+    }
+
+    /**
+     * Whether the channel is archived for everyone.
+     */
+    public function isArchived(): bool
+    {
+        return $this->archivedAt instanceof DateTimeImmutable;
+    }
+
+    /**
+     * Who archived it (null when unknown, erased, or not archived).
+     */
+    public function getArchivedBy(): ?ChatUserInterface
+    {
+        return $this->archivedBy;
+    }
+
+    /**
+     * The stored reference of who archived it.
+     */
+    public function getArchivedByReference(): ?string
+    {
+        return $this->archivedByRef ?? ChatUserReferences::reference($this->archivedBy);
+    }
+
+    /**
+     * Whether a moderator archived it.
+     */
+    public function isArchivedByModerator(): bool
+    {
+        return $this->archivedByModerator;
+    }
+
+    /**
+     * The creator (null when unknown or erased).
+     */
+    public function getCreatedBy(): ?ChatUserInterface
+    {
+        return $this->createdBy;
+    }
+
+    /**
+     * The stored reference of the creator.
+     */
+    public function getCreatedByReference(): ?string
+    {
+        return $this->createdByRef ?? ChatUserReferences::reference($this->createdBy);
+    }
+
+    /**
+     * Creation time.
+     */
+    public function getCreatedAt(): DateTimeImmutable
+    {
+        return $this->createdAt;
+    }
+
+    /**
+     * Last settings change.
+     */
+    public function getUpdatedAt(): DateTimeImmutable
+    {
+        return $this->updatedAt;
+    }
+
+    /**
+     * The settings version.
+     */
+    public function getVersion(): int
+    {
+        return $this->version;
+    }
+
+    /**
+     * Renames the channel (the caller checked the name).
+     *
+     * @param string $name A name ChatChannelName::normalise() accepted
+     * @param DateTimeImmutable $now When
+     */
+    public function rename(string $name, DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->name = $name;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->nameKey = ChatChannelName::skeleton($name);
+        $this->changed($now);
+    }
+
+    /**
+     * Changes the description.
+     *
+     * @param string|null $description The description; null for none
+     * @param DateTimeImmutable $now When
+     */
+    public function describe(?string $description, DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->description = $description;
+        $this->changed($now);
+    }
+
+    /**
+     * Changes the visibility.
+     *
+     * @param ChatChannelVisibility $visibility Public or private
+     * @param DateTimeImmutable $now When
+     */
+    public function changeVisibility(ChatChannelVisibility $visibility, DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->visibility = $visibility;
+        $this->changed($now);
+    }
+
+    /**
+     * Archives the channel for everyone, or unarchives it.
+     *
+     * @param ChatUserInterface|null $by Who (null on unarchive, or unknown)
+     * @param bool $moderator Whether a moderator did it
+     * @param DateTimeImmutable|null $at Archived since; null to unarchive
+     * @param DateTimeImmutable $now When
+     */
+    public function archive(?ChatUserInterface $by, bool $moderator, ?DateTimeImmutable $at, DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->archivedAt = $at;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->archivedBy = $at instanceof DateTimeImmutable ? $by : null;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->archivedByRef = ChatUserReferences::reference($this->archivedBy);
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->archivedByModerator = $at instanceof DateTimeImmutable && $moderator;
+        $this->changed($now);
+    }
+
+    private function changed(DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->updatedAt = $now;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        ++$this->version;
+    }
+}

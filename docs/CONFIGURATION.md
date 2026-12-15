@@ -101,6 +101,12 @@ nowo_chat_kit:
 | `profiles.<name>.client_api.context_policy` | ?string | `null` | 2.4: service id of your `ChatClientContextPolicyInterface` (tenant per request). Needs `principal_resolver`. |
 | `profiles.<name>.client_api.token_revoker` | ?string | `null` | 2.4.1: service id of your `ChatClientTokenRevokerInterface`: `POST <prefix>/chat/v1/logout` revokes the presented token (only it). `null`: logout still answers 204 but only the client forgets the token (`me.features.serverLogout: false`). Needs `principal_resolver`. |
 | `profiles.<name>.client_api.writes` | bool | `false` | 2.5: the write routes (send, thread reply, reactions, edit and delete of one's own message) for tokens holding `chat:read` and `chat:write`. `false`: they answer 404 and `me.features.send` is `false`. Needs `principal_resolver`. |
+| `profiles.<name>.channels.enabled` | bool | `false` | 2.19 (spec 010): ChatKit-owned channels (create, settings, archive for everyone, leave, members). Needs `channels.policy` (the build fails otherwise). Off: the routes answer 404 and the two channel tables stay empty. |
+| `profiles.<name>.channels.key_prefix` | string | `chatkit:` | 2.19: conversation keys starting with it belong to ChatKit, never to your `ChatChannelSourceInterface`. 1 to 32 characters of `[a-z0-9_.-]` followed by `:` (Beacon: `channel:`, which keeps its keys on import). |
+| `profiles.<name>.channels.policy` | ?string | `null` | 2.19: service id of your `ChatChannelPolicyInterface` (scopes, scope → client context, who may create, moderators, the people picker). |
+| `profiles.<name>.channels.group_source` | ?string | `null` | 2.19: service id of your `ChatGroupSourceInterface` (groups as members; two-level picker). Without it only people are members. |
+| `profiles.<name>.channels.import_source` | ?string | `null` | 2.19: service id of your `ChatChannelImportSourceInterface` (`nowo:chat:channels:import`). |
+| `profiles.<name>.channels.max_rules_per_request` | int 1–500 | `50` | 2.19: most people and groups added in one request. |
 | `profiles.<name>.client_api.prefix` | string | `/api` | 2.4: the API answers at `<prefix>/chat/v1`. Empty or a lowercase path without a trailing slash. |
 | `profiles.<name>.client_api.context_header` | string | `X-Chat-Context` | 2.4: header naming the tenant (Beacon: `X-Beacon-Context`). |
 | `profiles.<name>.client_api.limits.per_ip_per_minute` | int ≥ 1 | `300` | 2.4: client API requests per IP (IPv6: per /64). |
@@ -433,6 +439,12 @@ default profile.
 | `unfurls.enabled` | bool | `false` | no | yes | `profiles.*.unfurls.enabled` | wiring or display switch, read when the container is built |
 | `unfurls.fetcher` | string | `null` | no | yes | `profiles.*.unfurls.fetcher` | wiring or display switch, read when the container is built |
 | `client_api.principal_resolver` | string | `null` | no | yes | `profiles.*.client_api.principal_resolver` | security control |
+| `channels.enabled` | bool | `false` | no | yes | `profiles.*.channels.enabled` | wiring or display switch, read when the container is built |
+| `channels.key_prefix` | string | `"chatkit:"` | no | yes | `profiles.*.channels.key_prefix` | wiring or display switch, read when the container is built |
+| `channels.policy` | string | `null` | no | yes | `profiles.*.channels.policy` | security control |
+| `channels.group_source` | string | `null` | no | yes | `profiles.*.channels.group_source` | security control |
+| `channels.import_source` | string | `null` | no | yes | `profiles.*.channels.import_source` | wiring or display switch, read when the container is built |
+| `channels.max_rules_per_request` | int | `50` | no | yes | `profiles.*.channels.max_rules_per_request` | wiring or display switch, read when the container is built |
 | `client_api.context_policy` | string | `null` | no | yes | `profiles.*.client_api.context_policy` | security control |
 | `client_api.token_revoker` | string | `null` | no | yes | `profiles.*.client_api.token_revoker` | security control |
 | `client_api.writes` | bool | `false` | no | yes | `profiles.*.client_api.writes` | security control |

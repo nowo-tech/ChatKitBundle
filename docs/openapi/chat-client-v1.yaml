@@ -609,6 +609,229 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/scopes:
+    get:
+      operationId: channelScopes
+      summary: Where the caller may create channels (2.19, only the request context)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { scopes: { type: array, items: { type: object, properties: { key: { type: string }, default: { type: boolean }, canCreate: { type: boolean } } } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels:
+    post:
+      operationId: channelCreate
+      summary: Creates a ChatKit-owned channel (2.19, chat:write; me.features.channelCreate)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelCreate' }
+      responses:
+        '201': { description: Created, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' }, replayed: { type: boolean } } } } } }
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' }, replayed: { type: boolean } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/people:
+    get:
+      operationId: channelPeople
+      summary: People the caller may add (2.19; the host decides who, ChatKit checks again)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: scope, in: query, required: false, schema: { type: string } }
+        - { name: channel, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { people: { type: array, items: { $ref: '#/components/schemas/ChannelPerson' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/groups:
+    get:
+      operationId: channelGroups
+      summary: Groups the caller may add, one level at a time (2.19, a project then its roles)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: scope, in: query, required: false, schema: { type: string } }
+        - { name: channel, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - { name: parentType, in: query, required: false, schema: { type: string } }
+        - { name: parentId, in: query, required: false, schema: { type: string } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { groups: { type: array, items: { $ref: '#/components/schemas/ChannelGroup' } } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/{uuid}:
+    get:
+      operationId: channel
+      summary: The channel settings and the permissions of the caller (2.19)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    patch:
+      operationId: channelUpdate
+      summary: Renames, describes or changes the visibility (2.19, admins and moderators; a stale version is 409 channel_conflict)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ChannelUpdate' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/{uuid}/archive:
+    post:
+      operationId: channelArchive
+      summary: Archives the channel for everyone (2.19)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: channelUnarchive
+      summary: Unarchives the channel (2.19)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/{uuid}/leave:
+    post:
+      operationId: channelLeave
+      summary: The caller leaves the channel (2.19; 409 last_admin, 422 leave_through_group)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean, const: true } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/{uuid}/members:
+    get:
+      operationId: channelMembers
+      summary: A page of the people and groups of the channel (2.19)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+        - { name: after, in: query, required: false, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { rules: { type: array, items: { $ref: '#/components/schemas/ChannelRule' } }, next: { type: [string, 'null'] } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: channelMembersAdd
+      summary: Adds people and groups (2.19; existing rules are reported unchanged)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, properties: { members: { $ref: '#/components/schemas/ChannelMembers' } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { added: { type: array, items: { $ref: '#/components/schemas/ChannelRule' } }, unchanged: { type: array, items: { type: string, format: uuid } }, replayed: { type: boolean } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/{uuid}/members/{ruleId}:
+    delete:
+      operationId: channelMemberRemove
+      summary: Removes a rule (2.19; removing the own person rule is a leave)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+        - { $ref: '#/components/parameters/RuleId' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { ok: { type: boolean, const: true } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/{uuid}/members/{ruleId}/role:
+    post:
+      operationId: channelMemberRole
+      summary: Promotes or demotes a person (2.19; 422 not_a_person, 409 last_admin)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/ChannelUuid' }
+        - { $ref: '#/components/parameters/RuleId' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, required: [role], properties: { role: { type: string, enum: [admin, member] } } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { rule: { $ref: '#/components/schemas/ChannelRule' } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /mentions:
     get:
       operationId: mentions
@@ -1069,6 +1292,17 @@ components:
       required: true
       description: The emoji, URL-encoded UTF-8 (one of me.reactions.accepted; at most 64 bytes decoded). Anything else is 422 invalid_reaction.
       schema: { type: string, maxLength: 64 }
+    ChannelUuid:
+      name: uuid
+      in: path
+      required: true
+      description: 2.19 — the public uuid of the channel (`channel.uuid`), not the one of its conversation.
+      schema: { type: string, format: uuid }
+    RuleId:
+      name: ruleId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1143,6 +1377,77 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    Channel:
+      type: object
+      description: 2.19 — a ChatKit-owned channel as the caller sees it. A moderator who archived it is never named.
+      properties:
+        uuid: { type: string, format: uuid }
+        key: { type: string }
+        conversationUuid: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        visibility: { type: string, enum: [public, private] }
+        archived: { type: boolean }
+        archivedAt: { type: [string, 'null'], format: date-time }
+        archivedBy: { type: [object, 'null'], description: '{name} or {moderator: true}' }
+        scope: { type: string }
+        version: { type: integer }
+        membersCount: { type: integer }
+        myRole: { type: [string, 'null'], enum: [admin, member, null] }
+        permissions:
+          type: object
+          properties:
+            manage: { type: boolean }
+            archive: { type: boolean }
+            leave: { type: boolean }
+            addMembers: { type: boolean }
+    ChannelCreate:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 60 }
+        description: { type: [string, 'null'], maxLength: 250 }
+        visibility: { type: string, enum: [public, private], default: public }
+        scope: { type: [string, 'null'] }
+        members: { $ref: '#/components/schemas/ChannelMembers' }
+    ChannelUpdate:
+      type: object
+      properties:
+        name: { type: string, maxLength: 60 }
+        description: { type: [string, 'null'], maxLength: 250 }
+        visibility: { type: string, enum: [public, private] }
+        version: { type: integer }
+    ChannelMembers:
+      type: object
+      properties:
+        people: { type: array, items: { type: object, required: [uuid], properties: { uuid: { type: string }, role: { type: string, enum: [admin, member] } } } }
+        groups: { type: array, items: { type: object, required: [type, id], properties: { type: { type: string }, id: { type: string } } } }
+    ChannelPerson:
+      type: object
+      properties:
+        uuid: { type: string }
+        name: { type: string }
+        initials: { type: string }
+        avatarUrl: { type: [string, 'null'] }
+    ChannelGroup:
+      type: object
+      properties:
+        type: { type: string }
+        id: { type: string }
+        label: { type: string }
+        memberCount: { type: [integer, 'null'] }
+        icon: { type: [string, 'null'] }
+        hasChildren: { type: boolean }
+        assignable: { type: boolean }
+    ChannelRule:
+      type: object
+      properties:
+        ruleId: { type: string, format: uuid }
+        kind: { type: string, enum: [user, group] }
+        role: { type: string, enum: [admin, member] }
+        addedAt: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/ChannelPerson' }
+        group: { type: object, properties: { type: { type: string }, id: { type: string }, label: { type: [string, 'null'] }, memberCount: { type: [integer, 'null'] } } }
     NotificationPreview:
       type: object
       required: [ok, level, messageUuid, conversationUuid, sender, place, text, attachments]
@@ -1218,6 +1523,8 @@ components:
             members: { type: boolean, description: '2.13: GET /conversations/{uuid}/members is offered.' }
             references: { type: boolean, description: '2.13: GET /conversations/{uuid}/references is offered: the host has at least one reference provider (false: the route answers 404).' }
             mentions: { type: boolean, description: '2.13: GET /mentions is offered.' }
+            channelManagement: { type: boolean, description: '2.19: the /channels routes are offered (ChatKit-owned channels and client API writes on).' }
+            channelCreate: { type: boolean, description: '2.19: the caller may create a channel in the request context.' }
         limits:
           type: object
           properties:
@@ -1463,6 +1770,14 @@ components:
         webUrl:
           type: [string, 'null']
           description: 2.18 — the conversation in the host's web UI (absolute http(s) URL; null when the host gives none).
+        channel:
+          type: [object, 'null']
+          description: 2.19 — the block of a ChatKit-owned channel (null for any other conversation).
+          properties:
+            uuid: { type: string, format: uuid }
+            visibility: { type: string, enum: [public, private] }
+            archived: { type: boolean }
+            myRole: { type: [string, 'null'], enum: [admin, member, null] }
     Message:
       type: object
       required: [id, uuid, kind, author, mine, createdAt, edited, deleted, moderated, pinned, mentionsMe, reactions, body, previews]

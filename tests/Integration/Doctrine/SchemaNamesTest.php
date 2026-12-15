@@ -138,6 +138,41 @@ final class SchemaNamesTest extends TestCase
                 'FK_A3D5E6569AC0396'  => 'conversation_id -> nowo_chat_conversation',
             ],
         ],
+        'nowo_chat_channel' => [
+            'indexes' => [
+                'IDX_B0493CF477BE2925'          => 'archived_by_id',
+                'IDX_B0493CF4B03A8386'          => 'created_by_id',
+                'idx_nowo_chat_channel_explore' => 'scope_key,visibility,archived_at',
+            ],
+            'unique' => [
+                'uniq_nowo_chat_channel_conversation' => 'conversation_id',
+                'uniq_nowo_chat_channel_name'         => 'scope_key,name_key',
+                'uniq_nowo_chat_channel_uuid'         => 'uuid',
+            ],
+            'fk' => [
+                'FK_B0493CF477BE2925' => 'archived_by_id -> test_user',
+                'FK_B0493CF49AC0396'  => 'conversation_id -> nowo_chat_conversation',
+                'FK_B0493CF4B03A8386' => 'created_by_id -> test_user',
+            ],
+        ],
+        'nowo_chat_channel_rule' => [
+            'indexes' => [
+                'IDX_873A75A455B127A4'              => 'added_by_id',
+                'IDX_873A75A472F5A1AA'              => 'channel_id',
+                'idx_nowo_chat_channel_rule_group'  => 'group_type,group_id',
+                'idx_nowo_chat_channel_rule_member' => 'user_id',
+            ],
+            'unique' => [
+                'uniq_nowo_chat_channel_rule_group' => 'channel_id,group_type,group_id',
+                'uniq_nowo_chat_channel_rule_user'  => 'channel_id,user_id',
+                'uniq_nowo_chat_channel_rule_uuid'  => 'uuid',
+            ],
+            'fk' => [
+                'FK_873A75A455B127A4' => 'added_by_id -> test_user',
+                'FK_873A75A472F5A1AA' => 'channel_id -> nowo_chat_channel',
+                'FK_873A75A4A76ED395' => 'user_id -> test_user',
+            ],
+        ],
         'nowo_chat_conversation' => [
             'indexes' => [
                 'IDX_D7385CFF6713A32B'                => 'resolved_by_id',
@@ -361,6 +396,41 @@ final class SchemaNamesTest extends TestCase
                 'FK_BEAE9C1D16678C77' => 'uploader_id -> test_user',
                 'FK_BEAE9C1D537A1329' => 'message_id -> chat_message',
                 'FK_BEAE9C1D9AC0396'  => 'conversation_id -> chat_conversation',
+            ],
+        ],
+        'chat_channel' => [
+            'indexes' => [
+                'IDX_EEF7422E77BE2925'     => 'archived_by_id',
+                'IDX_EEF7422EB03A8386'     => 'created_by_id',
+                'idx_chat_channel_explore' => 'scope_key,visibility,archived_at',
+            ],
+            'unique' => [
+                'uniq_chat_channel_conversation' => 'conversation_id',
+                'uniq_chat_channel_name'         => 'scope_key,name_key',
+                'uniq_chat_channel_uuid'         => 'uuid',
+            ],
+            'fk' => [
+                'FK_EEF7422E77BE2925' => 'archived_by_id -> test_user',
+                'FK_EEF7422E9AC0396'  => 'conversation_id -> chat_conversation',
+                'FK_EEF7422EB03A8386' => 'created_by_id -> test_user',
+            ],
+        ],
+        'chat_channel_rule' => [
+            'indexes' => [
+                'IDX_2467663355B127A4'         => 'added_by_id',
+                'IDX_2467663372F5A1AA'         => 'channel_id',
+                'idx_chat_channel_rule_group'  => 'group_type,group_id',
+                'idx_chat_channel_rule_member' => 'user_id',
+            ],
+            'unique' => [
+                'uniq_chat_channel_rule_group' => 'channel_id,group_type,group_id',
+                'uniq_chat_channel_rule_user'  => 'channel_id,user_id',
+                'uniq_chat_channel_rule_uuid'  => 'uuid',
+            ],
+            'fk' => [
+                'FK_2467663355B127A4' => 'added_by_id -> test_user',
+                'FK_2467663372F5A1AA' => 'channel_id -> chat_channel',
+                'FK_24676633A76ED395' => 'user_id -> test_user',
             ],
         ],
         'chat_conversation' => [

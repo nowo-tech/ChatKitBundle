@@ -200,6 +200,7 @@ final class TranslationCatalogueTest extends TestCase
      */
     private const ALLOWED_SAME_AS_SPANISH = [
         'pt' => [
+            'chat.channel_private',
             'chat.edit_hint',
             'chat.info_show_history',
             'chat.links_edit_named',

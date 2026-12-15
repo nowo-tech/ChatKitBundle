@@ -1,0 +1,358 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Channel;
+
+use LogicException;
+use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatGroupSourceInterface;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Doctrine\UnresolvedChatUser;
+use Nowo\ChatKitBundle\Entity\ChatChannel as ChannelRow;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
+use Nowo\ChatKitBundle\Model\ChatChannel;
+use Nowo\ChatKitBundle\Model\ChatChannelKey;
+use Nowo\ChatKitBundle\Model\ChatGroupRef;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
+use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
+
+use function array_filter;
+use function array_map;
+use function array_values;
+use function in_array;
+use function is_string;
+use function mb_substr;
+use function str_starts_with;
+use function strlen;
+
+/**
+ * 2.19 (spec 010): the store of ChatKit-owned channels. It answers the questions of the channel port
+ * (ChatChannelSourceInterface: channels of a person, a channel by key, may use, members) from ChatKit's own rows, the
+ * host policy (scopes) and the host group port, so the rest of the bundle keeps one code path.
+ *
+ * A person is a member when they are reachable, the channel's scope is one of their scopes now, and a person rule names
+ * them or a group rule names one of their groups (exact `(type, id)` match). Membership is never cached across
+ * requests (ChatChannelRequestMemo) and never read from `nowo_chat_participant`.
+ */
+final readonly class ChatOwnedChannels
+{
+    /**
+     * @param bool $enabled `channels.enabled`
+     * @param string $prefix `channels.key_prefix`
+     */
+    public function __construct(
+        private ChatChannelRepository $channels,
+        private ChatChannelRuleRepository $rules,
+        private ChatChannelRequestMemo $memo,
+        private ChatAccessPolicyInterface $access,
+        private bool $enabled = false,
+        private string $prefix = 'chatkit:',
+        private ?ChatChannelPolicyInterface $policy = null,
+        private ?ChatGroupSourceInterface $groups = null,
+    ) {
+    }
+
+    /**
+     * Whether ChatKit owns channels (`channels.enabled` with a policy).
+     */
+    public function enabled(): bool
+    {
+        return $this->enabled && $this->policy instanceof ChatChannelPolicyInterface;
+    }
+
+    /**
+     * Whether a key is ChatKit's (it starts with `channels.key_prefix` while channels are on): only ChatKit answers it.
+     *
+     * @param string $key A channel key
+     */
+    public function owns(string $key): bool
+    {
+        return $this->enabled() && $this->prefix !== '' && str_starts_with($key, $this->prefix);
+    }
+
+    /**
+     * The key prefix.
+     */
+    public function prefix(): string
+    {
+        return $this->prefix;
+    }
+
+    /**
+     * The host policy (channels on only).
+     */
+    public function policy(): ChatChannelPolicyInterface
+    {
+        return $this->policy ?? throw new LogicException('nowo_chat_kit: channels.enabled needs a ChatChannelPolicyInterface service.');
+    }
+
+    /**
+     * The host group port, when there is one.
+     */
+    public function groupSource(): ?ChatGroupSourceInterface
+    {
+        return $this->groups;
+    }
+
+    /**
+     * The user's scopes now (memoised for the request; invalid keys dropped).
+     *
+     * @param ChatUserInterface $user The person
+     *
+     * @return list<string>
+     */
+    public function scopesOf(ChatUserInterface $user): array
+    {
+        if (!$this->enabled()) {
+            return [];
+        }
+
+        return $this->memo->remember('scopes:' . $this->userKey($user), fn (): array => array_values(array_filter(
+            $this->policy()->scopesOf($user),
+            static fn (mixed $scope): bool => is_string($scope) && ChatChannelKey::isValid($scope),
+        )));
+    }
+
+    /**
+     * Whether the scope is one of the user's scopes now.
+     *
+     * @param ChatUserInterface $user The person
+     * @param string $scopeKey The scope
+     */
+    public function inScope(ChatUserInterface $user, string $scopeKey): bool
+    {
+        return in_array($scopeKey, $this->scopesOf($user), true);
+    }
+
+    /**
+     * The user's group refs in the scope (memoised for the request).
+     *
+     * @param ChatUserInterface $user The person
+     * @param string $scopeKey The scope
+     *
+     * @return list<ChatGroupRef>
+     */
+    public function groupsOf(ChatUserInterface $user, string $scopeKey): array
+    {
+        if (!$this->groups instanceof ChatGroupSourceInterface) {
+            return [];
+        }
+        $groups = $this->groups;
+
+        return $this->memo->remember('groups:' . $this->userKey($user) . ':' . strlen($scopeKey) . '#' . $scopeKey, static fn (): array => array_values(array_filter(
+            $groups->groupsOf($user, $scopeKey),
+            static fn (mixed $ref): bool => $ref instanceof ChatGroupRef,
+        )));
+    }
+
+    /**
+     * Whether the user moderates the channel's scope (host policy; asked on every request).
+     *
+     * @param ChatUserInterface $user The person
+     * @param ChannelRow $channel The channel
+     */
+    public function isModerator(ChatUserInterface $user, ChannelRow $channel): bool
+    {
+        return $this->enabled() && $this->reachable($user)
+            && $this->memo->remember('moderator:' . $this->userKey($user) . ':' . strlen($channel->getScopeKey()) . '#' . $channel->getScopeKey(), fn (): bool => $this->policy()->isModerator($user, $channel->getScopeKey()));
+    }
+
+    /**
+     * The ChatKit channel of a key (owned keys only).
+     *
+     * @param string $key A channel key
+     */
+    public function row(string $key): ?ChannelRow
+    {
+        return $this->owns($key) ? $this->channels->findOneByKey($key) : null;
+    }
+
+    /**
+     * The channel value of an owned key, as the port answers it.
+     *
+     * @param string $key A channel key
+     */
+    public function find(string $key): ?ChatChannel
+    {
+        $row = $this->row($key);
+
+        return $row instanceof ChannelRow ? self::value($row) : null;
+    }
+
+    /**
+     * Channels the user is a member of now.
+     *
+     * @param ChatUserInterface $user The person
+     *
+     * @return list<ChatChannel>
+     */
+    public function channelsFor(ChatUserInterface $user): array
+    {
+        return array_map(self::value(...), $this->rowsFor($user));
+    }
+
+    /**
+     * Channel rows the user is a member of now.
+     *
+     * @param ChatUserInterface $user The person
+     *
+     * @return list<ChannelRow>
+     */
+    public function rowsFor(ChatUserInterface $user): array
+    {
+        if (!$this->enabled() || !$this->reachable($user)) {
+            return [];
+        }
+        $scopes = $this->scopesOf($user);
+        $groups = [];
+        foreach ($scopes as $scope) {
+            $groups[$scope] = $this->groupsOf($user, $scope);
+        }
+
+        return array_values(array_filter(
+            $this->channels->findForMember($scopes, $user, $groups),
+            fn (ChannelRow $row): bool => $this->owns($row->getKey()),
+        ));
+    }
+
+    /**
+     * Whether the user is a member of the channel now.
+     *
+     * @param ChatUserInterface $user The person
+     * @param ChannelRow $channel The channel
+     */
+    public function isMember(ChatUserInterface $user, ChannelRow $channel): bool
+    {
+        return $this->membershipOf($user, $channel) instanceof ChatChannelRule;
+    }
+
+    /**
+     * How the user is a member now: their person rule, or the first group rule of one of their groups; null when not.
+     *
+     * @param ChatUserInterface $user The person
+     * @param ChannelRow $channel The channel
+     */
+    public function membershipOf(ChatUserInterface $user, ChannelRow $channel): ?ChatChannelRule
+    {
+        if (!$this->enabled() || !$this->reachable($user) || !$this->inScope($user, $channel->getScopeKey())) {
+            return null;
+        }
+        $mine = [];
+        foreach ($this->groupsOf($user, $channel->getScopeKey()) as $ref) {
+            $mine[$ref->key()] = true;
+        }
+        $viaGroup = null;
+        foreach ($this->rules->rulesOf($channel) as $rule) {
+            if ($rule->isPerson() && $rule->getUserReference() !== null && $rule->getUserReference() === ChatUserReferences::reference($user)) {
+                return $rule;
+            }
+            $group = $rule->getGroup();
+            if ($viaGroup === null && $group instanceof ChatGroupRef && isset($mine[$group->key()])) {
+                $viaGroup = $rule;
+            }
+        }
+
+        return $viaGroup;
+    }
+
+    /**
+     * Whether the user is an admin of the channel now (a member whose person rule is `admin`).
+     *
+     * @param ChatUserInterface $user The person
+     * @param ChannelRow $channel The channel
+     */
+    public function isAdmin(ChatUserInterface $user, ChannelRow $channel): bool
+    {
+        $rule = $this->membershipOf($user, $channel);
+
+        return $rule instanceof ChatChannelRule && $rule->isPerson() && $rule->isAdmin();
+    }
+
+    /**
+     * Everyone who is a member now: the people of the person rules and of the group rules (through the group port),
+     * reachable and in the channel's scope, once each.
+     *
+     * @param ChannelRow $channel The channel
+     *
+     * @return list<ChatUserInterface>
+     */
+    public function members(ChannelRow $channel): array
+    {
+        if (!$this->enabled()) {
+            return [];
+        }
+        $people = [];
+        $groups = [];
+        foreach ($this->rules->rulesOf($channel) as $rule) {
+            $user  = $rule->getUser();
+            $group = $rule->getGroup();
+            if ($user instanceof ChatUserInterface) {
+                $people[] = $user;
+            } elseif ($group instanceof ChatGroupRef) {
+                $groups[] = $group;
+            }
+        }
+        if ($groups !== [] && $this->groups instanceof ChatGroupSourceInterface) {
+            $people = [...$people, ...$this->groups->members($groups, $channel->getScopeKey())];
+        }
+        $members = [];
+        foreach ($people as $person) {
+            $key = $person instanceof ChatUserInterface ? ChatUserReferences::key($person) : null;
+            if ($key !== null && !isset($members[$key]) && $this->reachable($person) && $this->inScope($person, $channel->getScopeKey())) {
+                $members[$key] = $person;
+            }
+        }
+
+        return array_values($members);
+    }
+
+    /**
+     * The channel value the port answers for a row: label = name, subtitle = description, read only = archived.
+     *
+     * @param ChannelRow $row The channel
+     */
+    public static function value(ChannelRow $row): ChatChannel
+    {
+        $description = $row->getDescription();
+
+        return new ChatChannel($row->getKey(), $row->getName(), $row->isArchived(), $description === null ? null : mb_substr($description, 0, ChatChannel::SUBTITLE_MAX_LENGTH));
+    }
+
+    /**
+     * Whether the person is reachable now (persisted, resolved, allowed by ChatAccessPolicyInterface::isReachable()).
+     *
+     * @param ChatUserInterface $user The person
+     */
+    public function isReachable(ChatUserInterface $user): bool
+    {
+        return $this->reachable($user);
+    }
+
+    private function reachable(ChatUserInterface $user): bool
+    {
+        return ChatUserReferences::key($user) !== null && !$user instanceof UnresolvedChatUser && $this->access->isReachable($user);
+    }
+
+    private function userKey(ChatUserInterface $user): string
+    {
+        $key = (string) ChatUserReferences::key($user);
+
+        return strlen($key) . '#' . $key;
+    }
+
+    /**
+     * 2.19 (amendment B): the client API context of an owned channel (ChatChannelPolicyInterface::contextOf() of its
+     * scope); null for an unknown key, without a policy, or when the scope maps to no context.
+     *
+     * @param string $key The channel key
+     */
+    public function contextOfKey(string $key): ?string
+    {
+        $row = $this->policy instanceof ChatChannelPolicyInterface ? $this->row($key) : null;
+
+        return $row instanceof ChannelRow ? $this->policy?->contextOf($row->getScopeKey()) : null;
+    }
+}

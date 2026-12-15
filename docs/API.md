@@ -28,6 +28,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Mute, members, references and mentions (2.13)](#mute-members-references-and-mentions-213)
 - [Close and reopen (2.18)](#close-and-reopen-218)
 - [Web links and deleted messages (2.18)](#web-links-and-deleted-messages-218)
+- [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -648,6 +649,41 @@ For Beacon Desktop's "Open in the browser" and its deleted-message placeholders.
   never names them either: there is no `removedBy`.
 - **`lastMessage.mine`** (since 2.4) is `true` when the caller wrote the last message, so a deleted one reads "You
   deleted this message" in the list, as in the web UI.
+
+## ChatKit-owned channels (2.19)
+
+Spec 010; routes keyed by the channel uuid (confirmed with Beacon on 2026-12-15). They exist only when
+`me.features.channelManagement` is `true` (`channels.enabled` and `client_api.writes`); otherwise **every route below
+answers `404 not_found`**. `me.features.channelCreate` says whether the caller may create a channel in the request's
+context now; when it is `false`, `POST channels` answers `403 create_forbidden`.
+
+**Links both ways.** Every conversation row (`GET conversations`, `GET conversations/{uuid}`, the web JSON API too)
+carries `channel`: `{uuid, visibility, archived, myRole}` for a ChatKit-owned channel, `null` for a host channel, a
+direct or a support conversation. Every channel payload carries `conversationUuid`.
+
+**Access on every request.** Each route checks the token's context (`contextOf(scope)` must equal it) and that the
+caller may see the channel (a member, or public and in its scope) on every call, before the body is read. A channel the
+caller cannot see (private, archived private, out of context, unknown uuid) answers the same audited **`404
+not_found`**, never `403`, on every route: uuids cannot be probed. `403` only comes for a channel the caller can see
+but may not change.
+
+| Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
+|-------|-------|--------|---------|
+| `GET channels/scopes` | `chat:read` | `{scopes: [{key, default, canCreate}]}` (only scopes of the context) | — |
+| `POST channels` (`Idempotency-Key` required) | `chat:write` | `201 {channel, replayed: false}`; replay `200 {…, replayed: true}` | `400 idempotency_key_required` / `idempotency_key_invalid`, `403 insufficient_scope` / `create_forbidden` / `limit_reached`, `409 name_taken` (`details.similarTo`) / `idempotency_conflict` (in flight), `422 idempotency_mismatch` (same key, other body) / `invalid_body` / `invalid_name` / `description_length` / `invalid_visibility` / `invalid_members` / `invalid_group` / `invalid_role` / `too_many_rules` / `scope_required` / `unknown_member` / `member_not_allowed` |
+| `GET channels/{uuid}` | `chat:read` | `{channel}` | — |
+| `PATCH channels/{uuid}` `{name?, description?, visibility?, version?}` | `chat:write` | `{channel}` | `403 insufficient_scope` / `manage_forbidden`, `409 name_taken` / `channel_conflict` (stale `version`) / `archived`, `422 invalid_*` / `description_length` |
+| `POST` / `DELETE channels/{uuid}/archive` | `chat:write` | `{channel}` (archive / unarchive for everyone) | `403 insufficient_scope` / `manage_forbidden` |
+| `POST channels/{uuid}/leave` | `chat:write` | `{ok: true}` | `403 insufficient_scope`, `409 last_admin`, `422 leave_through_group` |
+| `GET channels/{uuid}/members?after=&limit=` | `chat:read` | `{rules: [ChannelRule], next}` | — |
+| `POST channels/{uuid}/members` `{members: {people, groups}}` (`Idempotency-Key` required) | `chat:write` | `{added: [ChannelRule], unchanged: [ruleId], replayed}` | `400 idempotency_key_*`, `403 insufficient_scope` / `manage_forbidden`, `409 archived` / `idempotency_conflict`, `422 idempotency_mismatch` / `invalid_members` / `invalid_group` / `invalid_role` / `too_many_rules` / `unknown_member` / `member_not_allowed` |
+| `DELETE channels/{uuid}/members/{ruleId}` | `chat:write` | `{ok: true}` (one's own rule: a leave) | `403 insufficient_scope` / `manage_forbidden`, `409 last_admin` |
+| `POST channels/{uuid}/members/{ruleId}/role` `{role}` | `chat:write` | `{rule}` | `403 insufficient_scope` / `manage_forbidden`, `409 last_admin`, `422 invalid_role` / `not_a_person` |
+| `GET channels/people?scope=\|channel=&q=` | `chat:read` | `{people: [{uuid, name, initials, avatarUrl}]}` (host-owned `peopleFor()`) | `403 manage_forbidden` (with `channel=`) |
+| `GET channels/groups?scope=\|channel=&q=&parentType=&parentId=` | `chat:read` | `{groups: [ChatGroupView]}` (project, then its roles) | `403 manage_forbidden` (with `channel=`), `422 invalid_group` |
+
+The writes spend the per-token write budget and the person's action budget. Explore and join (`GET channels`,
+`POST channels/{key|uuid}/join`) come in 2.20. Shapes: `docs/openapi/chat-client-v1.yaml`.
 
 ## Implementing the ports (Beacon)
 

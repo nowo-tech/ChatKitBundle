@@ -38,6 +38,8 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\ErasedChatUser;
 use Nowo\ChatKitBundle\Model\ErasedChatUserReference;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
+use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
+use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
@@ -121,6 +123,8 @@ final readonly class ChatPersonalData
      * @param LoggerInterface|null $logger Logs a failed `message_updated` broadcast after the commit (1.18); null logs nothing
      * @param TransactionRunnerInterface|null $transactions 1.30: runs the erasures; null uses ChatKit's default runner
      * @param ChatAttachmentCleanup|null $attachments 2.7 (spec 259): exports and erases the person's uploads; null: attachments off
+     * @param ChatChannelRepository|null $channelRows 2.19 (spec 010): the ChatKit-owned channels the person created or archived
+     * @param ChatChannelRuleRepository|null $channelRules 2.19 (spec 010): the person's channel rules and the rules they added
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -136,6 +140,8 @@ final readonly class ChatPersonalData
         private ?ChatDirectoryInterface $directory = null,
         ?TransactionRunnerInterface $transactions = null,
         private ?ChatAttachmentCleanup $attachments = null,
+        private ?ChatChannelRepository $channelRows = null,
+        private ?ChatChannelRuleRepository $channelRules = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -145,7 +151,7 @@ final readonly class ChatPersonalData
      *
      * @param ChatUserInterface $user The user whose data is exported
      *
-     * @return array{settings: array<string, mixed>, quick_replies: list<array{title: string, text: string}>, messages: list<array<string, string|null>>, pins: list<array<string, string|null>>, links: list<array<string, string|null>>, saved: list<array<string, string>>, read_marks: list<array<string, string>>, thread_reads: list<array<string, string|null>>, forwards: list<array<string, string|null>>, revisions: list<array<string, string>>} Settings, authored messages, the pins the user made and (1.19) the links the user pinned
+     * @return array{settings: array<string, mixed>, quick_replies: list<array{title: string, text: string}>, messages: list<array<string, string|null>>, pins: list<array<string, string|null>>, links: list<array<string, string|null>>, saved: list<array<string, string>>, read_marks: list<array<string, string>>, thread_reads: list<array<string, string|null>>, forwards: list<array<string, string|null>>, revisions: list<array<string, string>>, channels?: array{created: list<array{channel_uuid: string, name: string, created_at: string}>, rules: list<array{channel_uuid: string, channel: string, role: string, added_at: string}>, added: list<array{channel_uuid: string, rule_uuid: string, kind: string, added_at: string}>}} Settings, authored messages, the pins the user made and (1.19) the links the user pinned
      */
     public function export(ChatUserInterface $user): array
     {
@@ -270,7 +276,39 @@ final readonly class ChatPersonalData
         ] + ($this->attachments instanceof ChatAttachmentCleanup ? [
             // 2.7 (spec 259): the person's uploads (the bytes come from StorageKit's export, joined by `storage_uuid`).
             'attachments' => $this->attachments->export($user),
+        ] : []) + ($this->channelRules instanceof ChatChannelRuleRepository && $this->channelRows instanceof ChatChannelRepository ? [
+            // 2.19 (spec 010): the channels the person created, their rules (channel, role, added at) and the rules they added.
+            'channels' => $this->exportChannels($user, $this->channelRows, $this->channelRules),
         ] : []);
+    }
+
+    /**
+     * 2.19 (spec 010): the person's ChatKit-owned channel data.
+     *
+     * @return array{created: list<array{channel_uuid: string, name: string, created_at: string}>, rules: list<array{channel_uuid: string, channel: string, role: string, added_at: string}>, added: list<array{channel_uuid: string, rule_uuid: string, kind: string, added_at: string}>}
+     */
+    private function exportChannels(ChatUserInterface $user, ChatChannelRepository $channels, ChatChannelRuleRepository $rules): array
+    {
+        $created = [];
+        foreach ($channels->findCreatedBy($user) as $channel) {
+            if ($channel->getCreatedByReference() === ChatUserReferences::reference($user)) {
+                $created[] = ['channel_uuid' => $channel->getUuid(), 'name' => $channel->getName(), 'created_at' => $channel->getCreatedAt()->format(DATE_ATOM)];
+            }
+        }
+        $own = [];
+        foreach ($rules->findForUser($user) as $rule) {
+            if ($rule->getUserReference() === ChatUserReferences::reference($user)) {
+                $own[] = ['channel_uuid' => $rule->getChannel()->getUuid(), 'channel' => $rule->getChannel()->getName(), 'role' => $rule->getRole()->value, 'added_at' => $rule->getCreatedAt()->format(DATE_ATOM)];
+            }
+        }
+        $added = [];
+        foreach ($rules->findAddedBy($user) as $rule) {
+            if ($rule->getAddedByReference() === ChatUserReferences::reference($user)) {
+                $added[] = ['channel_uuid' => $rule->getChannel()->getUuid(), 'rule_uuid' => $rule->getUuid(), 'kind' => $rule->getKind()->value, 'added_at' => $rule->getCreatedAt()->format(DATE_ATOM)];
+            }
+        }
+
+        return ['created' => $created, 'rules' => $own, 'added' => $added];
     }
 
     /**
@@ -362,6 +400,17 @@ final readonly class ChatPersonalData
             // 1.19 (audit FZ-L1): the links the user pinned go, in every conversation (their URL and title may be personal).
             $removedLinks = $this->removePinnedLinks($user);
 
+            // 2.19 (spec 010): the channel lines the person caused stay, without them ("Deleted user renamed the channel");
+            // their channel rules go (whatever the last-admin rule says) and they are forgotten as creator, archiver and adder.
+            $lines = $this->exactIds(ChatMessage::class, 'author', $user);
+            if ($lines !== []) {
+                $qb()->update(ChatMessage::class, 'm')->set($this->refs->field('m', 'author'), ':none')
+                    ->where('m.id IN (:ids) AND m.kind = :system')
+                    ->setParameter('none', null)->setParameter('system', ChatMessage::KIND_SYSTEM)->setParameter('ids', $lines)
+                    ->getQuery()->execute();
+            }
+            $this->channelRules?->forget($user);
+            $this->channelRows?->forget($user);
             // The messages the user wrote become tombstones, then their mention, link, card and revision rows go.
             $authored = $this->exactIds(ChatMessage::class, 'author', $user);
             if ($authored !== []) {

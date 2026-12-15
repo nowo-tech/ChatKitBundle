@@ -182,7 +182,7 @@ final class ChatAvatarsApiTest extends DatabaseTestCase
         $row = $this->getJson('/chat/api/conversations')['conversations'][0];
         self::assertNull($row['avatarUrl']);
         self::assertSame([
-            'archived', 'uuid', 'kind', 'title', 'subtitle', 'initials', 'avatarUrl', 'peerUuid', 'channelKey', 'supportStatus',
+            'archived', 'uuid', 'kind', 'title', 'subtitle', 'initials', 'avatarUrl', 'peerUuid', 'channelKey', 'channel', 'supportStatus',
             'supportContext', 'ticket', 'canSend', 'peerOnline', 'peerStatus', 'peerStatusText', 'peerStatusEmoji', 'unread',
             'lastMessageAt', 'lastMessageId', 'lastMessage', 'canPin', 'mutedUntil',
         ], array_keys($row));

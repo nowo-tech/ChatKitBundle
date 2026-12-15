@@ -12,6 +12,7 @@ import { emojiPicker, insertAtCaret } from './emoji';
 import { dayLabel, isNewDay, paintMessageTime, startsGroup, t, timeLabel } from './format';
 import { decodeMentions, markOwnMentions, MentionAutocomplete, mentionsViewer } from './mention';
 import { decodeReferences, ReferenceAutocomplete } from './reference';
+import { openChannelSettings } from './channels';
 import { ConversationLinks, copyText, decodeLinkTokens, linksSettings, linkToken } from './links';
 import { cardText, plainText, quoteBlock, quoteOf, SECRET_CARD_FALLBACK, stripReservedAttributes, tidySeparators, visibleItems, type MessageMenuItem } from './message-menu';
 import { openMessageInfo } from './message-info';
@@ -356,6 +357,7 @@ export class ThreadView {
     });
     const muteBtn = this.muteBtn;
     muteBtn?.addEventListener('click', () => void this.toggleMute(muteBtn));
+    this.wireChannelSettings();
     this.emojiBtn.addEventListener('click', () => this.toggleEmoji());
     this.bindComposerTools(i18n);
     // 2.6 (spec 259): the host's cards and slots.
@@ -730,6 +732,39 @@ export class ThreadView {
    */
   get isMuted(): boolean {
     return isMuted(this.summary);
+  }
+
+  /**
+   * 2.19 (spec 010, amendment E): *Channel settings* and *Add members* in the header of a ChatKit-owned channel (the
+   * detail tells whether the channel is one; nothing changes for any other conversation).
+   */
+  private wireChannelSettings(): void {
+    const channels = this.host.config.channels;
+    if (channels === undefined || this.summary.kind !== 'channel') {
+      return;
+    }
+    const actions = this.element.querySelector('.nowo-chat-window__actions');
+    void this.host.api
+      .conversation(this.summary.uuid)
+      .then((detail) => {
+        const block = detail.channel ?? null;
+        if (block === null || actions === null || this.element.querySelector('[data-part="channel-settings"]') !== null) {
+          return;
+        }
+        const host = { api: this.host.api, endpoints: channels.endpoints, i18n: this.host.config.i18n };
+        const changed = (): void => this.host.conversationChanged({ ...this.summary });
+        const settingsLabel = t(this.host.config.i18n, 'channel_settings');
+        const settings = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-window__channel-settings', 'data-part': 'channel-settings', 'aria-label': settingsLabel, title: settingsLabel, 'aria-haspopup': 'dialog' }, h('span', { 'aria-hidden': 'true', text: '⚙' }));
+        settings.addEventListener('click', () => void openChannelSettings(host, block.uuid, settings, changed).catch(() => undefined));
+        actions.prepend(settings);
+        if (block.myRole === 'admin' && !block.archived) {
+          const addLabel = t(this.host.config.i18n, 'channel_add_members');
+          const add = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-window__channel-add', 'data-part': 'channel-add', 'aria-label': addLabel, title: addLabel, 'aria-haspopup': 'dialog' }, h('span', { 'aria-hidden': 'true', text: '+' }));
+          add.addEventListener('click', () => void openChannelSettings(host, block.uuid, add, changed, true).catch(() => undefined));
+          settings.after(add);
+        }
+      })
+      .catch(() => undefined);
   }
 
   /** 1.24: the mute button's icon, label and pressed state (hidden without the mute endpoint). */

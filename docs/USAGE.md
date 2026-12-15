@@ -13,6 +13,7 @@
 - [Support inbox](#support-inbox)
 - [Support tickets](#support-tickets)
 - [Full-page chat](#full-page-chat)
+- [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
 - [Client API for native clients (2.4)](#client-api-for-native-clients-24)
 - [Events](#events)
 - [Mentions](#mentions)
@@ -977,6 +978,60 @@ history as unread, as the list does.
 test id: keep keys that cannot meet (`a` + `b-c` and `a-b` + `c` give the same test id). The focus keys use `/`, so the
 focus never moves to the wrong row.
 
+## ChatKit-owned channels (2.19)
+
+Off by default (`channels.enabled: false`). Turned on, people can create channels the chat itself owns, next to the
+channels your `ChatChannelSourceInterface` offers (spec 010). Their keys start with `channels.key_prefix` (default
+`chatkit:`); the resolver answers those keys from ChatKit's tables and everything else from your source, so every
+existing feature (lists, unread, mentions, search, client API) works for both.
+
+Your application provides one policy and, optionally, a group source:
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
+use Nowo\ChatKitBundle\Model\ChatChannelDecision;
+
+final class ChannelPolicy implements ChatChannelPolicyInterface
+{
+    public function scopesOf(ChatUserInterface $user): array { return ['org:' . $user->organisationId()]; }
+    public function defaultScope(ChatUserInterface $user, ?ChatRequestContext $page, ?string $clientContext): ?string { return null; }
+    public function contextOf(string $scopeKey): ?string { /* scope → client API context; never assume equal */ }
+    public function canCreate(ChatUserInterface $user, string $scopeKey): ChatChannelDecision { return ChatChannelDecision::allow(); }
+    public function isModerator(ChatUserInterface $user, string $scopeKey): bool { return $user->isAdmin(); }
+    public function peopleFor(ChatUserInterface $actor, string $scopeKey, ?string $query, int $limit): array { /* enabled, not anonymised, in the scope */ }
+}
+```
+
+```yaml
+nowo_chat_kit:
+  profiles:
+    default:
+      channels:
+        enabled: true
+        policy: App\Chat\ChannelPolicy
+        group_source: App\Chat\ChannelGroups   # optional: groups as members (two-level picker)
+```
+
+- **Members** are people (with a role: `admin` or `member`) and groups (`ChatGroupSourceInterface`, looked up by exact
+  `(type, id)`). A member is whoever passes a person or group rule **now**, is in the channel's scope and is reachable.
+- **Public / private:** a public channel is visible to everyone in its scope (joining it from *Explore* comes in 2.20);
+  a private one only to its members. Moderators (`isModerator()`) may manage and archive any channel of their scope but
+  never read a private one they are not a member of, and are never named in system lines.
+- **Rules:** names are normalised (2–60 characters, a letter or number, no control or bidi characters, no mixed
+  scripts) and look-alikes of a taken name are refused (409 `name_taken`); the last admin cannot leave or step down
+  while others remain (409 `last_admin`); someone who is a member through a group is told to close the channel
+  instead of leaving (422 `leave_through_group`); an archived channel is read-only for everyone.
+- **Web UI:** *Create channel* next to *New message* (and `?new=channel` on any page with the dock), *Channel settings*
+  and *Add members* in the window header of an owned channel.
+- **Client API v1:** `/channels…` routes when `me.features.channelManagement` is true; an owned channel belongs to the
+  context `contextOf()` maps its scope to. See `docs/openapi/chat-client-v1.yaml`.
+- **Host code and MCP tools:** `Nowo\ChatKitBundle\Contract\ChatChannelsInterface` (create, update, archive, leave,
+  rules, `channelsOf($scope)`, `canWrite($user, $channelUuid)`), with the same checks and codes.
+- **Events:** `ChatChannelChangedEvent` (one per change: `created`, `renamed`, `member_added` …, with the actor's
+  reference, their capacity and the origin) and `ChatChannelDeniedEvent` for your audit log.
+- **Import:** `bin/console nowo:chat:channels:import [--dry-run] [--batch=100] [--after-key=…]` moves your channels in
+  through `ChatChannelImportSourceInterface`, keeping keys and uuids (so messages, mutes, read state and links stay).
+
 ## Client API for native clients (2.4)
 
 Desktop and mobile apps do not use the dock's session API. They use the versioned client API at `<prefix>/chat/v1`,
@@ -1061,7 +1116,7 @@ when the conversation does not exist yet: a channel already in use always opens.
 anyone posts. The event therefore also runs on a list, with the viewer as its user: a refusal there just leaves the
 channel out of that list (no error), and the next list asks again. Existing installations backfill lazily this way.
 `$event->origin` says why: `open` (`ChatChannelOpeningEvent::ORIGIN_OPEN`, someone opens the channel) or `list`
-(`ORIGIN_LIST`, a list is read; `create` and `import` are reserved for 2.19). A quota listener charges only on `open`:
+(`ORIGIN_LIST`, a list is read); 2.19 adds `create` and `import` for ChatKit-owned channels. A quota listener charges only on `open`:
 
 ```php
 if (ChatChannelOpeningEvent::ORIGIN_OPEN !== $event->origin) {

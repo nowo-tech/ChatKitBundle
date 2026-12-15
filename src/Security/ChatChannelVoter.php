@@ -1,0 +1,98 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Security;
+
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
+use Nowo\ChatKitBundle\Model\ChatChannelScope;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Port\ChatCurrentUserPort;
+use Symfony\Component\Security\Core\Authentication\Token\TokenInterface;
+use Symfony\Component\Security\Core\Authorization\Voter\Vote;
+use Symfony\Component\Security\Core\Authorization\Voter\Voter;
+
+use function in_array;
+
+/**
+ * 2.19 (spec 010): the permissions of ChatKit-owned channels. Deny by default, re-read on every request (no answer is
+ * kept between requests). Controllers, the client API and the MCP facade ask it; they never decide inline.
+ *
+ * | Attribute | Granted to |
+ * |-----------|------------|
+ * | CREATE (subject ChatChannelScope) | channels on, scope ∈ scopesOf(user), ChatChannelPolicyInterface::canCreate() allowed |
+ * | SEE | a member; anyone in scope for a public channel; the scope's moderator |
+ * | JOIN | public, not archived, in scope, not a member yet |
+ * | LEAVE | a person rule names the user |
+ * | MANAGE, ARCHIVE | an admin who is still a member in scope; the scope's moderator |
+ *
+ * @extends Voter<string, ChatChannel|ChatChannelScope>
+ */
+final class ChatChannelVoter extends Voter
+{
+    public const string CREATE  = 'nowo_chat.channel.create';
+    public const string SEE     = 'nowo_chat.channel.see';
+    public const string JOIN    = 'nowo_chat.channel.join';
+    public const string LEAVE   = 'nowo_chat.channel.leave';
+    public const string MANAGE  = 'nowo_chat.channel.manage';
+    public const string ARCHIVE = 'nowo_chat.channel.archive';
+
+    private const array CHANNEL_ATTRIBUTES = [self::SEE, self::JOIN, self::LEAVE, self::MANAGE, self::ARCHIVE];
+
+    /**
+     * @param ChatOwnedChannels $channels ChatKit's channels, the host policy and groups
+     * @param ChatCurrentUserPort|null $currentUser Maps the token's user to the chat participant
+     */
+    public function __construct(
+        private readonly ChatOwnedChannels $channels,
+        private readonly ?ChatCurrentUserPort $currentUser = null,
+    ) {
+    }
+
+    protected function supports(string $attribute, mixed $subject): bool
+    {
+        return ($subject instanceof ChatChannelScope && $attribute === self::CREATE)
+            || ($subject instanceof ChatChannel && in_array($attribute, self::CHANNEL_ATTRIBUTES, true));
+    }
+
+    protected function voteOnAttribute(string $attribute, mixed $subject, TokenInterface $token, ?Vote $vote = null): bool
+    {
+        $user = $token->getUser();
+        $user = $this->currentUser instanceof ChatCurrentUserPort ? $this->currentUser->resolve($user) : $user;
+
+        return $user instanceof ChatUserInterface && ($subject instanceof ChatChannel || $subject instanceof ChatChannelScope)
+            && $this->decide($attribute, $subject, $user);
+    }
+
+    /**
+     * The decision for a chat participant, without a security token (client API, MCP facade, console).
+     *
+     * @param string $attribute One of the attributes
+     * @param ChatChannel|ChatChannelScope $subject The channel, or the scope for CREATE
+     * @param ChatUserInterface $user The participant
+     */
+    public function decide(string $attribute, ChatChannel|ChatChannelScope $subject, ChatUserInterface $user): bool
+    {
+        if (!$this->supports($attribute, $subject) || !$this->channels->enabled()) {
+            return false;
+        }
+        if ($subject instanceof ChatChannelScope) {
+            return $this->channels->inScope($user, $subject->key) && $this->channels->policy()->canCreate($user, $subject->key)->allowed;
+        }
+        if (!$this->channels->owns($subject->getKey())) {
+            return false;
+        }
+        $membership = $this->channels->membershipOf($user, $subject);
+
+        return match ($attribute) {
+            self::SEE => $membership instanceof ChatChannelRule || (!$subject->isPrivate() && $this->channels->inScope($user, $subject->getScopeKey()))
+                || $this->channels->isModerator($user, $subject),
+            self::JOIN => !$membership instanceof ChatChannelRule && !$subject->isPrivate() && !$subject->isArchived()
+                && $this->channels->inScope($user, $subject->getScopeKey()),
+            self::LEAVE => $membership instanceof ChatChannelRule && $membership->isPerson(),
+            default     => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $this->channels->isModerator($user, $subject), // MANAGE, ARCHIVE
+        };
+    }
+}

@@ -17,6 +17,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentTypes;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
 use Nowo\ChatKitBundle\Card\ChatCards;
+use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
@@ -210,6 +211,7 @@ final readonly class ChatClientApiController
      * @param ChatLinks|null $links 2.14: `links.enabled`, for the fallback of `me.features.links` when $linksTab is null
      * @param ChatWebUrls|null $webUrls 2.18: `webUrl` of conversations, messages and threads (null without it)
      * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
+     * @param ChatChannels|null $ownedChannels 2.19: ChatKit-owned channels (`me.features.channelManagement`, the `channel` block)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -255,6 +257,7 @@ final readonly class ChatClientApiController
         private ?ChatLinks $links = null,
         private ?ChatWebUrls $webUrls = null,
         private ?ChatChannelConversations $channelConversations = null,
+        private ?ChatChannels $ownedChannels = null,
     ) {
     }
 
@@ -329,6 +332,10 @@ final readonly class ChatClientApiController
                 // Audit ZEY-I1: true only while the host has at least one reference provider.
                 'references' => $this->references?->isEnabled() === true,
                 'mentions'   => $this->mentions instanceof ChatMessageMentionRepository,
+                // 2.19 (spec 010): the `channels` routes (owned channels on and client writes on) and whether the
+                // caller may create a channel in the request's context.
+                'channelManagement' => $this->channelManagement(),
+                'channelCreate'     => $this->channelManagement() && $this->canCreateChannel($call),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -380,7 +387,9 @@ final readonly class ChatClientApiController
         $channels = $this->channels->channelsFor($user);
         if ($position === null) {
             // 2.18.1: a channel the caller may read is listed before its first message (no participant row needed); only
-            // on the first page, so a row created now never lands above a later page's cursor.
+            // on the first page, so a row created now never lands above a later page's cursor. Audit ZKC-I5 (documented in
+            // SECURITY.md): rows may be created for channels outside the token's context; they hold no message and no
+            // participant, and the context filter below still hides them from this call.
             $this->channelConversations?->ensure($user, $channels);
         }
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
@@ -1234,6 +1243,24 @@ final readonly class ChatClientApiController
         return $signed;
     }
 
+    /** 2.19: whether the client API offers the owned channel routes. */
+    private function channelManagement(): bool
+    {
+        return $this->ownedChannels?->enabled() === true && $this->guard->writes();
+    }
+
+    /** 2.19: whether the caller may create a channel in a scope of the request's context (after channelManagement()). */
+    private function canCreateChannel(ChatClientCall $call): bool
+    {
+        foreach ($this->ownedChannels?->scopes($call->principal->user, null, $call->contextKey)['scopes'] ?? [] as $scope) {
+            if ($scope['canCreate'] && ($call->contextKey === null || $this->ownedChannels->contextOf($scope['key']) === $call->contextKey)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /**
      * 2.5: the services of the writes; 404 while `client_api.writes` is off or the host replaced ChatKit's chat service
      * (its writes cannot join an Idempotency-Key's unit of work).
@@ -1407,7 +1434,7 @@ final readonly class ChatClientApiController
     private function isVisible(ChatClientCall $call, ChatConversation $conversation): bool
     {
         // 2.11: one rule for every client API controller.
-        return (new ChatClientVisibility($this->voter, $this->access, $this->guard))->isVisible($call, $conversation);
+        return (new ChatClientVisibility($this->voter, $this->access, $this->guard, $this->ownedChannels?->owned()))->isVisible($call, $conversation);
     }
 
     /** The conversation of exactly this uuid the caller may see in the request's context; anything else 404 (audited). */
@@ -1505,6 +1532,8 @@ final readonly class ChatClientApiController
                 'lastMessage'   => $last,
                 // 2.18: the conversation in the web UI (only visible conversations are listed; null without a resolver).
                 'webUrl' => $this->webUrls?->conversation($user, $conversation, $call->contextKey),
+                // 2.19 (spec 010): `{uuid, visibility, archived, myRole}` for a ChatKit-owned channel, else null.
+                'channel' => $conversation->isChannel() ? $this->ownedChannels?->blockFor($conversation, $user) : null,
             ];
         }
 

@@ -508,15 +508,6 @@ final class Configuration implements ConfigurationInterface
                                 ->defaultValue(4)
                                 ->min(1)
                             ->end()
-                            ->arrayNode('channels')
-                                ->addDefaultsIfNotSet()
-                                ->children()
-                                    ->booleanNode('create_on_list')
-                                        ->info('2.18.1 (env-only): true (default) = the conversation lists create the missing conversation row of every channel the viewer may read (ChatChannelOpeningEvent with origin "list"), so a channel shows before its first message; false = a list writes nothing and such a channel shows once someone opens it (2.18.0 behaviour).')
-                                        ->defaultTrue()
-                                    ->end()
-                                ->end()
-                            ->end()
                             ->integerNode('max_pins')
                                 ->info('Pinned messages per conversation (1.10).')
                                 ->defaultValue(20)
@@ -556,6 +547,7 @@ final class Configuration implements ConfigurationInterface
                             ->append($this->statusPresetsNode())
                             ->append($this->supportNode())
                             ->append($this->botsNode())
+                            ->append($this->channelsNode())
                             ->arrayNode('limits')
                                 ->addDefaultsIfNotSet()
                                 ->children()
@@ -1092,6 +1084,58 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $search): bool => $search['min_query_length'] > $search['max_query_length'])
                 ->thenInvalid('search.min_query_length cannot be greater than search.max_query_length, got %s.')
+            ->end();
+
+        return $node;
+    }
+
+    /**
+     * `channels` (2.19, spec 010): channels owned by ChatKit (create, settings, archive, leave, members) next to the
+     * host's ChatChannelSourceInterface channels.
+     */
+    private function channelsNode(): ArrayNodeDefinition
+    {
+        $node = (new TreeBuilder('channels'))->getRootNode();
+        $node
+            ->info('Channels: 2.18.1 create_on_list; 2.19 (spec 010) channels owned by ChatKit. Off (default): nothing changes, the two new tables stay empty.')
+            ->addDefaultsIfNotSet()
+            ->children()
+                ->booleanNode('create_on_list')
+                    ->info('2.18.1 (env-only): true (default) = the conversation lists create the missing conversation row of every channel the viewer may read (ChatChannelOpeningEvent with origin "list"), so a channel shows before its first message; false = a list writes nothing and such a channel shows once someone opens it (2.18.0 behaviour).')
+                    ->defaultTrue()
+                ->end()
+                ->booleanNode('enabled')
+                    ->info('Let people create and manage ChatKit-owned channels (needs channels.policy).')
+                    ->defaultFalse()
+                ->end()
+                ->scalarNode('key_prefix')
+                    ->info('Conversation keys starting with it are ChatKit\'s, never the host source\'s. Beacon: "channel:" (keeps its keys on import).')
+                    ->defaultValue('chatkit:')
+                    ->validate()
+                        ->ifTrue(static fn (mixed $prefix): bool => !is_string($prefix) || preg_match('/^[a-z0-9_.-]{1,32}:$/D', $prefix) !== 1)
+                        ->thenInvalid('channels.key_prefix takes 1 to 32 characters of [a-z0-9_.-] followed by ":", got %s.')
+                    ->end()
+                ->end()
+                ->scalarNode('policy')
+                    ->info('Service id of Nowo\\ChatKitBundle\\Contract\\ChatChannelPolicyInterface (required when enabled).')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('group_source')
+                    ->info('Service id of Nowo\\ChatKitBundle\\Contract\\ChatGroupSourceInterface (optional: without it only people are members).')
+                    ->defaultNull()
+                ->end()
+                ->scalarNode('import_source')
+                    ->info('Service id of Nowo\\ChatKitBundle\\Contract\\ChatChannelImportSourceInterface (nowo:chat:channels:import).')
+                    ->defaultNull()
+                ->end()
+                ->integerNode('max_rules_per_request')
+                    ->info('Most people and groups added in one request (create or add members).')
+                    ->defaultValue(50)->min(1)->max(500)
+                ->end()
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $channels): bool => $channels['enabled'] === true && $channels['policy'] === null)
+                ->thenInvalid('channels.enabled needs channels.policy (a service implementing Nowo\\ChatKitBundle\\Contract\\ChatChannelPolicyInterface).')
             ->end();
 
         return $node;

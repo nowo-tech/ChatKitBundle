@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Service;
 
+use ArrayObject;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
 use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
@@ -12,6 +14,8 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\TransactionContract\TransientStorageFailure;
+use Psr\Log\LoggerInterface;
+use Throwable;
 
 use function array_keys;
 use function array_map;
@@ -32,7 +36,8 @@ use function substr;
  * Access never widens: only channels the provider lists for the user AND lets the user use are created, and the lists
  * still filter every row through the same rules. A refused opening (a listener's deny()), a transient storage failure or
  * a lost race whose row cannot be read here leave that channel out of this list (as before 2.18.1); the next list tries
- * again. At most {@see self::MAX_PER_CALL} rows are created per call (by default); the rest follow on the next lists
+ * again (since 2.19 also any other failure: audit ZKC-L3). At most {@see self::MAX_PER_CALL} rows are created per call
+ * (by default; refused channels do not count, audit ZKC-L1/L2); the rest follow on the next lists
  * (existing installations backfill lazily this way, no command needed). Stateless (FrankenPHP worker mode, kernel reset
  * false).
  */
@@ -41,11 +46,19 @@ final readonly class ChatChannelConversations
     /** Most conversation rows one list call creates. */
     public const int MAX_PER_CALL = 100;
 
+    /** 2.19 (audit ZKC-L1): most attempts per allowed creation (refused channels count here, not toward the cap). */
+    public const int ATTEMPTS_PER_CREATION = 3;
+
+    /** Request memo key of the keys refused earlier in the request. */
+    private const string DENIED_MEMO = 'ensure.denied';
+
     /**
      * @param ChatConversationRepository $conversations Conversations (the existing channel rows)
      * @param ChatAccess $access The VIEW rule of a channel (canUseChannel())
      * @param ChatService $service The idempotent creation (ChatService::channelConversation())
      * @param int $maxPerCall Most rows one call creates (default {@see self::MAX_PER_CALL})
+     * @param ChatChannelRequestMemo|null $memo 2.19: remembers the keys refused earlier in the request
+     * @param LoggerInterface|null $logger 2.19: logs the class of an unexpected failure
      * @param bool $createOnList `channels.create_on_list` (env-only, default true); false: ensure() writes nothing and a
      *                           channel without a conversation row stays out of the lists until someone opens it (the
      *                           2.18.0 behaviour)
@@ -55,6 +68,8 @@ final readonly class ChatChannelConversations
         private ChatAccess $access,
         private ChatService $service,
         private int $maxPerCall = self::MAX_PER_CALL,
+        private ?ChatChannelRequestMemo $memo = null,
+        private ?LoggerInterface $logger = null,
         private bool $createOnList = true,
     ) {
     }
@@ -86,17 +101,33 @@ final readonly class ChatChannelConversations
             // The SQL IN runs on the column collation: only a row whose key is exactly the channel's counts (house rule LQ).
             unset($missing['k' . $conversation->getChannelKey()]);
         }
-        $created = 0;
-        foreach ($missing as $channel) {
-            if ($created >= $this->maxPerCall) {
+        // 2.19 (audit ZKC-L1/L2): only real creations count toward the cap, so a channel that is always refused cannot
+        // starve the others; a key refused earlier in this request is not asked again (no repeated opening events), and
+        // the attempts stay bounded.
+        /** @var ArrayObject<string, true> $denied */
+        $denied   = $this->memo?->remember(self::DENIED_MEMO, static fn (): ArrayObject => new ArrayObject()) ?? new ArrayObject();
+        $created  = 0;
+        $attempts = 0;
+        foreach ($missing as $tag => $channel) {
+            if ($created >= $this->maxPerCall || $attempts >= $this->maxPerCall * self::ATTEMPTS_PER_CREATION) {
                 break;
             }
-            ++$created;
+            if ($denied->offsetExists($tag)) {
+                continue;
+            }
+            ++$attempts;
             try {
                 // ChatChannelOpeningEvent::$origin `list`: nobody asked to open it (a listener should not charge for it).
                 $this->service->channelConversation($user, $channel, ChatChannelOpeningEvent::ORIGIN_LIST);
+                ++$created;
             } catch (ChatChannelDeniedException|TransientStorageFailure|UniqueConstraintViolationException) {
-                // Not listed this time (as before 2.18.1); the next list asks again.
+                // Not listed this time (as before 2.18.1); the next request asks again.
+                $denied->offsetSet($tag, true);
+            } catch (Throwable $failure) {
+                // 2.19 (audit ZKC-L3): a failing host listener (or a row written but not readable here) never fails the
+                // list; only the class name is logged (the message may carry host data).
+                $denied->offsetSet($tag, true);
+                $this->logger?->warning('ChatKit could not create a channel conversation before a list ({class}).', ['class' => $failure::class]);
             }
         }
     }

@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Avatar\ChatAvatars;
 use Nowo\ChatKitBundle\Badge\ChatAuthorBadges;
 use Nowo\ChatKitBundle\Card\ChatCardActions;
 use Nowo\ChatKitBundle\Card\ChatCards;
+use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Controller\ChatApiController;
 use Nowo\ChatKitBundle\DependencyInjection\Configuration;
@@ -178,6 +179,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         private readonly ?ChatLinkUnfurls $unfurls = null,
         private readonly ?ChatKitConfigProviderInterface $runtimeSettings = null,
         private readonly ?ChatCardActions $cardActions = null,
+        private readonly ?ChatChannels $ownedChannels = null,
     ) {
     }
 
@@ -365,7 +367,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             + $this->slotsConfig()
             + $this->cardActionsConfig()
             + $this->attachmentsConfig()
-            + $this->unfurlsConfig();
+            + $this->unfurlsConfig()
+            + $this->channelsConfig($user);
     }
 
     /**
@@ -613,6 +616,39 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             'pinnedLink'  => $this->pattern('nowo_chat_api_pinned_link', ['linkUuid' => self::PLACEHOLDER], '__link__'),
             'links'       => $this->pattern('nowo_chat_api_links'),
         ];
+    }
+
+    /**
+     * 2.19 (spec 010): what the dock needs for ChatKit-owned channels — whether the person may create one (the
+     * *Create channel* entry and the `?new=channel` deep link) and the routes (empty while channels are off).
+     *
+     * @return array{channels?: array{canCreate: bool, endpoints: array<string, string>}}
+     */
+    private function channelsConfig(ChatUserInterface $user): array
+    {
+        if ($this->ownedChannels?->enabled() !== true) {
+            return [];
+        }
+        $canCreate = false;
+        foreach ($this->ownedChannels->scopes($user)['scopes'] as $scope) {
+            $canCreate = $canCreate || $scope['canCreate'];
+        }
+
+        return ['channels' => [
+            'canCreate' => $canCreate,
+            'endpoints' => [
+                'scopes'  => $this->urls->generate('nowo_chat_api_channel_scopes'),
+                'create'  => $this->urls->generate('nowo_chat_api_channel_create'),
+                'people'  => $this->urls->generate('nowo_chat_api_channel_people'),
+                'groups'  => $this->urls->generate('nowo_chat_api_channel_groups'),
+                'channel' => $this->pattern('nowo_chat_api_channel'),
+                'archive' => $this->pattern('nowo_chat_api_channel_archive'),
+                'leave'   => $this->pattern('nowo_chat_api_channel_leave'),
+                'members' => $this->pattern('nowo_chat_api_channel_members'),
+                'member'  => $this->pattern('nowo_chat_api_channel_member_remove', ['ruleId' => self::PLACEHOLDER], '__rule__'),
+                'role'    => $this->pattern('nowo_chat_api_channel_member_role', ['ruleId' => self::PLACEHOLDER], '__rule__'),
+            ],
+        ]];
     }
 
     /**
