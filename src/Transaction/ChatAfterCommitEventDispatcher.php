@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Transaction;
 
+use Closure;
 use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageForwardingEvent;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -53,10 +54,23 @@ final readonly class ChatAfterCommitEventDispatcher implements EventDispatcherIn
         if (!str_starts_with($event::class, self::NAMESPACE) || in_array($event::class, self::SYNCHRONOUS, true)) {
             return $this->inner->dispatch($event, $eventName);
         }
-        $this->afterCommit->defer(function () use ($event, $eventName): void {
-            $this->inner->dispatch($event, $eventName);
-        });
+        $this->afterCommit->defer($this->deferred($event, $eventName));
 
         return $event;
+    }
+
+    /**
+     * The held dispatch (an arrow function: it keeps the event only until the commit, never a shared-service state).
+     *
+     * @return Closure(): object
+     */
+    private function deferred(object $event, ?string $eventName): Closure
+    {
+        return fn (): object => $this->release($event, $eventName);
+    }
+
+    private function release(object $event, ?string $eventName): object
+    {
+        return $this->inner->dispatch($event, $eventName);
     }
 }

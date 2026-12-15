@@ -54,10 +54,10 @@ use function max;
  */
 final class ChatAfterCommit implements ResetInterface
 {
-    /** @var list<array{int, Closure(): void}> Effects of an open transaction, with the nesting level they were held at */
+    /** @var list<array{int, Closure(): mixed}> Effects of an open transaction, with the nesting level they were held at */
     private array $held = [];
 
-    /** @var list<Closure(): void> Effects of a committed transaction, waiting for a safe point */
+    /** @var list<Closure(): mixed> Effects of a committed transaction, waiting for a safe point */
     private array $ready = [];
 
     private bool $running = false;
@@ -75,7 +75,7 @@ final class ChatAfterCommit implements ResetInterface
     /**
      * Runs the effect now outside a transaction (after the ready ones), or holds it for the commit of the open one.
      *
-     * @param Closure(): void $effect The side effect
+     * @param Closure(): mixed $effect The side effect
      */
     public function defer(Closure $effect): void
     {
