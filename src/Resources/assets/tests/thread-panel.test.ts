@@ -141,4 +141,29 @@ describe('thread panel (1.36)', () => {
     expect((bare.dialog.querySelector('[data-id="5"] [data-part="bubble"]') as HTMLElement).hidden).toBe(false);
     bare.close();
   });
+
+  it('runs the card actions of the root and the replies, telling what happened in its status line (2.18, ZJS-I3)', async () => {
+    const cardHtml = '<span class="nowo-chat-card" data-card-type="alert" data-card-id="a1"><span class="nowo-chat-card__actions"><button type="button" data-card-run="post" data-card-action="resolve">Resolve</button></span></span>';
+    const reply = message(5, { threadRootUuid: 'm-1', html: cardHtml });
+    const cardRoot = { ...root, html: cardHtml };
+    const runCardAction = vi.fn().mockResolvedValueOnce({ notice: 'Resolved', replayed: false }).mockRejectedValueOnce(new ChatApiError(403, 'card_action_forbidden'));
+    const cardActionOptions = vi.fn().mockResolvedValue([]);
+    const panel = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ root: cardRoot, replies: [reply], hasMore: false })) }), i18n: { ...i18n, card_action_forbidden: 'Not allowed' }, locale: 'en', conversationUuid: 'c', message: cardRoot, canSend: false, maxLength: 100, returnTo: null, cardActions: { runCardAction, cardActionOptions } });
+    await vi.waitFor(() => expect(replies(panel)).toEqual(['5']));
+    const status = panel.dialog.querySelector('[data-part="thread-status"]') as HTMLElement;
+    (panel.dialog.querySelector('[data-id="5"] [data-card-run]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(status.textContent).toBe('Resolved'));
+    expect(runCardAction.mock.calls[0]?.[0]).toEqual({ conversation: 'c', message: 'm-5', type: 'alert', id: 'a1', action: 'resolve' });
+    (panel.dialog.querySelector('[data-part="thread-root"] [data-card-run]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(status.textContent).toBe('Not allowed'));
+    expect(runCardAction.mock.calls[1]?.[0]).toEqual({ conversation: 'c', message: 'm-1', type: 'alert', id: 'a1', action: 'resolve' });
+    panel.close();
+
+    // Without the host's card actions the buttons stay unwired (as before 2.18).
+    const bare = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ root: cardRoot, replies: [reply], hasMore: false })) }), i18n, locale: 'en', conversationUuid: 'c', message: cardRoot, canSend: false, maxLength: 100, returnTo: null });
+    await vi.waitFor(() => expect(replies(bare)).toEqual(['5']));
+    (bare.dialog.querySelector('[data-id="5"] [data-card-run]') as HTMLButtonElement).click();
+    expect(runCardAction).toHaveBeenCalledTimes(2);
+    bare.close();
+  });
 });

@@ -15,3 +15,6 @@
       `wireCardMenus()`, container-query CSS, `chat.card_more*` translations); tests (PHP cap, sixth refused,
       `isAllowed()` across all five, overflow run; Vitest keyboard path and overflow run; Playwright 390 px layout);
       docs (USAGE, API.md, OpenAPI, CHANGELOG)
+- [x] T010 FR-018 (2.18.0): batch permission interface and log-once (ZJS-L1); menu flip / clamp (ZJS-L2),
+      `aria-labelledby` and outside-focus close (ZJS-I1), select placement (ZJS-I2), thread panel card runs (ZJS-I3);
+      tests (ZJS-I4); docs (USAGE, CHANGELOG, UPGRADING)

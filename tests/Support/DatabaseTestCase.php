@@ -31,7 +31,7 @@ abstract class DatabaseTestCase extends TestCase
 
     protected function setUp(): void
     {
-        $this->kernel = new TestKernel($this->chatKitConfig(), false, $this->sidebarProviders(), $this->grantReferences(), $this->twinPorts(), $this->authorBadges(), $this->hostTransactionRunner(), $this->runtimeSettings(), $this->uiKitContextMenus(), $this->hostFixtures(), null, $this->cardProviders(), $this->attachments(), $this->settingsProvider(), $this->botCards());
+        $this->kernel = new TestKernel($this->chatKitConfig(), false, $this->sidebarProviders(), $this->grantReferences(), $this->twinPorts(), $this->authorBadges(), $this->hostTransactionRunner(), $this->runtimeSettings(), $this->uiKitContextMenus(), $this->hostFixtures(), null, $this->cardProviders(), $this->attachments(), $this->settingsProvider(), $this->botCards(), $this->webUrls());
         $this->kernel->boot();
         $em = $this->kernel->getContainer()->get(TestKernel::ENTITY_MANAGER_ALIAS);
         assert($em instanceof EntityManagerInterface);
@@ -120,6 +120,14 @@ abstract class DatabaseTestCase extends TestCase
      * identity provider (the test's chatKitConfig() declares the `bots`).
      */
     protected function botCards(): bool
+    {
+        return false;
+    }
+
+    /**
+     * 2.18: whether the kernel aliases ChatWebUrlResolverInterface to TestWebUrlResolver (the client API's `webUrl`).
+     */
+    protected function webUrls(): bool
     {
         return false;
     }

@@ -5503,6 +5503,9 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   box-sizing: border-box;
   min-inline-size: 10rem;
   max-inline-size: min(20rem, calc(100vw - 16px));
+  /* 2.18 (audit ZJS-L2): never taller than the viewport; a long menu scrolls. */
+  max-block-size: calc(100dvh - 16px);
+  overflow-y: auto;
   margin: 4px 0;
   padding: 4px;
   border: 1px solid var(--nowo-chat-border);

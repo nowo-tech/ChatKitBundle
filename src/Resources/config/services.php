@@ -41,6 +41,7 @@ use Nowo\ChatKitBundle\Contract\ChatQueryInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Contract\ChatSupportInboxInterface;
 use Nowo\ChatKitBundle\Contract\ChatSupportTopicProviderInterface;
+use Nowo\ChatKitBundle\Contract\ChatWebUrlResolverInterface;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerReferencesPass;
@@ -95,6 +96,8 @@ use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
 use Nowo\ChatKitBundle\Support\ConfiguredSupportTopicProvider;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Twig\ChatDockExtension;
+use Nowo\ChatKitBundle\WebUrl\ChatWebUrls;
+use Nowo\ChatKitBundle\WebUrl\NullChatWebUrlResolver;
 use Nowo\ChatKitBundle\Worker\ChatRequestBoundaryListener;
 use Nowo\TransactionContract\TransactionRunnerInterface;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponseFormatterInterface;
@@ -316,6 +319,10 @@ return static function (ContainerConfigurator $container): void {
     // 1.36: the forward veto (allows what ChatKit's checks allow) and who else reads edit history (nobody).
     $services->alias(ChatForwardPolicyInterface::class, AllowAllChatForwardPolicy::class);
     $services->alias(ChatHistoryPolicyInterface::class, NoChatHistoryReaders::class);
+    // 2.18: the client API's `webUrl` (default: none); the application aliases the interface to its own resolver.
+    $services->alias(ChatWebUrlResolverInterface::class, NullChatWebUrlResolver::class);
+    $services->get(ChatWebUrls::class)
+        ->arg('$logger', service('logger')->nullOnInvalid());
     $services->set(NullChatRealtime::class);
     if (interface_exists(HubInterface::class)) {
         $services->alias(ChatRealtimePort::class, MercureChatRealtime::class);

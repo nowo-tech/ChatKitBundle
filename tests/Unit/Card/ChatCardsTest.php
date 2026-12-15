@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Unit\Card;
 use ArrayIterator;
 use LogicException;
 use Nowo\ChatKitBundle\Card\ChatCards;
+use Nowo\ChatKitBundle\Contract\ChatCardActionBatchHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
@@ -191,6 +192,62 @@ final class ChatCardsTest extends TestCase
         self::assertSame(['open'], array_map(static fn (ChatCardAction $action): string => $action->key, ($none->render(self::scope(), 'issue', ['i1'])['i1'] ?? self::fail())->actions));
     }
 
+    public function testAFailingHandlerIsLoggedOncePerRender(): void
+    {
+        // 2.18 (audit ZJS-L1): two cards, two throwing actions each: every action is still refused, one log line.
+        $actions = [ChatCardAction::post('resolve', 'Resolve'), ChatCardAction::post('archive', 'Archive'), ChatCardAction::post('analyze', 'Analyze')];
+        $handler = self::handler('issue', ['resolve' => 'throw', 'archive' => 'throw']);
+        $logger  = new RecordingLogger();
+        $cards   = new ChatCards([self::fixed('issue', $actions)], [], [], $logger, [$handler]);
+
+        $rendered = $cards->render(self::scope(), 'issue', ['i1', 'i2']);
+        foreach (['i1', 'i2'] as $id) {
+            self::assertSame(['analyze'], array_map(static fn (ChatCardAction $action): string => $action->key, ($rendered[$id] ?? self::fail())->actions));
+        }
+        self::assertCount(6, $handler->asked);
+        self::assertCount(1, $logger->lines);
+        // A second render (another request) logs again: no state is kept between calls.
+        $cards->render(self::scope(), 'issue', ['i1']);
+        self::assertCount(2, $logger->lines);
+    }
+
+    public function testABatchHandlerIsAskedOncePerBatch(): void
+    {
+        // 2.18 (audit ZJS-L1): one allowedActions() call per type and batch; only the listed keys of an asked id stay.
+        $actions = [ChatCardAction::post('resolve', 'Resolve'), ChatCardAction::select('assign', 'Assign'), new ChatCardAction('open', 'Open', ChatCardActionKind::Open, '/issues/1')];
+        $handler = self::batchHandler('issue', [
+            'i1'    => ['assign', 'unknown'],
+            '7'     => ['resolve', 'assign'],
+            'i3'    => 'not a list',
+            'other' => ['resolve'],
+        ]);
+        $cards = new ChatCards([self::fixed('issue', $actions), self::fixed('link', [new ChatCardAction('open', 'Open', ChatCardActionKind::Open, '/x')])], [], [], null, [$handler, self::batchHandler('link', [])]);
+
+        $rendered = $cards->render(self::scope(), 'issue', ['i1', '7', 'i3', 'i4']);
+        $keys     = array_map(static fn (ChatCard $card): array => array_map(static fn (ChatCardAction $action): string => $action->key, $card->actions), $rendered);
+        self::assertSame(['i1' => ['assign', 'open'], 7 => ['resolve', 'assign', 'open'], 'i3' => ['open'], 'i4' => ['open']], $keys);
+        self::assertSame([['u1', ['i1' => ['resolve', 'assign'], 7 => ['resolve', 'assign'], 'i3' => ['resolve', 'assign'], 'i4' => ['resolve', 'assign']]]], $handler->batches);
+        self::assertSame([], $handler->asked, 'isAllowed() is not asked at render time');
+
+        // Cards with links only: the handler is not asked at all.
+        $links = self::batchHandler('link', []);
+        (new ChatCards([self::fixed('link', [new ChatCardAction('open', 'Open', ChatCardActionKind::Open, '/x')])], [], [], null, [$links]))->render(self::scope(), 'link', ['l1']);
+        self::assertSame([], $links->batches);
+
+        // More ids than RENDER_BATCH: one call per batch.
+        $many = self::batchHandler('issue', []);
+        (new ChatCards([self::fixed('issue', $actions)], [], [], null, [$many]))->render(self::scope(), 'issue', array_map(static fn (int $n): string => 'i' . $n, range(1, ChatCards::RENDER_BATCH + 1)));
+        self::assertCount(2, $many->batches);
+
+        // A throwing batch: every handled action refused, logged once without ids.
+        $logger  = new RecordingLogger();
+        $broken  = self::batchHandler('issue', [], true);
+        $refused = (new ChatCards([self::fixed('issue', $actions)], [], [], $logger, [$broken]))->render(self::scope(), 'issue', array_map(static fn (int $n): string => 'i' . $n, range(1, ChatCards::RENDER_BATCH + 1)));
+        self::assertSame(['open'], array_map(static fn (ChatCardAction $action): string => $action->key, ($refused['i1'] ?? self::fail())->actions));
+        self::assertCount(1, $logger->lines);
+        self::assertStringNotContainsString('i1', json_encode($logger->lines, JSON_THROW_ON_ERROR));
+    }
+
     public function testInvalidOrRepeatedHandlerTypesFailLoudly(): void
     {
         $provider = self::fixed('issue', [ChatCardAction::post('resolve', 'Resolve')]);
@@ -302,6 +359,63 @@ final class ChatCardsTest extends TestCase
                 }
 
                 return $answer === true;
+            }
+
+            public function options(ChatCardScope $scope, string $id, string $action): iterable
+            {
+                return [];
+            }
+
+            public function handle(ChatCardScope $scope, string $id, string $action, ?string $value): ChatCardActionResult
+            {
+                return new ChatCardActionResult('');
+            }
+        };
+    }
+
+    /**
+     * A batch handler answering allowedActions() from a fixed map (or throwing), recording each batch.
+     *
+     * @param array<array-key, mixed> $answer
+     *
+     * @return ChatCardActionBatchHandlerInterface&object{asked: list<array{string, string, string}>, batches: list<array{string, array<string, list<string>>}>}
+     */
+    private static function batchHandler(string $type, array $answer, bool $throw = false): ChatCardActionBatchHandlerInterface
+    {
+        return new class($type, $answer, $throw) implements ChatCardActionBatchHandlerInterface {
+            /** @var list<array{string, string, string}> */
+            public array $asked = [];
+
+            /** @var list<array{string, array<string, list<string>>}> */
+            public array $batches = [];
+
+            /**
+             * @param array<array-key, mixed> $answer
+             */
+            public function __construct(private readonly string $type, private readonly array $answer, private readonly bool $throw)
+            {
+            }
+
+            public function cardType(): string
+            {
+                return $this->type;
+            }
+
+            public function isAllowed(ChatCardScope $scope, string $id, string $action): bool
+            {
+                $this->asked[] = [$scope->viewerPublicId, $id, $action];
+
+                return false;
+            }
+
+            public function allowedActions(ChatCardScope $scope, array $actions): array
+            {
+                $this->batches[] = [$scope->viewerPublicId, $actions];
+                if ($this->throw) {
+                    throw new RuntimeException('tracker down for i1');
+                }
+
+                return $this->answer;
             }
 
             public function options(ChatCardScope $scope, string $id, string $action): iterable

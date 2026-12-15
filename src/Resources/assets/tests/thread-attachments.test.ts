@@ -271,6 +271,31 @@ describe('ThreadView attachments and the secret hand-off (2.7)', () => {
     expect(handed.map((detail) => [detail.kind, detail.text])).toEqual([['edit', 'password hunter2'], ['thread', 'token abc']]);
   });
 
+  it('wires the card actions of the thread panel to the dock API when card actions are on (2.18, ZJS-I3)', async () => {
+    const cardHtml = '<span class="nowo-chat-card" data-card-type="alert" data-card-id="a1"><span class="nowo-chat-card__actions"><button type="button" data-card-run="post" data-card-action="resolve">Resolve</button><button type="button" data-card-run="select" data-card-action="assign" aria-expanded="false">Assign</button></span></span>';
+    const root = msg({ uuid: 'root', html: '<p>root</p>' });
+    const reply = msg({ uuid: 'r1', threadRootUuid: 'root', html: cardHtml });
+    const full = { ...menu, order: ['thread'], items: { thread: true }, threads: true };
+    const ctx = setup([root], Promise.resolve(slots), false, false, full, { cardActions: { run: '/r', options: '/o' } });
+    Object.assign(ctx.api, {
+      thread: vi.fn().mockResolvedValue({ root, replies: [reply], hasMore: false, replyCount: 1, readUpTo: null, following: true }),
+      threadRead: vi.fn().mockResolvedValue(undefined),
+      runCardAction: vi.fn().mockResolvedValue({ notice: 'Resolved', replayed: false }),
+      cardActionOptions: vi.fn().mockResolvedValue([]),
+    });
+    await ctx.view.load();
+    await flush();
+    (ctx.view.element.querySelector(`[data-id="${root.id}"] [data-part="menu-thread"]`) as HTMLElement).click();
+    await vi.waitFor(() => expect(document.querySelector('.nowo-chat-thread-panel [data-card-run="post"]')).not.toBeNull());
+    (document.querySelector('.nowo-chat-thread-panel [data-card-run="post"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(document.querySelector('.nowo-chat-thread-panel [data-part="thread-status"]')?.textContent).toBe('Resolved'));
+    const api = ctx.api as unknown as { runCardAction: ReturnType<typeof vi.fn>; cardActionOptions: ReturnType<typeof vi.fn> };
+    expect(api.runCardAction.mock.calls[0]?.[0]).toEqual({ conversation: 'c1', message: 'r1', type: 'alert', id: 'a1', action: 'resolve' });
+    (document.querySelector('.nowo-chat-thread-panel [data-card-run="select"]') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(api.cardActionOptions).toHaveBeenCalledTimes(1));
+    ctx.stop();
+  });
+
   it('shows the files of the root and of each reply in the thread panel; a files-only reply has no empty bubble (2.15, ZFP-I2)', async () => {
     const file = (uuid: string) => ({ uuid, name: `${uuid}.md`, extension: 'md', mediaType: 'text/markdown', kind: 'markdown', size: 2048, state: 'clean' as const });
     const root = msg({ uuid: 'root', html: '<p>root</p>', attachments: [file('f-root')] });

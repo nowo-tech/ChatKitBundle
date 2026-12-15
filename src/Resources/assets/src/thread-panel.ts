@@ -6,7 +6,7 @@
  * else is text (`textContent`), no inline style (CSP). A reply keeps its `Idempotency-Key` until it is sent, so a
  * retry after a lost answer posts it once.
  */
-import { wireCardMenus } from './card-actions';
+import { type CardActionHost, wireCardMenus, wireCardRuns } from './card-actions';
 import { ChatApiError } from './api';
 import { h } from './dom';
 import { exactTimeLabel, t, timeLabel } from './format';
@@ -50,6 +50,11 @@ export interface ThreadPanelOptions {
    * for a URL signed for this reader, previews). Absent: files are not shown.
    */
   renderFiles?: (files: AttachmentStub[]) => HTMLElement;
+  /**
+   * 2.18 (audit ZJS-I3): runs the `post` / `select` card actions of the root and the replies through ChatKit's card
+   * action route, as in the timeline (what happened shows in the panel's status line). Absent: they are not wired.
+   */
+  cardActions?: Pick<CardActionHost, 'cardActionOptions' | 'runCardAction'>;
 }
 
 /** The open thread panel of a conversation window. */
@@ -187,6 +192,18 @@ export class ThreadPanel {
       stripReservedAttributes(bubble);
       // 2.17 (FR-017): a card's "More" menu works in the thread panel too.
       wireCardMenus(bubble);
+      // 2.18 (audit ZJS-I3): and so do its `post` / `select` actions.
+      const cardActions = this.options.cardActions;
+      if (cardActions !== undefined) {
+        wireCardRuns(bubble, this.options.conversationUuid, message.uuid, {
+          cardActionOptions: (target) => cardActions.cardActionOptions(target),
+          runCardAction: (target, value, key) => cardActions.runCardAction(target, value, key),
+          notify: (notice) => {
+            this.status.textContent = notice;
+          },
+          i18n,
+        });
+      }
     }
     const time = h('time', { datetime: message.createdAt, title: exactTimeLabel(message.createdAt, locale), text: timeLabel(message.createdAt, locale) });
     // 2.15 (audit ZFP-I2): the message's files under its text; a reply of files only shows no empty bubble.
