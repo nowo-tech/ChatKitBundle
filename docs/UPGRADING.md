@@ -173,8 +173,8 @@ ALTER TABLE nowo_chat_channel_rule ADD CONSTRAINT FK_873A75A4A76ED395 FOREIGN KE
 ALTER TABLE nowo_chat_channel_rule ADD CONSTRAINT FK_873A75A455B127A4 FOREIGN KEY (added_by_id) REFERENCES <user> (id) ON DELETE SET NULL NOT DEFERRABLE;
 ```
 
-With `doctrine.user_reference: id` the four user columns (`archived_by_id`, `created_by_id`, `user_id`, `added_by_id`)
-are `VARCHAR(255)` references without foreign keys, as in the other ChatKit tables (run the schema tool or
+With `doctrine.user_reference: id` or `string` the four user columns (`archived_by_id`, `created_by_id`, `user_id`,
+`added_by_id`) are `string` references (`VARCHAR(64)`) without foreign keys, as in the other ChatKit tables (run the schema tool or
 `doctrine:migrations:diff` to get them). With a `doctrine.table_name_prefix` the table names change like every other
 ChatKit name.
 
