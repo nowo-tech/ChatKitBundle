@@ -151,7 +151,7 @@ final readonly class ChatPersonalData
      *
      * @param ChatUserInterface $user The user whose data is exported
      *
-     * @return array{settings: array<string, mixed>, quick_replies: list<array{title: string, text: string}>, messages: list<array<string, string|null>>, pins: list<array<string, string|null>>, links: list<array<string, string|null>>, saved: list<array<string, string>>, read_marks: list<array<string, string>>, thread_reads: list<array<string, string|null>>, forwards: list<array<string, string|null>>, revisions: list<array<string, string>>} Settings, authored messages, the pins the user made and (1.19) the links the user pinned
+     * @return array{settings: array<string, mixed>, quick_replies: list<array{title: string, text: string}>, messages: list<array<string, string|null>>, pins: list<array<string, string|null>>, links: list<array<string, string|null>>, saved: list<array<string, string>>, read_marks: list<array<string, string>>, thread_reads: list<array<string, string|null>>, forwards: list<array<string, string|null>>, revisions: list<array<string, string>>, channels?: array{created: list<array{channel_uuid: string, name: string, created_at: string}>, rules: list<array{channel_uuid: string, channel: string, role: string, added_at: string}>, added: list<array{channel_uuid: string, rule_uuid: string, kind: string, added_at: string}>}} Settings, authored messages, the pins the user made and (1.19) the links the user pinned
      */
     public function export(ChatUserInterface $user): array
     {

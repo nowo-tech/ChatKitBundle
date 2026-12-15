@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use function array_column;
 use function array_replace_recursive;
 use function json_encode;
+use function str_repeat;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -117,5 +118,21 @@ final class ChatClientApiChannelsTest extends ChannelTestCase
                 self::assertError($this->call($method, $url, $token, $context, $body, $headers), 404, 'not_found');
             }
         }
+    }
+
+    public function testCreateScopesKeysBodiesAndUnknownRules(): void
+    {
+        $ana                                                    = $this->user('Ana');
+        $this->contexts()->acmeMembers[$ana->getChatPublicId()] = true;
+        $this->tokens()->grant('ana-rw', $ana, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE]);
+
+        self::assertError($this->call('POST', self::CREATE, 'ana-rw', 'org:acme', json_encode(['name' => 'Ops', 'scope' => 'org:other'], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'c-1']), 403, 'create_forbidden');
+        self::assertError($this->call('POST', self::CREATE, 'ana-rw', 'org:acme', '{}', ['Idempotency-Key' => str_repeat('k', 300)]), 400, 'idempotency_key_invalid');
+        self::assertError($this->call('POST', self::CREATE, 'ana-rw', 'org:acme', '"text"', ['Idempotency-Key' => 'c-2']), 422, 'invalid_body');
+        self::assertError($this->call('POST', self::CREATE, 'ana-rw', 'org:acme', '{', ['Idempotency-Key' => 'c-3']), 422, 'invalid_body');
+        $created = $this->call('POST', self::CREATE, 'ana-rw', 'org:acme', json_encode(['name' => 'Ops'], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'c-4']);
+        self::assertSame(201, $created->getStatusCode(), (string) $created->getContent());
+        $uuid = self::decode($created)['channel']['uuid'];
+        self::assertError($this->call('DELETE', self::CREATE . '/' . $uuid . '/members/0190a1b2-0000-7000-8000-000000000000', 'ana-rw', 'org:acme'), 404, 'not_found');
     }
 }

@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Integration\Channel;
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Channel\ChatChannelImporter;
 use Nowo\ChatKitBundle\Command\ChatChannelsImportCommand;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Enum\ChatChannelChange;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
@@ -50,9 +51,13 @@ final class ChatChannelImportTest extends ChannelTestCase
             self::row('chatkit:11111111-1111-4111-8111-111111111111', '11111111-1111-4111-8111-111111111111', 'des1gn', $ana, $at, [ChatChannelImportRule::person($ana, ChatChannelRole::Admin), ChatChannelImportRule::person($luis), ChatChannelImportRule::person($luis), ChatChannelImportRule::group(new ChatGroupRef('user_group', 'design'))], "Line\u{202E}one"),
             self::row('chatkit:22222222-2222-4222-8222-222222222222', '22222222-2222-4222-8222-222222222222', 'Ops', null, $at, [], null, $at),
             self::row('chatkit:33333333-3333-4333-8333-333333333333', '33333333-3333-4333-8333-333333333333', "\u{202E}", $ana, $at),
-            self::row('chatkit:44444444-4444-4444-8444-444444444444', '44444444-4444-4444-8444-444444444444', 'Ops', $ana, $at, [], '   '),
+            self::row('chatkit:44444444-4444-4444-8444-444444444444', '44444444-4444-4444-8444-444444444444', 'Ops', null, $at, [], '   '),
             self::row('project:acme', '55555555-5555-4555-8555-555555555555', 'Host', $ana, $at),
         ];
+        // The conversation of a creator-less channel may exist already (messages written before the import): it is kept.
+        $existing = ChatConversation::channel('chatkit:22222222-2222-4222-8222-222222222222', $at);
+        $this->em->persist($existing);
+        $this->em->flush();
         $heard = $this->record(ChatChannelChangedEvent::class);
 
         $tester = new CommandTester($this->get(ChatChannelsImportCommand::class));
@@ -69,6 +74,7 @@ final class ChatChannelImportTest extends ChannelTestCase
         self::assertCount(3, $this->get(ChatChannelRuleRepository::class)->rulesOf($first));
         $ops = $this->get(ChatChannelRepository::class)->findOneByKey('chatkit:22222222-2222-4222-8222-222222222222') ?? self::fail('not imported');
         self::assertTrue($ops->isArchived());
+        self::assertSame($existing->getUuid(), $ops->getConversation()->getUuid());
         self::assertSame('Ops-2', $this->get(ChatChannelRepository::class)->findOneByKey('chatkit:44444444-4444-4444-8444-444444444444')?->getName());
         self::assertNull($this->get(ChatChannelRepository::class)->findOneByKey('chatkit:44444444-4444-4444-8444-444444444444')?->getDescription());
         self::assertSame('channel-33333333', $this->get(ChatChannelRepository::class)->findOneByKey('chatkit:33333333-3333-4333-8333-333333333333')?->getName());

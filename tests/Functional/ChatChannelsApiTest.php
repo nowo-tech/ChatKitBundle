@@ -93,6 +93,7 @@ final class ChatChannelsApiTest extends ChannelTestCase
         $this->client->request('POST', $base . '/archive', server: ['HTTP_X_CSRF_TOKEN' => 'forged']);
         self::assertSame(403, $this->client->getResponse()->getStatusCode());
         self::assertSame('invalid_body', $this->raw('POST', '/chat/api/channels', 'not json', 422)['error']);
+        self::assertSame('invalid_body', $this->raw('POST', '/chat/api/channels', '"text"', 422)['error']);
         self::assertSame('invalid_name', $this->call('POST', '/chat/api/channels', ['name' => 3], 422)['error']);
         self::assertSame('invalid_visibility', $this->call('POST', '/chat/api/channels', ['name' => 'a b', 'visibility' => 'secret'], 422)['error']);
         self::assertSame('invalid_members', $this->call('POST', '/chat/api/channels', ['name' => 'a b', 'members' => ['people' => 'x']], 422)['error']);
