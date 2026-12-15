@@ -377,6 +377,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   reactions, files through the storage port with host quota, pins, no side effects, a read floor so history starts
   read, chunked idempotent resumable upserts, the seal system line and count-only audit events, GDPR, concurrency,
   limits, the DDL, the tests plan and the owner questions Q-I-1..20. Nothing is implemented yet.
+- **Spec 012: Guest participants (planned for 2.22).** `specs/012-guest-participants/` describes invited guests
+  without an account who read and write in the ChatKit-owned channels they joined, from their join on: the
+  participation table and read floor, the host principal port `ChatGuestPrincipalInterface`, the facades
+  `ChatGuestParticipantsInterface`, `ChatGuestMessagesInterface` and `ChatGuestUnreadInterface`, the `ChatGuestVoter`
+  and the 404 guard on every user route, mentions, `author.kind: guest` payloads, the guest dock mode, moderation and
+  realtime revocation, events, GDPR, concurrency, limits, the DDL, the tests plan with a security matrix and the owner
+  questions Q-G-1..18. Nothing is implemented yet.
 
 ### Tests
 
