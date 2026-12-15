@@ -451,6 +451,29 @@ class ChatMessage
     }
 
     /**
+     * 2.19 (spec 010): a system line about a ChatKit-owned channel, caused by `$actor` (its author, shown as `%actor%`
+     * and as "Deleted user" once erased; null for a moderator, who is never named, or the system). `$body` is a key of
+     * `$domain`. Nobody edits, deletes or reacts to it (ChatVoter refuses on system lines).
+     *
+     * @param ChatConversation $conversation The channel's conversation
+     * @param ChatUserInterface|null $actor Who caused it; null when nobody is named
+     * @param string $body Translation key
+     * @param string $domain Translation domain
+     * @param array<string, string> $params Other parameters (`name` => value, without the `%`)
+     * @param DateTimeImmutable|null $createdAt Creation time; null for now
+     *
+     * @return self The new, unpersisted message
+     */
+    public static function channelLine(ChatConversation $conversation, ?ChatUserInterface $actor, string $body, string $domain, array $params = [], ?DateTimeImmutable $createdAt = null): self
+    {
+        $message       = new self($conversation, $actor, $body, '', $createdAt);
+        $message->kind = self::KIND_SYSTEM;
+        $message->meta = ['domain' => $domain, 'params' => $params, 'actor' => $actor instanceof ChatUserInterface];
+
+        return $message;
+    }
+
+    /**
      * 2.16 (Beacon spec 275): creates a bot card message (no author): `$body` holds the card tokens, `$bot` the author
      * identity snapshot. Revision 1.
      *

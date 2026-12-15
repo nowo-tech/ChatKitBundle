@@ -12,10 +12,12 @@ use Nowo\ChatKitBundle\Card\ChatBotCards;
 use Nowo\ChatKitBundle\Card\ChatBots;
 use Nowo\ChatKitBundle\Card\ChatCardActions;
 use Nowo\ChatKitBundle\Card\ChatCardUpdates;
+use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
+use Nowo\ChatKitBundle\ClientApi\ChatClientChannelsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
@@ -25,6 +27,7 @@ use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatBotCardsInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardUpdatesInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatDigestSenderInterface;
@@ -142,6 +145,8 @@ return static function (ContainerConfigurator $container): void {
             // 1.34: registered below only when nowo-tech/transaction-doctrine's Symfony conflict API exists.
             '../../Http/ChatConflictResponseFormatter.php',
             '../../Service/ChatChannelDeniedException.php',
+            // 2.19 (spec 010): a refusal, a static helper, and the resolver the extension registers only with channels on.
+            '../../Channel/{ChatChannelActionException,ChatChannelInput,ChatChannelName,ChatChannelResolver}.php',
             '../../Realtime/ChatTopics.php',
             // 1.27: the port gates and value copies are built by Ports (ChatKitPortsPass), never autowired.
             '../../Port',
@@ -168,7 +173,7 @@ return static function (ContainerConfigurator $container): void {
             '../../SearchKit',
             '../../Doctrine/{ChatKitEntityManager,ChatKitManagerRegistry,ChatKitSavepoint,PrivateEntityManagerConnection,PrivateEntityManagerDriver,PrivateEntityManagerMiddleware,PrivateManagerRepositoryFactory}.php',
             // 2.4: the client API's controller and route loader are registered below; its call and cursor are values.
-            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
+            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
         ]);
     // REQ-SF-004 rule 7: controllers are NOT autoconfigured. On Symfony >= 7.3 autoconfiguration tags every #[Route]
     // class with routing.controller, and the host's default `routing.controllers` import would then register the chat
@@ -198,6 +203,11 @@ return static function (ContainerConfigurator $container): void {
         ->autoconfigure(false)
         ->tag('controller.service_arguments')
         ->arg('$linksTab', param('nowo_chat_kit.client_api.links_tab'));
+    // 2.19 (spec 010): ChatKit-owned channels (same rule: routes only through the client API import).
+    $services->set(ChatClientChannelsController::class)
+        ->autoconfigure(false)
+        ->tag('controller.service_arguments')
+        ->arg('$maxRules', param('nowo_chat_kit.channels.max_rules_per_request'));
     $services->set(ChatClientApiRouteLoader::class)
         ->autoconfigure(false)
         ->args([param('nowo_chat_kit.client_api.enabled'), param('nowo_chat_kit.client_api.prefix')])
@@ -282,6 +292,8 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$logger', service('logger')->nullOnInvalid());
     // 2.0: the host's Mentions page (list, count, mark read) through ChatKit's own manager.
     $services->alias(ChatMentionInboxInterface::class, ChatMentionInbox::class);
+    // 2.19 (spec 010): ChatKit-owned channels for host code and MCP tools.
+    $services->alias(ChatChannelsInterface::class, ChatChannels::class)->public();
     // 2.11: notification previews (the host replaces the maximum's alias) and the desktop heartbeats.
     $services->alias(ChatNotificationPreviewsInterface::class, ChatNotificationPreviews::class)->public();
     $services->alias(ChatNotificationPreviewPolicyInterface::class, NoChatPreviewMaximum::class);

@@ -28,6 +28,8 @@ final class NowoChatKitExtensionTableNamesTest extends TestCase
 
         self::assertSame([
             'attachment'        => 'nowo_chat_attachment',
+            'channel'           => 'nowo_chat_channel',
+            'channel_rule'      => 'nowo_chat_channel_rule',
             'conversation'      => 'nowo_chat_conversation',
             'conversation_link' => 'nowo_chat_conversation_link',
             'idempotency'       => 'nowo_chat_idempotency',

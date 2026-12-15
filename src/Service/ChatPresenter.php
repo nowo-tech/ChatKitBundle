@@ -22,6 +22,7 @@ use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function array_map;
 use function is_string;
+use function str_contains;
 
 use const DATE_ATOM;
 use const ENT_QUOTES;
@@ -156,9 +157,11 @@ final readonly class ChatPresenter
             'subtitle' => $subtitle,
             'initials' => $initials,
             // 1.16: the picture of the person the bubble shows (sanitised; null: the initials).
-            'avatarUrl'      => $this->avatarUrl($this->avatarPerson($conversation, $viewer, $peer, $viewerIsAgent)),
-            'peerUuid'       => $peer?->getChatPublicId(),
-            'channelKey'     => $conversation->getChannelKey(),
+            'avatarUrl'  => $this->avatarUrl($this->avatarPerson($conversation, $viewer, $peer, $viewerIsAgent)),
+            'peerUuid'   => $peer?->getChatPublicId(),
+            'channelKey' => $conversation->getChannelKey(),
+            // 2.19 (spec 010): the ChatKit-owned channel block; the JSON APIs fill it, null for any other conversation.
+            'channel'        => null,
             'supportStatus'  => $conversation->getSupportStatus()?->value,
             'supportContext' => $conversation->getSupportContext(),
             'ticket'         => $this->ticket($conversation),
@@ -394,8 +397,17 @@ final readonly class ChatPresenter
         if (is_string($topic)) {
             $params['%topic%'] = $this->topics->label($topic);
         }
+        // 2.19 (spec 010): a channel line names its author (the actor) for each reader; "Deleted user" once erased.
+        if (($meta['actor'] ?? false) === true) {
+            $params['%actor%'] = $message->getAuthor()?->getChatDisplayName() ?? $this->trans('chat.deleted_user');
+        }
+        $domain = $meta['domain'] ?? null;
+        $text   = $this->topics->text($message->getBody(), $domain, $params);
 
-        return $this->topics->text($message->getBody(), $meta['domain'] ?? null, $params);
+        // 2.19 (amendment D): a system line whose key this application does not translate shows a neutral text, never the key.
+        return $message->isSystem() && is_string($domain) && $text === $message->getBody() && str_contains($text, '.') && !str_contains($text, ' ')
+            ? $this->trans('chat.system_line_unknown')
+            : $text;
     }
 
     /**

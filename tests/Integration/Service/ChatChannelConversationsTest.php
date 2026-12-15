@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Integration\Service;
 
+use ArrayObject;
+use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
+use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
@@ -13,6 +16,12 @@ use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
+use Psr\Log\AbstractLogger;
+use RuntimeException;
+use Stringable;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\HttpFoundation\RequestStack;
 
 /**
  * 2.18.1: ChatChannelConversations creates the missing rows of the channels a user may use — each key once, never for
@@ -38,6 +47,46 @@ final class ChatChannelConversationsTest extends DatabaseTestCase
         $ensure->ensure($this->user('Stranger Eve'), [new ChatChannel('room:other', 'Other')]);
         $ensure->ensure($ana, []);
         self::assertCount(2, $this->keys());
+    }
+
+    public function testARefusedOrFailingChannelNeitherCountsTowardTheCapNorFailsTheListNorIsAskedTwice(): void
+    {
+        /** @var ArrayObject<int, string> $asked */
+        $asked = new ArrayObject();
+        $this->get(EventDispatcherInterface::class)->addListener(ChatChannelOpeningEvent::class, static function (ChatChannelOpeningEvent $event) use ($asked): void {
+            $asked->append($event->channel->key);
+            if ($event->channel->key === TestChannelProvider::KEY) {
+                $event->deny('no');
+            }
+            if ($event->channel->key === TestChannelProvider::ARCHIVE_KEY) {
+                throw new RuntimeException('host listener bug with private details');
+            }
+        });
+        $logger = new class extends AbstractLogger {
+            /** @var list<array{string, array<array-key, mixed>}> */
+            public array $lines = [];
+
+            public function log($level, string|Stringable $message, array $context = []): void
+            {
+                $this->lines[] = [(string) $message, $context];
+            }
+        };
+        $ensure = new ChatChannelConversations($this->get(ChatConversationRepository::class), $this->get(ChatAccess::class), $this->get(ChatService::class), 1, $this->get(ChatChannelRequestMemo::class), $logger);
+        $offer  = [new ChatChannel(TestChannelProvider::KEY, 'Acme'), new ChatChannel(TestChannelProvider::ARCHIVE_KEY, 'Archive')];
+        $ana    = $this->user('Ana');
+        $this->get(RequestStack::class)->push(Request::create('/'));
+
+        $ensure->ensure($ana, $offer);
+        $ensure->ensure($ana, $offer);
+        self::assertSame([TestChannelProvider::KEY, TestChannelProvider::ARCHIVE_KEY], $asked->getArrayCopy(), 'each refused key asked once per request, the refusal did not use the cap');
+        self::assertSame([['ChatKit could not create a channel conversation before a list ({class}).', ['class' => RuntimeException::class]]], $logger->lines);
+        self::assertSame([], $this->keys());
+
+        // A cap of 0 creates nothing and asks nobody.
+        $this->get(RequestStack::class)->pop();
+        $asked->exchangeArray([]);
+        (new ChatChannelConversations($this->get(ChatConversationRepository::class), $this->get(ChatAccess::class), $this->get(ChatService::class), 0))->ensure($ana, $offer);
+        self::assertSame([], $asked->getArrayCopy());
     }
 
     /**

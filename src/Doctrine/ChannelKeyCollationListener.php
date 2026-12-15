@@ -15,6 +15,8 @@ use Doctrine\DBAL\Schema\Table;
 use Doctrine\ORM\Tools\Event\GenerateSchemaEventArgs;
 use Doctrine\ORM\Tools\ToolEvents;
 use Doctrine\Persistence\ManagerRegistry;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 
 use function array_keys;
@@ -56,6 +58,18 @@ final readonly class ChannelKeyCollationListener
 {
     /** The mapped field that gets the exact collation. */
     public const string FIELD = 'channelKey';
+
+    /**
+     * 2.19 (spec 010): the other key-like columns compared byte for byte (class => fields): the scope and name skeleton
+     * of ChatKit-owned channels (their unique key) and the group ids of their rules.
+     *
+     * @var array<class-string, list<string>>
+     */
+    public const array EXACT_FIELDS = [
+        ChatConversation::class => [self::FIELD],
+        ChatChannel::class      => ['scopeKey', 'nameKey'],
+        ChatChannelRule::class  => ['groupType', 'groupId'],
+    ];
 
     /**
      * Builds the listener.
@@ -158,7 +172,7 @@ final readonly class ChannelKeyCollationListener
      */
     public static function fieldsOf(string $class, bool $idMode): array
     {
-        $fields = $class === ChatConversation::class ? [self::FIELD] : [];
+        $fields = self::EXACT_FIELDS[$class] ?? [];
         if ($idMode) {
             foreach (array_keys(UserReferenceListener::RELATIONS[$class] ?? []) as $relation) {
                 $fields[] = $relation . 'Ref';

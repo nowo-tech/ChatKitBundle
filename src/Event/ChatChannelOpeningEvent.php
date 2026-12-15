@@ -18,6 +18,15 @@ use Symfony\Contracts\EventDispatcher\Event;
  */
 final class ChatChannelOpeningEvent extends Event
 {
+    /** 2.19: a channel opened or listed for the first time (every 2.18 opening). */
+    public const string ORIGIN_OPEN = 'open';
+
+    /** 2.19 (spec 010): a ChatKit-owned channel being created. */
+    public const string ORIGIN_CREATE = 'create';
+
+    /** 2.19 (spec 010): a host channel being imported by `nowo:chat:channels:import`. */
+    public const string ORIGIN_IMPORT = 'import';
+
     /** The channel's stable key, such as `project:<uuid>`. */
     public readonly string $channelKey;
 
@@ -29,11 +38,14 @@ final class ChatChannelOpeningEvent extends Event
     /**
      * @param ChatChannel $channel The channel being opened
      * @param ChatUserInterface $user Who opens it
+     * @param string $origin 2.19: `open`, `create` or `import`
      */
     public function __construct(
         public readonly ChatChannel $channel,
         /** @deprecated since 2.0, use the id getters (a private entity manager does not manage this user); removed in 3.0 */
         public readonly ChatUserInterface $user,
+        /** 2.19 (spec 010, amendment D): why the row is created — `open` (default), `create` or `import` (ChatKit-owned channels). */
+        public readonly string $origin = self::ORIGIN_OPEN,
     ) {
         $this->channelKey = $channel->key;
         $position         = strpos($channel->key, ':');

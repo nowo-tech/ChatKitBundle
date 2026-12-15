@@ -37,7 +37,10 @@ final readonly class TablePrefixListener
      */
     public const array TABLES = [
         // 2.7: chat attachments (spec 259).
-        'attachment'        => 'nowo_chat_attachment',
+        'attachment' => 'nowo_chat_attachment',
+        // 2.19 (spec 010): ChatKit-owned channels and their membership rules.
+        'channel'           => 'nowo_chat_channel',
+        'channel_rule'      => 'nowo_chat_channel_rule',
         'conversation'      => 'nowo_chat_conversation',
         'conversation_link' => 'nowo_chat_conversation_link',
         // 1.36: idempotency keys, edit history and thread read state (alphabetical, as the schema lists them).

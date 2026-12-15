@@ -14,6 +14,8 @@ use Doctrine\ORM\Event\PrePersistEventArgs;
 use Doctrine\ORM\Events;
 use Doctrine\ORM\Mapping\ClassMetadata;
 use Nowo\ChatKitBundle\Entity\ChatAttachment;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatIdempotencyKey;
@@ -71,6 +73,9 @@ final class UserReferenceListener implements ResetInterface
         ChatUserSettings::class     => ['user' => false],
         // 2.7 (spec 259): who uploaded an attachment (null after an erasure).
         ChatAttachment::class => ['uploader' => true],
+        // 2.19 (spec 010): ChatKit-owned channels and their rules (an erased person loses their rules).
+        ChatChannel::class     => ['archivedBy' => true, 'createdBy' => true],
+        ChatChannelRule::class => ['user' => true, 'addedBy' => true],
     ];
 
     /**
@@ -83,6 +88,8 @@ final class UserReferenceListener implements ResetInterface
         ChatConversationLink::class => ['created_by_id' => 'idx_nowo_chat_conv_link_by'],
         ChatMessage::class          => ['author_id' => 'idx_nowo_chat_msg_author', 'deleted_by_id' => 'idx_nowo_chat_msg_deleted_by', 'pinned_by_id' => 'idx_nowo_chat_msg_pinned_by'],
         ChatReaction::class         => ['user_id' => 'idx_nowo_chat_reaction_user'],
+        ChatChannel::class          => ['archived_by_id' => 'idx_nowo_chat_channel_archived_by', 'created_by_id' => 'idx_nowo_chat_channel_created_by'],
+        ChatChannelRule::class      => ['added_by_id' => 'idx_nowo_chat_channel_rule_added_by'],
     ];
 
     /**

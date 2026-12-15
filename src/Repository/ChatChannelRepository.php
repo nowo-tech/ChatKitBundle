@@ -1,0 +1,235 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Repository;
+
+use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\ParameterType;
+use Doctrine\ORM\QueryBuilder;
+use Doctrine\Persistence\ManagerRegistry;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
+use Nowo\ChatKitBundle\Enum\ChatChannelRuleKind;
+use Nowo\ChatKitBundle\Model\ChatChannelKey;
+use Nowo\ChatKitBundle\Model\ChatGroupRef;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+
+use function array_filter;
+use function array_values;
+use function implode;
+use function in_array;
+use function sprintf;
+
+/**
+ * 2.19 (spec 010): ChatKit-owned channels. Every lookup by key, uuid or name is re-checked byte for byte in PHP (house
+ * rule LQ), so a folding collation never hands back a look-alike.
+ *
+ * @extends ServiceEntityRepository<ChatChannel>
+ */
+class ChatChannelRepository extends ServiceEntityRepository
+{
+    /**
+     * @param ManagerRegistry $registry Doctrine
+     * @param ChatUserReferences $refs How rows point at users
+     */
+    public function __construct(
+        ManagerRegistry $registry,
+        private readonly ChatUserReferences $refs = new ChatUserReferences(),
+    ) {
+        parent::__construct($registry, ChatChannel::class);
+    }
+
+    /**
+     * The channel of a conversation key.
+     *
+     * @param string $key The conversation's channel key
+     */
+    public function findOneByKey(string $key): ?ChatChannel
+    {
+        if (!ChatChannelKey::isValid($key)) {
+            return null;
+        }
+        $channel = $this->createQueryBuilder('ch')
+            ->innerJoin('ch.conversation', 'c')->addSelect('c')
+            ->where('c.channelKey = :key')
+            ->setParameter('key', $key)
+            ->getQuery()
+            ->getOneOrNullResult();
+
+        return $channel instanceof ChatChannel && $channel->getKey() === $key ? $channel : null;
+    }
+
+    /**
+     * The channel of a public uuid.
+     *
+     * @param string $uuid The channel uuid
+     */
+    public function findOneByChannelUuid(string $uuid): ?ChatChannel
+    {
+        $channel = $uuid === '' ? null : $this->findOneBy(['uuid' => $uuid]);
+
+        return $channel instanceof ChatChannel && $channel->getUuid() === $uuid ? $channel : null;
+    }
+
+    /**
+     * The channel of a conversation, by the conversation's uuid.
+     *
+     * @param string $conversationUuid The conversation uuid
+     */
+    public function findOneByConversationUuid(string $conversationUuid): ?ChatChannel
+    {
+        $channel = $conversationUuid === '' ? null : $this->createQueryBuilder('ch')
+            ->innerJoin('ch.conversation', 'c')->addSelect('c')
+            ->where('c.uuid = :uuid')
+            ->setParameter('uuid', $conversationUuid)
+            ->getQuery()
+            ->getOneOrNullResult();
+
+        return $channel instanceof ChatChannel && $channel->getConversation()->getUuid() === $conversationUuid ? $channel : null;
+    }
+
+    /**
+     * The channel of the scope whose name has this skeleton (archived ones included), other than `$except`.
+     *
+     * @param string $scopeKey The scope
+     * @param string $nameKey The skeleton
+     * @param ChatChannel|null $except A channel to leave out (a rename)
+     */
+    public function findNameHolder(string $scopeKey, string $nameKey, ?ChatChannel $except = null): ?ChatChannel
+    {
+        $found = $this->findBy(['scopeKey' => $scopeKey, 'nameKey' => $nameKey]);
+        foreach ($found as $channel) {
+            if ($channel->getScopeKey() === $scopeKey && $channel->getNameKey() === $nameKey && $channel !== $except) {
+                return $channel;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Channels of these scopes the user reaches through a person rule or one of these group rules.
+     *
+     * @param list<string> $scopes The user's scopes
+     * @param ChatUserInterface $user The person
+     * @param array<string, list<ChatGroupRef>> $groups The user's group refs by scope
+     *
+     * @return list<ChatChannel>
+     */
+    public function findForMember(array $scopes, ChatUserInterface $user, array $groups): array
+    {
+        if ($scopes === []) {
+            return [];
+        }
+        $qb = $this->createQueryBuilder('ch')
+            ->innerJoin('ch.conversation', 'c')->addSelect('c')
+            ->where('ch.scopeKey IN (:scopes)')
+            ->setParameter('scopes', $scopes)
+            ->orderBy('ch.id', 'ASC');
+        $sub = $this->getEntityManager()->createQueryBuilder()->select('r.id')->from(ChatChannelRule::class, 'r')
+            ->where('r.channel = ch');
+        $or = [$this->refs->field('r', 'user') . ' = :user'];
+        $qb->setParameter('user', $this->refs->value($user));
+        $n = 0;
+        foreach ($groups as $scope => $refs) {
+            foreach ($refs as $ref) {
+                $or[] = sprintf('(ch.scopeKey = :gs%1$d AND r.kind = :gk AND r.groupType = :gt%1$d AND r.groupId = :gi%1$d)', $n);
+                $qb->setParameter('gs' . $n, (string) $scope)->setParameter('gt' . $n, $ref->type)->setParameter('gi' . $n, $ref->id);
+                ++$n;
+            }
+        }
+        if ($n > 0) {
+            $qb->setParameter('gk', ChatChannelRuleKind::Group);
+        }
+        $sub->andWhere('(' . implode(' OR ', $or) . ')');
+        $qb->andWhere($qb->expr()->exists($sub->getDQL()));
+        /** @var list<ChatChannel> $channels */
+        $channels = $qb->getQuery()->getResult();
+
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true)));
+    }
+
+    /**
+     * Every channel of a scope (archived ones included), by name skeleton.
+     *
+     * @param string $scopeKey The scope
+     * @param int $limit At most this many
+     *
+     * @return list<ChatChannel>
+     */
+    public function findInScope(string $scopeKey, int $limit): array
+    {
+        /** @var list<ChatChannel> $channels */
+        $channels = $this->scoped($scopeKey)->setMaxResults($limit)->getQuery()->getResult();
+
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey));
+    }
+
+    /**
+     * Channels the person created (GDPR export).
+     *
+     * @param ChatUserInterface $user The person
+     *
+     * @return list<ChatChannel>
+     */
+    public function findCreatedBy(ChatUserInterface $user): array
+    {
+        /** @var list<ChatChannel> $channels */
+        $channels = $this->findBy($this->refs->criteria('createdBy', $user), ['id' => 'ASC']);
+
+        return $channels;
+    }
+
+    /**
+     * Exclusive lock on the channel row (first statement of a settings, archive, rules or leave unit of work; the
+     * conversation row is locked after it, never before), then the row read again.
+     *
+     * @param ChatChannel $channel The channel
+     */
+    public function lock(ChatChannel $channel): void
+    {
+        $metadata   = $this->getClassMetadata();
+        $connection = $this->getEntityManager()->getConnection();
+        ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
+            ->select($metadata->getSingleIdentifierColumnName())
+            ->from($metadata->getTableName())
+            ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
+            ->setParameter('id', (int) $channel->getId(), ParameterType::INTEGER));
+        $this->getEntityManager()->refresh($channel);
+    }
+
+    /**
+     * Nulls the person's references on channels (erasure): `created_by` and `archived_by`.
+     *
+     * @param ChatUserInterface $user The person
+     *
+     * @return int Rows changed
+     */
+    public function forget(ChatUserInterface $user): int
+    {
+        $changed = 0;
+        foreach (['createdBy', 'archivedBy'] as $relation) {
+            $changed += (int) $this->createQueryBuilder('ch')->update()
+                ->set($this->refs->field('ch', $relation), 'NULL')
+                ->where($this->refs->field('ch', $relation) . ' = :user')
+                ->setParameter('user', $this->refs->value($user))
+                ->getQuery()
+                ->execute();
+        }
+
+        return $changed;
+    }
+
+    private function scoped(string $scopeKey): QueryBuilder
+    {
+        return $this->createQueryBuilder('ch')
+            ->innerJoin('ch.conversation', 'c')->addSelect('c')
+            ->where('ch.scopeKey = :scope')
+            ->setParameter('scope', $scopeKey)
+            ->orderBy('ch.nameKey', 'ASC')
+            ->addOrderBy('ch.id', 'ASC');
+    }
+}
