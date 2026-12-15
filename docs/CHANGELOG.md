@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+  - [Documentation](#documentation)
 - [[2.17.0] - 2026-12-14](#2170---2026-12-14)
   - [Added](#added)
   - [Changed](#changed)
@@ -15,7 +16,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[2.16.0] - 2026-12-14](#2160---2026-12-14)
   - [Added](#added-1)
   - [Fixed](#fixed-1)
-  - [Documentation](#documentation)
+  - [Documentation](#documentation-1)
   - [Tests](#tests)
 - [[2.15.2] - 2026-12-01](#2152---2026-12-01)
   - [Added](#added-2)
@@ -24,20 +25,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[2.15.0] - 2026-12-01](#2150---2026-12-01)
   - [Added](#added-3)
   - [Changed](#changed-1)
-  - [Documentation](#documentation-1)
+  - [Documentation](#documentation-2)
   - [Tests](#tests-1)
 - [[2.14.1] - 2026-11-30](#2141---2026-11-30)
   - [Fixed](#fixed-3)
 - [[2.14.0] - 2026-11-30](#2140---2026-11-30)
   - [Added](#added-4)
   - [Fixed](#fixed-4)
-  - [Documentation](#documentation-2)
+  - [Documentation](#documentation-3)
   - [Tests](#tests-2)
 - [[2.13.0] - 2026-11-30](#2130---2026-11-30)
   - [Added](#added-5)
   - [Changed](#changed-2)
   - [Fixed](#fixed-5)
-  - [Documentation](#documentation-3)
+  - [Documentation](#documentation-4)
   - [Tests](#tests-3)
 - [[2.12.0] - 2026-11-29](#2120---2026-11-29)
   - [Added](#added-6)
@@ -45,7 +46,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[2.11.0] - 2026-11-29](#2110---2026-11-29)
   - [Added](#added-7)
   - [Changed](#changed-4)
-  - [Documentation](#documentation-4)
+  - [Documentation](#documentation-5)
 - [[2.10.0] - 2026-11-27](#2100---2026-11-27)
   - [Changed](#changed-5)
 - [[2.9.0] - 2026-11-27](#290---2026-11-27)
@@ -71,7 +72,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[2.4.1] - 2026-11-26](#241---2026-11-26)
   - [Added](#added-12)
   - [Fixed](#fixed-7)
-  - [Documentation](#documentation-5)
+  - [Documentation](#documentation-6)
   - [Changed](#changed-10)
   - [Tests](#tests-9)
 - [[2.4.0] - 2026-11-25](#240---2026-11-25)
@@ -85,7 +86,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Fixed](#fixed-9)
   - [Changed](#changed-12)
   - [Tests](#tests-12)
-  - [Documentation](#documentation-6)
+  - [Documentation](#documentation-7)
   - [Added](#added-14)
 - [[2.2.2] - 2026-11-22](#222---2026-11-22)
   - [Fixed](#fixed-10)
@@ -142,14 +143,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Added](#added-24)
   - [Security](#security-3)
   - [Changed](#changed-22)
-  - [Documentation](#documentation-7)
+  - [Documentation](#documentation-8)
   - [Demo](#demo)
 - [[1.32.0] - 2026-11-16](#1320---2026-11-16)
   - [Added](#added-25)
   - [Changed](#changed-23)
 - [[1.31.1] - 2026-11-15](#1311---2026-11-15)
   - [Fixed](#fixed-19)
-  - [Documentation](#documentation-8)
+  - [Documentation](#documentation-9)
 - [[1.31.0] - 2026-11-15](#1310---2026-11-15)
   - [Fixed](#fixed-20)
   - [Added](#added-26)
@@ -181,7 +182,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Fixed](#fixed-24)
   - [Added](#added-31)
   - [Tests](#tests-15)
-  - [Documentation](#documentation-9)
+  - [Documentation](#documentation-10)
 - [[1.26.0] - 2026-11-10](#1260---2026-11-10)
   - [Added](#added-32)
   - [Fixed](#fixed-25)
@@ -196,7 +197,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[1.24.0] - 2026-11-10](#1240---2026-11-10)
   - [Added](#added-34)
   - [Security / privacy (audit KC, before the tag)](#security--privacy-audit-kc-before-the-tag)
-  - [Documentation](#documentation-10)
+  - [Documentation](#documentation-11)
 - [[1.23.0] - 2026-11-09](#1230---2026-11-09)
   - [Added](#added-35)
   - [Fixed](#fixed-27)
@@ -218,7 +219,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[1.17.0] - 2026-11-04](#1170---2026-11-04)
   - [Added](#added-39)
   - [Changed](#changed-32)
-  - [Documentation](#documentation-11)
+  - [Documentation](#documentation-12)
 - [[1.16.1] - 2026-11-04](#1161---2026-11-04)
   - [Fixed](#fixed-30)
 - [[1.16.0] - 2026-11-04](#1160---2026-11-04)
@@ -318,6 +319,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Added](#added-58)
 
 ## [Unreleased]
+
+### Documentation
+
+- **Spec 010: ChatKit-owned channels (part A, planned for 2.19 / 2.20).** `specs/010-chatkit-owned-channels/`
+  describes channels stored by ChatKit (create, rename, privacy, archive for everyone, leave, members through a host
+  group port, a channel admin role), their coexistence with `ChatChannelSourceInterface` channels and the import of
+  host channels, the client API v1 routes, explore / join, the conversation header slot and the owner questions
+  Q-A-1..16. Nothing is implemented yet.
 
 ## [2.17.0] - 2026-12-14
 
