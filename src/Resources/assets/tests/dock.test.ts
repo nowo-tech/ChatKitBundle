@@ -52,6 +52,12 @@ vi.mock('../src/realtime', () => ({
   },
 }));
 vi.mock('../src/sounds', () => ({ playOnce: (...args: unknown[]) => playOnce(...args) }));
+const openCreateChannelDialog = vi.fn();
+const openChannelSettings = vi.fn();
+vi.mock('../src/channels', () => ({
+  openCreateChannelDialog: (...args: unknown[]) => openCreateChannelDialog(...args),
+  openChannelSettings: (...args: unknown[]) => openChannelSettings(...args),
+}));
 
 const { ChatDock } = await import('../src/dock');
 
@@ -130,6 +136,41 @@ describe('ChatDock', () => {
     vi.unstubAllGlobals();
     document.body.replaceChildren();
     window.history.replaceState(null, '', '/');
+  });
+
+  it('2.19: offers Create channel, opens it from ?new=channel, and the channel settings of an owned channel', async () => {
+    const channels = { canCreate: true, endpoints: { scopes: '/s', create: '/c', people: '/p', groups: '/g', channel: '/ch/__uuid__', archive: '/a', leave: '/l', members: '/m', member: '/m/__rule__', role: '/r' } };
+    openCreateChannelDialog.mockImplementation(async (_host: unknown, _returnTo: unknown, done: (channel: { conversationUuid: string }) => void) => {
+      done({ conversationUuid: 'own' });
+      return document.createElement('dialog');
+    });
+    openChannelSettings.mockResolvedValue(document.createElement('dialog'));
+    api.conversation.mockResolvedValue(summary('own', { kind: 'channel', channelKey: 'chatkit:1', channel: { uuid: 'ch-1', visibility: 'public', archived: false, myRole: 'admin' } }));
+    window.history.replaceState(null, '', '/?new=channel');
+    const { dock, q, all } = mount([], { channels });
+    await dock.start();
+    await flush();
+    expect(openCreateChannelDialog).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe('');
+    q<HTMLButtonElement>('[data-part="create-channel"]').click();
+    expect(openCreateChannelDialog).toHaveBeenCalledTimes(2);
+    await flush();
+    await flush();
+    const settings = all('[data-part="channel-settings"]');
+    expect(settings.length).toBeGreaterThan(0);
+    settings[0]?.click();
+    all('[data-part="channel-add"]')[0]?.click();
+    expect(openChannelSettings).toHaveBeenCalledTimes(2);
+    expect(openChannelSettings.mock.calls[1]?.[4]).toBe(true);
+    openCreateChannelDialog.mockReset();
+    openChannelSettings.mockReset();
+  });
+
+  it('2.19: no Create channel without the right', async () => {
+    const { dock, q } = mount([], { channels: { canCreate: false, endpoints: {} as never } });
+    await dock.start();
+    await flush();
+    expect(q('[data-part="create-channel"]')).toBeNull();
   });
 
   it('renders the launcher, list, filters, search and unread badge', async () => {

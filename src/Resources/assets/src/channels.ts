@@ -1,0 +1,391 @@
+/**
+ * 2.19 (spec 010): ChatKit-owned channels in the dock — the *Create channel* dialog (name, description, public or
+ * private, first members), and the *Channel settings* dialog of a channel window (rename, describe, visibility,
+ * archive for everyone, leave, members: add people and groups, promote, demote, remove). Members are picked in two
+ * levels (amendment B): people from the host's picker, and groups one level at a time (a project, then its roles),
+ * never a flat list. Native modal <dialog>s with the standard anatomy; text only (`textContent`), no inline style
+ * (CSP). Every refusal shows the server's code as a translated sentence (`channel_error_<code>`, else a generic one).
+ */
+import { ChatApiError, type ChatApi } from './api';
+import { h } from './dom';
+import { t } from './format';
+import { newIdempotencyKey } from './forward-dialog';
+import { closeDialog, presentDialog } from './message-info';
+import type { ChannelEndpoints, ChannelGroup, ChannelPerson, ChannelRule, ChannelView } from './types';
+
+/** What the dialogs need from the dock. */
+export interface ChannelsHost {
+  api: Pick<ChatApi, 'channelRead' | 'channelWrite'>;
+  endpoints: ChannelEndpoints;
+  i18n: Record<string, string>;
+}
+
+/** A member picked in a dialog (a person or a group). */
+interface Picked {
+  key: string;
+  label: string;
+  person?: string;
+  group?: { type: string; id: string };
+}
+
+/** Milliseconds the pickers wait for the typing to pause. */
+const SEARCH_DELAY = 250;
+
+/**
+ * The URL of a channel route with its placeholders filled.
+ *
+ * @param pattern The route (`__uuid__`, `__rule__`).
+ * @param uuid The channel uuid.
+ * @param rule The rule id.
+ * @returns The URL.
+ */
+export function channelUrl(pattern: string, uuid: string, rule = ''): string {
+  return pattern.replace('__uuid__', encodeURIComponent(uuid)).replace('__rule__', encodeURIComponent(rule));
+}
+
+/**
+ * The sentence of a refusal.
+ *
+ * @param i18n Translated strings.
+ * @param error What the request threw.
+ * @returns The text to show.
+ */
+export function channelError(i18n: Record<string, string>, error: unknown): string {
+  const code = error instanceof ChatApiError ? error.code : 'unknown';
+  const key = `channel_error_${code}`;
+  return i18n[key] ?? t(i18n, 'channel_error_unknown');
+}
+
+/**
+ * A query string of the defined values.
+ *
+ * @param values Parameter values (null ones are left out).
+ * @returns `?a=b&c=d`, or "" when none.
+ */
+function query(values: Record<string, string | null>): string {
+  const params = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== null && value !== '') {
+      params.set(name, value);
+    }
+  }
+  const text = params.toString();
+  return text === '' ? '' : `?${text}`;
+}
+
+/**
+ * The member picker: a search for people and the groups, one level at a time, and the chosen chips.
+ *
+ * @param host The dock.
+ * @param where `{scope}` for a new channel, `{channel}` for an existing one.
+ * @param id Prefix of the element ids.
+ * @returns The picker element and its current selection.
+ */
+export function memberPicker(host: ChannelsHost, where: { scope?: string; channel?: string }, id: string): { element: HTMLElement; picked: () => Picked[]; clear: () => void } {
+  const selected = new Map<string, Picked>();
+  const search = h('input', { type: 'search', class: 'nowo-chat-channel__search', id: `${id}-search`, autocomplete: 'off', 'data-part': 'channel-member-search', 'aria-controls': `${id}-results` });
+  const label = h('label', { class: 'nowo-chat-channel__label', for: `${id}-search`, text: t(host.i18n, 'channel_add_people') });
+  const results = h('ul', { class: 'nowo-chat-channel__results', id: `${id}-results`, role: 'list', 'data-part': 'channel-member-results' });
+  const groupsTitle = h('p', { class: 'nowo-chat-channel__label', text: t(host.i18n, 'channel_add_groups') });
+  const back = h('button', { type: 'button', class: 'nowo-chat-channel__back', 'data-part': 'channel-group-back', text: t(host.i18n, 'back'), hidden: true });
+  const groups = h('ul', { class: 'nowo-chat-channel__groups', role: 'list', 'data-part': 'channel-group-list' });
+  const chips = h('ul', { class: 'nowo-chat-channel__chips', role: 'list', 'data-part': 'channel-member-chips', 'aria-label': t(host.i18n, 'channel_selected') });
+  const element = h('div', { class: 'nowo-chat-channel__picker', 'data-part': 'channel-picker' }, label, search, results, groupsTitle, back, groups, chips);
+  const base = { scope: where.scope ?? null, channel: where.channel ?? null };
+
+  const paintChips = (): void => {
+    chips.replaceChildren(
+      ...[...selected.values()].map((item) => {
+        const remove = h('button', { type: 'button', class: 'nowo-chat-channel__chip-remove', 'aria-label': t(host.i18n, 'channel_unselect', { name: item.label }), text: '×' });
+        remove.addEventListener('click', () => {
+          selected.delete(item.key);
+          paintChips();
+        });
+        return h('li', { class: 'nowo-chat-channel__chip', 'data-part': 'channel-chip' }, h('span', { text: item.label }), remove);
+      }),
+    );
+  };
+  const choose = (item: Picked): void => {
+    selected.set(item.key, item);
+    paintChips();
+  };
+  const people = async (text: string): Promise<void> => {
+    try {
+      const found = await host.api.channelRead<{ people: ChannelPerson[] }>(`${host.endpoints.people}${query({ ...base, q: text })}`);
+      results.replaceChildren(
+        ...found.people.map((person) => {
+          const add = h('button', { type: 'button', class: 'nowo-chat-channel__result', 'data-part': 'channel-person', text: person.name });
+          add.addEventListener('click', () => choose({ key: `u:${person.uuid}`, label: person.name, person: person.uuid }));
+          return h('li', {}, add);
+        }),
+      );
+    } catch {
+      results.replaceChildren();
+    }
+  };
+  const level = async (parent: ChannelGroup | null): Promise<void> => {
+    back.hidden = parent === null;
+    try {
+      const found = await host.api.channelRead<{ groups: ChannelGroup[] }>(
+        `${host.endpoints.groups}${query({ ...base, parentType: parent?.type ?? null, parentId: parent?.id ?? null })}`,
+      );
+      groups.replaceChildren(
+        ...found.groups.map((group) => {
+          const row = h('li', { class: 'nowo-chat-channel__group', 'data-part': 'channel-group' }, h('span', { text: group.label }));
+          if (group.assignable) {
+            const add = h('button', { type: 'button', class: 'nowo-chat-channel__group-add', 'data-part': 'channel-group-add', text: t(host.i18n, 'channel_add') });
+            add.addEventListener('click', () => choose({ key: `g:${group.type}\n${group.id}`, label: group.label, group: { type: group.type, id: group.id } }));
+            row.append(add);
+          }
+          if (group.hasChildren) {
+            const open = h('button', { type: 'button', class: 'nowo-chat-channel__group-open', 'data-part': 'channel-group-open', 'aria-label': t(host.i18n, 'channel_group_roles', { name: group.label }), text: '›' });
+            open.addEventListener('click', () => void level(group));
+            row.append(open);
+          }
+          return row;
+        }),
+      );
+    } catch {
+      groups.replaceChildren();
+    }
+  };
+  let timer: number | undefined;
+  search.addEventListener('input', () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void people(search.value.trim()), SEARCH_DELAY);
+  });
+  back.addEventListener('click', () => void level(null));
+  void people('');
+  void level(null);
+
+  return {
+    element,
+    picked: () => [...selected.values()],
+    clear: () => {
+      selected.clear();
+      paintChips();
+    },
+  };
+}
+
+/**
+ * The `members` body of a selection.
+ *
+ * @param picked The chosen people and groups.
+ * @returns `{people, groups}`.
+ */
+export function membersBody(picked: Picked[]): { people: { uuid: string }[]; groups: { type: string; id: string }[] } {
+  return {
+    people: picked.filter((item) => item.person !== undefined).map((item) => ({ uuid: item.person ?? '' })),
+    groups: picked.filter((item) => item.group !== undefined).map((item) => item.group ?? { type: '', id: '' }),
+  };
+}
+
+/**
+ * Builds and opens the *Create channel* dialog. Primary action first (UiKit form actions).
+ *
+ * @param host The dock.
+ * @param returnTo Element focused again when the dialog closes.
+ * @param done Called with the new channel.
+ * @returns The open dialog.
+ */
+export async function openCreateChannelDialog(host: ChannelsHost, returnTo: HTMLElement | null, done: (channel: ChannelView) => void): Promise<HTMLDialogElement> {
+  const id = `nowo-chat-channel-new-${Date.now()}`;
+  const key = newIdempotencyKey();
+  const scopes = (await host.api.channelRead<{ scopes: { key: string; default: boolean; canCreate: boolean }[] }>(host.endpoints.scopes)).scopes.filter((scope) => scope.canCreate);
+  const scope = scopes.find((item) => item.default)?.key ?? scopes[0]?.key ?? '';
+  const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_create') });
+  const name = h('input', { type: 'text', class: 'nowo-chat-channel__name', id: `${id}-name`, required: true, maxlength: 60, autocomplete: 'off', 'data-part': 'channel-name' });
+  const description = h('textarea', { class: 'nowo-chat-channel__description', id: `${id}-description`, rows: 2, maxlength: 250, 'data-part': 'channel-description' });
+  const isPrivate = h('input', { type: 'checkbox', id: `${id}-private`, 'data-part': 'channel-private' });
+  const picker = memberPicker(host, { scope }, id);
+  const status = h('p', { class: 'nowo-chat-channel__status', role: 'status', 'data-part': 'channel-status' });
+  const create = h('button', { type: 'submit', class: 'nowo-chat-channel__submit', 'data-part': 'channel-create', text: t(host.i18n, 'channel_create_submit') });
+  const cancel = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(host.i18n, 'cancel') });
+  const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'channel-close', 'aria-label': t(host.i18n, 'close'), title: t(host.i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
+  const form = h(
+    'form',
+    { class: 'nowo-chat-channel__form', method: 'dialog', novalidate: true },
+    h('div', { class: 'nowo-chat-dialog__body' },
+      h('label', { class: 'nowo-chat-channel__label', for: name.id, text: t(host.i18n, 'channel_name') }), name,
+      h('label', { class: 'nowo-chat-channel__label', for: description.id, text: t(host.i18n, 'channel_description') }), description,
+      h('label', { class: 'nowo-chat-channel__toggle', for: isPrivate.id }, isPrivate, h('span', { text: t(host.i18n, 'channel_private') })),
+      h('p', { class: 'nowo-chat-channel__hint', text: t(host.i18n, 'channel_private_hint') }),
+      picker.element,
+      status,
+    ),
+    // Primary first (UiKit form actions).
+    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, create, cancel),
+  );
+  const dialog = h('dialog', { class: 'nowo-chat-dialog nowo-chat-dialog--md nowo-chat-channel', 'aria-labelledby': title.id, 'data-part': 'channel-create-dialog' }, h('header', { class: 'nowo-chat-dialog__header' }, title, cross), form);
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    if (name.value.trim() === '') {
+      status.textContent = t(host.i18n, 'channel_error_invalid_name');
+      name.focus();
+      return;
+    }
+    create.disabled = true;
+    status.textContent = '';
+    void host.api
+      .channelWrite<{ channel: ChannelView }>('POST', host.endpoints.create, {
+        name: name.value,
+        description: description.value.trim() === '' ? null : description.value,
+        visibility: isPrivate.checked ? 'private' : 'public',
+        scope: scope === '' ? null : scope,
+        members: membersBody(picker.picked()),
+      }, key)
+      .then((answer) => {
+        closeDialog(dialog);
+        done(answer.channel);
+      })
+      .catch((error: unknown) => {
+        status.textContent = channelError(host.i18n, error);
+        create.disabled = false;
+      });
+  });
+  presentDialog(dialog, name, returnTo);
+  return dialog;
+}
+
+/**
+ * Builds and opens the *Channel settings* dialog of a channel.
+ *
+ * @param host The dock.
+ * @param uuid The channel uuid (`channel.uuid`).
+ * @param returnTo Element focused again when the dialog closes.
+ * @param changed Called after every change (the window refreshes its header).
+ * @param focusMembers True to start in *Add members*.
+ * @returns The open dialog.
+ */
+export async function openChannelSettings(host: ChannelsHost, uuid: string, returnTo: HTMLElement | null, changed: () => void, focusMembers = false): Promise<HTMLDialogElement> {
+  const id = `nowo-chat-channel-${Date.now()}`;
+  let channel = (await host.api.channelRead<{ channel: ChannelView }>(channelUrl(host.endpoints.channel, uuid))).channel;
+  const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_settings') });
+  const status = h('p', { class: 'nowo-chat-channel__status', role: 'status', 'data-part': 'channel-status' });
+  const banner = h('p', { class: 'nowo-chat-channel__archived', 'data-part': 'channel-archived', hidden: true });
+  const name = h('input', { type: 'text', class: 'nowo-chat-channel__name', id: `${id}-name`, maxlength: 60, autocomplete: 'off', 'data-part': 'channel-name' });
+  const description = h('textarea', { class: 'nowo-chat-channel__description', id: `${id}-description`, rows: 2, maxlength: 250, 'data-part': 'channel-description' });
+  const isPrivate = h('input', { type: 'checkbox', id: `${id}-private`, 'data-part': 'channel-private' });
+  const save = h('button', { type: 'submit', class: 'nowo-chat-channel__submit', 'data-part': 'channel-save', text: t(host.i18n, 'channel_save') });
+  const details = h(
+    'form',
+    { class: 'nowo-chat-channel__form', method: 'dialog', novalidate: true, 'data-part': 'channel-details' },
+    h('label', { class: 'nowo-chat-channel__label', for: name.id, text: t(host.i18n, 'channel_name') }), name,
+    h('label', { class: 'nowo-chat-channel__label', for: description.id, text: t(host.i18n, 'channel_description') }), description,
+    h('label', { class: 'nowo-chat-channel__toggle', for: isPrivate.id }, isPrivate, h('span', { text: t(host.i18n, 'channel_private') })),
+    save,
+  );
+  const members = h('ul', { class: 'nowo-chat-channel__members', role: 'list', 'data-part': 'channel-members', 'aria-label': t(host.i18n, 'channel_members') });
+  const picker = memberPicker(host, { channel: uuid }, id);
+  const add = h('button', { type: 'button', class: 'nowo-chat-channel__submit', 'data-part': 'channel-add-members', text: t(host.i18n, 'channel_add_members') });
+  const adding = h('section', { class: 'nowo-chat-channel__adding', 'data-part': 'channel-adding' }, h('h3', { class: 'nowo-chat-channel__subtitle', text: t(host.i18n, 'channel_add_members') }), picker.element, add);
+  const archive = h('button', { type: 'button', class: 'nowo-chat-channel__archive', 'data-part': 'channel-archive' });
+  const leave = h('button', { type: 'button', class: 'nowo-chat-channel__leave', 'data-part': 'channel-leave', text: t(host.i18n, 'channel_leave') });
+  const close = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(host.i18n, 'close') });
+  const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'channel-close', 'aria-label': t(host.i18n, 'close'), title: t(host.i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
+  const dialog = h(
+    'dialog',
+    { class: 'nowo-chat-dialog nowo-chat-dialog--md nowo-chat-channel', 'aria-labelledby': title.id, 'data-part': 'channel-settings-dialog' },
+    h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
+    h('div', { class: 'nowo-chat-dialog__body' }, banner, details, h('h3', { class: 'nowo-chat-channel__subtitle', text: t(host.i18n, 'channel_members') }), members, adding, status),
+    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, archive, leave, close),
+  );
+
+  const act = async (work: () => Promise<unknown>): Promise<void> => {
+    status.textContent = '';
+    try {
+      await work();
+      changed();
+      await refresh();
+    } catch (error) {
+      status.textContent = channelError(host.i18n, error);
+    }
+  };
+  const paintMembers = async (): Promise<void> => {
+    const page = await host.api.channelRead<{ rules: ChannelRule[]; next: string | null }>(channelUrl(host.endpoints.members, uuid));
+    members.replaceChildren(
+      ...page.rules.map((rule) => {
+        const label = rule.user?.name ?? rule.group?.label ?? t(host.i18n, 'channel_group_hidden');
+        const row = h('li', { class: 'nowo-chat-channel__member', 'data-part': 'channel-member', 'data-role': rule.role }, h('span', { text: label }));
+        if (rule.role === 'admin') {
+          row.append(h('span', { class: 'nowo-chat-channel__role', text: t(host.i18n, 'channel_admin') }));
+        }
+        if (channel.permissions.manage) {
+          if (rule.kind === 'user') {
+            const role = h('button', { type: 'button', class: 'nowo-chat-channel__role-toggle', 'data-part': 'channel-role', text: t(host.i18n, rule.role === 'admin' ? 'channel_make_member' : 'channel_make_admin') });
+            role.addEventListener('click', () => void act(() => host.api.channelWrite('POST', channelUrl(host.endpoints.role, uuid, rule.ruleId), { role: rule.role === 'admin' ? 'member' : 'admin' })));
+            row.append(role);
+          }
+          const remove = h('button', { type: 'button', class: 'nowo-chat-channel__remove', 'data-part': 'channel-remove', 'aria-label': t(host.i18n, 'channel_remove', { name: label }), text: '×' });
+          remove.addEventListener('click', () => void act(() => host.api.channelWrite('DELETE', channelUrl(host.endpoints.member, uuid, rule.ruleId), {})));
+          row.append(remove);
+        }
+        return row;
+      }),
+    );
+  };
+  const refresh = async (): Promise<void> => {
+    channel = (await host.api.channelRead<{ channel: ChannelView }>(channelUrl(host.endpoints.channel, uuid))).channel;
+    name.value = channel.name;
+    description.value = channel.description ?? '';
+    isPrivate.checked = channel.visibility === 'private';
+    for (const field of [name, description, isPrivate, save]) {
+      field.disabled = !channel.permissions.manage;
+    }
+    details.hidden = !channel.permissions.manage && channel.description === null;
+    adding.hidden = !channel.permissions.addMembers;
+    archive.hidden = !channel.permissions.archive;
+    archive.textContent = t(host.i18n, channel.archived ? 'channel_unarchive' : 'channel_archive');
+    leave.hidden = !channel.permissions.leave;
+    banner.hidden = !channel.archived;
+    banner.textContent = channel.archived ? t(host.i18n, 'channel_archived_banner') : '';
+    await paintMembers();
+  };
+
+  details.addEventListener('submit', (event) => {
+    event.preventDefault();
+    void act(() =>
+      host.api.channelWrite('PATCH', channelUrl(host.endpoints.channel, uuid), {
+        name: name.value,
+        description: description.value.trim() === '' ? null : description.value,
+        visibility: isPrivate.checked ? 'private' : 'public',
+        version: channel.version,
+      }),
+    );
+  });
+  add.addEventListener('click', () => {
+    const picked = picker.picked();
+    if (picked.length === 0) {
+      return;
+    }
+    void act(async () => {
+      await host.api.channelWrite('POST', channelUrl(host.endpoints.members, uuid), { members: membersBody(picked) }, newIdempotencyKey());
+      picker.clear();
+    });
+  });
+  archive.addEventListener('click', () => {
+    if (channel.archived || window.confirm(t(host.i18n, 'channel_archive_confirm'))) {
+      void act(() => host.api.channelWrite(channel.archived ? 'DELETE' : 'POST', channelUrl(host.endpoints.archive, uuid), {}));
+    }
+  });
+  leave.addEventListener('click', () => {
+    if (!window.confirm(t(host.i18n, 'channel_leave_confirm'))) {
+      return;
+    }
+    status.textContent = '';
+    host.api
+      .channelWrite('POST', channelUrl(host.endpoints.leave, uuid), {})
+      .then(() => {
+        closeDialog(dialog);
+        changed();
+      })
+      .catch((error: unknown) => {
+        status.textContent = channelError(host.i18n, error);
+      });
+  });
+
+  await refresh();
+  presentDialog(dialog, focusMembers && !adding.hidden ? picker.element.querySelector('input') ?? close : name.disabled ? close : name, returnTo);
+  return dialog;
+}

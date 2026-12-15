@@ -931,6 +931,29 @@ export class ChatApi {
    * @param url Endpoint URL (with its query string).
    * @returns The decoded payload.
    */
+  /**
+   * 2.19 (spec 010): a read of the channel routes (`GET`).
+   *
+   * @param url The route.
+   * @returns The decoded answer.
+   */
+  async channelRead<T>(url: string): Promise<T> {
+    return this.get<T>(url);
+  }
+
+  /**
+   * 2.19: a write of the channel routes, with an optional `Idempotency-Key`.
+   *
+   * @param method The HTTP method.
+   * @param url The route.
+   * @param body The JSON body.
+   * @param key The `Idempotency-Key`, when the write takes one.
+   * @returns The decoded answer.
+   */
+  async channelWrite<T>(method: 'POST' | 'PATCH' | 'DELETE', url: string, body: unknown, key: string | null = null): Promise<T> {
+    return this.request<T>(method, url, body, key === null ? {} : { 'Idempotency-Key': key });
+  }
+
   private async get<T>(url: string): Promise<T> {
     const response = await fetch(url, { credentials: 'same-origin', headers: { Accept: 'application/json' } });
     return this.decode<T>(response);

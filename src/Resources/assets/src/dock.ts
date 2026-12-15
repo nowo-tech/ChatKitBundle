@@ -6,6 +6,7 @@
  */
 import { closeWithEffect, finishClosing } from './motion';
 import { ChatApi, channelDeniedReason } from './api';
+import { openCreateChannelDialog } from './channels';
 import { h, setBadge } from './dom';
 import { listTimeLabel, t } from './format';
 import { ChatRealtime } from './realtime';
@@ -1058,6 +1059,7 @@ export class ChatDock implements ThreadHost {
       this.launcher.focus();
     });
     this.compose.addEventListener('click', () => this.openPicker());
+    this.wireCreateChannel();
     part(this.panel, 'tuck').addEventListener('click', () => this.setTucked(true));
     this.edge.addEventListener('click', () => this.setTucked(false));
     part(this.panel, 'picker-back').addEventListener('click', () => {
@@ -1366,9 +1368,45 @@ export class ChatDock implements ThreadHost {
     this.pendingJump = { conversation, message };
   }
 
+  /**
+   * 2.19 (spec 010): the *Create channel* button next to *New message*, for someone who may create a channel.
+   */
+  private wireCreateChannel(): void {
+    const channels = this.config.channels;
+    if (channels === undefined || !channels.canCreate || this.dock.querySelector('[data-part="create-channel"]') !== null) {
+      return;
+    }
+    const label = t(this.config.i18n, 'channel_create');
+    const button = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-panel__create-channel', 'data-part': 'create-channel', 'aria-label': label, title: label }, h('span', { 'aria-hidden': 'true', text: '#' }));
+    button.addEventListener('click', () => this.createChannel(button));
+    this.compose.before(button);
+  }
+
+  /**
+   * 2.19: opens the *Create channel* dialog; the new channel opens in a window.
+   *
+   * @param returnTo Element focused again when the dialog closes.
+   */
+  private createChannel(returnTo: HTMLElement | null): void {
+    const channels = this.config.channels;
+    if (channels === undefined || !channels.canCreate) {
+      return;
+    }
+    void openCreateChannelDialog({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n }, returnTo, (channel) => {
+      void this.api.conversation(channel.conversationUuid).then((summary) => this.open(summary, true, true)).catch(() => undefined);
+      void this.refreshList();
+    }).catch(() => undefined);
+  }
+
   /** Push notification click: `?chat=<uuid>` opens that conversation, then the parameter is dropped. */
   private openFromUrl(): void {
     const url = new URL(window.location.href);
+    // 2.19 (amendment E): `?new=channel` opens *Create channel* (`?browse=channels` is reserved for 2.20).
+    if (url.searchParams.get('new') === 'channel') {
+      url.searchParams.delete('new');
+      window.history.replaceState(window.history.state, '', url.toString());
+      this.createChannel(null);
+    }
     const uuid = url.searchParams.get('chat');
     if (uuid === null || !/^[0-9a-f-]{36}$/.test(uuid)) {
       return;

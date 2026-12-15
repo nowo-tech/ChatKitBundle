@@ -40,6 +40,8 @@ export interface ConversationSummary {
   canPin?: boolean;
   /** 1.24: muted for the viewer until then (ISO 8601); null or absent: not muted. */
   mutedUntil?: string | null;
+  /** 2.19 (spec 010): a ChatKit-owned channel (the detail answers it; null or absent otherwise). */
+  channel?: ChannelBlock | null;
 }
 
 /** 1.29: how an author badge looks (ChatAuthorBadgeVariant). */
@@ -468,7 +470,78 @@ export interface UnfurlSettings {
 /** 1.17: `hide` (invisible and inert), `inert` (painted, inert) or `none` (1.16 behaviour). */
 export type DockOverlayMode = 'hide' | 'inert' | 'none';
 
+/** 2.19 (spec 010): the `channel` block of a ChatKit-owned channel. */
+export interface ChannelBlock {
+  uuid: string;
+  visibility: 'public' | 'private';
+  archived: boolean;
+  myRole: 'admin' | 'member' | null;
+}
+
+/** 2.19: a ChatKit-owned channel as the viewer sees it (`GET channels/{uuid}`). */
+export interface ChannelView {
+  uuid: string;
+  key: string;
+  conversationUuid: string;
+  name: string;
+  description: string | null;
+  visibility: 'public' | 'private';
+  archived: boolean;
+  archivedAt: string | null;
+  archivedBy: { name: string } | { moderator: true } | null;
+  scope: string;
+  version: number;
+  membersCount: number;
+  myRole: 'admin' | 'member' | null;
+  permissions: { manage: boolean; archive: boolean; leave: boolean; addMembers: boolean };
+}
+
+/** 2.19: a person in a channel picker or rule. */
+export interface ChannelPerson {
+  uuid: string;
+  name: string;
+  initials: string;
+  avatarUrl: string | null;
+}
+
+/** 2.19: a group in the two-level picker (a project with roles below it). */
+export interface ChannelGroup {
+  type: string;
+  id: string;
+  label: string;
+  memberCount: number | null;
+  icon: string | null;
+  hasChildren: boolean;
+  assignable: boolean;
+}
+
+/** 2.19: one membership rule of a channel. */
+export interface ChannelRule {
+  ruleId: string;
+  kind: 'user' | 'group';
+  role: 'admin' | 'member';
+  addedAt: string;
+  user?: ChannelPerson | null;
+  group?: { type: string; id: string; label: string | null; memberCount: number | null } | null;
+}
+
+/** 2.19: the routes of ChatKit-owned channels (`__uuid__` and `__rule__` placeholders). */
+export interface ChannelEndpoints {
+  scopes: string;
+  create: string;
+  people: string;
+  groups: string;
+  channel: string;
+  archive: string;
+  leave: string;
+  members: string;
+  member: string;
+  role: string;
+}
+
 export interface ChatConfig {
+  /** 2.19 (spec 010): ChatKit-owned channels (absent while `channels.enabled` is false). */
+  channels?: { canCreate: boolean; endpoints: ChannelEndpoints };
   userUuid: string;
   csrf: string;
   locale: string;
