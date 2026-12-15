@@ -13,6 +13,7 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Push\ChatPushDispatcher;
 use Nowo\ChatKitBundle\Push\DeliverChatPushMessage;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
+use Nowo\ChatKitBundle\Transaction\ChatAfterCommit;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 use const DATE_ATOM;
@@ -32,6 +33,8 @@ final readonly class ChatNotifier
      * @param ChatDigestScheduler|null $digest Unread-email scheduler; null when the digest is disabled
      * @param string $realtimeEvents 2.4 (Q-BD-13): `full` publishes the presented message; `ids` only its ids
      * @param ChatAttachmentViews|null $attachmentViews 2.7 (spec 259): the files of a `full` message payload; null: none (attachments off)
+     * @param ChatAfterCommit|null $afterCommit 2.20 (`defer_side_effects_to_commit`): inside an application's transaction
+     *                                          the digest and Web Push wait for its commit (dropped on a rollback)
      */
     public function __construct(
         private ChatRecipients $recipients,
@@ -43,6 +46,7 @@ final readonly class ChatNotifier
         private ?ChatDigestScheduler $digest = null,
         private string $realtimeEvents = 'full',
         private ?ChatAttachmentViews $attachmentViews = null,
+        private ?ChatAfterCommit $afterCommit = null,
     ) {
     }
 
@@ -94,20 +98,28 @@ final readonly class ChatNotifier
             $recipients,
             static fn (ChatUserInterface $user): bool => !ChatUserReferences::same($user, $message->getAuthor()),
         ));
-        $this->digest?->schedule($others);
-        if (!$this->pushEnabled) {
+        $notify = function () use ($message, $others): void {
+            $this->digest?->schedule($others);
+            if (!$this->pushEnabled) {
+                return;
+            }
+            $ids = array_map(static fn (ChatUserInterface $user): int|string => ChatUserReferences::idOrKey((string) ChatUserReferences::key($user)), $others);
+            if ($ids === []) {
+                return;
+            }
+            $command = new DeliverChatPushMessage((int) $message->getId(), $ids);
+            if ($this->bus instanceof MessageBusInterface) {
+                $this->bus->dispatch($command);
+            } else {
+                ($this->push)($command);
+            }
+        };
+        if ($this->afterCommit instanceof ChatAfterCommit) {
+            $this->afterCommit->defer($notify);
+
             return;
         }
-        $others = array_map(static fn (ChatUserInterface $user): int|string => ChatUserReferences::idOrKey((string) ChatUserReferences::key($user)), $others);
-        if ($others === []) {
-            return;
-        }
-        $command = new DeliverChatPushMessage((int) $message->getId(), $others);
-        if ($this->bus instanceof MessageBusInterface) {
-            $this->bus->dispatch($command);
-        } else {
-            ($this->push)($command);
-        }
+        $notify();
     }
 
     /**

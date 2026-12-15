@@ -4,6 +4,11 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.20.0](#to-2200)
+  - [Schema: `origin` and `edited_origin`](#schema-origin-and-edited_origin)
+  - [Writing through an agent (optional)](#writing-through-an-agent-optional)
+  - [Search narrowed to conversations (optional)](#search-narrowed-to-conversations-optional)
+  - [`defer_side_effects_to_commit` (optional, DBAL 4)](#defer_side_effects_to_commit-optional-dbal-4)
 - [To 2.19.1](#to-2191)
 - [To 2.19.0](#to-2190)
 - [To 2.18.1](#to-2181)
@@ -127,6 +132,82 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.20.0
+
+From **2.19.x**. A minor release (Beacon request CK-MCP-ORIGIN). **A schema change** (two nullable columns); nothing
+else changes until you pass an origin, a conversation list, or turn `defer_side_effects_to_commit` on.
+
+### Schema: `origin` and `edited_origin`
+
+Run `php bin/console doctrine:migrations:diff` (or `doctrine:schema:update --dump-sql`) and apply it. The DDL it
+produces, if you write the migration by hand (table name: yours if you renamed `nowo_chat_message`):
+
+```sql
+-- MySQL / MariaDB
+ALTER TABLE nowo_chat_message ADD origin VARCHAR(32) DEFAULT NULL, ADD edited_origin VARCHAR(32) DEFAULT NULL;
+-- PostgreSQL
+ALTER TABLE nowo_chat_message ADD origin VARCHAR(32) DEFAULT NULL;
+ALTER TABLE nowo_chat_message ADD edited_origin VARCHAR(32) DEFAULT NULL;
+-- SQLite
+ALTER TABLE nowo_chat_message ADD COLUMN origin VARCHAR(32) DEFAULT NULL;
+ALTER TABLE nowo_chat_message ADD COLUMN edited_origin VARCHAR(32) DEFAULT NULL;
+```
+
+Both are nullable without a backfill: existing messages have no origin (typed by a person), and no index is needed.
+
+### Writing through an agent (optional)
+
+Type-hint the new interfaces where you want to pass an origin; the old ones are unchanged:
+
+| Old (unchanged) | New in 2.20 (extends it) | Methods with `?string $origin = null` |
+|---|---|---|
+| `ChatServiceInterface` | `ChatServiceWithOriginInterface` | `send()`, `edit()` |
+| `ChatMessagingInterface` | `ChatMessagingWithOriginInterface` | `send()`, `edit()` |
+| `ChatMessageActionsInterface` | `ChatMessageActionsWithOriginInterface` | `replyInThread()` |
+
+In 3.0 the argument moves into the parent interfaces and the `WithOrigin` interfaces become deprecated aliases. If you
+**decorate** `ChatServiceInterface`, implement `ChatServiceWithOriginInterface` too and forward the origin:
+`ChatMessaging` refuses (`LogicException`) an origin it cannot pass on rather than lose it. An origin outside
+`^[a-z][a-z0-9_-]{0,31}$` is refused with `InvalidArgumentException('invalid_origin')` before any write. Never use it
+for authorisation: it is whatever your code passed.
+
+Labels: `nowo_chat_kit.profiles.<name>.origins.labels: { mcp: 'app.chat.via_assistant' }` (domain
+`NowoChatKitBundle`); an origin without a label shows `chat.origin.agent`. If you override `page.html.twig` or
+`_search_results.html.twig`, include `@NowoChatKitBundle/_origin_badge.html.twig` (`{origin: ...}`) where you want the
+badge.
+
+### Search narrowed to conversations (optional)
+
+`ChatMessageSearch::query($text, ..., cursor: $cursor, conversationUuids: $allowed)`: `null` = every conversation the
+reader may read (as before), `[]` = none, a list = only those (never more than the reader may read). Pass the same list
+with the cursor of the next page. More than 1,000 uuids is refused (`too_many_conversations`).
+
+### `defer_side_effects_to_commit` (optional, DBAL 4)
+
+```yaml
+nowo_chat_kit:
+    profiles:
+        default:
+            defer_side_effects_to_commit: true
+```
+
+With it on, ChatKit's report events, realtime publishes and push / notification dispatch caused by a write inside
+**your** open transaction wait for the outermost commit and are dropped on rollback. Check:
+
+- Listeners of `Nowo\ChatKitBundle\Event\*` report events (sent, edited, mention, …) run **after** your commit, outside
+  your transaction, when ChatKit wrote inside it. A listener that wrote rows in the same transaction now writes them in
+  its own; make it idempotent. `ChatChannelOpeningEvent` and `ChatMessageForwardingEvent` (decisions) still run at once.
+- A failing held listener is logged (`warning`, exception class only) and does not fail the request that already
+  committed.
+- Outside a transaction nothing changes. Effects run at the next safe point: the next ChatKit effect outside a
+  transaction, the main request's `kernel.response`, `console.terminate`, or a handled / failed Messenger message. A
+  long-running loop of your own that commits and never reaches one of these can call
+  `Nowo\ChatKitBundle\Transaction\ChatAfterCommit::flush()` (internal service; public API in 3.0).
+- Enabling it on DBAL 3 fails at container build (`AFTER_COMMIT_NEEDS_DBAL4`).
+
+If you wrapped ChatKit's realtime or push ports in your own after-commit decorators (as Beacon did), remove them when
+you turn this on, or effects are held twice (harmless, but redundant).
 
 ## To 2.19.1
 

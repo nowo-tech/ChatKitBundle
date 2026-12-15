@@ -5,6 +5,7 @@
  */
 import { ChatApiError, type ChatApi } from './api';
 import { authorBadges } from './badges';
+import { messageOrigin, originBadge } from './origin';
 import { wireCardMenus, wireCardRuns } from './card-actions';
 import { h, prefersReducedMotion, setBadge } from './dom';
 import { applyFormat, type Format, formatHelp, QuickRepliesMenu, shortcutFormat } from './composer-tools';
@@ -2163,6 +2164,16 @@ export class ThreadView {
     if (!author.hidden && badges.length > 0) {
       templates.authorBadges(author, badges);
     }
+    // 2.20 (CK-MCP-ORIGIN): "via agent" for every reader (the author too): next to the name when it shows, else in the meta line.
+    const origin = message.deleted ? null : messageOrigin(message);
+    if (origin !== null) {
+      const badge = originBadge(origin, i18n, this.host.config.originLabels);
+      if (author.hidden) {
+        part(article, 'time').before(badge, ' · ');
+      } else {
+        author.append(' ', badge);
+      }
+    }
 
     const bubble = part(article, 'bubble');
     if (message.deleted) {
@@ -2771,6 +2782,7 @@ export class ThreadView {
       maxLength: config.maxLength,
       returnTo: article,
       rootChanged: (root) => this.update(root),
+      originLabels: config.originLabels,
       // 2.15 (audit ZFP-I2): the files of the root and the replies, as in the timeline.
       renderFiles: (files) => {
         const list = renderFiles(files, config.i18n, (name, size) => this.host.templates.icon(name, size ?? 16), (uuid) => {

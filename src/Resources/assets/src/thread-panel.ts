@@ -14,6 +14,7 @@ import { presentDialog, closeDialog } from './message-info';
 import { stripReservedAttributes } from './message-menu';
 import { newIdempotencyKey } from './forward-dialog';
 import type { AttachmentStub, ChatMessage, ThreadPage } from './types';
+import { messageOrigin, originBadge } from './origin';
 
 /** What the panel needs from the API client. */
 export interface ThreadApi {
@@ -55,6 +56,8 @@ export interface ThreadPanelOptions {
    * action route, as in the timeline (what happened shows in the panel's status line). Absent: they are not wired.
    */
   cardActions?: Pick<CardActionHost, 'cardActionOptions' | 'runCardAction'>;
+  /** 2.20 (CK-MCP-ORIGIN): the dock's `originLabels` (the "via agent" badge). */
+  originLabels?: Record<string, string>;
 }
 
 /** The open thread panel of a conversation window. */
@@ -206,6 +209,7 @@ export class ThreadPanel {
       }
     }
     const time = h('time', { datetime: message.createdAt, title: exactTimeLabel(message.createdAt, locale), text: timeLabel(message.createdAt, locale) });
+    const origin = message.deleted ? null : messageOrigin(message);
     // 2.15 (audit ZFP-I2): the message's files under its text; a reply of files only shows no empty bubble.
     const files = message.deleted ? [] : (message.attachments ?? []);
     const list = files.length > 0 ? this.options.renderFiles?.(files) : undefined;
@@ -215,7 +219,16 @@ export class ThreadPanel {
     return h(
       tag,
       { class: `nowo-chat-thread-panel__reply${message.mine ? ' is-mine' : ''}`, 'data-id': message.id, 'data-part': 'thread-reply' },
-      h('p', { class: 'nowo-chat-thread-panel__author' }, h('span', { text: message.authorName }), ' · ', time, message.edited && !message.deleted ? ` · ${t(i18n, 'edited')}` : ''),
+      h(
+        'p',
+        { class: 'nowo-chat-thread-panel__author' },
+        h('span', { text: message.authorName }),
+        // 2.20 (CK-MCP-ORIGIN): "via agent" next to the name.
+        ...(origin === null ? [] : [' ', originBadge(origin, i18n, this.options.originLabels)]),
+        ' · ',
+        time,
+        message.edited && !message.deleted ? ` · ${t(i18n, 'edited')}` : '',
+      ),
       bubble,
       ...(list === undefined ? [] : [list]),
     );

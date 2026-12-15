@@ -11,6 +11,7 @@
 - [Retention from a runtime setting (1.32)](#retention-from-a-runtime-setting-132)
 - [Runtime settings (2.14)](#runtime-settings-214)
   - [Settings table](#settings-table)
+- [Message origins and after-commit side effects (2.20)](#message-origins-and-after-commit-side-effects-220)
 - [Rate limits](#rate-limits)
 - [Attachments (2.7)](#attachments-27)
 - [Bots (2.16)](#bots-216)
@@ -391,6 +392,8 @@ default profile.
 | `runtime.retention_days.on_error` | enum | `"fail_closed"` | no | yes | `profiles.*.runtime.retention_days.on_error` | selects the runtime-setting source of the retention (wiring) |
 | `realtime` | bool | `true` | no | yes | `profiles.*.realtime` | wiring or display switch, read when the container is built |
 | `realtime_events` | enum | `"full"` | no | yes | `profiles.*.realtime_events` | security control |
+| `defer_side_effects_to_commit` | bool | `false` | no | yes | `profiles.*.defer_side_effects_to_commit` | wiring or display switch, read when the container is built |
+| `origins.labels` | map | `[]` | no | yes | `profiles.*.origins.labels` | wiring or display switch, read when the container is built |
 | `push` | bool | `false` | no | yes | `profiles.*.push` | wiring or display switch, read when the container is built |
 | `push_desktop_dedupe` | bool | `false` | no | yes | `profiles.*.push_desktop_dedupe` | wiring or display switch, read when the container is built |
 | `presence_cache_pool` | string | `null` | no | yes | `profiles.*.presence_cache_pool` | mapping, storage or service wiring |
@@ -510,6 +513,25 @@ the purge), `support_close_after_days` 0..36500, `support_resume_after_days` 1..
 most 2048 characters. The array defaults "(see below)" are `Configuration::DEFAULT_ICONS`,
 `Configuration::DEFAULT_STATUS_PRESETS`, `Configuration::DEFAULT_LINK_PROVIDERS`, `Configuration::DEFAULT_SUPPORT_TOPICS`,
 `Configuration::DEFAULT_QUICK_REACTIONS`, `Configuration::MESSAGE_MENU_ITEMS` and `ChatAttachmentTypes::DEFAULT_GROUPS`.
+
+## Message origins and after-commit side effects (2.20)
+
+```yaml
+nowo_chat_kit:
+    profiles:
+        default:
+            origins:
+                labels:                      # origin slug => translation key (domain NowoChatKitBundle)
+                    mcp: app.chat.via_assistant
+            defer_side_effects_to_commit: false   # opt-in in 2.x (DBAL 4); the default in 3.0
+```
+
+- `origins.labels` (default `{}`): the label of the "via agent" badge per origin. Keys follow
+  `^[a-z][a-z0-9_-]{0,31}$`, values are translation keys (`[A-Za-z0-9_.-]`, at most 120 characters). An origin without
+  a label shows `chat.origin.agent`. See [USAGE](USAGE.md#messages-written-through-an-agent-220).
+- `defer_side_effects_to_commit` (default `false`): hold ChatKit's report events, realtime publishes and push /
+  notification dispatch caused by a write inside the application's open transaction until the outermost commit, and drop
+  them on rollback. See [CONCURRENCY](CONCURRENCY.md#side-effects-after-the-applications-commit-220). Requires DBAL 4.
 
 ## Rate limits
 

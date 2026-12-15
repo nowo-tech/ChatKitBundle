@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Doctrine\TablePrefixListener;
 use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Model\ChatCardText;
+use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Search\ChatMessageSearch;
 use Nowo\ChatKitBundle\Search\ChatSearchIndex;
 use Symfony\Component\Config\Definition\Builder\ArrayNodeDefinition;
@@ -182,6 +183,9 @@ final class Configuration implements ConfigurationInterface
     /** 2.4: `realtime_events` values (Q-BD-13). */
     public const array REALTIME_EVENTS = ['full', 'ids'];
 
+    /** 2.20: an `origins.labels` value (a translation key). */
+    public const string ORIGIN_LABEL_KEY_PATTERN = '/^[A-Za-z0-9_.-]{1,120}$/D';
+
     /** 2.11: `push_payload` values. */
     public const array PUSH_PAYLOADS = ['full', 'ids'];
 
@@ -331,6 +335,41 @@ final class Configuration implements ConfigurationInterface
                                 ->info('2.4 (Q-BD-13): what the hub events carry. "full": the presented message and names (the 2.3 behaviour). "ids": ids only — new and changed messages as `conversationUuid`, `messageUuid`, `messageId`, `deleted` (+ `threadRootUuid`), `read` / `typing` without the display name, `status` without its text; every client (the dock too) fetches through the API. Required with client_api.context_policy.')
                                 ->values(self::REALTIME_EVENTS)
                                 ->defaultValue('full')
+                            ->end()
+                            ->booleanNode('defer_side_effects_to_commit')
+                                ->info('2.20 (CK-MCP-ORIGIN): when your code wraps a ChatKit write in its own transaction, hold ChatKit\'s events, realtime publishes, Web Push and digest until that transaction commits, and drop them when it rolls back. Outside a transaction nothing changes. Needs doctrine/dbal 4. Opt-in in 2.x; the default becomes true in 3.0.')
+                                ->defaultFalse()
+                            ->end()
+                            ->arrayNode('origins')
+                                ->info('2.20 (CK-MCP-ORIGIN): the "via agent" badge of messages written with an origin (ChatMessagingWithOriginInterface).')
+                                ->addDefaultsIfNotSet()
+                                ->children()
+                                    ->arrayNode('labels')
+                                        ->info('Origin slug => translation key (domain NowoChatKitBundle) of its badge label, e.g. {mcp: chat.origin.agent}. An origin without an entry shows chat.origin.agent.')
+                                        ->useAttributeAsKey('origin')
+                                        // A slug may hold "-": keep it (the default turns it into "_").
+                                        ->normalizeKeys(false)
+                                        ->scalarPrototype()
+                                            ->cannotBeEmpty()
+                                            ->validate()
+                                                ->ifTrue(static fn (mixed $v): bool => !is_string($v) || preg_match(self::ORIGIN_LABEL_KEY_PATTERN, $v) !== 1)
+                                                ->thenInvalid('An origin label must be a translation key (letters, digits, "_", "-" and ".", at most 120 characters), %s given.')
+                                            ->end()
+                                        ->end()
+                                        ->validate()
+                                            ->ifTrue(static function (mixed $labels): bool {
+                                                foreach (is_array($labels) ? array_keys($labels) : [] as $origin) {
+                                                    if (!ChatMessageOrigin::isValid((string) $origin)) {
+                                                        return true;
+                                                    }
+                                                }
+
+                                                return false;
+                                            })
+                                            ->thenInvalid('Every origin of origins.labels must match ' . ChatMessageOrigin::PATTERN . ' (lower case, 32 characters at most), %s given.')
+                                        ->end()
+                                    ->end()
+                                ->end()
                             ->end()
                             ->booleanNode('push')
                                 ->info('Offer Web Push for new messages (needs a ChatPushSenderInterface implementation).')

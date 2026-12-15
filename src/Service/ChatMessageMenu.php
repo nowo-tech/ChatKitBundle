@@ -5,10 +5,11 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Service;
 
 use InvalidArgumentException;
-use Nowo\ChatKitBundle\Contract\ChatMessageActionsInterface;
+use Nowo\ChatKitBundle\Contract\ChatMessageActionsWithOriginInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
+use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Model\ChatMessageView;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -23,7 +24,7 @@ use const DATE_ATOM;
  * 1.35: default ChatMessageActionsInterface (aliased to it): loads the conversation and the message by their public
  * uuids, compared byte for byte, authorizes with ChatVoter and calls ChatMessageActions. Stateless.
  */
-final readonly class ChatMessageMenu implements ChatMessageActionsInterface
+final readonly class ChatMessageMenu implements ChatMessageActionsWithOriginInterface
 {
     /**
      * @param ChatMessageActions $actions The message menu's actions
@@ -117,15 +118,17 @@ final readonly class ChatMessageMenu implements ChatMessageActionsInterface
     /**
      * {@inheritDoc}
      */
-    public function replyInThread(ChatUserInterface $actor, string $conversationUuid, string $messageUuid, string $body, string $idempotencyKey): ChatMessageView
+    public function replyInThread(ChatUserInterface $actor, string $conversationUuid, string $messageUuid, string $body, string $idempotencyKey, ?string $origin = null): ChatMessageView
     {
+        // 2.20: an origin outside the slug rule is refused before anything else.
+        ChatMessageOrigin::check($origin);
         $root = $this->message($actor, $conversationUuid, $messageUuid, ChatVoter::THREAD);
         if (!$this->threads instanceof ChatThreads) {
             throw new ChatNotFoundException('message', $messageUuid);
         }
         $this->assertKey($idempotencyKey);
 
-        return ChatMessageView::of($this->threads->reply($actor, $root, $body, $idempotencyKey)[0], $this->markdown);
+        return ChatMessageView::of($this->threads->reply($actor, $root, $body, $idempotencyKey, origin: $origin)[0], $this->markdown);
     }
 
     /**

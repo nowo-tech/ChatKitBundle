@@ -6,6 +6,10 @@ namespace Nowo\ChatKitBundle\Search;
 
 use DateTimeImmutable;
 
+use function array_keys;
+use function array_map;
+use function count;
+use function is_string;
 use function mb_strlen;
 use function preg_replace;
 use function trim;
@@ -26,6 +30,9 @@ final readonly class ChatMessageSearchQuery
     /** Longest filter value accepted (a uuid or a public id); longer values match nothing. */
     public const int MAX_FILTER_LENGTH = 64;
 
+    /** 2.20 (CK-MCP-ORIGIN): most conversations an allowed-conversation list may name (one SQL parameter each). */
+    public const int MAX_ALLOWED_CONVERSATIONS = 1000;
+
     /** @var list<string> The words of the text ({@see ChatSearchText::words()}) */
     public array $words;
 
@@ -37,6 +44,10 @@ final readonly class ChatMessageSearchQuery
      * @param DateTimeImmutable|null $before Only messages created before this time
      * @param bool $hasLink Only messages with a link
      * @param string|null $cursor Uuid of the last row of the previous page, or null for the first page
+     * @param list<string>|null $conversationUuids 2.20 (CK-MCP-ORIGIN): only these conversations (uuids, compared in the
+     *                                             SQL with the membership filter, so pages stay exact); null: every
+     *                                             conversation the viewer may read; []: none. It only narrows what the
+     *                                             viewer may read, never widens it
      */
     private function __construct(
         public string $text,
@@ -46,6 +57,7 @@ final readonly class ChatMessageSearchQuery
         public ?DateTimeImmutable $before,
         public bool $hasLink,
         public ?string $cursor,
+        public ?array $conversationUuids = null,
     ) {
         $this->words = ChatSearchText::words($text);
     }
@@ -62,13 +74,30 @@ final readonly class ChatMessageSearchQuery
      * @param DateTimeImmutable|null $before See the constructor
      * @param bool $hasLink See the constructor
      * @param string|null $cursor See the constructor (empty = null)
+     * @param list<string>|null $conversationUuids 2.20: see the constructor (blank and duplicate entries left out)
      *
-     * @throws ChatSearchQueryException When the text is shorter or longer than allowed
+     * @throws ChatSearchQueryException When the text is shorter or longer than allowed, or (2.20) the list names more
+     *                                  than {@see self::MAX_ALLOWED_CONVERSATIONS} conversations
      *
      * @return self The query
      */
-    public static function create(string $text, int $minLength, int $maxLength, ?string $conversation = null, ?string $author = null, ?DateTimeImmutable $after = null, ?DateTimeImmutable $before = null, bool $hasLink = false, ?string $cursor = null): self
+    public static function create(string $text, int $minLength, int $maxLength, ?string $conversation = null, ?string $author = null, ?DateTimeImmutable $after = null, ?DateTimeImmutable $before = null, bool $hasLink = false, ?string $cursor = null, ?array $conversationUuids = null): self
     {
+        $allowed = null;
+        if ($conversationUuids !== null) {
+            $allowed = [];
+            foreach ($conversationUuids as $uuid) {
+                // A value no conversation can have (blank, too long) is left out: it could only match nothing.
+                if (is_string($uuid) && trim($uuid) !== '' && mb_strlen($uuid) <= self::MAX_FILTER_LENGTH) {
+                    $allowed[$uuid] = true;
+                }
+            }
+            $allowed = array_keys($allowed);
+            if (count($allowed) > self::MAX_ALLOWED_CONVERSATIONS) {
+                throw new ChatSearchQueryException(ChatSearchQueryException::TOO_MANY_CONVERSATIONS);
+            }
+            $allowed = array_map(strval(...), $allowed);
+        }
         $text   = trim((string) preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $text));
         $length = mb_strlen($text);
         if ($length > $maxLength) {
@@ -79,6 +108,6 @@ final readonly class ChatMessageSearchQuery
         }
         $blank = static fn (?string $value): ?string => $value === null || trim($value) === '' ? null : trim($value);
 
-        return new self($text, $blank($conversation), $blank($author), $after, $before, $hasLink, $blank($cursor));
+        return new self($text, $blank($conversation), $blank($author), $after, $before, $hasLink, $blank($cursor), $allowed);
     }
 }

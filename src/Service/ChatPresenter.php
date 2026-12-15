@@ -319,6 +319,10 @@ final readonly class ChatPresenter
             + ($message->getThreadRoot() instanceof ChatMessage ? ['threadRootUuid' => $message->getThreadRoot()->getUuid()] : [])
             // 2.7 (spec 259): the files, only while attachments are on (other hosts keep 2.6's shape).
             + ($attachments === null ? [] : ['attachments' => $message->isDeleted() ? [] : $attachments])
+            // 2.20 (CK-MCP-ORIGIN): only on messages written or edited through an agent (others keep 2.19's shape); the
+            // client shows the "via agent" badge (its label from the host's map, in the reader's locale).
+            + ($message->getOrigin() === null ? [] : ['origin' => $message->getOrigin()])
+            + ($message->getEditedOrigin() === null ? [] : ['editedOrigin' => $message->getEditedOrigin()])
             + ($message->getThreadReplyCount() > 0 ? ['thread' => [
                 'count'       => $message->getThreadReplyCount(),
                 'lastReplyAt' => $message->getThreadLastReplyAt()?->format(DATE_ATOM),

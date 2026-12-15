@@ -19,11 +19,18 @@ final class ChatSearchQueryException extends InvalidArgumentException
 
     public const string TOO_SHORT = 'query_too_short';
 
+    /** 2.20 (CK-MCP-ORIGIN): the allowed-conversation list names more than ChatMessageSearchQuery::MAX_ALLOWED_CONVERSATIONS. */
+    public const string TOO_MANY_CONVERSATIONS = 'too_many_conversations';
+
     /**
-     * @param string $errorCode {@see self::TOO_LONG} or {@see self::TOO_SHORT}
+     * @param string $errorCode {@see self::TOO_LONG}, {@see self::TOO_SHORT} or (2.20) {@see self::TOO_MANY_CONVERSATIONS}
      */
     public function __construct(public readonly string $errorCode)
     {
-        parent::__construct('The search text is ' . ($errorCode === self::TOO_LONG ? 'too long.' : 'too short.'));
+        parent::__construct(match ($errorCode) {
+            self::TOO_LONG               => 'The search text is too long.',
+            self::TOO_MANY_CONVERSATIONS => 'The search names too many conversations.',
+            default                      => 'The search text is too short.',
+        });
     }
 }

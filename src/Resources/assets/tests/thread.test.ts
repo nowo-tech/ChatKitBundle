@@ -265,6 +265,27 @@ describe('ThreadView', () => {
     expect(view.element.querySelectorAll('.nowo-chat-msg--mine .nowo-chat-author-badge')).toHaveLength(0);
   });
 
+  it('2.20: the "via agent" badge next to the name, or in the meta line when the name is hidden; also for the author', () => {
+    const { view, q } = setup({ kind: 'channel' }, {}, { i18n: { ...i18n, 'origin.agent': 'via agent', 'origin.sr': 'By an agent (%label%)' }, originLabels: { import: 'Imported' } });
+    const agent = msg({ uuid: 'o1', authorName: 'Ana', origin: 'mcp' });
+    view.merge([agent], false);
+    expect(q('.nowo-chat-msg__author').textContent).toBe('Ana via agentBy an agent (via agent)');
+    expect(q('.nowo-chat-msg__author .nowo-chat-origin-badge').dataset.origin).toBe('mcp');
+    view.update({ ...agent, origin: undefined, editedOrigin: 'import', html: '<p>edited</p>' });
+    expect(view.element.querySelectorAll('.nowo-chat-origin-badge')).toHaveLength(1);
+    expect(q('.nowo-chat-origin-badge [aria-hidden="true"]').textContent).toBe('Imported');
+    view.update({ ...agent, deleted: true, html: '' });
+    expect(q('.nowo-chat-origin-badge')).toBeNull();
+
+    view.merge([msg({ uuid: 'o2', mine: true, authorUuid: 'me', origin: 'mcp' })], false);
+    const mine = q('.nowo-chat-msg--mine');
+    expect((mine.querySelector('.nowo-chat-msg__author') as HTMLElement).hidden).toBe(true);
+    expect(mine.querySelector('.nowo-chat-origin-badge')).not.toBeNull();
+    expect(mine.querySelector('.nowo-chat-origin-badge + time, .nowo-chat-origin-badge ~ time')).not.toBeNull();
+    view.merge([msg({ uuid: 'o3', origin: 'Not A Slug' })], false);
+    expect(view.element.querySelectorAll('.nowo-chat-origin-badge')).toHaveLength(1);
+  });
+
   it('shows "Seen by" for the newest own message in channels', () => {
     const { view, q } = setup({ kind: 'channel' });
     const other = msg();

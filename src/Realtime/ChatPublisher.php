@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Realtime;
 
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Port\ChatRealtimePort;
+use Nowo\ChatKitBundle\Transaction\ChatAfterCommit;
 use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Throwable;
@@ -21,10 +22,13 @@ final readonly class ChatPublisher
      *
      * @param ChatRealtimePort $realtime The transport (Mercure or null)
      * @param LoggerInterface $logger Receives a warning when a publish fails
+     * @param ChatAfterCommit|null $afterCommit 2.20 (`defer_side_effects_to_commit`): inside an application's transaction
+     *                                          the publish waits for its commit (dropped on a rollback); null publishes now
      */
     public function __construct(
         private ChatRealtimePort $realtime,
         private LoggerInterface $logger = new NullLogger(),
+        private ?ChatAfterCommit $afterCommit = null,
     ) {
     }
 
@@ -44,10 +48,18 @@ final readonly class ChatPublisher
             static fn (ChatUserInterface $user): string => ChatTopics::forUser($user->getChatPublicId()),
             $recipients,
         )));
-        try {
-            $this->realtime->publish($topics, ['type' => $type] + $payload);
-        } catch (Throwable $exception) {
-            $this->logger->warning('Realtime publish failed for a chat event.', ['type' => $type, 'exception' => $exception]);
+        $publish = function () use ($topics, $type, $payload): void {
+            try {
+                $this->realtime->publish($topics, ['type' => $type] + $payload);
+            } catch (Throwable $exception) {
+                $this->logger->warning('Realtime publish failed for a chat event.', ['type' => $type, 'exception' => $exception]);
+            }
+        };
+        if ($this->afterCommit instanceof ChatAfterCommit) {
+            $this->afterCommit->defer($publish);
+
+            return;
         }
+        $publish();
     }
 }

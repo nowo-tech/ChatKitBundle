@@ -1637,7 +1637,8 @@ final readonly class ChatClientApiController
             $row['author']['botKey'] = $view['authorBot'];
             $row['cardRevision']     = $view['cardRevision'];
         }
-        foreach (['forwarded', 'threadRootUuid', 'thread'] as $optional) {
+        // 2.20 (CK-MCP-ORIGIN): `origin` / `editedOrigin` only on messages written or edited through an agent.
+        foreach (['forwarded', 'threadRootUuid', 'thread', 'origin', 'editedOrigin'] as $optional) {
             if (array_key_exists($optional, $view)) {
                 $row[$optional] = $view[$optional];
             }

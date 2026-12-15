@@ -38,6 +38,7 @@ use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatReferenceProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatSharedFilesInterface;
 use Nowo\ChatKitBundle\Contract\ChatSidebarSectionProviderInterface;
+use Nowo\ChatKitBundle\DependencyInjection\Compiler\AfterCommitEventsPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerReferencesPass;
@@ -73,6 +74,8 @@ use Nowo\ChatKitBundle\Settings\InstanceSettingsChatKitConfigProvider;
 use Nowo\ChatKitBundle\Settings\LinkUrlPolicy;
 use Nowo\ChatKitBundle\Support\ChatEmojiCatalog;
 use Nowo\ChatKitBundle\Support\ChatRetention;
+use Nowo\ChatKitBundle\Transaction\ChatAfterCommit;
+use Nowo\ChatKitBundle\Transaction\ChatAfterCommitEventDispatcher;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Nowo\ChatKitBundle\Unfurl\Message\UnfurlChatMessageLinks;
@@ -97,6 +100,7 @@ use Psr\Log\LoggerInterface;
 use Symfony\Component\Config\Definition\Exception\InvalidConfigurationException;
 use Symfony\Component\Config\Definition\Processor;
 use Symfony\Component\Config\FileLocator;
+use Symfony\Component\Console\ConsoleEvents;
 use Symfony\Component\DependencyInjection\Argument\BoundArgument;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceClosureArgument;
@@ -108,6 +112,9 @@ use Symfony\Component\DependencyInjection\Extension\PrependExtensionInterface;
 use Symfony\Component\DependencyInjection\Loader\PhpFileLoader;
 use Symfony\Component\DependencyInjection\Parameter;
 use Symfony\Component\DependencyInjection\Reference;
+use Symfony\Component\HttpKernel\KernelEvents;
+use Symfony\Component\Messenger\Event\WorkerMessageFailedEvent;
+use Symfony\Component\Messenger\Event\WorkerMessageHandledEvent;
 use Symfony\Component\Messenger\MessageBusInterface;
 
 use function array_column;
@@ -145,6 +152,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      * Public path created by `assets:install` for this bundle (REQ-ASSETS-004).
      */
     public const ASSET_BASE_PATH = '/bundles/nowochatkit';
+
+    /** 2.20: the build error of `defer_side_effects_to_commit` without doctrine/dbal 4. */
+    public const string AFTER_COMMIT_NEEDS_DBAL4 = 'nowo_chat_kit: "defer_side_effects_to_commit: true" needs doctrine/dbal 4 (ChatKit learns about your commits and rollbacks through a DBAL 4 middleware). Upgrade doctrine/dbal or leave the option off.';
 
     /** 2.4 (audit ZBW-L2): the build error of a context policy with `realtime_events: full`. */
     public const string CONTEXTS_NEED_IDS_EVENTS = 'nowo_chat_kit: client_api.context_policy needs "realtime_events: ids". The realtime stream is per person, not per context: with "full", the message bodies of every context would reach the client through the hub. The web dock works with "ids". See docs/API.md, "Realtime".';
@@ -337,6 +347,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $loader->load('services.php');
         // 2.0: the private entity manager is the only mode (a profile's `private_entity_manager: false` fails here).
         $this->registerPrivateEntityManager($container, $config['profiles'], $profile['doctrine']['entity_manager']);
+        // 2.20 (CK-MCP-ORIGIN): side effects after the application's commit, and the origin badge labels.
+        $this->registerAfterCommit($container, $profile['defer_side_effects_to_commit']);
+        $container->setParameter(Configuration::ALIAS . '.origins.labels', $profile['origins']['labels']);
         foreach ($profile['digest'] as $key => $value) {
             $container->setParameter(Configuration::ALIAS . '.digest.' . $key, $value);
         }
@@ -809,6 +822,35 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $values   = $memos instanceof IteratorArgument ? $memos->getValues() : [];
         $values[] = new Reference(ChatKitEntityManager::class, ContainerInterface::IGNORE_ON_UNINITIALIZED_REFERENCE);
         $listener->setArgument('$memos', new IteratorArgument($values));
+    }
+
+    /**
+     * 2.20 (CK-MCP-ORIGIN): with `defer_side_effects_to_commit`, {@see ChatAfterCommit} (autowired into ChatPublisher and
+     * ChatNotifier, told about commits and rollbacks by the DBAL middleware) and the dispatcher that holds the bundle's
+     * events ({@see AfterCommitEventsPass}). Without it nothing is registered (2.19's behaviour exactly).
+     *
+     * @throws InvalidConfigurationException When the option is on without doctrine/dbal 4 (no middleware to tell it)
+     */
+    private function registerAfterCommit(ContainerBuilder $container, bool $enabled): void
+    {
+        $container->setParameter(AfterCommitEventsPass::PARAMETER, $enabled);
+        if (!$enabled) {
+            return;
+        }
+        if (!PrivateEntityManagerPass::supportsRollbackMiddleware()) {
+            throw new InvalidConfigurationException(self::AFTER_COMMIT_NEEDS_DBAL4); // @codeCoverageIgnore
+        }
+        $container->register(ChatAfterCommit::class, ChatAfterCommit::class)
+            ->setArguments([new Reference(ChatKitEntityManager::class), new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)])
+            ->addTag('kernel.reset', ['method' => 'reset'])
+            ->addTag('kernel.event_listener', ['event' => KernelEvents::REQUEST, 'method' => 'onKernelRequest', 'priority' => 2048])
+            ->addTag('kernel.event_listener', ['event' => KernelEvents::RESPONSE, 'method' => 'onKernelResponse', 'priority' => -2048])
+            ->addTag('kernel.event_listener', ['event' => ConsoleEvents::TERMINATE, 'method' => 'flush', 'priority' => 2048])
+            ->addTag('kernel.event_listener', ['event' => WorkerMessageHandledEvent::class, 'method' => 'flush', 'priority' => 2048])
+            ->addTag('kernel.event_listener', ['event' => WorkerMessageFailedEvent::class, 'method' => 'flush', 'priority' => 2048]);
+        $container->register(ChatAfterCommitEventDispatcher::class, ChatAfterCommitEventDispatcher::class)
+            ->setArguments([new Reference('event_dispatcher'), new Reference(ChatAfterCommit::class)]);
+        $container->getDefinition(PrivateEntityManagerMiddleware::class)->setArgument('$afterCommit', new Reference(ChatAfterCommit::class));
     }
 
     /**

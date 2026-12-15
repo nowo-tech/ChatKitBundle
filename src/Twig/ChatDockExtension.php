@@ -135,6 +135,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * @param bool $searchDockEntry 1.37: the dock header links to message search (`search.enabled` and `search.dock_entry`)
      * @param bool $searchConversationEntry 1.40: each conversation header opens the search modal (`search.enabled` and `search.conversation_entry`)
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `web_ui.channels_url` asked on every render; null keeps $channelsUrl
+     * @param array<string, string> $originLabels 2.20 (CK-MCP-ORIGIN): origin => translation key of its "via agent" badge (`origins.labels`)
      */
     public function __construct(
         private readonly Security $security,
@@ -180,6 +181,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         private readonly ?ChatKitConfigProviderInterface $runtimeSettings = null,
         private readonly ?ChatCardActions $cardActions = null,
         private readonly ?ChatChannels $ownedChannels = null,
+        private readonly array $originLabels = [],
     ) {
     }
 
@@ -194,6 +196,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             new TwigFunction('nowo_chat_dock_config', $this->config(...)),
             new TwigFunction('nowo_chat_dock_forms', $this->forms(...)),
             new TwigFunction('nowo_chat_icons', $this->icons(...)),
+            // 2.20 (CK-MCP-ORIGIN): the "via agent" badge label of an origin (page and search results).
+            new TwigFunction('nowo_chat_origin_label', $this->originLabel(...)),
         ];
     }
 
@@ -361,6 +365,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             // 1.19: links (absent when the feature is off).
             'links' => $this->linksConfig(),
             'i18n'  => $this->strings($locale),
+            // 2.20 (CK-MCP-ORIGIN): the badge label of each configured origin, in the reader's locale (others: `origin.agent`).
+            'originLabels' => $this->originLabels($locale),
         ] + $this->channelsUrlConfig()
             + $this->sidebarConfig()
             + $this->contextMenuConfig()
@@ -712,6 +718,34 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         }
 
         return str_replace(self::PLACEHOLDER, '__uuid__', $url);
+    }
+
+    /**
+     * 2.20 (CK-MCP-ORIGIN): the badge label of an origin in the request's locale: the host's key from `origins.labels`,
+     * else `chat.origin.agent`.
+     *
+     * @param string $origin The origin slug
+     *
+     * @return string The label
+     */
+    public function originLabel(string $origin): string
+    {
+        return $this->translator->trans($this->originLabels[$origin] ?? 'chat.origin.agent', [], ChatPresenter::DOMAIN);
+    }
+
+    /**
+     * 2.20 (CK-MCP-ORIGIN): `origins.labels` translated in the reader's locale (domain NowoChatKitBundle).
+     *
+     * @return array<string, string> origin => label
+     */
+    private function originLabels(string $locale): array
+    {
+        $labels = [];
+        foreach ($this->originLabels as $origin => $key) {
+            $labels[(string) $origin] = $this->translator->trans($key, [], ChatPresenter::DOMAIN, $locale);
+        }
+
+        return $labels;
     }
 
     /**

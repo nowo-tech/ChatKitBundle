@@ -832,6 +832,24 @@
   color: var(--nowo-chat-text);
 }
 
+/* 2.20 (CK-MCP-ORIGIN): "via agent" on a message written or edited through an agent (origin.ts, _origin_badge). */
+.nowo-chat-origin-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 0 6px;
+  border: 1px solid var(--nowo-chat-origin-badge-border, transparent);
+  border-radius: var(--nowo-chat-origin-badge-radius, var(--nowo-chat-radius-pill));
+  background: var(--nowo-chat-origin-badge-bg, var(--nowo-chat-mist));
+  color: var(--nowo-chat-origin-badge-color, var(--nowo-chat-text));
+  font-size: var(--nowo-chat-origin-badge-font-size, 0.625rem);
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: 1px;
+}
+.nowo-chat-msg__meta .nowo-chat-origin-badge {
+  margin-left: 0;
+}
+
 .nowo-chat-bubble {
   padding: 7px 11px;
   border-radius: var(--nowo-chat-radius-bubble);

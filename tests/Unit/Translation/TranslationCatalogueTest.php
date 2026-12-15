@@ -155,6 +155,7 @@ final class TranslationCatalogueTest extends TestCase
             'chat.forward_kind_support',
             'chat.links_url',
             'chat.online',
+            'chat.origin.agent',
             'chat.people_recent',
             'chat.settings_sound_blip',
             'chat.settings_sound_ding',

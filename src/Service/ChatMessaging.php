@@ -6,8 +6,11 @@ namespace Nowo\ChatKitBundle\Service;
 
 use DateTimeImmutable;
 use Doctrine\ORM\EntityManagerInterface;
+use LogicException;
 use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
+use Nowo\ChatKitBundle\Contract\ChatMessagingWithOriginInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
+use Nowo\ChatKitBundle\Contract\ChatServiceWithOriginInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
@@ -30,6 +33,7 @@ use Symfony\Component\Clock\ClockInterface;
 use function array_values;
 use function assert;
 use function in_array;
+use function sprintf;
 
 /**
  * 1.27: default ChatMessagingInterface (aliased to it): loads the conversation and the message by their public uuids,
@@ -38,7 +42,7 @@ use function in_array;
  * with read-only views. A forbidden conversation or message is reported exactly like an unknown one
  * (ChatNotFoundException). Stateless.
  */
-final readonly class ChatMessaging implements ChatMessagingInterface
+final readonly class ChatMessaging implements ChatMessagingWithOriginInterface
 {
     private TransactionRunnerInterface $transactions;
 
@@ -156,9 +160,13 @@ final readonly class ChatMessaging implements ChatMessagingInterface
     /**
      * {@inheritDoc}
      */
-    public function send(ChatUserInterface $author, string $conversationUuid, string $body): ChatMessageView
+    public function send(ChatUserInterface $author, string $conversationUuid, string $body, ?string $origin = null): ChatMessageView
     {
-        return ChatMessageView::of($this->chat->send($author, $this->conversation($author, $conversationUuid, ChatVoter::SEND), $body), $this->markdown);
+        $conversation = $this->conversation($author, $conversationUuid, ChatVoter::SEND);
+        // 2.20: without an origin, exactly ChatServiceInterface's call (a host's decoration keeps working).
+        $message = $origin === null ? $this->chat->send($author, $conversation, $body) : $this->withOrigin()->send($author, $conversation, $body, $origin);
+
+        return ChatMessageView::of($message, $this->markdown);
     }
 
     /**
@@ -172,10 +180,11 @@ final readonly class ChatMessaging implements ChatMessagingInterface
     /**
      * {@inheritDoc}
      */
-    public function edit(ChatUserInterface $actor, string $conversationUuid, string $messageUuid, string $body): ChatMessageView
+    public function edit(ChatUserInterface $actor, string $conversationUuid, string $messageUuid, string $body, ?string $origin = null): ChatMessageView
     {
         $message = $this->message($actor, $conversationUuid, $messageUuid, ChatVoter::EDIT);
-        $this->chat->edit($message, $body);
+        // 2.20: without an origin, exactly ChatServiceInterface's call (a host's decoration keeps working).
+        $origin === null ? $this->chat->edit($message, $body) : $this->withOrigin()->edit($message, $body, $origin);
 
         return ChatMessageView::of($message, $this->markdown);
     }
@@ -343,5 +352,20 @@ final readonly class ChatMessaging implements ChatMessagingInterface
         }
 
         return $message;
+    }
+
+    /**
+     * 2.20: the application service that takes an origin. A host that replaced ChatServiceInterface with a service
+     * without origins gets an error instead of a message silently stored without its "via agent" mark.
+     *
+     * @throws LogicException When ChatServiceInterface is not a ChatServiceWithOriginInterface
+     */
+    private function withOrigin(): ChatServiceWithOriginInterface
+    {
+        if (!$this->chat instanceof ChatServiceWithOriginInterface) {
+            throw new LogicException(sprintf('A message origin needs %s; the ChatServiceInterface service (%s) does not implement it: implement it in your decoration, or pass no origin.', ChatServiceWithOriginInterface::class, $this->chat::class));
+        }
+
+        return $this->chat;
     }
 }

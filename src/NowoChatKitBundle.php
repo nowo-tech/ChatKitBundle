@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle;
 
+use Nowo\ChatKitBundle\DependencyInjection\Compiler\AfterCommitEventsPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\ChatKitPortsPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
@@ -55,6 +56,8 @@ final class NowoChatKitBundle extends Bundle
         // the bundle services moved onto the private manager after autowiring.
         $container->addCompilerPass(new PrivateEntityManagerPass(), PassConfig::TYPE_BEFORE_OPTIMIZATION, 10);
         $container->addCompilerPass(new PrivateEntityManagerReferencesPass(), PassConfig::TYPE_BEFORE_REMOVING);
+        // 2.20 (CK-MCP-ORIGIN): with `defer_side_effects_to_commit`, the bundle's services dispatch through ChatAfterCommit.
+        $container->addCompilerPass(new AfterCommitEventsPass(), PassConfig::TYPE_BEFORE_REMOVING);
         $container->addCompilerPass(new TwigPathsPass());
         // 1.32: `runtime.retention_days` puts the runtime-setting adapter behind the retention port (resolver required).
         $container->addCompilerPass(new RuntimeRetentionPass());

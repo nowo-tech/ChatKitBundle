@@ -75,6 +75,10 @@ chat:
   card_unavailable: 'Cette carte n’est pas disponible'
   # 2.16 (Beacon spec 275): bot cards and card actions.
   bot_badge: 'Bot'
+  # 2.20 (CK-MCP-ORIGIN): the badge of a message written through an agent (origins.labels may map an origin to another key).
+  origin:
+    agent: 'via un agent'
+    sr: 'Écrit par l’intermédiaire d’un agent (%label%)'
   card_action_forbidden: 'Vous ne pouvez pas faire cela sur cette carte.'
   card_action_invalid_value: 'Cette option n’est plus disponible.'
   card_action_failed: 'L’action n’a pas pu aboutir. Réessayez.'

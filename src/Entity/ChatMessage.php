@@ -6,8 +6,11 @@ namespace Nowo\ChatKitBundle\Entity;
 
 use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
+use InvalidArgumentException;
+use LogicException;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Model\ChatBotIdentity;
+use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Search\ChatSearchText;
@@ -148,6 +151,17 @@ class ChatMessage
 
     /** 1.24: `author` as a reference (`doctrine.user_reference: id` maps this instead of the relation). */
     private ?string $authorRef;
+
+    /**
+     * 2.20 (CK-MCP-ORIGIN): how the message was written when a person did not type it ({@see ChatMessageOrigin}: `mcp`,
+     * `api`, `import`, …); null = typed by a person. Set once, when the message is written; an edit never changes it.
+     */
+    #[ORM\Column(name: 'origin', length: 32, nullable: true)]
+    private ?string $origin = null;
+
+    /** 2.20 (CK-MCP-ORIGIN): the origin of the latest edit (null: never edited, or a person made the latest edit). */
+    #[ORM\Column(name: 'edited_origin', length: 32, nullable: true)]
+    private ?string $editedOrigin = null;
 
     /**
      * Creates a text message, stamped with a new public uuid.
@@ -735,6 +749,45 @@ class ChatMessage
     }
 
     /**
+     * 2.20 (CK-MCP-ORIGIN): records how the new message was written; only before it is stored (an origin is kept for
+     * good).
+     *
+     * @param string|null $origin The origin ({@see ChatMessageOrigin}); null: typed by a person
+     *
+     * @throws InvalidArgumentException `invalid_origin`
+     * @throws LogicException When the message is already stored
+     */
+    public function originate(?string $origin): void
+    {
+        if ($this->id !== null) {
+            throw new LogicException('The origin of a stored message never changes.');
+        }
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->origin = ChatMessageOrigin::check($origin);
+    }
+
+    /**
+     * 2.20 (CK-MCP-ORIGIN): how the message was written (`mcp`, `api`, …); null when a person typed it. A label for
+     * readers, never a credential.
+     *
+     * @return string|null The origin
+     */
+    public function getOrigin(): ?string
+    {
+        return ChatMessageOrigin::isValid($this->origin) ? $this->origin : null;
+    }
+
+    /**
+     * 2.20 (CK-MCP-ORIGIN): the origin of the latest edit; null when never edited or a person made the latest edit.
+     *
+     * @return string|null The origin
+     */
+    public function getEditedOrigin(): ?string
+    {
+        return ChatMessageOrigin::isValid($this->editedOrigin) ? $this->editedOrigin : null;
+    }
+
+    /**
      * Whether the message was edited.
      *
      * @return bool True when edited at least once
@@ -750,9 +803,14 @@ class ChatMessage
      * @param string $body New Markdown
      * @param string $bodyHtml New sanitized HTML
      * @param DateTimeImmutable|null $at Edit time; null for now
+     * @param string|null $origin 2.20: the origin of this edit ({@see ChatMessageOrigin}); null: a person edited it
+     *
+     * @throws InvalidArgumentException `invalid_origin`
      */
-    public function edit(string $body, string $bodyHtml, ?DateTimeImmutable $at = null): void
+    public function edit(string $body, string $bodyHtml, ?DateTimeImmutable $at = null, ?string $origin = null): void
     {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->editedOrigin = ChatMessageOrigin::check($origin);
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->body = $body;
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.

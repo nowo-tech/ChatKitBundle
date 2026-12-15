@@ -8,6 +8,7 @@ request.
 - [Write units](#write-units)
 - [Write paths](#write-paths)
 - [Conflict answers](#conflict-answers)
+- [Side effects after the application's commit (2.20)](#side-effects-after-the-applications-commit-220)
 - [Host options](#host-options)
 - [Tests](#tests)
 - [Accepted residual risk](#accepted-residual-risk)
@@ -115,6 +116,31 @@ original failure as previous. The code comes from `ConcurrencyConflict::$committ
 request: the request's `CommitMark` (taken at `kernel.request` with `commit_detection` on) goes through
 `ConflictCode::forRequest()`. A conflict after any commit of the request answers `CONFLICT_002`, and
 `ConflictResponsePolicy::headersFor()` then leaves out `Retry-After`.
+
+## Side effects after the application's commit (2.20)
+
+ChatKit's own unit commits before its side effects run. When the **application** wraps a ChatKit write in its own
+transaction on the same connection (an MCP tool writing an audit row and a message together), ChatKit's unit is a
+savepoint and its commit is not the real one. `defer_side_effects_to_commit: true` (opt-in, DBAL 4) then holds the side
+effects (`Nowo\ChatKitBundle\Event\*` report events, realtime publishes, push / notification dispatch) until the
+outermost transaction ends:
+
+| How the transaction ends | Held side effects |
+|---|---|
+| Outermost `COMMIT` succeeds | Ready; they run at the next safe point (never from inside DBAL's `commit()`) |
+| Outermost `ROLLBACK`, or the `COMMIT` fails | Dropped |
+| `ROLLBACK TO SAVEPOINT` of the savepoint around the write | Dropped (only those held at that depth or deeper) |
+| `RELEASE SAVEPOINT` | Handed to the parent level |
+| Unknown savepoint rolled back | All dropped |
+| Ended unseen (the lost-savepoint repair closes the connection; a new transaction begins) | Dropped |
+
+Safe points: the next ChatKit side effect outside a transaction (ready ones first, in order), the main request's
+`kernel.response`, `console.terminate`, a handled or failed Messenger message. The main `kernel.request` and
+`kernel.reset` forget anything left (FrankenPHP worker mode with the kernel reset off: nothing crosses requests). A
+held effect that fails is logged (exception class only) and the others still run. `ChatChannelOpeningEvent` and
+`ChatMessageForwardingEvent` are decisions (a listener may refuse) and still run at once. The bookkeeping reads ChatKit's
+connection only (the DBAL middleware of its private manager); savepoints named `nowo_chat_kit_*` are ChatKit's own and
+ignored.
 
 ## Host options
 
