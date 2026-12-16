@@ -6,8 +6,10 @@ namespace Nowo\ChatKitBundle\Event;
 
 /**
  * 2.7 (spec 259): a reader downloaded a file, dispatched only with `attachments.audit_downloads: true`. Ids only.
+ * 2.20.1: immediate (never held for the application's commit), so the access audit survives a rollback of a host
+ * transaction that served the download.
  */
-final readonly class ChatAttachmentDownloadedEvent
+final readonly class ChatAttachmentDownloadedEvent implements ChatImmediateEventInterface
 {
     /**
      * @param string $attachmentUuid The attachment

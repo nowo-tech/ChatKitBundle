@@ -6,10 +6,13 @@ namespace Nowo\ChatKitBundle\Tests\Unit\Transaction;
 
 use Doctrine\DBAL\Connection;
 use Doctrine\ORM\EntityManagerInterface;
+use Nowo\ChatKitBundle\Event\ChatAttachmentDownloadedEvent;
+use Nowo\ChatKitBundle\Event\ChatAttachmentScanOverdueEvent;
 use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatChannelOpeningEvent;
 use Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatConversationMarkedUnreadEvent;
+use Nowo\ChatKitBundle\Event\ChatImmediateEventInterface;
 use Nowo\ChatKitBundle\Event\ChatMessageForwardingEvent;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingLogger;
 use Nowo\ChatKitBundle\Transaction\ChatAfterCommit;
@@ -27,6 +30,7 @@ use Symfony\Component\HttpKernel\HttpKernelInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
 use function array_filter;
+use function class_implements;
 use function count;
 use function implode;
 use function str_contains;
@@ -201,6 +205,29 @@ final class ChatAfterCommitTest extends TestCase
         $this->level = 0;
         $this->afterCommit->flush();
         self::assertSame([ChatChannelOpeningEvent::class, ChatMessageForwardingEvent::class, stdClass::class, ChatChannelDeniedEvent::class, ChatClientApiDeniedEvent::class, ChatConversationMarkedUnreadEvent::class], $this->ran, 'the report event after the commit');
+    }
+
+    public function testTheDownloadAuditAndTheScanAlertAreNeverHeld(): void
+    {
+        $inner = $this->createStub(EventDispatcherInterface::class);
+        $inner->method('dispatch')->willReturnCallback(function (object $event): object {
+            $this->ran[] = $event::class;
+
+            return $event;
+        });
+        $dispatcher  = new ChatAfterCommitEventDispatcher($inner, $this->afterCommit);
+        $this->level = 1;
+        $download    = new ChatAttachmentDownloadedEvent('a', 'c', 'u', false);
+        $overdue     = new ChatAttachmentScanOverdueEvent(1, 2, 3);
+
+        self::assertContains(ChatImmediateEventInterface::class, class_implements($download));
+        self::assertContains(ChatImmediateEventInterface::class, class_implements($overdue));
+        self::assertSame($download, $dispatcher->dispatch($download));
+        self::assertSame($overdue, $dispatcher->dispatch($overdue));
+        self::assertSame([ChatAttachmentDownloadedEvent::class, ChatAttachmentScanOverdueEvent::class], $this->ran, 'at once, inside the open transaction');
+        $this->level = 0;
+        $this->afterCommit->flush();
+        self::assertSame([ChatAttachmentDownloadedEvent::class, ChatAttachmentScanOverdueEvent::class], $this->ran, 'nothing replayed later');
     }
 
     private function hold(string $name): void
