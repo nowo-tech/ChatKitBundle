@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.20.1](#to-2201)
 - [To 2.20.0](#to-2200)
   - [Schema: `origin` and `edited_origin`](#schema-origin-and-edited_origin)
   - [Writing through an agent (optional)](#writing-through-an-agent-optional)
@@ -132,6 +133,11 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.20.1
+
+From **2.20.0**. A patch release: no action is needed. `ChatAttachmentDownloadedEvent` and `ChatAttachmentScanOverdueEvent`
+now implement `ChatImmediateEventInterface` (never held for the application's commit); listeners are unchanged.
 
 ## To 2.20.0
 

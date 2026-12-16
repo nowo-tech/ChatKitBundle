@@ -127,7 +127,8 @@ outermost transaction ends:
 
 Never held, whatever the transaction state: the two decision events (`ChatChannelOpeningEvent`,
 `ChatMessageForwardingEvent`, whose answer ChatKit reads) and the refusals and security signals
-(`ChatChannelDeniedEvent`, `ChatClientApiDeniedEvent`). Every one implements
+(`ChatChannelDeniedEvent`, `ChatClientApiDeniedEvent`), the download audit (`ChatAttachmentDownloadedEvent`) and the scan
+alert (`ChatAttachmentScanOverdueEvent`). Every one implements
 `Nowo\ChatKitBundle\Event\ChatImmediateEventInterface`, so a probing caller is seen even when the host's transaction
 rolls back after the refusal. Held effects that became ready run at the next safe point: a ChatKit side effect outside a
 transaction, `kernel.response`, `kernel.terminate`, `console.terminate` and a handled or failed Messenger message.
