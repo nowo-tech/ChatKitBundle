@@ -1087,6 +1087,9 @@ nowo_chat_kit:
   `toArray()` for JSON) — the channels `channelsFor()` returns, in creation order, in a constant number of queries
   (the channel list, the unread counts and the unread mentions; the group source once per scope of the person). Use it
   on every page load instead of `channelsFor()`, which builds the full view (member count, permissions) per channel.
+  Host code only: neither filters by client context (every scope of the person); for a client bound to one context,
+  keep the channels whose scope `contextOf()` maps to it. `ChatChannelsInterface` is implemented by ChatKit and may
+  gain methods in minor versions: decorate the service rather than implementing the interface.
 - **Your own channels in *Explore* (2.21, optional):** implement `ChatChannelDiscoveryInterface::discoverable($user,
   $scope, $query, $cursor, $limit)` and set `channels.discovery_source`. They are listed after ChatKit's channels, scope
   by scope, read only (people join them in your application).

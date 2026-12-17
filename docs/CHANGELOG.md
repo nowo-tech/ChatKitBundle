@@ -364,6 +364,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `visibility`, `archived`, `unread`, `mentioned`, plus `toArray()`). The same channels as `channelsFor()` (archived
   ones and group membership included) in a constant number of queries whatever their number: no member count, no
   permissions, no per-channel query; the group source is asked once per scope of the person.
+  Host code only: like `channelsFor()` it has no client context filter (keep the scopes `contextOf()` maps to a
+  client's context). `ChatChannelsInterface` is implemented by ChatKit and may gain methods in minor versions:
+  decorate the service rather than implementing it.
 
 ### Documentation
 
@@ -373,7 +376,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Tests
 
 - `ChatChannelRefsTest`: parity with `channelsFor()` (person, group, private, archived, another scope), unread and
-  mention values, and the query count pinned equal for 1 and 56 channels with five groups.
+  mention values, a removed rule, a leave and an unreachable person, and the query count pinned equal for 1 and 56
+  channels with five groups.
 
 ## [2.22.1] - 2026-12-17
 

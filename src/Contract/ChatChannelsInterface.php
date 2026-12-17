@@ -14,11 +14,14 @@ use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
 /**
- * 2.19 (spec 010): ChatKit-owned channels for host code and MCP tools (Beacon's `chat_channel_*` tools). Every method
+ * 2.19 (spec 010): ChatKit-owned channels for host code and MCP tools (a host's agent channel tools). Every method
  * takes the acting person and an origin (`mcp` for agent tools), runs the same voters, writes and events as the web UI
  * and the client API, and answers the same views (arrays of ids and plain values). Refusals throw
  * ChatChannelActionException with the same codes (an unknown, invisible or out-of-scope channel is `not_found`).
  * Channels are named by their public uuid (`channel.uuid`).
+ *
+ * Implemented by ChatKit; hosts consume it. Methods may be added in minor versions — do not implement it in host code
+ * (decorate the service instead).
  */
 interface ChatChannelsInterface
 {
@@ -28,7 +31,8 @@ interface ChatChannelsInterface
     public function enabled(): bool;
 
     /**
-     * The channels the person is a member of now.
+     * The channels the person is a member of now, in every scope of the person. Host code only: there is no client
+     * context filter here — for a client bound to one context, keep the channels whose scope contextOf() maps to it.
      *
      * @param ChatUserInterface $actor The person
      *
@@ -40,6 +44,8 @@ interface ChatChannelsInterface
      * 2.23: the channels the person is a member of now, light, for a host sidebar drawn on every page load. The same
      * channels as channelsFor() (archived ones included) in a constant number of queries whatever their number: no
      * member count, no permissions, no per-channel query. The group source is asked once per scope of the person.
+     * Host code only: like channelsFor() there is no client context filter — for a client bound to one context, keep
+     * the channels whose scope contextOf() maps to it.
      *
      * @param ChatUserInterface $user The person
      *

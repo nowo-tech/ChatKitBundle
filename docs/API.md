@@ -679,7 +679,9 @@ but may not change.
 `name`, `visibility`, `archived`, `unread` (the conversation list's unread count) and `mentioned` (an unread message
 mentions the person). The same channels as `channelsFor()` (archived ones included, group membership too), in a
 constant number of queries whatever their number; no member count and no permissions (open the channel with `GET
-channels/{uuid}` for those). There is no client API route for it: clients use `GET conversations`.
+channels/{uuid}` for those). There is no client API route for it: clients use `GET conversations`. Host code only:
+it has no client context filter (every scope of the person); for a client bound to one context, keep the channels
+whose scope `contextOf()` maps to that context.
 
 | Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
 |-------|-------|--------|---------|

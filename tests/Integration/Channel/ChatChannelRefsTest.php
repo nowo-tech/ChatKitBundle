@@ -9,6 +9,7 @@ use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatQueryInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
@@ -16,7 +17,9 @@ use Nowo\ChatKitBundle\Model\ChatChannelDraft;
 use Nowo\ChatKitBundle\Model\ChatChannelRef;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestAccessPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
 
 use function array_column;
@@ -74,9 +77,23 @@ final class ChatChannelRefsTest extends ChannelTestCase
         self::assertTrue($byName['Old']['archived']);
         self::assertSame($beta->getUuid(), $byName['Beta']['uuid']);
 
-        // Nobody's channels: not a member, out of every scope, channels off.
+        // Nobody's channels: not a member, out of every scope, unreachable.
         self::assertSame([], $facade->channelRefsFor($this->user('Gone Gus')));
         self::assertSame([], $facade->channelRefsFor($this->user('Stranger Sam')));
+        $this->get(TestAccessPolicy::class)->unreachable[$bea->getChatPublicId()] = true;
+        $this->get(ChatChannelRequestMemo::class)->reset();
+        self::assertSame([], $facade->channelRefsFor($bea));
+        $this->get(TestAccessPolicy::class)->unreachable = [];
+        $this->get(ChatChannelRequestMemo::class)->reset();
+
+        // A removed person rule and a leave: no longer listed.
+        $rule = $this->get(ChatChannelRuleRepository::class)->personRule($direct, $bea);
+        self::assertInstanceOf(ChatChannelRule::class, $rule);
+        $this->manager()->removeRule($ana, $direct, $rule->getUuid(), ChatChannelOrigin::Web);
+        $this->manager()->leave($bea, $beta, ChatChannelOrigin::Web);
+        $this->get(ChatChannelRequestMemo::class)->reset();
+        self::assertSame(['Design', 'Old'], array_map(static fn (ChatChannelRef $ref): string => $ref->name, $facade->channelRefsFor($bea)));
+        self::assertSame(self::sorted(array_column($facade->channelsFor($bea), 'uuid')), self::sorted(array_map(static fn (ChatChannelRef $ref): string => $ref->uuid, $facade->channelRefsFor($bea))));
     }
 
     /**
