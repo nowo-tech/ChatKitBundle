@@ -6007,3 +6007,51 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   flex-wrap: wrap;
   gap: 0.5rem;
 }
+
+/* 2.21 (spec 010): Explore channels. */
+.nowo-chat-channel__explore {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.5rem 0 0;
+  padding: 0;
+  list-style: none;
+  max-block-size: 22rem;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.nowo-chat-channel__explore-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 0 0.5rem;
+  align-items: center;
+  padding: 0.375rem 0;
+  border-block-end: 1px solid var(--nowo-chat-border, #e3e7ec);
+}
+.nowo-chat-channel__explore-row > :not(button) {
+  grid-column: 1;
+}
+.nowo-chat-channel__explore-row > button {
+  grid-column: 2;
+  grid-row: 1 / span 3;
+}
+.nowo-chat-channel__explore-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+  align-items: center;
+  margin: 0;
+}
+.nowo-chat-channel__explore-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.nowo-chat-channel__badge {
+  padding: 0 0.375rem;
+  border-radius: 999px;
+  background: var(--nowo-chat-chip-bg, #eef1f5);
+  font-size: 0.75rem;
+}
+.nowo-chat-channel__more {
+  justify-self: start;
+  margin-block-start: 0.5rem;
+}

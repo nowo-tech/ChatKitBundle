@@ -54,8 +54,10 @@ vi.mock('../src/realtime', () => ({
 vi.mock('../src/sounds', () => ({ playOnce: (...args: unknown[]) => playOnce(...args) }));
 const openCreateChannelDialog = vi.fn();
 const openChannelSettings = vi.fn();
+const openExploreChannels = vi.fn();
 vi.mock('../src/channels', () => ({
   openCreateChannelDialog: (...args: unknown[]) => openCreateChannelDialog(...args),
+  openExploreChannels: (...args: unknown[]) => openExploreChannels(...args),
   openChannelSettings: (...args: unknown[]) => openChannelSettings(...args),
 }));
 
@@ -164,6 +166,33 @@ describe('ChatDock', () => {
     expect(openChannelSettings.mock.calls[1]?.[4]).toBe(true);
     openCreateChannelDialog.mockReset();
     openChannelSettings.mockReset();
+  });
+
+  it('2.21: offers Explore channels and opens it from ?browse=channels', async () => {
+    openExploreChannels.mockImplementation((_host: unknown, _returnTo: unknown, open: (conversationUuid: string) => void) => {
+      open('own');
+      return document.createElement('dialog');
+    });
+    api.conversation.mockResolvedValue(summary('own', { kind: 'channel', channelKey: 'chatkit:1' }));
+    window.history.replaceState(null, '', '/?browse=channels&x=1');
+    const { dock, q } = mount([], { channels: { canCreate: false, endpoints: {} as never } });
+    await dock.start();
+    await flush();
+    expect(openExploreChannels).toHaveBeenCalledTimes(1);
+    expect(window.location.search).toBe('?x=1');
+    q<HTMLButtonElement>('[data-part="explore-channels"]').click();
+    expect(openExploreChannels).toHaveBeenCalledTimes(2);
+    expect(api.conversation).toHaveBeenCalledWith('own');
+    openExploreChannels.mockReset();
+  });
+
+  it('2.21: no Explore channels while channels are off', async () => {
+    window.history.replaceState(null, '', '/?browse=channels');
+    const { dock, q } = mount([], {});
+    await dock.start();
+    await flush();
+    expect(q('[data-part="explore-channels"]')).toBeNull();
+    expect(openExploreChannels).not.toHaveBeenCalled();
   });
 
   it('2.19: no Create channel without the right', async () => {

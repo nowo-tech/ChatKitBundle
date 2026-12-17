@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.21.0](#to-2210)
 - [To 2.20.1](#to-2201)
 - [To 2.20.0](#to-2200)
   - [Schema: `origin` and `edited_origin`](#schema-origin-and-edited_origin)
@@ -133,6 +134,28 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.21.0
+
+From **2.20.x**. A minor release (spec 010, *Explore channels* and join). **No schema change** (the 2.19 index
+`(scope_key, visibility, archived_at)` serves Explore) and no new required configuration.
+
+- With `channels.enabled`, the dock shows *Explore channels* next to *New message* (`?browse=channels` opens it), and
+  the client API offers `GET channels` and `POST channels/{key|uuid}/join` (`me.features.channelExplore`, offered with
+  `channelManagement`). Nothing changes while channels are off.
+- `ChatChannelsInterface` gains `explore()` and `join()`. If you implement the interface yourself (instead of using
+  ChatKit's service through it), add both methods.
+- `nowo_chat.channel.join` now also asks `ChatAccessPolicyInterface::isReachable()`: a person you made unreachable can
+  no longer join.
+- **Hosts cannot veto a self-join.** Anyone whose `ChatChannelPolicyInterface::scopesOf()` holds a public channel's
+  scope and who is reachable may join it; there is no per-channel host decision. If some people must not enter, make
+  the channel private or narrow `scopesOf()`.
+- `ChatChannelDiscoveryInterface::discoverable()` receives your own `nextCursor` back from the client: validate it,
+  never read a scope, user or tenant from it, and put no secret in it.
+- Optional: list your own channels in *Explore* with `ChatChannelDiscoveryInterface` and `channels.discovery_source`
+  (read only; people join them in your application).
+- Audit: a join dispatches `ChatChannelChangedEvent` (`joined`, with the origin) and, on the client API,
+  `ChatClientApiWriteEvent` with the action `channel_join`. Map them if your audit log lists channel changes.
 
 ## To 2.20.1
 

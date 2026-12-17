@@ -137,4 +137,36 @@ interface ChatChannelsInterface
      * @return array<string, mixed> The `ChannelRule` view
      */
     public function setRole(ChatUserInterface $actor, string $channelUuid, string $ruleId, ChatChannelRole $role, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array;
+
+    /**
+     * 2.21: a page of *Explore channels* — the public, unarchived channels of the person's scopes plus the channels they
+     * are a member of (private and archived ones included), by name; `q` matched on the look-alike skeleton of the name
+     * and the description. Rows: `{key, name, description, membersCount, joined, canJoin, uuid, conversationUuid,
+     * visibility, archived}`. A page may hold fewer rows than `$limit`: follow `nextCursor` until it is null.
+     *
+     * @param ChatUserInterface $actor Who explores
+     * @param string|null $query What they typed; null for every channel
+     * @param string|null $cursor `nextCursor` of the previous page; null for the first
+     * @param int $limit Rows per page (1–50)
+     * @param string|null $clientContext Only the scopes ChatChannelPolicyInterface::contextOf() maps to it; null for all
+     *
+     * @throws ChatChannelActionException 404 while channels are off; 400 `invalid_cursor`
+     *
+     * @return array{channels: list<array<string, mixed>>, nextCursor: string|null}
+     */
+    public function explore(ChatUserInterface $actor, ?string $query = null, ?string $cursor = null, int $limit = 50, ?string $clientContext = null): array;
+
+    /**
+     * 2.21: the person joins a public, unarchived channel of one of their scopes, named by its uuid or its key. Already a
+     * member: nothing changes, the same answer. Private (not a member), archived, out of scope and unknown are the same
+     * `not_found`. A replay (the same key) answers the membership now: `409 not_member` after a leave.
+     *
+     * @param string $channel The channel uuid or key
+     * @param string|null $idempotencyKey The caller's key (scoped to the origin and the channel); null for none
+     *
+     * @throws ChatChannelActionException
+     *
+     * @return array{channel: array<string, mixed>, replayed: bool} The `channel` view; `replayed` when nothing was written
+     */
+    public function join(ChatUserInterface $actor, string $channel, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp, ?string $idempotencyKey = null): array;
 }

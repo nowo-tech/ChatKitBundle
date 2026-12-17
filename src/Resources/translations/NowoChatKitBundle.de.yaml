@@ -353,6 +353,8 @@ chat:
     removed_moderator: 'Ein Moderator hat ein Mitglied entfernt'
     role: '%actor% hat die Rolle eines Mitglieds geändert'
     role_moderator: 'Ein Moderator hat die Rolle eines Mitglieds geändert'
+    # 2.21 (Explore / join).
+    joined: '%actor% ist dem Kanal beigetreten'
   system_line_unknown: 'Kanaländerung'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Kanal erstellen'
@@ -399,6 +401,18 @@ chat:
   channel_error_scope_required: 'Wähle, wo der Kanal erstellt wird.'
   channel_error_rate_limited: 'Zu viele Anfragen: warte einen Moment.'
   channel_read_only: 'Dieser Kanal ist schreibgeschützt.'
+  # 2.21 (spec 010): Explore channels and join.
+  channel_explore: 'Kanäle entdecken'
+  channel_explore_search: 'Kanäle durchsuchen'
+  channel_explore_empty: 'Keine Kanäle gefunden.'
+  channel_explore_more: 'Mehr anzeigen'
+  channel_join: 'Beitreten'
+  channel_open: 'Öffnen'
+  channel_joined: 'Beigetreten'
+  channel_members_count: 'Mitglieder: %count%'
+  channel_archived_badge: 'Archiviert'
+  channel_private_badge: 'Privat'
+  channel_joining: 'Wird beigetreten…'
   mute: 'Unterhaltung stummschalten'
   unmute: 'Stummschaltung aufheben'
   muted: 'Stumm'

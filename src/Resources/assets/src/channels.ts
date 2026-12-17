@@ -11,7 +11,7 @@ import { h } from './dom';
 import { t } from './format';
 import { newIdempotencyKey } from './forward-dialog';
 import { closeDialog, presentDialog } from './message-info';
-import type { ChannelEndpoints, ChannelGroup, ChannelPerson, ChannelRule, ChannelView } from './types';
+import type { ChannelEndpoints, ChannelGroup, ChannelPerson, ChannelRule, ChannelView, ExploreChannel } from './types';
 
 /** What the dialogs need from the dock. */
 export interface ChannelsHost {
@@ -388,5 +388,114 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
 
   await refresh();
   presentDialog(dialog, focusMembers && !adding.hidden ? picker.element.querySelector('input') ?? close : name.disabled ? close : name, returnTo);
+  return dialog;
+}
+
+/**
+ * 2.21 (spec 010): builds and opens *Explore channels* — a search over the public channels of the person's scopes and
+ * their own channels (name and description, look-alike folding on the server), a page at a time (*Show more* follows
+ * `nextCursor`), each row with **Join** (public, not a member) or **Open** (a member). Joining opens the channel.
+ *
+ * @param host The dock.
+ * @param returnTo Element focused again when the dialog closes.
+ * @param open Called with the conversation uuid of a channel to open (after a join, or *Open*).
+ * @returns The open dialog.
+ */
+export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | null, open: (conversationUuid: string) => void): HTMLDialogElement {
+  const id = `nowo-chat-explore-${Date.now()}`;
+  const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_explore') });
+  const search = h('input', { type: 'search', class: 'nowo-chat-channel__search', id: `${id}-search`, autocomplete: 'off', 'data-part': 'channel-explore-search', 'aria-controls': `${id}-list` });
+  const label = h('label', { class: 'nowo-chat-channel__label', for: search.id, text: t(host.i18n, 'channel_explore_search') });
+  const list = h('ul', { class: 'nowo-chat-channel__explore', id: `${id}-list`, role: 'list', 'data-part': 'channel-explore-list', 'aria-labelledby': title.id });
+  const status = h('p', { class: 'nowo-chat-channel__status', role: 'status', 'data-part': 'channel-status' });
+  const more = h('button', { type: 'button', class: 'nowo-chat-channel__more', 'data-part': 'channel-explore-more', text: t(host.i18n, 'channel_explore_more'), hidden: true });
+  const close = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(host.i18n, 'close') });
+  const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'channel-close', 'aria-label': t(host.i18n, 'close'), title: t(host.i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
+  const dialog = h(
+    'dialog',
+    { class: 'nowo-chat-dialog nowo-chat-dialog--md nowo-chat-channel', 'aria-labelledby': title.id, closedby: 'any', 'data-part': 'channel-explore-dialog' },
+    h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
+    h('div', { class: 'nowo-chat-dialog__body' }, label, search, list, more, status),
+    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, close),
+  );
+  let cursor: string | null = null;
+  let generation = 0;
+
+  const go = (conversationUuid: string): void => {
+    closeDialog(dialog);
+    open(conversationUuid);
+  };
+  const row = (channel: ExploreChannel): HTMLElement => {
+    const name = h('span', { class: 'nowo-chat-channel__explore-name', text: `#${channel.name}` });
+    const head = h('p', { class: 'nowo-chat-channel__explore-head' }, name);
+    if (channel.visibility === 'private') {
+      head.append(h('span', { class: 'nowo-chat-channel__badge', 'data-part': 'channel-badge-private', text: t(host.i18n, 'channel_private_badge') }));
+    }
+    if (channel.archived) {
+      head.append(h('span', { class: 'nowo-chat-channel__badge', 'data-part': 'channel-badge-archived', text: t(host.i18n, 'channel_archived_badge') }));
+    }
+    const item = h('li', { class: 'nowo-chat-channel__explore-row', 'data-part': 'channel-explore-row', 'data-joined': channel.joined ? 'true' : 'false' }, head);
+    if (channel.description !== null && channel.description !== '') {
+      item.append(h('p', { class: 'nowo-chat-channel__hint', text: channel.description }));
+    }
+    item.append(h('p', { class: 'nowo-chat-channel__hint', text: t(host.i18n, 'channel_members_count', { count: channel.membersCountCapped === true ? `${channel.membersCount}+` : channel.membersCount }) }));
+    const uuid = channel.uuid;
+    const conversation = channel.conversationUuid;
+    if (channel.canJoin && uuid !== null) {
+      const join = h('button', { type: 'button', class: 'nowo-chat-channel__submit', 'data-part': 'channel-join', 'aria-label': `${t(host.i18n, 'channel_join')} #${channel.name}`, text: t(host.i18n, 'channel_join') });
+      join.addEventListener('click', () => {
+        join.disabled = true;
+        status.textContent = t(host.i18n, 'channel_joining');
+        host.api
+          .channelWrite<{ channel: ChannelView }>('POST', channelUrl(host.endpoints.join, uuid), {}, newIdempotencyKey())
+          .then((answer) => go(answer.channel.conversationUuid))
+          .catch((error: unknown) => {
+            status.textContent = channelError(host.i18n, error);
+            join.disabled = false;
+          });
+      });
+      item.append(join);
+    } else if (channel.joined && conversation !== null) {
+      const openButton = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'channel-open', 'aria-label': `${t(host.i18n, 'channel_open')} #${channel.name}`, text: t(host.i18n, 'channel_open') });
+      openButton.addEventListener('click', () => go(conversation));
+      item.append(openButton);
+    }
+    return item;
+  };
+  const load = async (reset: boolean): Promise<void> => {
+    const mine = reset ? ++generation : generation;
+    if (reset) {
+      cursor = null;
+    }
+    more.disabled = true;
+    try {
+      const page = await host.api.channelRead<{ channels: ExploreChannel[]; nextCursor: string | null }>(`${host.endpoints.explore}${query({ q: search.value.trim(), cursor })}`);
+      if (mine !== generation) {
+        return; // A newer search answered first.
+      }
+      const rows = page.channels.map(row);
+      if (reset) {
+        list.replaceChildren(...rows);
+      } else {
+        list.append(...rows);
+      }
+      cursor = page.nextCursor;
+      more.hidden = cursor === null;
+      status.textContent = list.childElementCount === 0 && cursor === null ? t(host.i18n, 'channel_explore_empty') : '';
+    } catch (error) {
+      status.textContent = channelError(host.i18n, error);
+    } finally {
+      more.disabled = false;
+    }
+  };
+  let timer: number | undefined;
+  search.addEventListener('input', () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void load(true), SEARCH_DELAY);
+  });
+  more.addEventListener('click', () => void load(false));
+
+  presentDialog(dialog, search, returnTo);
+  void load(true);
   return dialog;
 }

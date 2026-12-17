@@ -107,6 +107,7 @@ nowo_chat_kit:
 | `profiles.<name>.channels.policy` | ?string | `null` | 2.19: service id of your `ChatChannelPolicyInterface` (scopes, scope → client context, who may create, moderators, the people picker). |
 | `profiles.<name>.channels.group_source` | ?string | `null` | 2.19: service id of your `ChatGroupSourceInterface` (groups as members; two-level picker). Without it only people are members. |
 | `profiles.<name>.channels.import_source` | ?string | `null` | 2.19: service id of your `ChatChannelImportSourceInterface` (`nowo:chat:channels:import`). |
+| `profiles.<name>.channels.discovery_source` | ?string | `null` | 2.21: service id of your optional `ChatChannelDiscoveryInterface`: your own channels listed in *Explore channels* after ChatKit's, read only (joining them happens in your application). `null`: Explore lists ChatKit's channels only. |
 | `profiles.<name>.channels.max_rules_per_request` | int 1–500 | `50` | 2.19: most people and groups added in one request. |
 | `profiles.<name>.client_api.prefix` | string | `/api` | 2.4: the API answers at `<prefix>/chat/v1`. Empty or a lowercase path without a trailing slash. |
 | `profiles.<name>.client_api.context_header` | string | `X-Chat-Context` | 2.4: header naming the tenant (Beacon: `X-Beacon-Context`). |
@@ -447,6 +448,7 @@ default profile.
 | `channels.policy` | string | `null` | no | yes | `profiles.*.channels.policy` | security control |
 | `channels.group_source` | string | `null` | no | yes | `profiles.*.channels.group_source` | security control |
 | `channels.import_source` | string | `null` | no | yes | `profiles.*.channels.import_source` | wiring or display switch, read when the container is built |
+| `channels.discovery_source` | string | `null` | no | yes | `profiles.*.channels.discovery_source` | wiring or display switch, read when the container is built |
 | `channels.max_rules_per_request` | int | `50` | no | yes | `profiles.*.channels.max_rules_per_request` | wiring or display switch, read when the container is built |
 | `client_api.context_policy` | string | `null` | no | yes | `profiles.*.client_api.context_policy` | security control |
 | `client_api.token_revoker` | string | `null` | no | yes | `profiles.*.client_api.token_revoker` | security control |

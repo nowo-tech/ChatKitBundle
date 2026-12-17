@@ -106,8 +106,10 @@ final class ChatChannelName
      * The look-alike skeleton of a normalised name (`name_key`).
      *
      * @param string $name A name normalise() accepted
+     * @param bool $cut Whether to cut it to the key length (false: the whole text, for a description search, audit
+     *                  ZMH-I3)
      */
-    public static function skeleton(string $name): string
+    public static function skeleton(string $name, bool $cut = true): string
     {
         $intl = class_exists(Normalizer::class);
         $name = mb_convert_case($intl ? (string) Normalizer::normalize($name, Normalizer::FORM_KC) : $name, MB_CASE_FOLD, 'UTF-8');
@@ -116,7 +118,7 @@ final class ChatChannelName
         $name = strtr($name, ['rn' => 'm', 'vv' => 'w']);
         $name = trim((string) preg_replace('/[\s\p{Zs}._-]+/u', '-', $name), '-');
 
-        return substr($name, 0, self::KEY_MAX_LENGTH);
+        return $cut ? substr($name, 0, self::KEY_MAX_LENGTH) : $name;
     }
 
     /**

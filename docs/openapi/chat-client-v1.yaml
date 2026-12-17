@@ -624,6 +624,36 @@ paths:
         '422': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /channels:
+    get:
+      operationId: channelExplore
+      summary: Explore channels (2.21, chat:read; me.features.channelExplore)
+      description: >-
+        The public, unarchived ChatKit-owned channels of the caller's scopes in the request context, plus the caller's own
+        channels there (private and archived ones: joined true, canJoin false). Private channels are never listed to
+        someone who is not a member, moderators included. Ordered by the name's look-alike skeleton, then id. q matches the
+        name and the description on the look-alike skeleton (case, accents, separators and homoglyphs folded). A page reads
+        at most 500 channels, so it may hold fewer rows than limit (or none) with a nextCursor: follow it until null.
+        Channels of the host (optional discovery port) follow, read only (canJoin false, uuid null).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 100 } }
+        - { name: cursor, in: query, required: false, schema: { type: string }, description: nextCursor of the previous page (opaque). }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 50, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [channels, nextCursor]
+                properties:
+                  channels: { type: array, items: { $ref: '#/components/schemas/ExploreChannel' } }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
     post:
       operationId: channelCreate
       summary: Creates a ChatKit-owned channel (2.19, chat:write; me.features.channelCreate)
@@ -638,6 +668,28 @@ paths:
       responses:
         '201': { description: Created, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' }, replayed: { type: boolean } } } } } }
         '200': { description: OK, content: { application/json: { schema: { type: object, properties: { channel: { $ref: '#/components/schemas/Channel' }, replayed: { type: boolean } } } } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /channels/{channel}/join:
+    post:
+      operationId: channelJoin
+      summary: Joins a public channel (2.21, chat:write; Idempotency-Key required)
+      description: >-
+        The channel is named by its uuid or by its URL-encoded key (channel%3A<uuid>). Already a member: the same answer,
+        nothing written. Private (not a member), archived, out of the request context, unknown and look-alike keys answer
+        the same audited 404 not_found, never 403. The answer is the conversation object of GET /conversations/{uuid}.
+        A replay (same Idempotency-Key) answers the state now: 409 not_member when the caller left since the first join.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: channel, in: path, required: true, schema: { type: string, maxLength: 120 }, description: 'The channel uuid (lower-case, as listed) or its URL-encoded key.' }
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [conversation], properties: { conversation: { $ref: '#/components/schemas/Conversation' } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -1377,6 +1429,22 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    ExploreChannel:
+      type: object
+      description: '2.21: a row of Explore channels. Every field is part of the contract and always present. For a ChatKit-owned channel uuid (lower-case) and conversationUuid are set, visibility is public or private and archived tells an archived channel of the caller. For a host channel (discovery port) uuid, conversationUuid and visibility are null and archived is false. canJoin is always false when joined is true (clients ignore it then).'
+      required: [key, name, description, membersCount, membersCountCapped, joined, canJoin, uuid, conversationUuid, visibility, archived]
+      properties:
+        key: { type: string }
+        name: { type: string }
+        description: { type: [string, 'null'] }
+        membersCount: { type: integer, maximum: 1000, description: 'People who read it now (reachable, in its scope; groups resolved). A lower bound when membersCountCapped.' }
+        membersCountCapped: { type: boolean, description: 'At most 1000 candidates are examined: true when more were left (show 1000+).' }
+        joined: { type: boolean, description: 'The caller is a member (offer Open; canJoin is then false).' }
+        canJoin: { type: boolean, description: 'The channel.join decision: public, unarchived, in scope, not a member, reachable.' }
+        uuid: { type: [string, 'null'], format: uuid }
+        conversationUuid: { type: [string, 'null'], format: uuid }
+        visibility: { type: [string, 'null'], enum: [public, private, null] }
+        archived: { type: boolean }
     Channel:
       type: object
       description: 2.19 — a ChatKit-owned channel as the caller sees it. A moderator who archived it is never named.
@@ -1525,6 +1593,7 @@ components:
             mentions: { type: boolean, description: '2.13: GET /mentions is offered.' }
             channelManagement: { type: boolean, description: '2.19: the /channels routes are offered (ChatKit-owned channels and client API writes on).' }
             channelCreate: { type: boolean, description: '2.19: the caller may create a channel in the request context.' }
+            channelExplore: { type: boolean, description: '2.21: GET /channels (Explore) and POST /channels/{channel}/join are offered (same value as channelManagement).' }
         limits:
           type: object
           properties:

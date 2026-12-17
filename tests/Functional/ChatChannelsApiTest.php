@@ -132,6 +132,36 @@ final class ChatChannelsApiTest extends ChannelTestCase
         }
     }
 
+    /**
+     * 2.21 (Explore / join): the dock lists the channels it may join and joins one (CSRF; a private channel the caller
+     * is not in is the same 404 as an unknown one).
+     */
+    public function testExploreAndJoinThroughTheDockRoutes(): void
+    {
+        $ana = $this->user('Ana');
+        $bea = $this->user('Bea');
+        $this->login($ana);
+        $ops     = $this->call('POST', '/chat/api/channels', ['name' => 'Ops', 'description' => 'On call'], 201)['channel'];
+        $private = $this->call('POST', '/chat/api/channels', ['name' => 'Board', 'visibility' => 'private'], 201)['channel'];
+
+        $this->login($bea);
+        $page = $this->call('GET', '/chat/api/channels?q=ON%20CALL');
+        self::assertSame(['Ops'], array_column($page['channels'], 'name'));
+        self::assertTrue($page['channels'][0]['canJoin']);
+        self::assertSame('invalid_cursor', $this->call('GET', '/chat/api/channels?cursor=x', expect: 400)['error']);
+        [$csrf, $this->csrf] = [$this->csrf, 'nope'];
+        self::assertSame('invalid_csrf', $this->call('POST', '/chat/api/channels/' . $ops['uuid'] . '/join', [], 403)['error']);
+        $this->csrf = $csrf;
+        $joined     = $this->call('POST', '/chat/api/channels/' . $ops['uuid'] . '/join', [], 200, ['HTTP_IDEMPOTENCY_KEY' => 'join-1']);
+        self::assertSame(['member', $ops['conversationUuid']], [$joined['channel']['myRole'], $joined['channel']['conversationUuid']]);
+        self::assertSame('member', $this->call('POST', '/chat/api/channels/' . rawurlencode($ops['key']) . '/join', [])['channel']['myRole']);
+        self::assertSame('idempotency_key_invalid', $this->call('POST', '/chat/api/channels/' . $ops['uuid'] . '/join', [], 400, ['HTTP_IDEMPOTENCY_KEY' => str_repeat('k', 300)])['error']);
+        foreach ([$private['uuid'], '0190a1b2-0000-7000-8000-000000000000'] as $uuid) {
+            self::assertSame('not_found', $this->call('POST', '/chat/api/channels/' . $uuid . '/join', [], 404)['error']);
+        }
+        self::assertTrue($this->call('GET', '/chat/api/channels')['channels'][0]['joined']);
+    }
+
     private function login(TestUser $user): void
     {
         $this->client->loginUser($user);
@@ -142,6 +172,8 @@ final class ChatChannelsApiTest extends ChannelTestCase
         // The dock gets the Create channel right and the named routes.
         self::assertTrue($config['channels']['canCreate']);
         self::assertSame('/chat/api/channels', $config['channels']['endpoints']['create']);
+        self::assertSame('/chat/api/channels', $config['channels']['endpoints']['explore']);
+        self::assertSame('/chat/api/channels/__uuid__/join', $config['channels']['endpoints']['join']);
     }
 
     /**

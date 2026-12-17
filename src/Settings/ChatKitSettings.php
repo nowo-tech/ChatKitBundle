@@ -170,11 +170,13 @@ final class ChatKitSettings
         'unfurls.fetcher'                              => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.unfurls.fetcher', 'env' => null],
         'client_api.principal_resolver'                => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.principal_resolver', 'env' => null],
         // 2.19 (spec 010): ChatKit-owned channels (wiring: never from the database).
-        'channels.enabled'                                 => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.enabled', 'env' => null],
-        'channels.key_prefix'                              => ['type' => 'string', 'default' => 'chatkit:', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.key_prefix', 'env' => null],
-        'channels.policy'                                  => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.policy', 'env' => null],
-        'channels.group_source'                            => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.group_source', 'env' => null],
-        'channels.import_source'                           => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.import_source', 'env' => null],
+        'channels.enabled'       => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.enabled', 'env' => null],
+        'channels.key_prefix'    => ['type' => 'string', 'default' => 'chatkit:', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.key_prefix', 'env' => null],
+        'channels.policy'        => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.policy', 'env' => null],
+        'channels.group_source'  => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.group_source', 'env' => null],
+        'channels.import_source' => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.import_source', 'env' => null],
+        // 2.21: the host's channels in Explore (wiring).
+        'channels.discovery_source'                        => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.discovery_source', 'env' => null],
         'channels.max_rules_per_request'                   => ['type' => 'int', 'default' => 50, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.max_rules_per_request', 'env' => null],
         'client_api.context_policy'                        => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.context_policy', 'env' => null],
         'client_api.token_revoker'                         => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.token_revoker', 'env' => null],

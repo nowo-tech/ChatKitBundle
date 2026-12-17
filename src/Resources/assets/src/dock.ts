@@ -6,7 +6,7 @@
  */
 import { closeWithEffect, finishClosing } from './motion';
 import { ChatApi, channelDeniedReason } from './api';
-import { openCreateChannelDialog } from './channels';
+import { openCreateChannelDialog, openExploreChannels } from './channels';
 import { h, setBadge } from './dom';
 import { listTimeLabel, t } from './format';
 import { ChatRealtime } from './realtime';
@@ -1060,6 +1060,7 @@ export class ChatDock implements ThreadHost {
     });
     this.compose.addEventListener('click', () => this.openPicker());
     this.wireCreateChannel();
+    this.wireExploreChannels();
     part(this.panel, 'tuck').addEventListener('click', () => this.setTucked(true));
     this.edge.addEventListener('click', () => this.setTucked(false));
     part(this.panel, 'picker-back').addEventListener('click', () => {
@@ -1383,6 +1384,35 @@ export class ChatDock implements ThreadHost {
   }
 
   /**
+   * 2.21 (spec 010): the *Explore channels* button next to *New message*, while ChatKit-owned channels are on.
+   */
+  private wireExploreChannels(): void {
+    if (this.config.channels === undefined || this.dock.querySelector('[data-part="explore-channels"]') !== null) {
+      return;
+    }
+    const label = t(this.config.i18n, 'channel_explore');
+    const button = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-panel__explore-channels', 'data-part': 'explore-channels', 'aria-label': label, title: label }, h('span', { 'aria-hidden': 'true', text: '⌕' }));
+    button.addEventListener('click', () => this.exploreChannels(button));
+    this.compose.before(button);
+  }
+
+  /**
+   * 2.21: opens *Explore channels*; a joined or opened channel opens in a window.
+   *
+   * @param returnTo Element focused again when the dialog closes.
+   */
+  private exploreChannels(returnTo: HTMLElement | null): void {
+    const channels = this.config.channels;
+    if (channels === undefined) {
+      return;
+    }
+    openExploreChannels({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n }, returnTo, (conversationUuid) => {
+      void this.api.conversation(conversationUuid).then((summary) => this.open(summary, true, true)).catch(() => undefined);
+      void this.refreshList();
+    });
+  }
+
+  /**
    * 2.19: opens the *Create channel* dialog; the new channel opens in a window.
    *
    * @param returnTo Element focused again when the dialog closes.
@@ -1401,11 +1431,16 @@ export class ChatDock implements ThreadHost {
   /** Push notification click: `?chat=<uuid>` opens that conversation, then the parameter is dropped. */
   private openFromUrl(): void {
     const url = new URL(window.location.href);
-    // 2.19 (amendment E): `?new=channel` opens *Create channel* (`?browse=channels` is reserved for 2.20).
+    // 2.19 (amendment E): `?new=channel` opens *Create channel*; 2.21: `?browse=channels` opens *Explore channels*.
     if (url.searchParams.get('new') === 'channel') {
       url.searchParams.delete('new');
       window.history.replaceState(window.history.state, '', url.toString());
       this.createChannel(null);
+    }
+    if (url.searchParams.get('browse') === 'channels') {
+      url.searchParams.delete('browse');
+      window.history.replaceState(window.history.state, '', url.toString());
+      this.exploreChannels(null);
     }
     const uuid = url.searchParams.get('chat');
     if (uuid === null || !/^[0-9a-f-]{36}$/.test(uuid)) {

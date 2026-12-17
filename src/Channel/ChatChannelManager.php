@@ -323,6 +323,87 @@ final readonly class ChatChannelManager
     }
 
     /**
+     * 2.21 (Explore / join): the actor joins a public, unarchived channel of one of their scopes (a person rule with role
+     * `member`, the "joined" line, ChatChannelChangedEvent `joined`). Already a member (in person or through a group):
+     * nothing is written and the answer is the same. Everything else — private, archived, out of scope, unknown,
+     * unreachable — is 404 `not_found`, never 403. The channel row is locked first (then the conversation row), and the
+     * join decision is read again under the lock; the `Idempotency-Key` is claimed in the same unit (a retry racing
+     * the first attempt waits on the lock, then replays).
+     *
+     * @param ChatUserInterface $actor Who joins
+     * @param ChannelRow $channel The channel
+     * @param ChatChannelOrigin $origin Where the request came from
+     * @param string|null $idempotencyKey The stored key (idempotencyKey()); null for none
+     * @param string|null $requestHash The request's hash; with a key
+     *
+     * @throws ChatChannelActionException 404 `not_found`; 422 `idempotency_mismatch`
+     *
+     * @return array{ChannelRow, bool} The channel, and whether nothing was written (already a member, or a replay)
+     */
+    public function join(ChatUserInterface $actor, ChannelRow $channel, ChatChannelOrigin $origin, ?string $idempotencyKey = null, ?string $requestHash = null): array
+    {
+        if (!$this->voter->decide(ChatChannelVoter::SEE, $channel, $actor)) {
+            throw ChatChannelActionException::notFound();
+        }
+        if ($idempotencyKey !== null && $this->claimed($actor, $idempotencyKey, (string) $requestHash)) {
+            return $this->joinReplayed($actor, $channel);
+        }
+        if ($this->owned->isMember($actor, $channel)) {
+            return [$channel, true];
+        }
+        if (!$this->voter->decide(ChatChannelVoter::JOIN, $channel, $actor)) {
+            throw ChatChannelActionException::notFound();
+        }
+        $before = $this->owned->members($channel);
+        $rule   = $this->write(function () use ($actor, &$channel, $idempotencyKey, $requestHash): ?ChatChannelRule {
+            $this->lock($channel);
+            $this->memo->reset();
+            $now = $this->clock->now();
+            if ($idempotencyKey !== null && !$this->keys->claim($actor, $idempotencyKey, (string) $requestHash, $now)) {
+                return null; // The same key committed first: a replay, nothing is written.
+            }
+            if ($this->owned->isMember($actor, $channel)) {
+                return null; // Joined meanwhile (another request, another key): the same answer.
+            }
+            if (!$this->voter->decide(ChatChannelVoter::JOIN, $channel, $actor)) {
+                throw ChatChannelActionException::notFound(); // Archived, made private or left the scope meanwhile.
+            }
+            $rule = ChatChannelRule::person($channel, $actor, ChatChannelRole::Member, $actor, $now);
+            $this->entityManager->persist($rule);
+            $this->line($channel, $actor, ChatChannelCapacity::Member, 'joined', [], $now);
+            if ($idempotencyKey !== null) {
+                $this->entityManager->flush();
+                $this->keys->complete($actor, $idempotencyKey, [$channel->getUuid()]);
+            }
+
+            return $rule;
+        });
+        if (!$rule instanceof ChatChannelRule) {
+            return $this->joinReplayed($actor, $channel);
+        }
+        $this->after($channel, $actor, ChatChannelCapacity::Member, $origin, [[ChatChannelChange::Joined, $this->ruleDetails($rule)]], $before);
+
+        return [$channel, false];
+    }
+
+    /**
+     * Audit ZMH-I4: a replayed join answers the state now. Still a member: the same answer. No longer a member (left
+     * after the first join): `409 not_member` (join again with a new key). A channel out of sight is a 404 before
+     * (join() checks SEE first).
+     *
+     * @return array{ChannelRow, bool}
+     */
+    private function joinReplayed(ChatUserInterface $actor, ChannelRow $channel): array
+    {
+        $this->memo->reset();
+        if ($this->owned->isMember($actor, $channel)) {
+            return [$channel, true];
+        }
+
+        throw new ChatChannelActionException('not_member', 409);
+    }
+
+    /**
      * Adds people and groups (admins and moderators; not on an archived channel). An existing rule is left as it is and
      * reported unchanged; a person may be added as `admin` directly.
      *

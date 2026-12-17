@@ -140,6 +140,64 @@ final class ChatChannelRacesTest extends ChannelTestCase
         self::assertFalse($this->get(ChatOwnedChannels::class)->isMember($luis, $channel));
     }
 
+    /**
+     * 2.21 (REQ-RUNTIME-003): a join retried with the same Idempotency-Key while the first attempt commits waits on the
+     * channel lock, then replays (one rule, one line, one event).
+     */
+    public function testAJoinRetriedWithTheSameKeyReplays(): void
+    {
+        $ana                  = $this->user('Ana');
+        $bea                  = $this->user('Bea');
+        $channel              = $this->createChannel($ana, 'Ops');
+        $key                  = ChatChannelManager::idempotencyKey('web', 'join-race');
+        $this->runner->before = function () use ($bea, $channel, $key): void {
+            $this->manager()->join($bea, $channel, ChatChannelOrigin::Web, $key, 'hash');
+        };
+        $heard = $this->record(ChatChannelChangedEvent::class);
+
+        [, $replayed] = $this->racing->join($bea, $channel, ChatChannelOrigin::Web, $key, 'hash');
+
+        self::assertTrue($replayed);
+        self::assertCount(1, $heard->events, 'only the winner wrote the join');
+        self::assertCount(2, $this->get(ChatChannelRuleRepository::class)->rulesOf($channel));
+    }
+
+    public function testAJoinRacingAnotherJoinWithoutAKeyIsTheSameAnswer(): void
+    {
+        $ana                  = $this->user('Ana');
+        $bea                  = $this->user('Bea');
+        $channel              = $this->createChannel($ana, 'Ops');
+        $this->runner->before = function () use ($bea, $channel): void {
+            $this->manager()->join($bea, $channel, ChatChannelOrigin::ClientApi);
+        };
+
+        self::assertTrue($this->racing->join($bea, $channel, ChatChannelOrigin::Web)[1]);
+        self::assertCount(2, $this->get(ChatChannelRuleRepository::class)->rulesOf($channel));
+    }
+
+    public function testAChannelArchivedBeforeTheJoinLockIsNotFound(): void
+    {
+        $ana                  = $this->user('Ana');
+        $bea                  = $this->user('Bea');
+        $channel              = $this->createChannel($ana, 'Ops');
+        $this->runner->before = function () use ($ana, $channel): void {
+            $this->manager()->archive($ana, $channel, true, ChatChannelOrigin::Web);
+        };
+
+        self::assertRefused('not_found', 404, fn (): mixed => $this->racing->join($bea, $channel, ChatChannelOrigin::Web));
+        self::assertFalse($this->get(ChatOwnedChannels::class)->isMember($bea, $channel));
+    }
+
+    public function testAJoinKeyUsedForAnotherRequestIsRefused(): void
+    {
+        $ana     = $this->user('Ana');
+        $bea     = $this->user('Bea');
+        $channel = $this->createChannel($ana, 'Ops');
+        $this->manager()->write(fn (): bool => $this->get(ChatIdempotencyKeyRepository::class)->claim($bea, 'used', 'other-hash', new DateTimeImmutable()));
+
+        self::assertRefused('idempotency_mismatch', 422, fn (): mixed => $this->manager()->join($bea, $channel, ChatChannelOrigin::Web, 'used', 'hash'));
+    }
+
     public function testAnImportThatLosesItsKeyIsSkipped(): void
     {
         $ana                                                 = $this->user('Ana');

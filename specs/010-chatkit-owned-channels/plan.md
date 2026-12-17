@@ -1,4 +1,4 @@
-# Plan: ChatKit-owned channels (part A) — 2.19 / 2.20
+# Plan: ChatKit-owned channels (part A) — 2.19 / 2.21
 
 Spec: [`spec.md`](spec.md). Nothing here is built yet; the plan follows the owner's order (web UI first, then the
 client API v1 and Beacon Desktop).
@@ -22,8 +22,8 @@ client API v1 and Beacon Desktop).
     (create dialog, settings panel, members combobox, archived banner, leave), translations ×7.
   - Client API: `ClientApi/ChatClientChannelsController`, route loader entries, OpenAPI, parity test.
   - Command `nowo:chat:channels:import`.
-- **New (2.20)**: `Channel/ChatChannelExplorer`, `ChatChannelDiscoveryInterface` (optional), explore page / dialog,
-  `GET channels`, `POST channels/{key|uuid}/join`; `ChatConversationHeaderActionsInterface`, `ChatHeaderAction`,
+- **New (2.21)**: `Channel/ChatChannelExplorer`, `ChatChannelDiscoveryInterface` (optional), explore dialog,
+  `GET channels`, `POST channels/{key|uuid}/join`. **Later** (header slot): `ChatConversationHeaderActionsInterface`, `ChatHeaderAction`,
   `ChatHeaderActions` (gate, validation, cap), header slot rendering, optional UiKit adapter, `headerActions` in
   `GET conversations/{uuid}`.
 - **Extended**: `ChatAccess` (resolver instead of the source gate), presenter (`channel` block, archived banner),
@@ -41,8 +41,8 @@ channels:
     group_source: null             # service id of ChatGroupSourceInterface (optional)
     import_source: null            # service id of ChatChannelImportSourceInterface (optional)
     max_rules_per_request: 50
-    explore: true                  # 2.20
-header_actions:                    # 2.20
+    discovery_source: null         # 2.21: service id of ChatChannelDiscoveryInterface (optional; Explore is always on with channels)
+header_actions:                    # later (header slot)
     enabled: false
     max: 5
     uikit_subject_type: null       # opt-in UiKit 2.84 registry adapter (web only)
@@ -71,4 +71,4 @@ header_actions:                    # 2.20
 3. Client API routes, `me.features`, OpenAPI parity, facade for MCP.
 4. Docs: USAGE (channels chapter), CONFIGURATION, API.md, SECURITY (threat notes: look-alikes, private discovery,
    moderators), CONCURRENCY (new write paths), UPGRADING (To 2.19.0), CHANGELOG.
-5. House audit, fixes, draft PR. Then 2.20 (explore / join, header slot) on the same pattern.
+5. House audit, fixes, draft PR. Then 2.21 (explore / join) and later the header slot on the same pattern.

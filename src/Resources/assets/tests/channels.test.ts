@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatApiError } from '../src/api';
-import { channelError, channelUrl, membersBody, memberPicker, openChannelSettings, openCreateChannelDialog, type ChannelsHost } from '../src/channels';
-import type { ChannelEndpoints, ChannelView } from '../src/types';
+import { channelError, channelUrl, membersBody, memberPicker, openChannelSettings, openCreateChannelDialog, openExploreChannels, type ChannelsHost } from '../src/channels';
+import type { ChannelEndpoints, ChannelView, ExploreChannel } from '../src/types';
 
 const endpoints: ChannelEndpoints = {
   scopes: '/api/channels/scopes',
@@ -14,6 +14,8 @@ const endpoints: ChannelEndpoints = {
   members: '/api/channels/__uuid__/members',
   member: '/api/channels/__uuid__/members/__rule__',
   role: '/api/channels/__uuid__/members/__rule__/role',
+  explore: '/api/channels',
+  join: '/api/channels/__uuid__/join',
 };
 const i18n: Record<string, string> = { channel_error_unknown: 'Oops', channel_error_name_taken: 'Taken', channel_error_invalid_name: 'Bad name', channel_create: 'Create channel', channel_archive: 'Archive', channel_unarchive: 'Unarchive', close: 'Close' };
 
@@ -191,5 +193,130 @@ describe('ChatKit-owned channels (2.19)', () => {
     expect((part(dialog, 'channel-name') as HTMLInputElement).disabled).toBe(true);
     expect((part(dialog, 'channel-save') as HTMLButtonElement).disabled).toBe(true);
     expect(part(dialog, 'channel-archive').textContent).not.toBe('');
+  });
+
+  describe('Explore channels (2.21)', () => {
+    const row = (over: Partial<ExploreChannel> = {}): ExploreChannel => ({
+      key: 'chatkit:ch-1',
+      name: 'Design',
+      description: null,
+      membersCount: 3,
+      joined: false,
+      canJoin: true,
+      uuid: 'ch-1',
+      conversationUuid: 'c-1',
+      visibility: 'public',
+      archived: false,
+      ...over,
+    });
+    const exploreHost = (pages: Record<string, unknown>, write: (...args: unknown[]) => Promise<unknown>): ChannelsHost => ({
+      api: {
+        channelRead: vi.fn(async (url: string): Promise<unknown> => {
+          const page = pages[url];
+          if (page === undefined) {
+            throw new ChatApiError(400, 'invalid_cursor');
+          }
+          return page;
+        }) as never,
+        channelWrite: vi.fn(write) as never,
+      },
+      endpoints,
+      i18n: { ...i18n, channel_explore_empty: 'Nothing', channel_members_count: '%count% members', channel_join: 'Join', channel_open: 'Open' },
+    });
+
+    it('lists, pages, joins and opens channels', async () => {
+      const pages = {
+        '/api/channels': { channels: [row(), row({ name: 'Board', uuid: 'ch-2', conversationUuid: 'c-2', joined: true, canJoin: false, visibility: 'private', archived: true, description: 'Secret' })], nextCursor: 'n1' },
+        '/api/channels?cursor=n1': { channels: [row({ name: 'Host', uuid: null, conversationUuid: null, canJoin: false, visibility: null, membersCount: 1000, membersCountCapped: true })], nextCursor: null },
+      };
+      const host = exploreHost(pages, async () => ({ channel: view({ conversationUuid: 'c-1' }) }));
+      const open = vi.fn();
+      const dialog = openExploreChannels(host, null, open);
+      expect(dialog.getAttribute('closedby')).toBe('any');
+      await vi.waitFor(() => expect(dialog.querySelectorAll('[data-part="channel-explore-row"]')).toHaveLength(2));
+      expect(part(dialog, 'channel-badge-private').textContent).not.toBe('');
+      expect(part(dialog, 'channel-badge-archived').textContent).not.toBe('');
+      expect(dialog.textContent).toContain('3 members');
+      expect(dialog.textContent).toContain('Secret');
+      const more = part(dialog, 'channel-explore-more');
+      expect(more.hidden).toBe(false);
+      more.click();
+      await vi.waitFor(() => expect(dialog.querySelectorAll('[data-part="channel-explore-row"]')).toHaveLength(3));
+      expect(more.hidden).toBe(true);
+      expect(dialog.textContent).toContain('1000+ members');
+      // A host row (no uuid) offers neither Join nor Open.
+      expect(dialog.querySelectorAll('[data-part="channel-join"]')).toHaveLength(1);
+      expect(dialog.querySelectorAll('[data-part="channel-open"]')).toHaveLength(1);
+      part(dialog, 'channel-join').click();
+      await vi.waitFor(() => expect(open).toHaveBeenCalledWith('c-1'));
+      expect(vi.mocked(host.api.channelWrite).mock.calls[0]?.slice(0, 3)).toEqual(['POST', '/api/channels/ch-1/join', {}]);
+    });
+
+    it('opens a joined channel, searches, shows the empty state and refusals', async () => {
+      const pages = {
+        '/api/channels': { channels: [row({ joined: true, canJoin: false })], nextCursor: null },
+        '/api/channels?q=zz': { channels: [], nextCursor: null },
+      };
+      const host = exploreHost(pages, async () => {
+        throw new ChatApiError(404, 'not_found');
+      });
+      const open = vi.fn();
+      const dialog = openExploreChannels(host, null, open);
+      await vi.waitFor(() => expect(dialog.querySelector('[data-part="channel-open"]')).not.toBeNull());
+      part(dialog, 'channel-open').click();
+      expect(open).toHaveBeenCalledWith('c-1');
+
+      const second = openExploreChannels(exploreHost({ '/api/channels': { channels: [row()], nextCursor: null }, '/api/channels?q=zz': { channels: [], nextCursor: null } }, async () => {
+        throw new ChatApiError(404, 'not_found');
+      }), null, open);
+      await vi.waitFor(() => expect(second.querySelector('[data-part="channel-join"]')).not.toBeNull());
+      const join = part(second, 'channel-join') as HTMLButtonElement;
+      join.click();
+      await vi.waitFor(() => expect(join.disabled).toBe(false));
+      expect(part(second, 'channel-status').textContent).toBe('Oops');
+
+      vi.useFakeTimers();
+      const search = part(second, 'channel-explore-search') as HTMLInputElement;
+      search.value = 'zz';
+      search.dispatchEvent(new Event('input'));
+      search.dispatchEvent(new Event('input'));
+      vi.advanceTimersByTime(300);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(part(second, 'channel-status').textContent).toBe('Nothing'));
+      expect(second.querySelectorAll('[data-part="channel-explore-row"]')).toHaveLength(0);
+
+      search.value = 'broken';
+      vi.useFakeTimers();
+      search.dispatchEvent(new Event('input'));
+      vi.advanceTimersByTime(300);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(part(second, 'channel-status').textContent).toBe('Oops'));
+    });
+
+    it('drops the answer of an older search', async () => {
+      let release: (value: unknown) => void = () => undefined;
+      const slow = new Promise((resolve) => {
+        release = resolve;
+      });
+      const host: ChannelsHost = {
+        api: {
+          channelRead: vi.fn(async (url: string): Promise<unknown> => (url === '/api/channels' ? slow : { channels: [row({ name: 'Fresh' })], nextCursor: null })) as never,
+          channelWrite: vi.fn() as never,
+        },
+        endpoints,
+        i18n,
+      };
+      const dialog = openExploreChannels(host, null, vi.fn());
+      vi.useFakeTimers();
+      const search = part(dialog, 'channel-explore-search') as HTMLInputElement;
+      search.value = 'fresh';
+      search.dispatchEvent(new Event('input'));
+      vi.advanceTimersByTime(300);
+      vi.useRealTimers();
+      await vi.waitFor(() => expect(dialog.textContent).toContain('#Fresh'));
+      release({ channels: [row({ name: 'Stale' })], nextCursor: null });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(dialog.textContent).not.toContain('#Stale');
+    });
   });
 });

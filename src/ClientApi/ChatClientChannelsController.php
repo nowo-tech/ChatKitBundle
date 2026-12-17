@@ -6,12 +6,14 @@ namespace Nowo\ChatKitBundle\ClientApi;
 
 use JsonException;
 use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
+use Nowo\ChatKitBundle\Channel\ChatChannelExplorer;
 use Nowo\ChatKitBundle\Channel\ChatChannelInput;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Entity\ChatChannel as ChannelRow;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
@@ -52,12 +54,14 @@ final readonly class ChatClientChannelsController
      * @param ChatClientApiGuard $guard The checks of every request
      * @param ChatChannels $channels The facade
      * @param ChatOwnedChannels $owned The store (feature flag, scope → context)
+     * @param ChatClientApiController $conversations 2.21: the `conversation` object of the join answer
      * @param int $maxRules `channels.max_rules_per_request`
      */
     public function __construct(
         private ChatClientApiGuard $guard,
         private ChatChannels $channels,
         private ChatOwnedChannels $owned,
+        private ChatClientApiController $conversations,
         private int $maxRules = 50,
     ) {
     }
@@ -85,6 +89,57 @@ final readonly class ChatClientChannelsController
             $this->channels->scopes($user, null, $call->contextKey)['scopes'],
             fn (array $scope): bool => $this->inContext($call, $scope['key']),
         ))]);
+    }
+
+    /**
+     * 2.21 (*Explore channels*, `chat:read`): the public, unarchived channels of the caller's scopes in the token's
+     * context, plus the caller's own channels there (private and archived ones: `joined: true`, `canJoin: false`), by
+     * name; `q` on the look-alike skeleton of the name and the description; `limit` 1–50; follow `nextCursor`.
+     *
+     * @return JsonResponse `{channels: [{key, name, description, membersCount, joined, canJoin, uuid, conversationUuid,
+     *                      visibility, archived}], nextCursor}`
+     */
+    #[Route('/channels', name: 'channel_explore', methods: ['GET'])]
+    public function explore(Request $request): JsonResponse
+    {
+        $call   = $this->call($request, false);
+        $query  = $request->query->get('q');
+        $cursor = $request->query->get('cursor');
+
+        return $this->run($request, $call, fn (): JsonResponse => $this->json($this->channels->explore(
+            $call->principal->user,
+            $query === null ? null : (string) $query,
+            $cursor === null ? null : (string) $cursor,
+            $request->query->getInt('limit', ChatChannelExplorer::PAGE_MAX),
+            $call->contextKey,
+        )));
+    }
+
+    /**
+     * 2.21: the caller joins a public channel, named by its uuid or its URL-encoded key (`channel%3A<uuid>`, Q-A-11),
+     * `Idempotency-Key` required. Already a member: the same answer. Private (not a member), archived, out of the
+     * token's context, unknown and look-alike keys are the same audited 404 (never 403).
+     *
+     * @return JsonResponse `{conversation}` (the object of GET conversations/{uuid})
+     */
+    #[Route('/channels/{channel}/join', name: 'channel_join', requirements: ['channel' => '.{1,120}'], methods: ['POST'])]
+    public function join(string $channel, Request $request): JsonResponse
+    {
+        $call = $this->call($request, true);
+        $key  = $this->idempotencyKey($request);
+        $row  = $this->owned->enabled() ? $this->channels->byReference($channel) : null;
+        if (!$row instanceof ChannelRow || !$this->inContext($call, $row->getScopeKey())) {
+            $this->guard->notFound($request, $call);
+        }
+
+        return $this->run($request, $call, function () use ($request, $call, $row, $key): JsonResponse {
+            // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
+            $joined       = $this->channels->join($call->principal->user, $row->getUuid(), ChatChannelOrigin::ClientApi, $call->principal->tokenId . "\n" . $key);
+            $conversation = (string) $joined['channel']['conversationUuid'];
+            $this->guard->written($request, $call, ChatClientApiWriteEvent::CHANNEL_JOIN, $conversation, null, $joined['replayed']);
+
+            return $this->json(['conversation' => $this->conversations->conversationView($request, $call, $conversation)]);
+        });
     }
 
     /**

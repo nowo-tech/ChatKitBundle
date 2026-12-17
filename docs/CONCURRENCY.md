@@ -40,6 +40,7 @@ Every user action that writes runs as **one unit of work** through ChatKit's own
 | 1.35 share read times off | the settings flush deletes the user's read times (`ChatReadTimesOptOutListener`, same transaction); a read racing it writes a row that stays hidden (it is older than the next re-enable) | idempotent |
 | 2.19 ChatKit-owned channel: create | one unit; no lock: the unique `(scope_key, name_key)` key decides a race (the loser answers 409 `name_taken`); the conversation row, the rules, the line and the `Idempotency-Key` claim are written together | `Idempotency-Key`: a replay answers the first channel (2.19.1: 404 once the creator can no longer see it) |
 | 2.19 channel settings, archive, leave, members, roles | the channel row `FOR UPDATE` first, then the conversation row (send locks only the conversation: no cycle); the actor's rights, the archived flag and the last-admin count are read again under the lock; a stale `version` is 409 `channel_conflict` | idempotent targets; add members with an `Idempotency-Key`: a replay writes nothing and reports the rules there now as `unchanged` (2.19.1); 2.19.1: settings of an archived channel are 409 `archived` |
+| 2.21 channel join | the channel row `FOR UPDATE` first, then the conversation row; the `Idempotency-Key` claim, "already a member" and the `channel.join` decision (public, unarchived, in scope, reachable) are read again under the lock; an archived or private channel meanwhile is 404 | already a member: nothing written, the same answer; a retry with the same key waits on the lock, then replays |
 | 2.19 channel import | one unit per channel; idempotent by key; a parallel run that wins the unique key makes the other skip the row (`concurrent_import`) | run the command again |
 | 2.7 U1 upload | no lock and no transaction while the bytes travel to StorageKit (rule 9); then one unit: the conversation row lock, write access and the person's draft quota re-checked, a savepoint insert on the unique `(uploader, Idempotency-Key)`; a failed unit expires the stored copy | `Idempotency-Key` (optional on the dock, required on the API): a replay answers the first upload; a lost insert race answers the winner's row and expires its own copy |
 | 2.7 C1 scan claim | `UPDATE … SET state='scanning', state_token=?, lease_until=?, scan_attempts+1 WHERE id=? AND attempts left AND (uploaded and due OR scanning with an expired lease)`: one worker per file | Messenger replay and the sweep are no-ops |
@@ -172,9 +173,10 @@ ignored.
   `ChatCardsWorkerTest` grants and revokes a card every request on one kernel.
 - 2.0: `ConcurrentWritersTest` also purges the same channel conversations from two workers at once (every call
   answers, nothing of them is left).
-- 2.19 owned channels: no two-connection test yet (2.20, spec 010 T027). `tests/Integration/Channel/ChatChannelRacesTest`
+- 2.19 owned channels: no two-connection test yet (spec 010 T027, open). `tests/Integration/Channel/ChatChannelRacesTest`
   stages each losing side in one process (a key claimed meanwhile, a lost unique-key race on create and rename, a right
-  or a scope lost before the lock, a lost import key); the database matrix runs it on MySQL, MariaDB and PostgreSQL.
+  or a scope lost before the lock, a lost import key; 2.21: a join retried with the same key, joined meanwhile,
+  archived before the lock); the database matrix runs it on MySQL, MariaDB and PostgreSQL.
 - 1.37: `tests/Database/MessageSearchDatabaseTest` also runs the backfill while a second session holds a row of the
   batch: `CONFLICT_001` after the one-second wait, the first batch kept, the next run completes. It builds the search index while a second session holds a write lock on
   the message table (MySQL 8.4, MariaDB 11.4, PostgreSQL 16): the command answers `CONFLICT_001` after the one-second

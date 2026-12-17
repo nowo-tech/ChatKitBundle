@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Controller;
 
 use JsonException;
 use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
+use Nowo\ChatKitBundle\Channel\ChatChannelExplorer;
 use Nowo\ChatKitBundle\Channel\ChatChannelInput;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
@@ -36,6 +37,7 @@ use const JSON_THROW_ON_ERROR;
  * `channels.enabled` is false). The same ChatChannels facade as the client API v1 and MCP, origin `web`:
  *
  * - `GET /api/channels/scopes`: where the person may create channels (the Create dialog).
+ * - 2.21 `GET /api/channels?q=&cursor=&limit=`: *Explore channels*; `POST /api/channels/{uuid|key}/join`: join one.
  * - `POST /api/channels`: create (`{name, description?, visibility?, scope?, members?: {people: [{uuid, role?}], groups:
  *   [{type, id}]}}`, optional `Idempotency-Key`) → 201 `{channel}` (200 on a replay).
  * - `GET|PATCH /api/channels/{uuid}`: the settings / change name, description, visibility (`version` → 409 on a stale one).
@@ -83,6 +85,37 @@ final class ChatChannelsController extends AbstractController
         $user = $this->reader();
 
         return $this->json($this->channels->scopes($user));
+    }
+
+    /**
+     * 2.21 (*Explore channels*): public channels of the person's scopes and their own channels (`?q=&cursor=&limit=`).
+     *
+     * @return JsonResponse `{channels: [{key, name, description, membersCount, joined, canJoin, uuid, conversationUuid,
+     *                      visibility, archived}], nextCursor}`
+     */
+    #[Route('/channels', name: 'channel_explore', methods: ['GET'])]
+    public function explore(Request $request): JsonResponse
+    {
+        $user   = $this->reader();
+        $cursor = $request->query->get('cursor');
+
+        return $this->run(fn (): JsonResponse => $this->json($this->channels->explore($user, $this->query($request), $cursor === null ? null : (string) $cursor, $request->query->getInt('limit', ChatChannelExplorer::PAGE_MAX))));
+    }
+
+    /**
+     * 2.21: joins a public channel, named by its uuid or its URL-encoded key (optional `Idempotency-Key`). Already a
+     * member: the same answer.
+     *
+     * @return JsonResponse `{channel}`
+     */
+    #[Route('/channels/{channel}/join', name: 'channel_join', requirements: ['channel' => '.{1,120}'], methods: ['POST'])]
+    public function join(string $channel, Request $request): JsonResponse
+    {
+        $user = $this->writer($request);
+        $key  = $this->idempotencyKey($request);
+
+        // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
+        return $this->run(fn (): JsonResponse => $this->json(['channel' => $this->channels->join($user, $channel, ChatChannelOrigin::Web, $key)['channel']]));
     }
 
     /**

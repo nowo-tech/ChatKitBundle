@@ -653,6 +653,9 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
                 'members' => $this->pattern('nowo_chat_api_channel_members'),
                 'member'  => $this->pattern('nowo_chat_api_channel_member_remove', ['ruleId' => self::PLACEHOLDER], '__rule__'),
                 'role'    => $this->pattern('nowo_chat_api_channel_member_role', ['ruleId' => self::PLACEHOLDER], '__rule__'),
+                // 2.21: *Explore channels* and join (by channel uuid).
+                'explore' => $this->urls->generate('nowo_chat_api_channel_explore'),
+                'join'    => str_replace(self::PLACEHOLDER, '__uuid__', $this->urls->generate('nowo_chat_api_channel_join', ['channel' => self::PLACEHOLDER])),
             ],
         ]];
     }

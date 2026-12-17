@@ -353,6 +353,8 @@ chat:
     removed_moderator: 'Un modérateur a retiré un membre'
     role: '%actor% a modifié le rôle d''un membre'
     role_moderator: 'Un modérateur a modifié le rôle d''un membre'
+    # 2.21 (Explore / join).
+    joined: '%actor% a rejoint le canal'
   system_line_unknown: 'Modification du canal'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Créer un canal'
@@ -399,6 +401,18 @@ chat:
   channel_error_scope_required: 'Choisissez où créer le canal.'
   channel_error_rate_limited: 'Trop de requêtes : patientez un instant.'
   channel_read_only: 'Ce canal est en lecture seule.'
+  # 2.21 (spec 010): Explore channels and join.
+  channel_explore: 'Explorer les canaux'
+  channel_explore_search: 'Rechercher des canaux'
+  channel_explore_empty: 'Aucun canal trouvé.'
+  channel_explore_more: 'Afficher plus'
+  channel_join: 'Rejoindre'
+  channel_open: 'Ouvrir'
+  channel_joined: 'Rejoint'
+  channel_members_count: 'Membres : %count%'
+  channel_archived_badge: 'Archivé'
+  channel_private_badge: 'Privé'
+  channel_joining: 'Connexion au canal…'
   mute: 'Mettre la conversation en sourdine'
   unmute: 'Réactiver les notifications'
   muted: 'En sourdine'

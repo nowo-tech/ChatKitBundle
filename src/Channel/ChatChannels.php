@@ -30,6 +30,7 @@ use function count;
 use function max;
 use function mb_substr;
 use function min;
+use function preg_match;
 use function trim;
 
 /**
@@ -45,6 +46,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
      * @param ChatChannelViews $views The JSON shapes
      * @param ChatChannelRepository $channels The channel rows
      * @param ChatChannelRuleRepository $rules The membership rules
+     * @param ChatChannelExplorer $explorer 2.21: *Explore channels*
      */
     public function __construct(
         private ChatOwnedChannels $owned,
@@ -53,6 +55,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
         private ChatChannelViews $views,
         private ChatChannelRepository $channels,
         private ChatChannelRuleRepository $rules,
+        private ChatChannelExplorer $explorer,
     ) {
     }
 
@@ -206,6 +209,43 @@ final readonly class ChatChannels implements ChatChannelsInterface
 
         // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
         return $this->views->rules($row, [$this->manager->setRole($actor, $row, $ruleId, $role, $origin)], $actor)[0];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function explore(ChatUserInterface $actor, ?string $query = null, ?string $cursor = null, int $limit = 50, ?string $clientContext = null): array
+    {
+        return $this->explorer->explore($actor, $query, $cursor, $limit, $clientContext);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function join(ChatUserInterface $actor, string $channel, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp, ?string $idempotencyKey = null): array
+    {
+        $row = $this->owned->enabled() ? $this->byReference($channel) : null;
+        if (!$row instanceof ChannelRow) {
+            throw ChatChannelActionException::notFound();
+        }
+        $key = $idempotencyKey === null ? null : ChatChannelManager::idempotencyKey($origin->value . "\njoin\n" . $row->getUuid(), $idempotencyKey);
+        // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
+        [$row, $replayed] = $this->manager->join($actor, $row, $origin, $key, ChatIdempotency::hash(['channel_join', $row->getUuid()]));
+
+        return ['channel' => $this->views->channel($row, $actor), 'replayed' => $replayed];
+    }
+
+    /**
+     * 2.21 (Q-A-11): the owned channel of a uuid or of a key (byte for byte: a look-alike key is unknown); no access
+     * check.
+     */
+    public function byReference(string $channel): ?ChannelRow
+    {
+        if (preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/D', $channel) === 1) {
+            return $this->row($channel);
+        }
+
+        return $this->owned->row($channel);
     }
 
     /**

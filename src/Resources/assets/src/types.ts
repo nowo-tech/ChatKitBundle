@@ -541,6 +541,26 @@ export interface ChannelEndpoints {
   members: string;
   member: string;
   role: string;
+  /** 2.21: *Explore channels* (`GET`, `?q=&cursor=&limit=`). */
+  explore: string;
+  /** 2.21: join a channel (`POST`, `__uuid__`). */
+  join: string;
+}
+
+/** 2.21: a row of *Explore channels* (`GET channels`). */
+export interface ExploreChannel {
+  key: string;
+  name: string;
+  description: string | null;
+  membersCount: number;
+  /** Audit ZMH-L1: the count stopped early; `membersCount` is a lower bound (shown as "1000+"). */
+  membersCountCapped?: boolean;
+  joined: boolean;
+  canJoin: boolean;
+  uuid: string | null;
+  conversationUuid: string | null;
+  visibility: 'public' | 'private' | null;
+  archived: boolean;
 }
 
 export interface ChatConfig {
