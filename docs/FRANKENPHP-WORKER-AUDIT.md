@@ -8,6 +8,24 @@
 | Method | Manual review of every service under `src/` (95 production units, see `specs/001-baseline/code-inventory.md`) + Igor deep audit (`make igor`: 70 service files, 0 KO) + PHPStan FrankenPHP rulesets |
 | **Verdict** | ✅ **Viable under scenario B** — no per-request data is kept in a shared service; the only memo lives on the `Request` object |
 
+## Table of contents
+
+- [Execution model assumed](#execution-model-assumed)
+- [Summary](#summary)
+- [1.26.0 additions (2026-11-10)](#1260-additions-2026-11-10)
+- [1.26.3 fix: memos cleared at the request boundary, not only by `kernel.reset` (2026-11-11)](#1263-fix-memos-cleared-at-the-request-boundary-not-only-by-kernelreset-2026-11-11)
+- [1.27.0 additions: the private entity manager (REQ-ARCH-001 rule 6)](#1270-additions-the-private-entity-manager-req-arch-001-rule-6)
+  - [Host requirement: clear your entity managers when the services resetter is off (REQ-RUNTIME-002 rule 7)](#host-requirement-clear-your-entity-managers-when-the-services-resetter-is-off-req-runtime-002-rule-7)
+- [1.32.0 additions: retention from the runtime-setting contract (2026-11-16)](#1320-additions-retention-from-the-runtime-setting-contract-2026-11-16)
+- [1.37.0 additions: message search (2026-11-19)](#1370-additions-message-search-2026-11-19)
+- [2.4.0 additions: client API v1 (2026-11-25)](#240-additions-client-api-v1-2026-11-25)
+- [2.4.1 additions: client API logout (2026-11-26)](#241-additions-client-api-logout-2026-11-26)
+- [2.5.0 additions: client API writes (2026-11-26)](#250-additions-client-api-writes-2026-11-26)
+- [2.6.0 additions: typed cards and host slots (2026-11-26)](#260-additions-typed-cards-and-host-slots-2026-11-26)
+- [2.7.0 additions: attachments (2026-11-26)](#270-additions-attachments-2026-11-26)
+- [2.20.0 additions: after-commit side effects (2026-12-15)](#2200-additions-after-commit-side-effects-2026-12-15)
+- [Rules for future code](#rules-for-future-code)
+
 ## Execution model assumed
 
 FrankenPHP worker mode boots the Symfony kernel once per worker and serves many requests with the same container. This audit assumes the **strict** variant: the kernel is **not** rebooted between requests.
