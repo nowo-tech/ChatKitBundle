@@ -20,6 +20,8 @@ use function array_column;
 use function array_map;
 use function array_replace_recursive;
 use function rawurlencode;
+use function strtolower;
+use function strtoupper;
 
 /**
  * 2.21 (spec 010, Explore / join): `GET channels` and `POST channels/{key}/join` in the client API v1 — the token's
@@ -81,15 +83,23 @@ final class ChatClientApiChannelExploreTest extends ChannelTestCase
         self::assertSame($conversation['uuid'], self::decode($again)['conversation']['uuid']);
         self::assertSame([[ChatClientApiWriteEvent::CHANNEL_JOIN, $conversation['uuid'], false], [ChatClientApiWriteEvent::CHANNEL_JOIN, $conversation['uuid'], true]], $writes);
         self::assertTrue($this->ok('GET', '/api/chat/v1/channels?q=ops', 'Bea', 'org:acme')['channels'][0]['joined']);
+        // The lower-case uuid (as listed) joins; an upper-case uuid is not a channel (404 below).
+        $lower = $this->manager()->create($ana, new ChatChannelDraft('Lower', null, ChatChannelVisibility::Public, 'org:acme'), ChatChannelOrigin::Web)[0];
+        self::assertSame(strtolower($lower->getUuid()), $lower->getUuid());
+        $listed = array_column($this->ok('GET', '/api/chat/v1/channels?q=lower', 'Bea', 'org:acme')['channels'], null, 'name')['Lower'];
+        self::assertSame([$lower->getUuid(), $lower->getConversation()->getUuid(), false, true], [$listed['uuid'], $listed['conversationUuid'], $listed['joined'], $listed['canJoin']]);
+        self::assertSame(200, $this->call('POST', '/api/chat/v1/channels/' . $listed['uuid'] . '/join', 'Bea', 'org:acme', null, ['Idempotency-Key' => 'j-5'])->getStatusCode());
+        $listed = array_column($this->ok('GET', '/api/chat/v1/channels?q=lower', 'Bea', 'org:acme')['channels'], null, 'name')['Lower'];
+        self::assertSame([true, false], [$listed['joined'], $listed['canJoin']], 'canJoin is always false once joined');
 
         // 403/404 parity: private (not a member), archived, unknown, look-alike key, foreign context — all 404.
         $this->manager()->archive($ana, $design, true, ChatChannelOrigin::Web);
         $this->listenToDenials();
-        foreach ([$private->getUuid(), $design->getUuid(), '0190a1b2-0000-7000-8000-000000000000', rawurlencode('CHATKIT:' . $ops->getUuid()), rawurlencode($ops->getKey() . ' '), 'no-such-key'] as $channel) {
+        foreach ([$private->getUuid(), $design->getUuid(), '0190a1b2-0000-7000-8000-000000000000', rawurlencode('CHATKIT:' . $ops->getUuid()), rawurlencode($ops->getKey() . ' '), 'no-such-key', strtoupper($ops->getUuid())] as $channel) {
             self::assertError($this->call('POST', '/api/chat/v1/channels/' . $channel . '/join', 'Bea', 'org:acme', null, ['Idempotency-Key' => 'j-3']), 404, 'not_found');
         }
         self::assertError($this->call('POST', $join, 'Bea', 'personal', null, ['Idempotency-Key' => 'j-4']), 404, 'not_found');
-        self::assertCount(7, $this->denied, 'every 404 is audited');
+        self::assertCount(8, $this->denied, 'every 404 is audited');
         self::assertSame('Mine', $mine->getName());
     }
 

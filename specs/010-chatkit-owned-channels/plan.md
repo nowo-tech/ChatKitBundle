@@ -1,4 +1,4 @@
-# Plan: ChatKit-owned channels (part A) — 2.19 / 2.20
+# Plan: ChatKit-owned channels (part A) — 2.19 / 2.21
 
 Spec: [`spec.md`](spec.md). Nothing here is built yet; the plan follows the owner's order (web UI first, then the
 client API v1 and Beacon Desktop).

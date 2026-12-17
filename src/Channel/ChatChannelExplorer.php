@@ -220,16 +220,17 @@ final readonly class ChatChannelExplorer
             // Only host keys: a ChatKit key (or an unusable one) is never shown from the host's answer.
             if ($channel instanceof ChatDiscoveredChannel && ChatChannelKey::isValid($channel->key) && !$this->owned->owns($channel->key)) {
                 $rows[] = [
-                    'key'              => $channel->key,
-                    'name'             => $channel->name,
-                    'description'      => $channel->description,
-                    'membersCount'     => max(0, $channel->membersCount),
-                    'joined'           => $channel->joined,
-                    'canJoin'          => false,
-                    'uuid'             => null,
-                    'conversationUuid' => null,
-                    'visibility'       => null,
-                    'archived'         => false,
+                    'key'                => $channel->key,
+                    'name'               => $channel->name,
+                    'description'        => $channel->description,
+                    'membersCount'       => min(ChatOwnedChannels::MEMBERS_COUNT_CAP, max(0, $channel->membersCount)),
+                    'membersCountCapped' => $channel->membersCount > ChatOwnedChannels::MEMBERS_COUNT_CAP,
+                    'joined'             => $channel->joined,
+                    'canJoin'            => false,
+                    'uuid'               => null,
+                    'conversationUuid'   => null,
+                    'visibility'         => null,
+                    'archived'           => false,
                 ];
             }
         }
@@ -250,17 +251,19 @@ final readonly class ChatChannelExplorer
     {
         $channels = [];
         foreach ($rows as $row) {
+            $count      = $this->owned->memberCount($row);
             $channels[] = [
-                'key'              => $row->getKey(),
-                'name'             => $row->getName(),
-                'description'      => $row->getDescription(),
-                'membersCount'     => count($this->owned->members($row)),
-                'joined'           => $this->owned->isMember($user, $row),
-                'canJoin'          => $this->voter->decide(ChatChannelVoter::JOIN, $row, $user),
-                'uuid'             => $row->getUuid(),
-                'conversationUuid' => $row->getConversation()->getUuid(),
-                'visibility'       => $row->getVisibility()->value,
-                'archived'         => $row->isArchived(),
+                'key'                => $row->getKey(),
+                'name'               => $row->getName(),
+                'description'        => $row->getDescription(),
+                'membersCount'       => $count['count'],
+                'membersCountCapped' => $count['capped'],
+                'joined'             => $this->owned->isMember($user, $row),
+                'canJoin'            => $this->voter->decide(ChatChannelVoter::JOIN, $row, $user),
+                'uuid'               => $row->getUuid(),
+                'conversationUuid'   => $row->getConversation()->getUuid(),
+                'visibility'         => $row->getVisibility()->value,
+                'archived'           => $row->isArchived(),
             ];
         }
 
@@ -272,7 +275,7 @@ final readonly class ChatChannelExplorer
     {
         $description = $row->getDescription();
 
-        return $needle === '' || str_contains($row->getNameKey(), $needle) || ($description !== null && str_contains(ChatChannelName::skeleton($description), $needle));
+        return $needle === '' || str_contains($row->getNameKey(), $needle) || ($description !== null && str_contains(ChatChannelName::skeleton($description, false), $needle));
     }
 
     /**

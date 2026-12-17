@@ -553,6 +553,8 @@ export interface ExploreChannel {
   name: string;
   description: string | null;
   membersCount: number;
+  /** Audit ZMH-L1: the count stopped early; `membersCount` is a lower bound (shown as "1000+"). */
+  membersCountCapped?: boolean;
   joined: boolean;
   canJoin: boolean;
   uuid: string | null;

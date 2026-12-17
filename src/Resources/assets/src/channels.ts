@@ -438,7 +438,7 @@ export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | 
     if (channel.description !== null && channel.description !== '') {
       item.append(h('p', { class: 'nowo-chat-channel__hint', text: channel.description }));
     }
-    item.append(h('p', { class: 'nowo-chat-channel__hint', text: t(host.i18n, 'channel_members_count', { count: channel.membersCount }) }));
+    item.append(h('p', { class: 'nowo-chat-channel__hint', text: t(host.i18n, 'channel_members_count', { count: channel.membersCountCapped === true ? `${channel.membersCount}+` : channel.membersCount }) }));
     const uuid = channel.uuid;
     const conversation = channel.conversationUuid;
     if (channel.canJoin && uuid !== null) {

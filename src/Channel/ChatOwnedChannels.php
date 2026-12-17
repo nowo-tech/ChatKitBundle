@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function count;
 use function in_array;
 use function is_string;
 use function mb_substr;
@@ -43,6 +44,9 @@ final readonly class ChatOwnedChannels
      * @param bool $enabled `channels.enabled`
      * @param string $prefix `channels.key_prefix`
      */
+    /** Audit ZMH-L1: the most candidates `memberCount()` examines. */
+    public const int MEMBERS_COUNT_CAP = 1000;
+
     public function __construct(
         private ChatChannelRepository $channels,
         private ChatChannelRuleRepository $rules,
@@ -269,6 +273,58 @@ final readonly class ChatOwnedChannels
         $rule = $this->membershipOf($user, $channel);
 
         return $rule instanceof ChatChannelRule && $rule->isPerson() && $rule->isAdmin();
+    }
+
+    /**
+     * Audit ZMH-L1: how many people are members now, for lists (Explore). It examines at most `$cap` distinct
+     * candidates (the people of the person rules first, then the people the group port answers), so the reachability
+     * checks are bounded; `capped` is true when more candidates were left and the count is then a lower bound.
+     * Memoised on the main request per channel (the answer does not depend on who asks; never across requests).
+     *
+     * @param ChannelRow $channel The channel
+     * @param int $cap The most candidates examined
+     *
+     * @return array{count: int, capped: bool}
+     */
+    public function memberCount(ChannelRow $channel, int $cap = self::MEMBERS_COUNT_CAP): array
+    {
+        if (!$this->enabled()) {
+            return ['count' => 0, 'capped' => false];
+        }
+
+        return $this->memo->remember('count:' . $channel->getUuid() . ':' . $cap, function () use ($channel, $cap): array {
+            $people = [];
+            $groups = [];
+            foreach ($this->rules->rulesOf($channel) as $rule) {
+                $user  = $rule->getUser();
+                $group = $rule->getGroup();
+                if ($user instanceof ChatUserInterface) {
+                    $people[] = $user;
+                } elseif ($group instanceof ChatGroupRef) {
+                    $groups[] = $group;
+                }
+            }
+            if ($groups !== [] && $this->groups instanceof ChatGroupSourceInterface) {
+                $people = [...$people, ...$this->groups->members($groups, $channel->getScopeKey())];
+            }
+            $seen  = [];
+            $count = 0;
+            foreach ($people as $person) {
+                $key = $person instanceof ChatUserInterface ? ChatUserReferences::key($person) : null;
+                if ($key === null || isset($seen[$key])) {
+                    continue;
+                }
+                if (count($seen) >= $cap) {
+                    return ['count' => $count, 'capped' => true];
+                }
+                $seen[$key] = true;
+                if ($this->reachable($person) && $this->inScope($person, $channel->getScopeKey())) {
+                    ++$count;
+                }
+            }
+
+            return ['count' => $count, 'capped' => false];
+        });
     }
 
     /**

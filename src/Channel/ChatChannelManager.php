@@ -345,7 +345,10 @@ final readonly class ChatChannelManager
         if (!$this->voter->decide(ChatChannelVoter::SEE, $channel, $actor)) {
             throw ChatChannelActionException::notFound();
         }
-        if (($idempotencyKey !== null && $this->claimed($actor, $idempotencyKey, (string) $requestHash)) || $this->owned->isMember($actor, $channel)) {
+        if ($idempotencyKey !== null && $this->claimed($actor, $idempotencyKey, (string) $requestHash)) {
+            return $this->joinReplayed($actor, $channel);
+        }
+        if ($this->owned->isMember($actor, $channel)) {
             return [$channel, true];
         }
         if (!$this->voter->decide(ChatChannelVoter::JOIN, $channel, $actor)) {
@@ -376,11 +379,28 @@ final readonly class ChatChannelManager
             return $rule;
         });
         if (!$rule instanceof ChatChannelRule) {
-            return [$channel, true];
+            return $this->joinReplayed($actor, $channel);
         }
         $this->after($channel, $actor, ChatChannelCapacity::Member, $origin, [[ChatChannelChange::Joined, $this->ruleDetails($rule)]], $before);
 
         return [$channel, false];
+    }
+
+    /**
+     * Audit ZMH-I4: a replayed join answers the state now. Still a member: the same answer. No longer a member (left
+     * after the first join): `409 not_member` (join again with a new key). A channel out of sight is a 404 before
+     * (join() checks SEE first).
+     *
+     * @return array{ChannelRow, bool}
+     */
+    private function joinReplayed(ChatUserInterface $actor, ChannelRow $channel): array
+    {
+        $this->memo->reset();
+        if ($this->owned->isMember($actor, $channel)) {
+            return [$channel, true];
+        }
+
+        throw new ChatChannelActionException('not_member', 409);
     }
 
     /**

@@ -1,4 +1,4 @@
-# Tasks: ChatKit-owned channels (part A) — 2.19 / 2.20
+# Tasks: ChatKit-owned channels (part A) — 2.19 / 2.21
 
 Owner answers Q-A-1..Q-A-16: as recommended (2026-12-15). Amendments: [`spec.md`](spec.md#amendments-2026-12-15).
 `[x]` done in the 2.19.0 PR, `[~]` partly done (what is left is listed under the task).

@@ -347,7 +347,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- **Explore channels and join (spec 010, Beacon request "Explore / join").** People find the public ChatKit-owned
+- **Explore channels and join (spec 010).** People find the public ChatKit-owned
   channels of their scopes and join them:
   - **Web:** *Explore channels* next to *New message* in the dock (and `?browse=channels` on any page with the dock): a
     search over the name and the description, a page at a time (*Show more*), each row with `#name`, its description,
@@ -356,8 +356,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     `Idempotency-Key`).
   - **Client API v1:** `GET channels?q=&cursor=&limit=` (`chat:read`) answers `{channels: [{key, name, description,
     membersCount, joined, canJoin, uuid, conversationUuid, visibility, archived}], nextCursor}`;
-    `POST channels/{key|uuid}/join` (`chat:write`, `Idempotency-Key` required; the key URL-encoded, Desktop uses the
-    uuid) answers `{conversation}` (the object of `GET conversations/{uuid}`). `me.features.channelExplore` (same value
+    `POST channels/{key|uuid}/join` (`chat:write`, `Idempotency-Key` required; the key URL-encoded, native clients use
+    the uuid) answers `{conversation}` (the object of `GET conversations/{uuid}`). `me.features.channelExplore` (same value
     as `channelManagement`). `ChatClientApiWriteEvent::CHANNEL_JOIN` (`channel_join`).
   - **Host code and MCP tools:** `ChatChannelsInterface::explore()` and `join()` (uuid or key; `{channel, replayed}`).
   - **Which channels:** the public, unarchived channels of the person's scopes (in the token's context on the client
@@ -368,9 +368,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - **Join:** a person rule with role `member`, a "joined" system line (seven locales) and `ChatChannelChangedEvent`
     (`joined`). Already a member (in person or through a group): the same answer, nothing written. Private (not a
     member), archived, out of scope or context, unknown and look-alike keys: the same `404 not_found`, never `403`. The
-    channel row is locked first and the decision read again under the lock; a retry with the same key replays.
+    channel row is locked first and the decision read again under the lock; a retry with the same key replays and
+    answers the state now (`409 not_member` after a leave, audit ZMH-I4). A public channel has no host veto on a
+    self-join: only the person's scopes and reachability decide (see SECURITY).
+  - **`membersCount`** examines at most 1000 candidates per channel, memoised per request (audit ZMH-L1);
+    `membersCountCapped: true` marks a lower bound (the dock shows "1000+"). The description search uses the whole
+    description (audit ZMH-I3).
   - **Host channels in *Explore* (optional):** `ChatChannelDiscoveryInterface` and `channels.discovery_source` list the
-    host's own channels after ChatKit's, scope by scope, read only.
+    host's own channels after ChatKit's, scope by scope, read only. The host's cursor comes back from the client:
+    validate it and never trust a scope, user or tenant inside it (audit ZMH-I1).
 
 ### Changed
 

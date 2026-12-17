@@ -227,7 +227,7 @@ describe('ChatKit-owned channels (2.19)', () => {
     it('lists, pages, joins and opens channels', async () => {
       const pages = {
         '/api/channels': { channels: [row(), row({ name: 'Board', uuid: 'ch-2', conversationUuid: 'c-2', joined: true, canJoin: false, visibility: 'private', archived: true, description: 'Secret' })], nextCursor: 'n1' },
-        '/api/channels?cursor=n1': { channels: [row({ name: 'Host', uuid: null, conversationUuid: null, canJoin: false, visibility: null })], nextCursor: null },
+        '/api/channels?cursor=n1': { channels: [row({ name: 'Host', uuid: null, conversationUuid: null, canJoin: false, visibility: null, membersCount: 1000, membersCountCapped: true })], nextCursor: null },
       };
       const host = exploreHost(pages, async () => ({ channel: view({ conversationUuid: 'c-1' }) }));
       const open = vi.fn();
@@ -243,6 +243,7 @@ describe('ChatKit-owned channels (2.19)', () => {
       more.click();
       await vi.waitFor(() => expect(dialog.querySelectorAll('[data-part="channel-explore-row"]')).toHaveLength(3));
       expect(more.hidden).toBe(true);
+      expect(dialog.textContent).toContain('1000+ members');
       // A host row (no uuid) offers neither Join nor Open.
       expect(dialog.querySelectorAll('[data-part="channel-join"]')).toHaveLength(1);
       expect(dialog.querySelectorAll('[data-part="channel-open"]')).toHaveLength(1);

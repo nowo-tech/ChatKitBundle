@@ -13,7 +13,8 @@ use Throwable;
  *
  * Codes: 400 `invalid_body`; 403 `create_forbidden`, `limit_reached`, `manage_forbidden`; 404 `not_found`; 409
  * `name_taken` (details.similarTo only when the actor can see that channel), `last_admin`, `channel_conflict`,
- * `archived`, `idempotency_conflict`; 422 `invalid_name` (details.reason), `description_length`, `scope_required`,
+ * `archived`, `idempotency_conflict`, `not_member` (2.21: a replayed join after a leave); 422 `invalid_name`
+ * (details.reason), `description_length`, `scope_required`,
  * `unknown_member`, `member_not_allowed`, `not_a_person`, `leave_through_group` (details.group), `too_many_rules`,
  * `idempotency_mismatch`.
  */

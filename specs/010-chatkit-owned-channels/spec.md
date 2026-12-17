@@ -605,12 +605,17 @@ budgets, same events (`origin: mcp`). Recommended Beacon tools: `chat_channel_li
 
 **Implementation notes (2.21.0).**
 
-- Rows also carry `uuid`, `conversationUuid`, `visibility` and `archived` (additive: the dock opens a joined channel
-  and marks private / archived rows; Desktop joins by uuid, Q-A-11). The six fields above keep their names and types.
+- Rows also carry `uuid`, `conversationUuid`, `visibility`, `archived` and `membersCountCapped`, all part of the client
+  contract (always present; `conversationUuid` set for every ChatKit-owned row, `null` with `uuid` and `visibility`
+  for host rows). The six fields above keep their names and types; `canJoin` is always `false` when `joined` is
+  `true`. Desktop joins by the lower-case uuid (Q-A-11).
 - `limit` defaults to 50 and is clamped to 1–50; a page reads at most 500 channels, so a filtered page may hold fewer
   rows than `limit` (or none) with a `nextCursor`; an invalid cursor is `400 invalid_cursor`.
-- `membersCount` uses the same count as the `channel` object (one group-port call per channel that has group rules:
-  `ChatGroupSourceInterface::members()` answers one union per call, so per-channel counts cannot share a call).
+- `membersCount` (audit ZMH-L1): one group-port call per channel that has group rules (`ChatGroupSourceInterface::
+  members()` answers one union per call), memoised per request, at most 1000 candidates examined; the additive
+  `membersCountCapped: true` marks a lower bound. Host rows are clamped to 1000 the same way.
+- A replayed join answers the membership now: `409 not_member` after a leave (audit ZMH-I4). Hosts have no veto on a
+  self-join beyond `scopesOf()` and reachability (audit ZMH-I2).
 - `ChatChannelDiscoveryInterface::discoverable()` also takes `int $limit`, and its rows (`ChatDiscoveredChannel`) are
   listed after ChatKit's channels, scope by scope, read only (`canJoin: false`, `uuid: null`): joining a host channel
   happens in the host. Wired with `channels.discovery_source`.

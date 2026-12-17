@@ -21,6 +21,7 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Security\ChatChannelVoter;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
+use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 
 use function array_column;
 use function array_map;
@@ -58,7 +59,7 @@ final class ChatChannelExploreTest extends ChannelTestCase
         self::assertNull($page['nextCursor']);
         self::assertSame(['Alpha', 'Board', 'Old', 'Zeta'], array_column($page['channels'], 'name'));
         $rows = array_column($page['channels'], null, 'name');
-        self::assertSame(['key', 'name', 'description', 'membersCount', 'joined', 'canJoin', 'uuid', 'conversationUuid', 'visibility', 'archived'], array_keys($rows['Alpha']));
+        self::assertSame(['key', 'name', 'description', 'membersCount', 'membersCountCapped', 'joined', 'canJoin', 'uuid', 'conversationUuid', 'visibility', 'archived'], array_keys($rows['Alpha']));
         self::assertSame(['joined' => false, 'canJoin' => true, 'membersCount' => 1], ['joined' => $rows['Alpha']['joined'], 'canJoin' => $rows['Alpha']['canJoin'], 'membersCount' => $rows['Alpha']['membersCount']]);
         self::assertSame([true, false, 'private'], [$rows['Board']['joined'], $rows['Board']['canJoin'], $rows['Board']['visibility']]);
         self::assertSame([true, false, true], [$rows['Old']['joined'], $rows['Old']['canJoin'], $rows['Old']['archived']]);
@@ -83,8 +84,11 @@ final class ChatChannelExploreTest extends ChannelTestCase
         // spelling lives in the description, and the name search folds case, accents and separators.
         $this->createChannel($ana, 'Design Team');
         $this->createChannel($ana, 'Café-Ops', ChatChannelVisibility::Public, [], [], 'Nightly dеsign review');
-        $this->createChannel($ana, 'Support');
+        $this->createChannel($ana, 'Support', ChatChannelVisibility::Public, [], [], str_repeat('ab ', 80) . 'zebra');
         $facade = $this->get(ChatChannelsInterface::class);
+
+        // Audit ZMH-I3: the whole description is searched (its skeleton is not cut to the key length).
+        self::assertSame(['Support'], array_column($facade->explore($bea, 'zebra')['channels'], 'name'));
 
         self::assertSame(['Café-Ops', 'Design Team'], array_column($facade->explore($bea, ' DESIGN ')['channels'], 'name'));
         self::assertSame(['Café-Ops'], array_column($facade->explore($bea, 'cafe ops')['channels'], 'name'));
@@ -193,6 +197,57 @@ final class ChatChannelExploreTest extends ChannelTestCase
         self::assertCount(1, $heard->events);
     }
 
+    public function testAReplayAfterLeavingAnswersTheStateNow(): void
+    {
+        $ana    = $this->user('Ana');
+        $bea    = $this->user('Bea');
+        $ops    = $this->createChannel($ana, 'Ops');
+        $facade = $this->get(ChatChannelsInterface::class);
+
+        self::assertFalse($facade->join($bea, $ops->getUuid(), ChatChannelOrigin::Mcp, 'join-1')['replayed']);
+        $facade->leave($bea, $ops->getUuid());
+        // Audit ZMH-I4: the same key no longer reports a success without the membership.
+        self::assertRefused('not_member', 409, static fn (): mixed => $facade->join($bea, $ops->getUuid(), ChatChannelOrigin::Mcp, 'join-1'));
+        self::assertFalse($facade->explore($bea)['channels'][0]['joined']);
+        // Made private meanwhile: the replay is a 404 like any channel out of sight.
+        $board = $this->createChannel($ana, 'Board');
+        $facade->join($bea, $board->getUuid(), ChatChannelOrigin::Mcp, 'join-b');
+        $facade->leave($bea, $board->getUuid());
+        $this->manager()->update($ana, $board, null, null, ChatChannelVisibility::Private, null, ChatChannelOrigin::Web);
+        self::assertRefused('not_found', 404, static fn (): mixed => $facade->join($bea, $board->getUuid(), ChatChannelOrigin::Mcp, 'join-b'));
+        // A new key joins again.
+        self::assertFalse($facade->join($bea, $ops->getUuid(), ChatChannelOrigin::Mcp, 'join-2')['replayed']);
+        self::assertTrue($facade->join($bea, $ops->getUuid(), ChatChannelOrigin::Mcp, 'join-2')['replayed']);
+    }
+
+    public function testTheMemberCountOfALargeGroupChannelIsCapped(): void
+    {
+        $ana   = $this->user('Ana');
+        $names = [];
+        for ($i = 0; $i < ChatOwnedChannels::MEMBERS_COUNT_CAP + 5; ++$i) {
+            $names[] = sprintf('Member %04d', $i);
+            $this->em->persist(new TestUser($names[$i], sprintf('member%04d@example.test', $i)));
+        }
+        $this->em->flush();
+        $this->groupSource()->members["user_group\neveryone"] = $names;
+        $all                                                  = $this->createChannel($ana, 'All hands', ChatChannelVisibility::Public, [], [new ChatGroupRef('user_group', 'everyone')]);
+        $small                                                = $this->createChannel($ana, 'Small');
+        $owned                                                = $this->get(ChatOwnedChannels::class);
+
+        // Audit ZMH-L1: at most MEMBERS_COUNT_CAP candidates are examined; the count is then a lower bound.
+        $rows = array_column($this->get(ChatChannelsInterface::class)->explore($ana)['channels'], null, 'name');
+        self::assertSame([ChatOwnedChannels::MEMBERS_COUNT_CAP, true], [$rows['All hands']['membersCount'], $rows['All hands']['membersCountCapped']]);
+        self::assertSame([1, false], [$rows['Small']['membersCount'], $rows['Small']['membersCountCapped']]);
+        self::assertSame(['count' => 2, 'capped' => true], $owned->memberCount($all, 2));
+        self::assertSame(['count' => 1, 'capped' => false], $owned->memberCount($small, 1));
+
+        // Unreachable people and duplicates (a person rule and a group) are not counted.
+        $this->user('Disabled Dan');
+        $this->groupSource()->members["user_group\ngated"] = ['Ana', 'Disabled Dan', 'Member 0000'];
+        $gated                                             = $this->createChannel($ana, 'Gated', ChatChannelVisibility::Public, [], [new ChatGroupRef('user_group', 'gated')]);
+        self::assertSame(['count' => 2, 'capped' => false], $owned->memberCount($gated));
+    }
+
     public function testJoinAsAGroupMemberIsANoOpAndAMismatchedKeyIsRefused(): void
     {
         $ana                                                = $this->user('Ana');
@@ -226,7 +281,7 @@ final class ChatChannelExploreTest extends ChannelTestCase
             {
                 $this->calls[] = [$scopeKey, $query, $cursor];
                 if ($scopeKey === 'org:beta') {
-                    return ['channels' => [new ChatDiscoveredChannel('project:beta', 'Beta project', null, 3, true)], 'nextCursor' => null];
+                    return ['channels' => [new ChatDiscoveredChannel('project:beta', 'Beta project', null, 5000, true)], 'nextCursor' => null];
                 }
 
                 return $cursor === null
@@ -239,11 +294,11 @@ final class ChatChannelExploreTest extends ChannelTestCase
         $first = $explorer->explore($bea);
         self::assertSame(['Ops'], array_column($first['channels'], 'name'));
         $second = $explorer->explore($bea, null, $first['nextCursor']);
-        self::assertSame([['key' => 'project:atlas', 'name' => 'Atlas', 'description' => 'The atlas project', 'membersCount' => 0, 'joined' => false, 'canJoin' => false, 'uuid' => null, 'conversationUuid' => null, 'visibility' => null, 'archived' => false]], $second['channels']);
+        self::assertSame([['key' => 'project:atlas', 'name' => 'Atlas', 'description' => 'The atlas project', 'membersCount' => 0, 'membersCountCapped' => false, 'joined' => false, 'canJoin' => false, 'uuid' => null, 'conversationUuid' => null, 'visibility' => null, 'archived' => false]], $second['channels']);
         $third = $explorer->explore($bea, null, $second['nextCursor']);
         self::assertSame(['Zulu'], array_column($third['channels'], 'name'));
         $fourth = $explorer->explore($bea, null, $third['nextCursor']);
-        self::assertSame([['Beta project', true]], array_map(static fn (array $row): array => [$row['name'], $row['joined']], $fourth['channels']));
+        self::assertSame([['Beta project', true, 1000, true]], array_map(static fn (array $row): array => [$row['name'], $row['joined'], $row['membersCount'], $row['membersCountCapped']], $fourth['channels']));
         self::assertNull($fourth['nextCursor']);
         self::assertSame([['org:acme', null, null], ['org:acme', null, 'p2'], ['org:beta', null, null]], $discovery->calls);
 

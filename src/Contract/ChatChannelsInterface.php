@@ -159,7 +159,7 @@ interface ChatChannelsInterface
     /**
      * 2.21: the person joins a public, unarchived channel of one of their scopes, named by its uuid or its key. Already a
      * member: nothing changes, the same answer. Private (not a member), archived, out of scope and unknown are the same
-     * `not_found`.
+     * `not_found`. A replay (the same key) answers the membership now: `409 not_member` after a leave.
      *
      * @param string $channel The channel uuid or key
      * @param string|null $idempotencyKey The caller's key (scoped to the origin and the channel); null for none
