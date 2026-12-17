@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
 use Nowo\ChatKitBundle\Repository\ChatIdempotencyKeyRepository;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelImportSource;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Transaction\HookedTransactionRunner;
 use Nowo\TransactionContract\TransactionRunnerInterface;
 use ReflectionClass;
@@ -162,6 +163,38 @@ final class ChatChannelRacesTest extends ChannelTestCase
         self::assertCount(2, $this->get(ChatChannelRuleRepository::class)->rulesOf($channel));
     }
 
+    /**
+     * 2.22: the explorable scopes are read again under the channel lock: a scope left out meanwhile is a 404.
+     */
+    public function testAScopeNoLongerExplorableBeforeTheLockIsNotFound(): void
+    {
+        $ana                  = $this->user('Ana');
+        $bea                  = $this->user('Bea');
+        $channel              = $this->createChannel($ana, 'Ops');
+        $this->runner->before = function (): void {
+            $this->policy()->explorable = ['Bea' => []];
+        };
+
+        self::assertRefused('not_found', 404, fn (): mixed => $this->racing->join($bea, $channel, ChatChannelOrigin::Web));
+        self::assertFalse($this->get(ChatOwnedChannels::class)->isMember($bea, $channel));
+    }
+
+    /**
+     * 2.22: the visibility rule is asked again under the channel lock.
+     */
+    public function testPublicForbiddenBeforeTheLockIsRefused(): void
+    {
+        $ana                  = $this->user('Ana');
+        $channel              = $this->createChannel($ana, 'Ops', ChatChannelVisibility::Private);
+        $this->runner->before = function (): void {
+            $this->policy()->privateOnly = [TestChannelPolicy::SCOPE => true];
+        };
+
+        self::assertRefused('visibility_forbidden', 403, fn (): mixed => $this->racing->update($ana, $channel, null, false, ChatChannelVisibility::Public, null, ChatChannelOrigin::Web));
+        $this->em->clear();
+        self::assertTrue($this->get(ChatChannelRepository::class)->findOneByKey($channel->getKey())?->isPrivate());
+    }
+
     public function testAJoinRacingAnotherJoinWithoutAKeyIsTheSameAnswer(): void
     {
         $ana                  = $this->user('Ana');
@@ -208,7 +241,7 @@ final class ChatChannelRacesTest extends ChannelTestCase
         $importer                     = self::rebuilt($this->get(ChatChannelImporter::class), ['manager' => $this->racing]);
         $this->runner->loseUniqueRace = true;
 
-        self::assertSame([['key' => 'chatkit:66666666-6666-4666-8666-666666666666', 'action' => ChatChannelImporter::SKIPPED, 'name' => 'Racing', 'reason' => 'concurrent_import']], $importer->page(null, 10, false));
+        self::assertSame([['key' => 'chatkit:66666666-6666-4666-8666-666666666666', 'action' => ChatChannelImporter::SKIPPED, 'name' => 'Racing', 'reason' => 'concurrent_import', 'madePrivate' => false]], $importer->page(null, 10, false));
         self::assertNull($this->get(ChatChannelRepository::class)->findOneByKey('chatkit:66666666-6666-4666-8666-666666666666'));
     }
 

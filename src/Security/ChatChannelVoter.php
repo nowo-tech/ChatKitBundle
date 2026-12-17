@@ -23,8 +23,8 @@ use function in_array;
  * | Attribute | Granted to |
  * |-----------|------------|
  * | CREATE (subject ChatChannelScope) | channels on, scope ∈ scopesOf(user), ChatChannelPolicyInterface::canCreate() allowed |
- * | SEE | a member; anyone in scope for a public channel; the scope's moderator |
- * | JOIN | public, not archived, in scope, not a member yet, reachable (2.21) |
+ * | SEE | a member; for a public channel anyone with its scope in explorableScopesOf() (2.22; scopesOf() without the explore port); the scope's moderator |
+ * | JOIN | public, not archived, scope in explorableScopesOf() (2.22), not a member yet, reachable (2.21) |
  * | LEAVE | a person rule names the user |
  * | MANAGE, ARCHIVE | an admin who is still a member in scope; the scope's moderator |
  *
@@ -87,11 +87,12 @@ final class ChatChannelVoter extends Voter
         $membership = $this->channels->membershipOf($user, $subject);
 
         return match ($attribute) {
-            self::SEE => $membership instanceof ChatChannelRule || (!$subject->isPrivate() && $this->channels->inScope($user, $subject->getScopeKey()))
+            // 2.22: a public channel is visible to a non-member only in an explorable scope (members keep it).
+            self::SEE => $membership instanceof ChatChannelRule || (!$subject->isPrivate() && $this->channels->isExplorable($user, $subject->getScopeKey()))
                 || $this->channels->isModerator($user, $subject),
             // 2.21: also reachable now (a person the host made unreachable cannot join).
             self::JOIN => !$membership instanceof ChatChannelRule && !$subject->isPrivate() && !$subject->isArchived()
-                && $this->channels->inScope($user, $subject->getScopeKey()) && $this->channels->isReachable($user),
+                && $this->channels->isExplorable($user, $subject->getScopeKey()) && $this->channels->isReachable($user),
             self::LEAVE => $membership instanceof ChatChannelRule && $membership->isPerson(),
             default     => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $this->channels->isModerator($user, $subject), // MANAGE, ARCHIVE
         };

@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -19,9 +20,12 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use function array_column;
 use function array_map;
 use function array_replace_recursive;
+use function json_encode;
 use function rawurlencode;
 use function strtolower;
 use function strtoupper;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * 2.21 (spec 010, Explore / join): `GET channels` and `POST channels/{key}/join` in the client API v1 — the token's
@@ -112,6 +116,44 @@ final class ChatClientApiChannelExploreTest extends ChannelTestCase
 
         self::assertSame(200, $this->call('POST', '/api/chat/v1/channels/' . $ops->getUuid() . '/join', 'Bea', 'org:acme', null, ['Idempotency-Key' => 'a-1'])->getStatusCode());
         self::assertSame([ChatChannelOrigin::ClientApi], array_map(static fn (ChatChannelChangedEvent $event): ChatChannelOrigin => $event->origin, $heard->events));
+    }
+
+    /**
+     * 2.22: explorable scopes and the public rule through the client API, asked again on every request (worker mode:
+     * one kernel, the host's answer changes between requests).
+     */
+    public function testExplorableScopesAndThePublicRule(): void
+    {
+        $ana    = $this->member('Ana');
+        $bea    = $this->member('Bea');
+        $ops    = $this->createChannel($ana, 'Ops');
+        $mine   = $this->createChannel($ana, 'Mine', ChatChannelVisibility::Public, [$bea->getChatPublicId() => ChatChannelRole::Member]);
+        $policy = $this->policy();
+
+        $policy->explorable = ['Bea' => []];
+        self::assertSame([['Mine', true, false]], array_map(static fn (array $row): array => [$row['name'], $row['joined'], $row['canJoin']], $this->ok('GET', '/api/chat/v1/channels', 'Bea', 'org:acme')['channels']));
+        $this->listenToDenials();
+        self::assertError($this->call('POST', '/api/chat/v1/channels/' . $ops->getUuid() . '/join', 'Bea', 'org:acme', null, ['Idempotency-Key' => 'x-1']), 404, 'not_found');
+        self::assertError($this->call('GET', '/api/chat/v1/channels/' . $ops->getUuid(), 'Bea', 'org:acme'), 404, 'not_found');
+        self::assertSame($mine->getUuid(), $this->ok('GET', '/api/chat/v1/channels/' . $mine->getUuid(), 'Bea', 'org:acme')['channel']['uuid']);
+        self::assertCount(2, $this->denied);
+
+        $policy->explorable = [];
+        self::assertSame(['Mine', 'Ops'], array_column($this->ok('GET', '/api/chat/v1/channels', 'Bea', 'org:acme')['channels'], 'name'));
+        self::assertSame(200, $this->call('POST', '/api/chat/v1/channels/' . $ops->getUuid() . '/join', 'Bea', 'org:acme', null, ['Idempotency-Key' => 'x-2'])->getStatusCode());
+
+        // The public rule: scopes payload, the create and the visibility change.
+        $policy->privateOnly = [TestChannelPolicy::SCOPE => true];
+        self::assertSame([['key' => TestChannelPolicy::SCOPE, 'default' => false, 'canCreate' => true, 'canCreatePublic' => false]], $this->ok('GET', '/api/chat/v1/channels/scopes', 'Bea', 'org:acme')['scopes']);
+        self::assertError($this->call('POST', '/api/chat/v1/channels', 'Bea', 'org:acme', json_encode(['name' => 'Lobby'], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'c-1']), 403, 'visibility_forbidden');
+        $created = $this->call('POST', '/api/chat/v1/channels', 'Bea', 'org:acme', json_encode(['name' => 'Lobby', 'visibility' => 'private'], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'c-2']);
+        self::assertSame(201, $created->getStatusCode(), (string) $created->getContent());
+        $lobby = self::decode($created)['channel'];
+        self::assertFalse($lobby['permissions']['makePublic']);
+        self::assertError($this->call('PATCH', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme', json_encode(['visibility' => 'public'], JSON_THROW_ON_ERROR)), 403, 'visibility_forbidden');
+        $policy->privateOnly = [];
+        self::assertTrue($this->ok('GET', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme')['channel']['permissions']['makePublic']);
+        self::assertSame('public', $this->ok('PATCH', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme', json_encode(['visibility' => 'public'], JSON_THROW_ON_ERROR))['channel']['visibility']);
     }
 
     private function member(string $name): TestUser

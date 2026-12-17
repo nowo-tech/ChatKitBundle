@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Support\Chat;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelExplorePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelVisibilityPolicyInterface;
 use Nowo\ChatKitBundle\Model\ChatChannelDecision;
 use Nowo\ChatKitBundle\Model\ChatRequestContext;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -23,9 +25,22 @@ use function strtolower;
  * 2.19 (spec 010): the test host's channel rules. Everyone is in `org:acme`, except "Stranger …" (in `org:other`) and
  * "Gone …" (no scope); "Mod …" moderate `org:acme`; "Viewer …" may not create channels; `$limitReached` refuses every
  * create with `limit_reached`; `$extraScopes` adds scopes by display name.
+ *
+ * 2.22: `$explorable` narrows the explorable scopes by display name (unset: every scope); `$privateOnly` lists scopes
+ * where only "Admin …" people may make a channel public (the import, with no actor, never may);
+ * `$visibilityCalls` records each allowsPublic() question.
  */
-final class TestChannelPolicy implements ChatChannelPolicyInterface
+final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannelExplorePolicyInterface, ChatChannelVisibilityPolicyInterface
 {
+    /** @var array<string, list<mixed>> */
+    public array $explorable = [];
+
+    /** @var array<string, true> */
+    public array $privateOnly = [];
+
+    /** @var list<array{string|null, string}> */
+    public array $visibilityCalls = [];
+
     public const string SCOPE = 'org:acme';
 
     public const string OTHER_SCOPE = 'org:other';
@@ -76,6 +91,18 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface
             $this->limitReached                                    => ChatChannelDecision::limitReached(),
             default                                                => ChatChannelDecision::allow(),
         };
+    }
+
+    public function explorableScopesOf(ChatUserInterface $user): array
+    {
+        return $this->explorable[$user->getChatDisplayName()] ?? $this->scopesOf($user);
+    }
+
+    public function allowsPublic(?ChatUserInterface $actor, string $scopeKey): bool
+    {
+        $this->visibilityCalls[] = [$actor?->getChatDisplayName(), $scopeKey];
+
+        return !isset($this->privateOnly[$scopeKey]) || ($actor instanceof ChatUserInterface && str_starts_with($actor->getChatDisplayName(), 'Admin'));
     }
 
     public function isModerator(ChatUserInterface $user, string $scopeKey): bool

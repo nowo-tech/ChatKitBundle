@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Enum\ChatChannelCapacity;
 use Nowo\ChatKitBundle\Enum\ChatChannelChange;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\ChatChannelImport;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -35,6 +36,10 @@ use function trim;
  * look-alike of a name already taken in its scope, is never refused (amendment D): it is cleaned, or replaced by
  * `channel-<uuid start>`, and suffixed `-2`, `-3` … until free, and reported as renamed. Only keys that are not
  * ChatKit's (`channels.key_prefix`) and invalid uuids are refused.
+ *
+ * 2.22: a public channel whose scope may not hold public channels (ChatChannelVisibilityPolicyInterface::allowsPublic()
+ * with no actor) is imported private and reported with `madePrivate: true`; the import source can also hand a channel
+ * in as private itself. A re-run skips what was imported, whatever its visibility now.
  */
 final readonly class ChatChannelImporter
 {
@@ -77,7 +82,7 @@ final readonly class ChatChannelImporter
      * @param bool $dryRun True to report only
      * @param array<string, true> $taken Skeletons taken earlier in this dry run (`scope\nskeleton`), updated
      *
-     * @return list<array{key: string, action: string, name: string|null, reason: string|null}> One row per channel
+     * @return list<array{key: string, action: string, name: string|null, reason: string|null, madePrivate: bool}> One row per channel
      */
     public function page(?string $afterKey, int $limit, bool $dryRun, array &$taken = []): array
     {
@@ -92,27 +97,29 @@ final readonly class ChatChannelImporter
     /**
      * @param array<string, true> $taken
      *
-     * @return array{key: string, action: string, name: string|null, reason: string|null}
+     * @return array{key: string, action: string, name: string|null, reason: string|null, madePrivate: bool}
      */
     private function one(ChatChannelImport $channel, bool $dryRun, array &$taken): array
     {
         if (!ChatChannelKey::isValid($channel->key) || !$this->owned->owns($channel->key) || !Uuid::isValid($channel->uuid) || !ChatChannelKey::isValid($channel->scopeKey)) {
-            return ['key' => $channel->key, 'action' => self::REFUSED, 'name' => null, 'reason' => 'invalid_key'];
+            return ['key' => $channel->key, 'action' => self::REFUSED, 'name' => null, 'reason' => 'invalid_key', 'madePrivate' => false];
         }
         if ($this->channels->findOneByKey($channel->key) instanceof ChannelRow || $this->channels->findOneByChannelUuid($channel->uuid) instanceof ChannelRow) {
-            return ['key' => $channel->key, 'action' => self::SKIPPED, 'name' => null, 'reason' => 'already_imported'];
+            return ['key' => $channel->key, 'action' => self::SKIPPED, 'name' => null, 'reason' => 'already_imported', 'madePrivate' => false];
         }
         [$name, $renamed]                                                    = $this->freeName($channel, $taken);
         $taken[$channel->scopeKey . "\n" . ChatChannelName::skeleton($name)] = true;
         $action                                                              = $renamed ? self::RENAMED : self::ADDED;
+        $private                                                             = $channel->visibility === ChatChannelVisibility::Public && !$this->owned->allowsPublic(null, $channel->scopeKey);
+        $visibility                                                          = $private ? ChatChannelVisibility::Private : $channel->visibility;
         if ($dryRun) {
-            return ['key' => $channel->key, 'action' => $action, 'name' => $name, 'reason' => $renamed ? 'name_changed' : null];
+            return ['key' => $channel->key, 'action' => $action, 'name' => $name, 'reason' => $renamed ? 'name_changed' : null, 'madePrivate' => $private];
         }
         try {
             // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
-            $row = $this->manager->write(function () use ($channel, $name): ChannelRow {
+            $row = $this->manager->write(function () use ($channel, $name, $visibility): ChannelRow {
                 $conversation = $this->conversation($channel, $name);
-                $row          = new ChannelRow($conversation, $channel->scopeKey, $name, $this->description($channel->description), $channel->visibility, $channel->createdBy, $channel->createdAt, $channel->uuid);
+                $row          = new ChannelRow($conversation, $channel->scopeKey, $name, $this->description($channel->description), $visibility, $channel->createdBy, $channel->createdAt, $channel->uuid);
                 if ($channel->archivedAt instanceof DateTimeImmutable) {
                     $row->archive($channel->archivedBy, false, $channel->archivedAt, $channel->createdAt);
                 }
@@ -133,11 +140,11 @@ final readonly class ChatChannelImporter
             });
         } catch (UniqueConstraintViolationException) {
             // A parallel run imported the key (or took the name) first: run the command again to see which.
-            return ['key' => $channel->key, 'action' => self::SKIPPED, 'name' => $name, 'reason' => 'concurrent_import'];
+            return ['key' => $channel->key, 'action' => self::SKIPPED, 'name' => $name, 'reason' => 'concurrent_import', 'madePrivate' => false];
         }
-        $this->manager->after($row, null, ChatChannelCapacity::System, ChatChannelOrigin::Import, [[ChatChannelChange::Imported, ['renamed' => $renamed]]], []);
+        $this->manager->after($row, null, ChatChannelCapacity::System, ChatChannelOrigin::Import, [[ChatChannelChange::Imported, ['renamed' => $renamed, 'madePrivate' => $private]]], []);
 
-        return ['key' => $channel->key, 'action' => $action, 'name' => $name, 'reason' => $renamed ? 'name_changed' : null];
+        return ['key' => $channel->key, 'action' => $action, 'name' => $name, 'reason' => $renamed ? 'name_changed' : null, 'madePrivate' => $private];
     }
 
     /**

@@ -363,6 +363,7 @@ chat:
   channel_description: 'Descrição (opcional)'
   channel_private: 'Canal privado'
   channel_private_hint: 'Só os membros veem um canal privado; qualquer pessoa do espaço pode encontrar um público.'
+  channel_private_required: 'Aqui não são permitidos canais públicos: este canal será privado.'
   channel_add_people: 'Adicionar pessoas'
   channel_add_groups: 'Adicionar grupos'
   channel_add: 'Adicionar'
@@ -400,6 +401,8 @@ chat:
   channel_error_description_length: 'A descrição é demasiado longa.'
   channel_error_scope_required: 'Escolha onde criar o canal.'
   channel_error_rate_limited: 'Demasiados pedidos: aguarde um momento.'
+  channel_error_visibility_forbidden: 'Neste espaço não são permitidos canais públicos.'
+  channel_error_not_member: 'Saiu deste canal; volte a juntar-se a ele em Explorar.'
   channel_read_only: 'Este canal é só de leitura.'
   # 2.21 (spec 010): Explore channels and join.
   channel_explore: 'Explorar canais'

@@ -363,6 +363,7 @@ chat:
   channel_description: 'Beschrijving (optioneel)'
   channel_private: 'Privékanaal'
   channel_private_hint: 'Alleen leden zien een privékanaal; iedereen in de werkruimte kan een openbaar kanaal vinden.'
+  channel_private_required: 'Openbare kanalen zijn hier niet toegestaan: dit kanaal wordt privé.'
   channel_add_people: 'Personen toevoegen'
   channel_add_groups: 'Groepen toevoegen'
   channel_add: 'Toevoegen'
@@ -400,6 +401,8 @@ chat:
   channel_error_description_length: 'De beschrijving is te lang.'
   channel_error_scope_required: 'Kies waar het kanaal wordt aangemaakt.'
   channel_error_rate_limited: 'Te veel verzoeken: wacht even.'
+  channel_error_visibility_forbidden: 'Openbare kanalen zijn in deze ruimte niet toegestaan.'
+  channel_error_not_member: 'Je hebt dit kanaal verlaten; word opnieuw lid via Verkennen.'
   channel_read_only: 'Dit kanaal is alleen-lezen.'
   # 2.21 (spec 010): Explore channels and join.
   channel_explore: 'Kanalen verkennen'

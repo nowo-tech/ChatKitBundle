@@ -195,6 +195,29 @@ describe('ChatKit-owned channels (2.19)', () => {
     expect(part(dialog, 'channel-archive').textContent).not.toBe('');
   });
 
+  it('creates only private channels where the host allows no public one, and keeps them private (2.22)', async () => {
+    const { host } = fakeHost(view({ visibility: 'private', permissions: { manage: true, archive: true, leave: true, addMembers: true, makePublic: false } }));
+    vi.mocked(host.api.channelRead).mockResolvedValueOnce({ scopes: [{ key: 'org:acme', default: true, canCreate: true, canCreatePublic: false }] });
+    const created = await openCreateChannelDialog({ ...host, i18n: { ...i18n, channel_private_required: 'Private only' } }, null, vi.fn());
+    const isPrivate = part(created, 'channel-private') as HTMLInputElement;
+    expect([isPrivate.checked, isPrivate.disabled]).toEqual([true, true]);
+    expect(part(created, 'channel-private-hint').textContent).toBe('Private only');
+    created.remove();
+    const settings = await openChannelSettings(host, 'ch-1', null, vi.fn());
+    await vi.waitFor(() => expect((part(settings, 'channel-private') as HTMLInputElement).disabled).toBe(true));
+    expect((part(settings, 'channel-name') as HTMLInputElement).disabled).toBe(false);
+  });
+
+  it('lets an admin make a private channel public when allowed (2.22)', async () => {
+    const { host } = fakeHost(view({ visibility: 'private', permissions: { manage: true, archive: true, leave: true, addMembers: true, makePublic: true } }));
+    const created = await openCreateChannelDialog(host, null, vi.fn());
+    expect((part(created, 'channel-private') as HTMLInputElement).disabled).toBe(false);
+    created.remove();
+    const settings = await openChannelSettings(host, 'ch-1', null, vi.fn());
+    await vi.waitFor(() => expect((part(settings, 'channel-private') as HTMLInputElement).checked).toBe(true));
+    expect((part(settings, 'channel-private') as HTMLInputElement).disabled).toBe(false);
+  });
+
   describe('Explore channels (2.21)', () => {
     const row = (over: Partial<ExploreChannel> = {}): ExploreChannel => ({
       key: 'chatkit:ch-1',

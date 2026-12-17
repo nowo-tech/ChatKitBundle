@@ -6,7 +6,9 @@ namespace Nowo\ChatKitBundle\Channel;
 
 use LogicException;
 use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelExplorePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelVisibilityPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatGroupSourceInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Doctrine\UnresolvedChatUser;
@@ -118,6 +120,57 @@ final readonly class ChatOwnedChannels
             $this->policy()->scopesOf($user),
             static fn (mixed $scope): bool => is_string($scope) && ChatChannelKey::isValid($scope),
         )));
+    }
+
+    /**
+     * 2.22: the scopes whose public channels the person may find, open and join now: scopesOf(), narrowed by the
+     * optional ChatChannelExplorePolicyInterface (only scopes that are also in scopesOf() are kept).
+     *
+     * @param ChatUserInterface $user The person
+     *
+     * @return list<string> Scope keys
+     */
+    public function explorableScopesOf(ChatUserInterface $user): array
+    {
+        $scopes = $this->scopesOf($user);
+        $policy = $this->policy;
+        if ($scopes === [] || !$policy instanceof ChatChannelExplorePolicyInterface) {
+            return $scopes;
+        }
+
+        return $this->memo->remember('explorable:' . $this->userKey($user), static function () use ($policy, $user, $scopes): array {
+            $explorable = [];
+            foreach ($policy->explorableScopesOf($user) as $scope) {
+                if (is_string($scope)) {
+                    $explorable[$scope] = true;
+                }
+            }
+
+            return array_values(array_filter($scopes, static fn (string $scope): bool => isset($explorable[$scope])));
+        });
+    }
+
+    /**
+     * 2.22: whether the scope is one of the user's explorable scopes now (explorableScopesOf()).
+     *
+     * @param ChatUserInterface $user The person
+     * @param string $scopeKey The scope
+     */
+    public function isExplorable(ChatUserInterface $user, string $scopeKey): bool
+    {
+        return in_array($scopeKey, $this->explorableScopesOf($user), true);
+    }
+
+    /**
+     * 2.22: whether a channel of the scope may be public (the optional ChatChannelVisibilityPolicyInterface; true
+     * without it). Never memoised.
+     *
+     * @param ChatUserInterface|null $actor Who creates or changes the channel; null for the import
+     * @param string $scopeKey The scope
+     */
+    public function allowsPublic(?ChatUserInterface $actor, string $scopeKey): bool
+    {
+        return !$this->policy instanceof ChatChannelVisibilityPolicyInterface || $this->policy->allowsPublic($actor, $scopeKey);
     }
 
     /**

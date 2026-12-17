@@ -43,7 +43,7 @@ final class ChatChannelsApiTest extends ChannelTestCase
         $this->user('Bea');
         $this->login($ana);
 
-        self::assertSame(['scopes' => [['key' => 'org:acme', 'default' => false, 'canCreate' => true]]], $this->call('GET', '/chat/api/channels/scopes'));
+        self::assertSame(['scopes' => [['key' => 'org:acme', 'default' => false, 'canCreate' => true, 'canCreatePublic' => true]]], $this->call('GET', '/chat/api/channels/scopes'));
         self::assertSame(['Luis', 'Bea'], array_column($this->call('GET', '/chat/api/channels/people?scope=org:acme')['people'], 'name'));
         self::assertSame(['user_group', 'project'], array_column($this->call('GET', '/chat/api/channels/groups?scope=org:acme')['groups'], 'type'));
         self::assertSame(['Any role', 'Developers'], array_column($this->call('GET', '/chat/api/channels/groups?scope=org:acme&parentType=project&parentId=atlas')['groups'], 'label'));
@@ -53,7 +53,7 @@ final class ChatChannelsApiTest extends ChannelTestCase
         $channel = $created['channel'];
         self::assertSame('Design', $channel['name']);
         self::assertSame('admin', $channel['myRole']);
-        self::assertSame(['manage' => true, 'archive' => true, 'leave' => true, 'addMembers' => true], $channel['permissions']);
+        self::assertSame(['manage' => true, 'archive' => true, 'leave' => true, 'addMembers' => true, 'makePublic' => true], $channel['permissions']);
         self::assertSame(2, $channel['membersCount']);
         self::assertTrue($this->call('POST', '/chat/api/channels', ['name' => 'Design', 'visibility' => 'private', 'members' => ['people' => [['uuid' => $luis->getChatPublicId()]], 'groups' => []]], 200, ['HTTP_IDEMPOTENCY_KEY' => 'create-1'])['replayed']);
         self::assertSame('name_taken', $this->call('POST', '/chat/api/channels', ['name' => 'design'], 409)['error']);

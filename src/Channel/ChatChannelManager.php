@@ -139,6 +139,7 @@ final readonly class ChatChannelManager
 
             throw new ChatChannelActionException($error, 403);
         }
+        $this->assertVisibilityAllowed($actor, $scope, $draft->visibility, $origin);
         if (count($draft->people) + count($draft->groups) > $this->maxRulesPerRequest) {
             throw new ChatChannelActionException('too_many_rules', 422, ['max' => $this->maxRulesPerRequest]);
         }
@@ -216,6 +217,9 @@ final readonly class ChatChannelManager
         if ($name !== null && ChatChannelName::skeleton($name) !== $channel->getNameKey()) {
             $this->assertNameFree($actor, $channel->getScopeKey(), $name, $channel, $origin);
         }
+        if ($visibility !== $channel->getVisibility()) {
+            $this->assertVisibilityAllowed($actor, $channel->getScopeKey(), $visibility, $origin, $channel->getUuid());
+        }
         try {
             [$capacity, $changes] = $this->write(function () use ($actor, &$channel, $name, $description, $visibility, $expectedVersion): array {
                 $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
@@ -240,6 +244,8 @@ final readonly class ChatChannelManager
                     $changes[] = [ChatChannelChange::DescriptionChanged, []];
                 }
                 if ($visibility instanceof ChatChannelVisibility && $visibility !== $channel->getVisibility()) {
+                    // 2.22: asked again under the lock (the host rule may have changed meanwhile).
+                    $this->assertVisibilityAllowed($actor, $channel->getScopeKey(), $visibility, null);
                     $old = $channel->getVisibility();
                     $channel->changeVisibility($visibility, $now);
                     $this->line($channel, $actor, $capacity, $visibility === ChatChannelVisibility::Private ? 'private' : 'public', [], $now);
@@ -384,6 +390,22 @@ final readonly class ChatChannelManager
         $this->after($channel, $actor, ChatChannelCapacity::Member, $origin, [[ChatChannelChange::Joined, $this->ruleDetails($rule)]], $before);
 
         return [$channel, false];
+    }
+
+    /**
+     * 2.22: a public channel needs the host's ChatChannelVisibilityPolicyInterface::allowsPublic() (403
+     * `visibility_forbidden`, audited when an origin is given). Private is always allowed.
+     */
+    private function assertVisibilityAllowed(ChatUserInterface $actor, string $scope, ?ChatChannelVisibility $visibility, ?ChatChannelOrigin $origin, ?string $channelUuid = null): void
+    {
+        if ($visibility !== ChatChannelVisibility::Public || $this->owned->allowsPublic($actor, $scope)) {
+            return;
+        }
+        if ($origin instanceof ChatChannelOrigin) {
+            $this->denied('visibility_forbidden', $actor, $channelUuid, $scope, $origin);
+        }
+
+        throw new ChatChannelActionException('visibility_forbidden', 403);
     }
 
     /**

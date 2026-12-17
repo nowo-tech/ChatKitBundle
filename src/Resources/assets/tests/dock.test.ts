@@ -141,7 +141,7 @@ describe('ChatDock', () => {
   });
 
   it('2.19: offers Create channel, opens it from ?new=channel, and the channel settings of an owned channel', async () => {
-    const channels = { canCreate: true, endpoints: { scopes: '/s', create: '/c', people: '/p', groups: '/g', channel: '/ch/__uuid__', archive: '/a', leave: '/l', members: '/m', member: '/m/__rule__', role: '/r' } };
+    const channels = { canCreate: true, endpoints: { scopes: '/s', create: '/c', people: '/p', groups: '/g', channel: '/ch/__uuid__', archive: '/a', leave: '/l', members: '/m', member: '/m/__rule__', role: '/r', explore: '/e', join: '/j/__uuid__' } };
     openCreateChannelDialog.mockImplementation(async (_host: unknown, _returnTo: unknown, done: (channel: { conversationUuid: string }) => void) => {
       done({ conversationUuid: 'own' });
       return document.createElement('dialog');

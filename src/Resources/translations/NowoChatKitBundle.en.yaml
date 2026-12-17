@@ -363,6 +363,7 @@ chat:
   channel_description: 'Description (optional)'
   channel_private: 'Private channel'
   channel_private_hint: 'Only members see a private channel; anyone in the workspace can find a public one.'
+  channel_private_required: 'Public channels are not allowed here: this channel will be private.'
   channel_add_people: 'Add people'
   channel_add_groups: 'Add groups'
   channel_add: 'Add'
@@ -400,6 +401,8 @@ chat:
   channel_error_description_length: 'The description is too long.'
   channel_error_scope_required: 'Choose where to create the channel.'
   channel_error_rate_limited: 'Too many requests: wait a moment.'
+  channel_error_visibility_forbidden: 'Public channels are not allowed in this space.'
+  channel_error_not_member: 'You left this channel; join it again from Explore.'
   channel_read_only: 'This channel is read only.'
   # 2.21 (spec 010): Explore channels and join.
   channel_explore: 'Explore channels'
