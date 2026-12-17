@@ -151,6 +151,16 @@ final class ChatClientApiChannelExploreTest extends ChannelTestCase
         $lobby = self::decode($created)['channel'];
         self::assertFalse($lobby['permissions']['makePublic']);
         self::assertError($this->call('PATCH', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme', json_encode(['visibility' => 'public'], JSON_THROW_ON_ERROR)), 403, 'visibility_forbidden');
+        // 2.22.1: the PATCH is all or nothing — a rename sent with a refused visibility is not saved either, and
+        // visibility_forbidden carries no details (assertError compares the whole body).
+        self::assertError($this->call('PATCH', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme', json_encode(['name' => 'Lobby two', 'description' => 'New', 'visibility' => 'public'], JSON_THROW_ON_ERROR)), 403, 'visibility_forbidden');
+        $kept = $this->ok('GET', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme')['channel'];
+        self::assertSame(['Lobby', null, 'private', $lobby['version']], [$kept['name'], $kept['description'], $kept['visibility'], $kept['version']]);
+        // makePublic on a channel that is already public: the same as manage, whatever the host rule.
+        $opsPermissions = $this->ok('GET', '/api/chat/v1/channels/' . $ops->getUuid(), 'Ana', 'org:acme')['channel']['permissions'];
+        self::assertSame([true, true], [$opsPermissions['manage'], $opsPermissions['makePublic']]);
+        $beaPermissions = $this->ok('GET', '/api/chat/v1/channels/' . $ops->getUuid(), 'Bea', 'org:acme')['channel']['permissions'];
+        self::assertSame([false, false], [$beaPermissions['manage'], $beaPermissions['makePublic']]);
         $policy->privateOnly = [];
         self::assertTrue($this->ok('GET', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme')['channel']['permissions']['makePublic']);
         self::assertSame('public', $this->ok('PATCH', '/api/chat/v1/channels/' . $lobby['uuid'], 'Bea', 'org:acme', json_encode(['visibility' => 'public'], JSON_THROW_ON_ERROR))['channel']['visibility']);

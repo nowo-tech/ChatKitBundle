@@ -659,6 +659,10 @@ paths:
     post:
       operationId: channelCreate
       summary: Creates a ChatKit-owned channel (2.19, chat:write; me.features.channelCreate; 2.22 403 visibility_forbidden for a public channel where the host allows none)
+      description: >-
+        visibility defaults to public: a body without visibility in a scope where the host allows no public channel
+        (canCreatePublic false in GET /channels/scopes) answers 403 visibility_forbidden, with no details and nothing
+        written; send visibility private there.
       parameters:
         - $ref: '#/components/parameters/Context'
         - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -739,6 +743,9 @@ paths:
     get:
       operationId: channel
       summary: The channel settings and the permissions of the caller (2.19)
+      description: >-
+        A member always opens their channel, whatever its scope and the host's explorable scopes (2.22). Only someone
+        who is not a member gets the audited 404 not_found for a public channel outside their explorable scopes.
       parameters:
         - $ref: '#/components/parameters/Context'
         - { $ref: '#/components/parameters/ChannelUuid' }
@@ -753,6 +760,11 @@ paths:
     patch:
       operationId: channelUpdate
       summary: Renames, describes or changes the visibility (2.19, admins and moderators; a stale version is 409 channel_conflict)
+      description: >-
+        All or nothing: a refused PATCH saves none of its fields. 2.22.1: a PATCH that renames or describes the channel
+        and also asks for visibility public where the host allows no public channel answers 403 visibility_forbidden
+        and the name and description stay as they were (no line, no event, same version). visibility_forbidden carries
+        no details. Sending the visibility the channel already has asks nothing and is never refused for it.
       parameters:
         - $ref: '#/components/parameters/Context'
         - { $ref: '#/components/parameters/ChannelUuid' }
@@ -1472,7 +1484,7 @@ components:
             archive: { type: boolean }
             leave: { type: boolean }
             addMembers: { type: boolean }
-            makePublic: { type: boolean, description: '2.22: the visibility may be set to public (false where the host allows no public channel; PATCH to public answers 403 visibility_forbidden).' }
+            makePublic: { type: boolean, description: '2.22: the caller may set the visibility to public now. Only meaningful on a private channel: false where the host allows no public channel in its scope (PATCH to public answers 403 visibility_forbidden). On a channel that is already public it equals manage, whatever the host rule: keeping it public asks nothing.' }
     ChannelCreate:
       type: object
       required: [name]

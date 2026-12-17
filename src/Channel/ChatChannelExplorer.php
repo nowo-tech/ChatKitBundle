@@ -263,11 +263,12 @@ final readonly class ChatChannelExplorer
                 'membersCount'       => $count['count'],
                 'membersCountCapped' => $count['capped'],
                 'joined'             => $joined,
-                'canJoin'            => !$joined && !$row->isPrivate() && !$row->isArchived() && isset($explorable[$row->getScopeKey()]) && $reachable,
-                'uuid'               => $row->getUuid(),
-                'conversationUuid'   => $row->getConversation()->getUuid(),
-                'visibility'         => $row->getVisibility()->value,
-                'archived'           => $row->isArchived(),
+                'canJoin'            => !$joined && !$row->isPrivate() && !$row->isArchived() && isset($explorable[$row->getScopeKey()]) && $reachable
+                    && $this->owned->owns($row->getKey()),
+                'uuid'             => $row->getUuid(),
+                'conversationUuid' => $row->getConversation()->getUuid(),
+                'visibility'       => $row->getVisibility()->value,
+                'archived'         => $row->isArchived(),
             ];
         }
 
