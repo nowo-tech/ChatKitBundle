@@ -33,6 +33,7 @@ its first message; this spec assumes it everywhere).
 - [Client API v1](#client-api-v1)
 - [MCP exposure](#mcp-exposure)
 - [Explore / join (2.21)](#explore--join-221)
+- [Explorable scopes and visibility by scope (2.22)](#explorable-scopes-and-visibility-by-scope-222)
 - [Conversation header slot (later)](#conversation-header-slot-later)
 - [Privacy (GDPR)](#privacy-gdpr)
 - [Delivery plan](#delivery-plan)
@@ -625,6 +626,36 @@ budgets, same events (`origin: mcp`). Recommended Beacon tools: `chat_channel_li
   offered with it). `channel.join` also needs the person to be reachable now.
 - Web: a dialog (dock button next to *New message*, `?browse=channels`), no separate page.
 
+## Explorable scopes and visibility by scope (2.22)
+
+Host request CK-EXPLORE-SCOPES (2026-12-17): a scope that spans every tenant (e.g. `instance`) must keep the channels
+people are already members of, while nobody outside a chosen group finds or joins its public channels, and its
+channels stay private unless the host allows otherwise. `scopesOf()` alone cannot express it: it also decides
+membership.
+
+- **`ChatChannelExplorePolicyInterface::explorableScopesOf(ChatUserInterface): list<string>`** (optional; the policy
+  service implements it). Default: `scopesOf()`. Only scopes also in `scopesOf()` are kept.
+  - *Explore* (web, client API, MCP) lists public channels only of these scopes; the person's own channels are listed
+    whatever their scope (as before, private and archived ones included).
+  - `channel.join` and the `channel.see` rule for non-members of a public channel use these scopes: a public channel
+    outside them answers the same `404 not_found` as an out-of-scope one (join and look-up, never `403`), and the join
+    asks again under the channel row lock.
+  - Membership, reading, writing, recipients, counts, moderators and the creation scopes keep using `scopesOf()`.
+- **`ChatChannelVisibilityPolicyInterface::allowsPublic(?ChatUserInterface $actor, string $scopeKey): bool`**
+  (optional; default `true`). Asked when a channel is created public, when a channel is made public (again under the
+  lock) and on import (`$actor` null). Refusal: `403 visibility_forbidden` (web, client API and facade; audited with
+  `ChatChannelDeniedEvent`). Making a channel private is never refused; existing public channels stay public until
+  changed. Exposed as `canCreatePublic` per scope (`GET channels/scopes`, web and client API) and
+  `permissions.makePublic` on the `channel` object; the dock checks and locks *Private* when public is not allowed.
+- **Import:** a public channel of a scope that may not hold public channels is imported private and reported
+  (`madePrivate`, and "N made private" in `nowo:chat:channels:import`); the import source can also hand a channel in as
+  private itself. A re-run skips what ChatKit holds.
+- Worker mode: `explorableScopesOf()` is memoised on the main request only (and asked once per Explore page);
+  `allowsPublic()` is never memoised.
+- Audit ZMI (2.22): a port that throws denies (no explorable scope / private only, class names logged); the
+  under-lock refusal is audited; unarchiving a public channel where the person may no longer make it public brings it
+  back private; decorators of the policy must forward both interfaces.
+
 ## Conversation header slot (later)
 
 Beacon asks for a per-conversation host action provider `(conversation, viewer) -> {key, label, icon, url, dialog}`,
@@ -684,9 +715,10 @@ ETAs are estimates from 2026-12-15 (each phase: build, house audit, fixes, draft
 | — | Beacon | Adopt 2.19, alias the policy and group ports, run the import on staging then production, MCP tools, Desktop 1.1 channel screens | from 2026-12-22 |
 | 2 | 2.21.0 | Explore / join (web + API + MCP facade). 2.20.0 shipped the message origin badge instead | 2026-12-24 |
 | 2b | later | Header actions slot (web + API), UiKit 2.84 floor when tagged (not in 2.21; to be scheduled) | — |
-| 3 | 2.22.0 | Part C: named threads (titles, per-channel threads list, close/reopen a thread, API, MCP) | 2026-12-31 |
-| 4 | 2.23.0 | Part D: send with undo (pending messages, delayed Messenger delivery, CLIENTS contract points) | 2027-01-12 |
-| 5 | 2.24.0 | Part B: group conversations (multi-person "New message", DM reach rules, member cap) | 2027-01-19 |
+| 2c | 2.22.0 | Explorable scopes and visibility by scope (CK-EXPLORE-SCOPES, host request 2026-12-17) | 2026-12-18 |
+| 3 | 2.23.0 | Part C: named threads (titles, per-channel threads list, close/reopen a thread, API, MCP) | 2026-12-31 |
+| 4 | 2.24.0 | Part D: send with undo (pending messages, delayed Messenger delivery, CLIENTS contract points) | 2027-01-12 |
+| 5 | 2.25.0 | Part B: group conversations (multi-person "New message", DM reach rules, member cap) | 2027-01-19 |
 
 Part C before D and B because threads already exist and C is the cheapest (the request's own advice). Each phase gets
 its own `specs/NNN-*` folder.

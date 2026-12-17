@@ -192,12 +192,17 @@ export function membersBody(picked: Picked[]): { people: { uuid: string }[]; gro
 export async function openCreateChannelDialog(host: ChannelsHost, returnTo: HTMLElement | null, done: (channel: ChannelView) => void): Promise<HTMLDialogElement> {
   const id = `nowo-chat-channel-new-${Date.now()}`;
   const key = newIdempotencyKey();
-  const scopes = (await host.api.channelRead<{ scopes: { key: string; default: boolean; canCreate: boolean }[] }>(host.endpoints.scopes)).scopes.filter((scope) => scope.canCreate);
-  const scope = scopes.find((item) => item.default)?.key ?? scopes[0]?.key ?? '';
+  const scopes = (await host.api.channelRead<{ scopes: { key: string; default: boolean; canCreate: boolean; canCreatePublic?: boolean }[] }>(host.endpoints.scopes)).scopes.filter((scope) => scope.canCreate);
+  const chosen = scopes.find((item) => item.default) ?? scopes[0];
+  const scope = chosen?.key ?? '';
+  // 2.22: the host may allow only private channels in this scope.
+  const privateOnly = chosen?.canCreatePublic === false;
   const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_create') });
   const name = h('input', { type: 'text', class: 'nowo-chat-channel__name', id: `${id}-name`, required: true, maxlength: 60, autocomplete: 'off', 'data-part': 'channel-name' });
   const description = h('textarea', { class: 'nowo-chat-channel__description', id: `${id}-description`, rows: 2, maxlength: 250, 'data-part': 'channel-description' });
   const isPrivate = h('input', { type: 'checkbox', id: `${id}-private`, 'data-part': 'channel-private' });
+  isPrivate.checked = privateOnly;
+  isPrivate.disabled = privateOnly;
   const picker = memberPicker(host, { scope }, id);
   const status = h('p', { class: 'nowo-chat-channel__status', role: 'status', 'data-part': 'channel-status' });
   const create = h('button', { type: 'submit', class: 'nowo-chat-channel__submit', 'data-part': 'channel-create', text: t(host.i18n, 'channel_create_submit') });
@@ -210,7 +215,7 @@ export async function openCreateChannelDialog(host: ChannelsHost, returnTo: HTML
       h('label', { class: 'nowo-chat-channel__label', for: name.id, text: t(host.i18n, 'channel_name') }), name,
       h('label', { class: 'nowo-chat-channel__label', for: description.id, text: t(host.i18n, 'channel_description') }), description,
       h('label', { class: 'nowo-chat-channel__toggle', for: isPrivate.id }, isPrivate, h('span', { text: t(host.i18n, 'channel_private') })),
-      h('p', { class: 'nowo-chat-channel__hint', text: t(host.i18n, 'channel_private_hint') }),
+      h('p', { class: 'nowo-chat-channel__hint', 'data-part': 'channel-private-hint', text: t(host.i18n, privateOnly ? 'channel_private_required' : 'channel_private_hint') }),
       picker.element,
       status,
     ),
@@ -334,6 +339,8 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
       // 2.19.1 (audit ZKF-I4): an archived channel's settings are read only (unarchive first).
       field.disabled = !channel.permissions.manage || channel.archived;
     }
+    // 2.22: a private channel stays private where the host allows no public channel.
+    isPrivate.disabled = isPrivate.disabled || (channel.visibility === 'private' && channel.permissions.makePublic === false);
     details.hidden = !channel.permissions.manage && channel.description === null;
     adding.hidden = !channel.permissions.addMembers;
     archive.hidden = !channel.permissions.archive;

@@ -78,12 +78,16 @@ final class ChatChannelsImportCommand extends Command
             }
         } while (count($page) === $batch);
 
-        $counts = [ChatChannelImporter::ADDED => 0, ChatChannelImporter::RENAMED => 0, ChatChannelImporter::SKIPPED => 0, ChatChannelImporter::REFUSED => 0];
+        $counts  = [ChatChannelImporter::ADDED => 0, ChatChannelImporter::RENAMED => 0, ChatChannelImporter::SKIPPED => 0, ChatChannelImporter::REFUSED => 0];
+        $private = 0;
         foreach ($rows as $row) {
             ++$counts[$row['action']];
+            $private += $row['madePrivate'] ? 1 : 0;
         }
-        $io->table(['Key', 'Action', 'Name', 'Reason'], array_map(static fn (array $row): array => [$row['key'], $row['action'], $row['name'] ?? '', $row['reason'] ?? ''], $rows));
+        $io->table(['Key', 'Action', 'Name', 'Reason', 'Made private'], array_map(static fn (array $row): array => [$row['key'], $row['action'], $row['name'] ?? '', $row['reason'] ?? '', $row['madePrivate'] ? 'yes' : ''], $rows));
         $io->writeln(sprintf('%s: %d added, %d renamed, %d skipped, %d refused.', $dryRun ? 'Dry run' : 'Import', $counts[ChatChannelImporter::ADDED], $counts[ChatChannelImporter::RENAMED], $counts[ChatChannelImporter::SKIPPED], $counts[ChatChannelImporter::REFUSED]));
+        // 2.22: public channels of a scope that may not hold public channels (ChatChannelVisibilityPolicyInterface).
+        $io->writeln(sprintf('%d made private (public channels are not allowed in their scope).', $private));
 
         return $counts[ChatChannelImporter::REFUSED] > 0 ? Command::FAILURE : Command::SUCCESS;
     }

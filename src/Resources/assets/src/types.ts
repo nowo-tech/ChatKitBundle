@@ -497,7 +497,8 @@ export interface ChannelView {
   version: number;
   membersCount: number;
   myRole: 'admin' | 'member' | null;
-  permissions: { manage: boolean; archive: boolean; leave: boolean; addMembers: boolean };
+  /** 2.22: `makePublic` (absent before 2.22: treated as allowed). */
+  permissions: { manage: boolean; archive: boolean; leave: boolean; addMembers: boolean; makePublic?: boolean };
 }
 
 /** 2.19: a person in a channel picker or rule. */

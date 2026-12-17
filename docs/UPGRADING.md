@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.22.0](#to-2220)
 - [To 2.21.0](#to-2210)
 - [To 2.20.1](#to-2201)
 - [To 2.20.0](#to-2200)
@@ -134,6 +135,35 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.22.0
+
+From **2.21.x**. A minor release (host request CK-EXPLORE-SCOPES). **No schema change**, no new configuration key and
+nothing changes until your channel policy implements one of the two new optional interfaces.
+
+- **Explorable scopes (optional):** implement `ChatChannelExplorePolicyInterface::explorableScopesOf()` on your
+  `channels.policy` service. Public channels outside these scopes are no longer listed in *Explore*, joined or opened by
+  non-members (`404`); members keep them, because `scopesOf()` still decides membership.
+- **Where channels may be public (optional):** implement `ChatChannelVisibilityPolicyInterface::allowsPublic()`. Creating
+  a public channel or making one public where it says no answers `403 visibility_forbidden`; the import makes such
+  channels private (`$actor` is `null` there) and prints "N made private". Channels that are already public stay public
+  until someone changes them.
+- **Clients:** `GET channels/scopes` gains `canCreatePublic`, the `channel` object gains `permissions.makePublic`; new
+  error `403 visibility_forbidden`. The dock already honours both. `ChatChannelImporter::page()` rows gain
+  `madePrivate`.
+- **Unarchive:** a public channel of a scope where `allowsPublic()` now says no for the person comes back private when
+  they unarchive it (a system line and a `visibility_changed` change). Other existing public channels stay public:
+  make them private yourself if needed.
+- **A failing port denies:** if `explorableScopesOf()` throws, nothing public is explorable; if `allowsPublic()` throws,
+  only private channels are allowed (the import makes such channels private and goes on). Only the class names are
+  logged. `allowsPublic()` must accept a `null` actor (the import).
+- **Decorators / proxies** of your `channels.policy` service must implement and forward both optional interfaces;
+  otherwise ChatKit does not see them and keeps the 2.21 behaviour.
+- `ChatChannelsInterface::channelsOf($scope)` has no viewer and ignores explorable scopes: use it in host code only,
+  never in a person-facing tool (use `explore()`).
+- `ChatChannelExplorer`'s constructor no longer takes the voter (it is a service; only code that builds it by hand is
+  affected).
+- If you implement `ChatChannelsInterface` yourself, nothing changes (no new method).
 
 ## To 2.21.0
 

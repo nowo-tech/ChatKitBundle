@@ -676,10 +676,10 @@ but may not change.
 
 | Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
 |-------|-------|--------|---------|
-| `GET channels/scopes` | `chat:read` | `{scopes: [{key, default, canCreate}]}` (only scopes of the context) | — |
-| `POST channels` (`Idempotency-Key` required) | `chat:write` | `201 {channel, replayed: false}`; replay `200 {…, replayed: true}` (2.19.1: `404` once the creator can no longer see the channel) | `400 idempotency_key_required` / `idempotency_key_invalid`, `403 insufficient_scope` / `create_forbidden` / `limit_reached`, `409 name_taken` (`details.similarTo`) / `idempotency_conflict` (in flight), `422 idempotency_mismatch` (same key, other body) / `invalid_body` / `invalid_name` / `description_length` / `invalid_visibility` / `invalid_members` / `invalid_group` / `invalid_role` / `too_many_rules` / `scope_required` (`details.scopes`: the context's scopes only; `403 create_forbidden` when none of them allows a create) / `unknown_member` / `member_not_allowed` |
+| `GET channels/scopes` | `chat:read` | `{scopes: [{key, default, canCreate, canCreatePublic}]}` (only scopes of the context; `canCreatePublic` since 2.22) | — |
+| `POST channels` (`Idempotency-Key` required) | `chat:write` | `201 {channel, replayed: false}`; replay `200 {…, replayed: true}` (2.19.1: `404` once the creator can no longer see the channel) | `400 idempotency_key_required` / `idempotency_key_invalid`, `403 insufficient_scope` / `create_forbidden` / `limit_reached` / `visibility_forbidden` (2.22), `409 name_taken` (`details.similarTo`) / `idempotency_conflict` (in flight), `422 idempotency_mismatch` (same key, other body) / `invalid_body` / `invalid_name` / `description_length` / `invalid_visibility` / `invalid_members` / `invalid_group` / `invalid_role` / `too_many_rules` / `scope_required` (`details.scopes`: the context's scopes only; `403 create_forbidden` when none of them allows a create) / `unknown_member` / `member_not_allowed` |
 | `GET channels/{uuid}` | `chat:read` | `{channel}` | — |
-| `PATCH channels/{uuid}` `{name?, description?, visibility?, version?}` | `chat:write` | `{channel}` | `403 insufficient_scope` / `manage_forbidden`, `409 name_taken` / `channel_conflict` (stale `version`) / `archived` (2.19.1: unarchive first), `422 invalid_*` / `description_length` |
+| `PATCH channels/{uuid}` `{name?, description?, visibility?, version?}` | `chat:write` | `{channel}` | `403 insufficient_scope` / `manage_forbidden` / `visibility_forbidden` (2.22: to public where not allowed), `409 name_taken` / `channel_conflict` (stale `version`) / `archived` (2.19.1: unarchive first), `422 invalid_*` / `description_length` |
 | `POST` / `DELETE channels/{uuid}/archive` | `chat:write` | `{channel}` (archive / unarchive for everyone) | `403 insufficient_scope` / `manage_forbidden` |
 | `POST channels/{uuid}/leave` | `chat:write` | `{ok: true}` | `403 insufficient_scope` / `manage_forbidden` (no rule of their own), `409 last_admin`, `422 leave_through_group` |
 | `GET channels/{uuid}/members?after=&limit=` | `chat:read` | `{rules: [ChannelRule], next}` | — |
@@ -694,6 +694,17 @@ The writes spend the per-token write budget and the person's action budget. Shap
 ### Explore and join (2.21)
 
 Offered with the other channel routes (`me.features.channelExplore`, same value as `channelManagement`).
+
+**2.22 — explorable scopes and the public rule.** When the host narrows the *explorable* scopes, `GET channels` lists
+public channels only of those scopes (the caller's own channels are still listed whatever their scope), and
+`POST channels/{key|uuid}/join` and `GET channels/{uuid}` answer the same audited `404 not_found` for a public channel
+outside them that the caller is not a member of. When the host allows no public channel in a scope, `POST channels`
+with `visibility: public` (the default) and `PATCH channels/{uuid}` to `public` answer **`403 visibility_forbidden`**;
+`GET channels/scopes` says so per scope with `canCreatePublic`, and the `channel` object with `permissions.makePublic`.
+Clients send `visibility: private` where `canCreatePublic` is `false`, and offer no *Make public* when `makePublic` is
+`false`. Row fields and the join answer are unchanged. `DELETE channels/{uuid}/archive` (unarchive) of a public
+channel where the caller may no longer make channels public answers the channel with `visibility: private`: it comes
+back private.
 
 | Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
 |-------|-------|--------|---------|

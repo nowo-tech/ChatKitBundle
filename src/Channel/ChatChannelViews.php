@@ -76,6 +76,8 @@ final readonly class ChatChannelViews
                 'archive'    => $this->voter->decide(ChatChannelVoter::ARCHIVE, $channel, $viewer),
                 'leave'      => $this->voter->decide(ChatChannelVoter::LEAVE, $channel, $viewer),
                 'addMembers' => $manage && !$channel->isArchived(),
+                // 2.22: the visibility may be set to public (already public: true while the actor may manage it).
+                'makePublic' => $manage && (!$channel->isPrivate() || $this->owned->allowsPublic($viewer, $channel->getScopeKey())),
             ],
         ];
     }

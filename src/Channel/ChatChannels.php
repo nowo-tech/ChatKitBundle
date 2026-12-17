@@ -255,7 +255,8 @@ final readonly class ChatChannels implements ChatChannelsInterface
      * @param ChatRequestContext|null $page The page the request comes from (web)
      * @param string|null $clientContext The client API context (client API)
      *
-     * @return array{scopes: list<array{key: string, default: bool, canCreate: bool}>}
+     * @return array{scopes: list<array{key: string, default: bool, canCreate: bool, canCreatePublic: bool}>} 2.22:
+     *                                                                                                        `canCreatePublic` (a create may be public there)
      */
     public function scopes(ChatUserInterface $actor, ?ChatRequestContext $page = null, ?string $clientContext = null): array
     {
@@ -265,7 +266,8 @@ final readonly class ChatChannels implements ChatChannelsInterface
         $default = $this->owned->policy()->defaultScope($actor, $page, $clientContext);
         $scopes  = [];
         foreach ($this->owned->scopesOf($actor) as $scope) {
-            $scopes[] = ['key' => $scope, 'default' => $scope === $default, 'canCreate' => $this->voter->decide(ChatChannelVoter::CREATE, new ChatChannelScope($scope), $actor)];
+            $create   = $this->voter->decide(ChatChannelVoter::CREATE, new ChatChannelScope($scope), $actor);
+            $scopes[] = ['key' => $scope, 'default' => $scope === $default, 'canCreate' => $create, 'canCreatePublic' => $create && $this->owned->allowsPublic($actor, $scope)];
         }
 
         return ['scopes' => $scopes];

@@ -616,7 +616,7 @@ paths:
       parameters:
         - $ref: '#/components/parameters/Context'
       responses:
-        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { scopes: { type: array, items: { type: object, properties: { key: { type: string }, default: { type: boolean }, canCreate: { type: boolean } } } } } } } } }
+        '200': { description: OK, content: { application/json: { schema: { type: object, properties: { scopes: { type: array, items: { type: object, properties: { key: { type: string }, default: { type: boolean }, canCreate: { type: boolean }, canCreatePublic: { type: boolean, description: '2.22: a create may be public here (false: send visibility private; public answers 403 visibility_forbidden).' } } } } } } } } }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
@@ -628,6 +628,8 @@ paths:
       operationId: channelExplore
       summary: Explore channels (2.21, chat:read; me.features.channelExplore)
       description: >-
+        2.22: public channels are listed only of the caller's explorable scopes (host rule); the caller's own channels
+        are listed whatever their scope.
         The public, unarchived ChatKit-owned channels of the caller's scopes in the request context, plus the caller's own
         channels there (private and archived ones: joined true, canJoin false). Private channels are never listed to
         someone who is not a member, moderators included. Ordered by the name's look-alike skeleton, then id. q matches the
@@ -656,7 +658,7 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
     post:
       operationId: channelCreate
-      summary: Creates a ChatKit-owned channel (2.19, chat:write; me.features.channelCreate)
+      summary: Creates a ChatKit-owned channel (2.19, chat:write; me.features.channelCreate; 2.22 403 visibility_forbidden for a public channel where the host allows none)
       parameters:
         - $ref: '#/components/parameters/Context'
         - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -683,6 +685,7 @@ paths:
         nothing written. Private (not a member), archived, out of the request context, unknown and look-alike keys answer
         the same audited 404 not_found, never 403. The answer is the conversation object of GET /conversations/{uuid}.
         A replay (same Idempotency-Key) answers the state now: 409 not_member when the caller left since the first join.
+        2.22: a public channel outside the caller's explorable scopes (host rule) is the same 404 not_found.
       parameters:
         - $ref: '#/components/parameters/Context'
         - { name: channel, in: path, required: true, schema: { type: string, maxLength: 120 }, description: 'The channel uuid (lower-case, as listed) or its URL-encoded key.' }
@@ -1469,6 +1472,7 @@ components:
             archive: { type: boolean }
             leave: { type: boolean }
             addMembers: { type: boolean }
+            makePublic: { type: boolean, description: '2.22: the visibility may be set to public (false where the host allows no public channel; PATCH to public answers 403 visibility_forbidden).' }
     ChannelCreate:
       type: object
       required: [name]

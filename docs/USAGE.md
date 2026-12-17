@@ -1084,6 +1084,12 @@ nowo_chat_kit:
 - **Your own channels in *Explore* (2.21, optional):** implement `ChatChannelDiscoveryInterface::discoverable($user,
   $scope, $query, $cursor, $limit)` and set `channels.discovery_source`. They are listed after ChatKit's channels, scope
   by scope, read only (people join them in your application).
+- **Who finds what, and where channels may be public (2.22, optional):** implement on your `channels.policy` service
+  `ChatChannelExplorePolicyInterface::explorableScopesOf($user)` (the scopes whose public channels the person may find,
+  open and join; a subset of `scopesOf()`, which keeps deciding membership) and / or
+  `ChatChannelVisibilityPolicyInterface::allowsPublic(?$actor, $scope)` (create and *make public* answer `403
+  visibility_forbidden` when it says no; the import makes such channels private and reports how many). Example: a scope
+  shared by every organization keeps its members' channels while only platform managers find and create public ones.
 - **Events:** `ChatChannelChangedEvent` (one per change: `created`, `renamed`, `member_added` …, with the actor's
   reference, their capacity and the origin) and `ChatChannelDeniedEvent` for your audit log.
 - **Import:** `bin/console nowo:chat:channels:import [--dry-run] [--batch=100] [--after-key=…]` moves your channels in

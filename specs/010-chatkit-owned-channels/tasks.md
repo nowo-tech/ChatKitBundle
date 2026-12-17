@@ -1,4 +1,4 @@
-# Tasks: ChatKit-owned channels (part A) — 2.19 / 2.21
+# Tasks: ChatKit-owned channels (part A) — 2.19 / 2.22
 
 Owner answers Q-A-1..Q-A-16: as recommended (2026-12-15). Amendments: [`spec.md`](spec.md#amendments-2026-12-15).
 `[x]` done in the 2.19.0 PR, `[~]` partly done (what is left is listed under the task).
@@ -50,6 +50,14 @@ Owner answers Q-A-1..Q-A-16: as recommended (2026-12-15). Amendments: [`spec.md`
       meanwhile, archived before the lock)
 - [x] T020a `me.features.channelExplore`; OpenAPI; `ChatClientApiWriteEvent::CHANNEL_JOIN`
 - [~] T021 Docs, CHANGELOG (CS, PHPStan, Rector, coverage done; the house audit runs before the tag)
+
+## 2.22.0 — explorable scopes and visibility by scope (CK-EXPLORE-SCOPES)
+
+- [x] T028 `ChatChannelExplorePolicyInterface` (explorable scopes): Explore, `channel.join`, `channel.see` for
+      non-members of public channels; own channels listed whatever their scope; 404 parity; race under the lock
+- [x] T029 `ChatChannelVisibilityPolicyInterface::allowsPublic()`: create, visibility change (under the lock), import
+      (`madePrivate`, "N made private"); `403 visibility_forbidden`; `canCreatePublic`, `permissions.makePublic`; dock
+- [x] T030 Docs (spec, API, OpenAPI, USAGE, CONFIGURATION, SECURITY, UPGRADING, CHANGELOG); tests ×3 layers
 
 ## Later — conversation header slot (not in 2.21; to be scheduled)
 
