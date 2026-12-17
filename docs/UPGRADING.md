@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.23.0](#to-2230)
 - [To 2.22.0](#to-2220)
 - [To 2.21.0](#to-2210)
 - [To 2.20.1](#to-2201)
@@ -135,6 +136,18 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.23.0
+
+From **2.22.x**. A minor release (spec 010). **No schema change** and no new configuration.
+
+- `ChatChannelsInterface` gains `channelRefsFor(ChatUserInterface $user): list<ChatChannelRef>`. If you implement the
+  interface yourself (instead of using ChatKit's service through it), add the method — better, decorate ChatKit's
+  service: the interface is implemented by ChatKit and may gain methods in minor versions.
+- `channelRefsFor()` and `channelsFor()` are for host code: they list every scope of the person, with no client
+  context filter.
+- Optional: a sidebar that lists the person's channels on every page load can switch from `channelsFor()` to
+  `channelRefsFor()` (same channels, constant query count, no member count or permissions).
 
 ## To 2.22.0
 
