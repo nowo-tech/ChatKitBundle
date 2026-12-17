@@ -21,6 +21,7 @@ use Nowo\ChatKitBundle\Attachment\ChatSharedFiles;
 use Nowo\ChatKitBundle\Attachment\Message\RemoveChatAttachmentObjects;
 use Nowo\ChatKitBundle\Attachment\Message\ScanChatAttachment;
 use Nowo\ChatKitBundle\Attachment\StorageKitChatAttachmentStorage;
+use Nowo\ChatKitBundle\Channel\ChatChannelExplorer;
 use Nowo\ChatKitBundle\Channel\ChatChannelImporter;
 use Nowo\ChatKitBundle\Channel\ChatChannelManager;
 use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
@@ -660,7 +661,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      * resolver decorates the channel port (owned prefix first) and the host's policy, group source and import source are
      * wired in.
      *
-     * @param array{enabled: bool, key_prefix: string, policy: string|null, group_source: string|null, import_source: string|null, max_rules_per_request: int} $channels The processed `channels` options
+     * @param array{enabled: bool, key_prefix: string, policy: string|null, group_source: string|null, import_source: string|null, discovery_source: string|null, max_rules_per_request: int} $channels The processed `channels` options
      */
     private function registerChannels(ContainerBuilder $container, array $channels): void
     {
@@ -676,6 +677,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             ->setArgument('$maxRulesPerRequest', $channels['max_rules_per_request']);
         $container->getDefinition(ChatChannelImporter::class)
             ->setArgument('$source', $channels['import_source'] === null ? null : new Reference($channels['import_source']));
+        $container->getDefinition(ChatChannelExplorer::class)
+            ->setArgument('$discovery', $channels['discovery_source'] === null ? null : new Reference($channels['discovery_source']));
         if ($channels['enabled']) {
             $container->register(ChatChannelResolver::class, ChatChannelResolver::class)
                 ->setDecoratedService(ChatChannelPort::class)

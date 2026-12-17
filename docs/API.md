@@ -689,8 +689,36 @@ but may not change.
 | `GET channels/people?scope=\|channel=&q=` | `chat:read` | `{people: [{uuid, name, initials, avatarUrl}]}` (host-owned `peopleFor()`) | `403 manage_forbidden` (with `channel=`) |
 | `GET channels/groups?scope=\|channel=&q=&parentType=&parentId=` | `chat:read` | `{groups: [ChatGroupView]}` (project, then its roles) | `403 manage_forbidden` (with `channel=`), `422 invalid_group` |
 
-The writes spend the per-token write budget and the person's action budget. Explore and join (`GET channels`,
-`POST channels/{key|uuid}/join`) come in 2.20. Shapes: `docs/openapi/chat-client-v1.yaml`.
+The writes spend the per-token write budget and the person's action budget. Shapes: `docs/openapi/chat-client-v1.yaml`.
+
+### Explore and join (2.21)
+
+Offered with the other channel routes (`me.features.channelExplore`, same value as `channelManagement`).
+
+| Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
+|-------|-------|--------|---------|
+| `GET channels?q=&cursor=&limit=` | `chat:read` | `{channels: [{key, name, description, membersCount, joined, canJoin, uuid, conversationUuid, visibility, archived}], nextCursor}` | `400 invalid_cursor` |
+| `POST channels/{key\|uuid}/join` (`Idempotency-Key` required) | `chat:write` | `{conversation}` (the object of `GET conversations/{uuid}`) | `400 idempotency_key_required` / `idempotency_key_invalid`, `403 insufficient_scope`, `422 idempotency_mismatch` |
+
+- **Which channels.** The public, unarchived ChatKit-owned channels of the caller's scopes in the request's context,
+  plus the caller's own channels there, private and archived ones included (`joined: true`, `canJoin: false`). A
+  private channel is never listed to someone who is not a member, moderators included. Host channels are listed only
+  when the host implements the optional `ChatChannelDiscoveryInterface`: after ChatKit's, read only (`canJoin: false`,
+  `uuid: null`).
+- **Order, search, pages.** By the name's look-alike skeleton, then id. `q` (at most 100 characters) matches the name
+  and the description on the same skeleton (case, accents, separators and homoglyphs folded: `design` finds a
+  description written `dеsign` with a Cyrillic `е`). `limit` 1–50 (default 50). A page reads at most 500 channels, so
+  it may hold fewer rows than `limit`, or none, with a `nextCursor`: follow it until it is `null`.
+- **`membersCount`** counts the people who read the channel now (reachable, in its scope, groups resolved through the
+  host). **`canJoin`** is the `channel.join` decision: public, unarchived, in one of the caller's scopes, not a member
+  yet, reachable.
+- **Join.** The channel is named by its uuid or by its URL-encoded key (`channel%3A<uuid>`); Desktop uses the uuid.
+  Already a member (in person or through a group): the same answer, nothing written. Private (not a member), archived,
+  out of the context, unknown and look-alike keys (`CHANNEL:…`, a trailing space) answer the same audited `404
+  not_found`, never `403`. A retry with the same `Idempotency-Key` (scoped to the token and the channel) replays; two
+  joins racing on the same channel are serialised on the channel row (a lock timeout answers `409 CONFLICT_001` with
+  `Retry-After`, as every write). A join writes a "joined" system line, dispatches `ChatChannelChangedEvent` (`joined`,
+  origin `client_api`) and `ChatClientApiWriteEvent` (`channel_join`, `replayed` on a replay or a no-op).
 
 ## Message origin (2.20)
 

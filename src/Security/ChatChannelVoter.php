@@ -24,7 +24,7 @@ use function in_array;
  * |-----------|------------|
  * | CREATE (subject ChatChannelScope) | channels on, scope ∈ scopesOf(user), ChatChannelPolicyInterface::canCreate() allowed |
  * | SEE | a member; anyone in scope for a public channel; the scope's moderator |
- * | JOIN | public, not archived, in scope, not a member yet |
+ * | JOIN | public, not archived, in scope, not a member yet, reachable (2.21) |
  * | LEAVE | a person rule names the user |
  * | MANAGE, ARCHIVE | an admin who is still a member in scope; the scope's moderator |
  *
@@ -89,8 +89,9 @@ final class ChatChannelVoter extends Voter
         return match ($attribute) {
             self::SEE => $membership instanceof ChatChannelRule || (!$subject->isPrivate() && $this->channels->inScope($user, $subject->getScopeKey()))
                 || $this->channels->isModerator($user, $subject),
+            // 2.21: also reachable now (a person the host made unreachable cannot join).
             self::JOIN => !$membership instanceof ChatChannelRule && !$subject->isPrivate() && !$subject->isArchived()
-                && $this->channels->inScope($user, $subject->getScopeKey()),
+                && $this->channels->inScope($user, $subject->getScopeKey()) && $this->channels->isReachable($user),
             self::LEAVE => $membership instanceof ChatChannelRule && $membership->isPerson(),
             default     => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $this->channels->isModerator($user, $subject), // MANAGE, ARCHIVE
         };

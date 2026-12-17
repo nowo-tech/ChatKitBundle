@@ -353,6 +353,8 @@ chat:
     removed_moderator: 'Een moderator heeft een lid verwijderd'
     role: '%actor% heeft de rol van een lid gewijzigd'
     role_moderator: 'Een moderator heeft de rol van een lid gewijzigd'
+    # 2.21 (Explore / join).
+    joined: '%actor% is lid geworden van het kanaal'
   system_line_unknown: 'Kanaalwijziging'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Kanaal aanmaken'
@@ -399,6 +401,18 @@ chat:
   channel_error_scope_required: 'Kies waar het kanaal wordt aangemaakt.'
   channel_error_rate_limited: 'Te veel verzoeken: wacht even.'
   channel_read_only: 'Dit kanaal is alleen-lezen.'
+  # 2.21 (spec 010): Explore channels and join.
+  channel_explore: 'Kanalen verkennen'
+  channel_explore_search: 'Kanalen zoeken'
+  channel_explore_empty: 'Geen kanalen gevonden.'
+  channel_explore_more: 'Meer tonen'
+  channel_join: 'Deelnemen'
+  channel_open: 'Openen'
+  channel_joined: 'Lid'
+  channel_members_count: 'Leden: %count%'
+  channel_archived_badge: 'Gearchiveerd'
+  channel_private_badge: 'Privé'
+  channel_joining: 'Bezig met deelnemen…'
   mute: 'Gesprek dempen'
   unmute: 'Dempen opheffen'
   muted: 'Gedempt'

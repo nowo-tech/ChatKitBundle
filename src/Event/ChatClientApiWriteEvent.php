@@ -30,6 +30,9 @@ final class ChatClientApiWriteEvent extends Event
     public const string CLOSE  = 'close';
     public const string REOPEN = 'reopen';
 
+    /** 2.21: `POST channels/{key}/join` (`conversationUuid` is the channel's conversation; `messageUuid` is null). */
+    public const string CHANNEL_JOIN = 'channel_join';
+
     /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)

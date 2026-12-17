@@ -88,6 +88,7 @@ final class ConfigurationTest extends TestCase
                 'policy'                => null,
                 'group_source'          => null,
                 'import_source'         => null,
+                'discovery_source'      => null,
                 'max_rules_per_request' => 50,
             ],
             'limits' => [

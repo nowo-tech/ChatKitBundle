@@ -1,4 +1,4 @@
-# Feature specification: ChatKit-owned channels (part A) — 2.19 / 2.20
+# Feature specification: ChatKit-owned channels (part A) — 2.19 / 2.21
 
 **Package**: `nowo-tech/chat-kit-bundle`
 **Status**: 2.19.0 in progress (phase 1: model, lifecycle, web UI, client API v1, facade, import). Owner questions
@@ -32,8 +32,8 @@ its first message; this spec assumes it everywhere).
 - [Web UI flows](#web-ui-flows)
 - [Client API v1](#client-api-v1)
 - [MCP exposure](#mcp-exposure)
-- [Explore / join (2.20)](#explore--join-220)
-- [Conversation header slot (2.20)](#conversation-header-slot-220)
+- [Explore / join (2.21)](#explore--join-221)
+- [Conversation header slot (later)](#conversation-header-slot-later)
 - [Privacy (GDPR)](#privacy-gdpr)
 - [Delivery plan](#delivery-plan)
 - [Success criteria](#success-criteria)
@@ -62,7 +62,7 @@ spec.
 - `ChatGroupSourceInterface::describe()` hides group labels from a viewer who cannot see the project (the rule shows
   as "Group not visible to you").
 - Every URL handed to the browser is built from named routes.
-- Private channels never appear in Explore (2.20).
+- Private channels never appear in Explore (2.21).
 
 **D — data and import.**
 
@@ -76,7 +76,7 @@ spec.
 
 **E — UI and facade.**
 
-- `?new=channel` opens *Create channel*; `?browse=channels` is reserved for 2.20.
+- `?new=channel` opens *Create channel*; `?browse=channels` opens *Explore channels* (2.21).
 - *Channel settings* and *Add members* sit in the conversation window header (2.19); the add-members flow has the
   project → role step.
 - `ChatChannelsInterface` also offers `channelsOf(scope, limit)` and `canWrite(user, channelUuid)`.
@@ -167,9 +167,9 @@ Read from the code at `v2.17.0` + the 2.18.0 draft (PR #166):
   look-alike of an existing name.
 - **US-06 (P1)**: Beacon Desktop (token with `chat:read` + `chat:write`) does US-01..US-04 through the client API v1,
   retries a create with the same `Idempotency-Key` and gets the same channel back.
-- **US-07 (P2, 2.20)**: a person opens *Explore channels*, finds a public channel of their organisation and joins it;
+- **US-07 (P2, 2.21)**: a person opens *Explore channels*, finds a public channel of their organisation and joins it;
   private channels they cannot see are never listed, in the web or the API.
-- **US-08 (P2, 2.20)**: the conversation header shows host actions (for example *Open project*, *Start call*) that the
+- **US-08 (P2, later)**: the conversation header shows host actions (for example *Open project*, *Start call*) that the
   host's provider returns for this viewer.
 - **US-09 (P1)**: a host that keeps its own `ChatChannelSourceInterface` and never enables `channels` sees no change.
 - **US-10 (P2)**: a moderator who is not a member archives a private channel that broke the rules, without being able
@@ -427,7 +427,7 @@ the last admin, which leaves the channel admin-less until they promote someone).
 - Changes post one system line per request ("*Ana added Luis and Design*"), drop the realtime recipient cache after
   commit, and dispatch one `ChatChannelChangedEvent(member_added | member_removed | role_changed)` per rule.
 
-### Join (2.20)
+### Join (2.21)
 
 A person in the scope joins a public, unarchived channel: a person rule with role `member`. Already a member → no-op
 (`joined: true`). Private, archived, out of scope or unknown → `404` (never `403`).
@@ -523,9 +523,9 @@ locales, Modern Web Guidance (dialogs, combobox, menus), UiKit form actions prim
 5. **Leave** confirmation dialog; errors `last_admin` (with "Make someone admin" shortcut) and `leave_through_group`
    (with "Close it for me instead").
 6. **System lines** for every change, rendered per reader in their locale.
-7. **Explore channels** (2.20): sidebar link and page/dialog with search, cursor paging, rows `#name`, description,
+7. **Explore channels** (2.21): sidebar link and page/dialog with search, cursor paging, rows `#name`, description,
    member count, **Join** / **Open**.
-8. **Header actions slot** (2.20): see below.
+8. **Header actions slot** (later, not in 2.21): see below.
 
 ## Client API v1
 
@@ -546,8 +546,8 @@ All routes below need `client_api.writes: true` and `channels.enabled: true` (el
 | `PATCH conversations/{uuid}/channel/members/{ruleId}` | `{role: "admin" \| "member"}` | `{rule}` |
 | `DELETE conversations/{uuid}/channel/members/{ruleId}` | — | `{ok: true}` |
 | `GET channels/groups?q=&limit=` | — | `{groups: [ChatGroupView]}` (picker; `canAssign` filtered) |
-| `GET channels?q=&cursor=` (2.20) | — | see [Explore / join](#explore--join-220) |
-| `POST channels/{key}/join` (2.20) | **`Idempotency-Key` required** | `{conversation}` |
+| `GET channels?q=&cursor=` (2.21) | — | see [Explore / join](#explore--join-221) |
+| `POST channels/{key}/join` (2.21) | **`Idempotency-Key` required** | `{conversation}` |
 
 `channel` object: `{uuid, key, name, description, visibility, archived, archivedAt, archivedBy: {name}|{moderator: true}|null,
 scope, version, membersCount, myRole: "admin"|"member"|null, permissions: {manage, archive, leave, addMembers}}`.
@@ -567,8 +567,8 @@ for ChatKit-owned channels (null otherwise) and keeps `webUrl` (2.18).
 | 429 | `rate_limited` + `Retry-After` | budgets |
 
 **`me.features`** (2.19): `channelManagement: bool` (true when `channels.enabled`, writes on, and the token holds
-`chat:write`; Q-A-1 on the key name), `channelCreate: bool` (the person may create in at least one scope now). 2.20 adds
-`channelExplore` and `headerActions`. `me.channels: {scopes: [{key, label, canCreate}], nameMinLength: 2,
+`chat:write`; Q-A-1 on the key name), `channelCreate: bool` (the person may create in at least one scope now). 2.21 adds
+`channelExplore` (the header slot adds `headerActions` later). `me.channels: {scopes: [{key, label, canCreate}], nameMinLength: 2,
 nameMaxLength: 60, descriptionMaxLength: 250}` so Desktop validates before sending.
 
 OpenAPI (`docs/openapi`) and API.md updated with the parity test, as for every client route.
@@ -584,7 +584,7 @@ budgets, same events (`origin: mcp`). Recommended Beacon tools: `chat_channel_li
 `chat_channel_archive`, `chat_channel_leave`, `chat_channel_members`, `chat_channel_member_add`,
 `chat_channel_member_remove` (Q-A-12 on which ship enabled).
 
-## Explore / join (2.20)
+## Explore / join (2.21)
 
 - `GET channels?q=&cursor=&limit=` (`chat:read`): `{channels: [{key, name, description, membersCount, joined,
   canJoin}], nextCursor}`, ordered by name (`name_key`), at most 50 per page, opaque cursor (2.4 `ChatClientCursor`).
@@ -600,10 +600,27 @@ budgets, same events (`origin: mcp`). Recommended Beacon tools: `chat_channel_li
   key is URL-encoded in the path (`channel%3A<uuid>`); the uuid form `channels/{uuid}/join` is accepted too (Q-A-11).
 - Host-owned channels (`ChatChannelSourceInterface`) are **not** listed: they have no public/private notion. A host
   that wants them in *Explore* implements the optional `ChatChannelDiscoveryInterface::discoverable(user, scope, query,
-  cursor)` companion (2.20, optional; Beacon does not need it).
+  cursor)` companion (2.21, optional; Beacon does not need it).
 - Web: the *Explore channels* page and dialog use the same service (`ChatChannelExplorer`) and the same answer.
 
-## Conversation header slot (2.20)
+**Implementation notes (2.21.0).**
+
+- Rows also carry `uuid`, `conversationUuid`, `visibility` and `archived` (additive: the dock opens a joined channel
+  and marks private / archived rows; Desktop joins by uuid, Q-A-11). The six fields above keep their names and types.
+- `limit` defaults to 50 and is clamped to 1–50; a page reads at most 500 channels, so a filtered page may hold fewer
+  rows than `limit` (or none) with a `nextCursor`; an invalid cursor is `400 invalid_cursor`.
+- `membersCount` uses the same count as the `channel` object (one group-port call per channel that has group rules:
+  `ChatGroupSourceInterface::members()` answers one union per call, so per-channel counts cannot share a call).
+- `ChatChannelDiscoveryInterface::discoverable()` also takes `int $limit`, and its rows (`ChatDiscoveredChannel`) are
+  listed after ChatKit's channels, scope by scope, read only (`canJoin: false`, `uuid: null`): joining a host channel
+  happens in the host. Wired with `channels.discovery_source`.
+- `ChatChannelsInterface::join()` answers `{channel, replayed}` (the `channel` view; MCP tools read the conversation
+  through it); the client API answers `{conversation}` (the object of `GET conversations/{uuid}`).
+- `me.features.channelExplore` has the value of `channelManagement` (Beacon condition 2: every channel route is
+  offered with it). `channel.join` also needs the person to be reachable now.
+- Web: a dialog (dock button next to *New message*, `?browse=channels`), no separate page.
+
+## Conversation header slot (later)
 
 Beacon asks for a per-conversation host action provider `(conversation, viewer) -> {key, label, icon, url, dialog}`,
 rendered escaped by the dock only when present and exposed later as `headerActions` in the client API.
@@ -632,8 +649,8 @@ So:
 - Asked only after `VIEW` passed, never for a 404 conversation; a throwing provider yields no actions (logged).
 - Web: ChatKit maps each action to a UiKit `View\Action` and renders UiKit's `header_slot` partial (escaped, nothing
   when empty) — this is the only UiKit 2.84 dependency, so the ChatKit floor moves to `nowo-tech/ui-kit-bundle:^2.84`
-  in 2.20 once 2.84.0 is tagged. Without 2.84 the dock renders the same markup from ChatKit's own partial (fallback, so
-  2.20 does not wait for UiKit).
+  in the release that ships the slot, once 2.84.0 is tagged. Without 2.84 the dock renders the same markup from ChatKit's
+  own partial (fallback, so the slot does not wait for UiKit).
 - Hosts that already register UiKit header providers can opt in to an adapter
   (`header_actions.uikit_subject_type: 'nowo_chat.conversation'`) that asks the UiKit registry for web pages only;
   its actions are web-only (never in `headerActions`).
@@ -660,10 +677,11 @@ ETAs are estimates from 2026-12-15 (each phase: build, house audit, fixes, draft
 | 1a | 2.19.0 (web) | Data model, ports, voters, events, system lines, import command, **web UI** (create, settings, members, archive, leave), GDPR, docs | 2026-12-21 |
 | 1b | 2.19.0 (API) | Client API v1 channel routes, `me.features.channelManagement`, `ChatChannelsInterface` facade for MCP, OpenAPI | same release, after 1a lands (web first); 2026-12-22 |
 | — | Beacon | Adopt 2.19, alias the policy and group ports, run the import on staging then production, MCP tools, Desktop 1.1 channel screens | from 2026-12-22 |
-| 2 | 2.20.0 | Explore / join (web + API), header actions slot (web + API), UiKit 2.84 floor when tagged | 2026-12-24 |
-| 3 | 2.21.0 | Part C: named threads (titles, per-channel threads list, close/reopen a thread, API, MCP) | 2026-12-31 |
-| 4 | 2.22.0 | Part D: send with undo (pending messages, delayed Messenger delivery, CLIENTS contract points) | 2027-01-12 |
-| 5 | 2.23.0 | Part B: group conversations (multi-person "New message", DM reach rules, member cap) | 2027-01-19 |
+| 2 | 2.21.0 | Explore / join (web + API + MCP facade). 2.20.0 shipped the message origin badge instead | 2026-12-24 |
+| 2b | later | Header actions slot (web + API), UiKit 2.84 floor when tagged (not in 2.21; to be scheduled) | — |
+| 3 | 2.22.0 | Part C: named threads (titles, per-channel threads list, close/reopen a thread, API, MCP) | 2026-12-31 |
+| 4 | 2.23.0 | Part D: send with undo (pending messages, delayed Messenger delivery, CLIENTS contract points) | 2027-01-12 |
+| 5 | 2.24.0 | Part B: group conversations (multi-person "New message", DM reach rules, member cap) | 2027-01-19 |
 
 Part C before D and B because threads already exist and C is the cheapest (the request's own advice). Each phase gets
 its own `specs/NNN-*` folder.

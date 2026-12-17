@@ -1064,7 +1064,7 @@ nowo_chat_kit:
 
 - **Members** are people (with a role: `admin` or `member`) and groups (`ChatGroupSourceInterface`, looked up by exact
   `(type, id)`). A member is whoever passes a person or group rule **now**, is in the channel's scope and is reachable.
-- **Public / private:** a public channel is visible to everyone in its scope (joining it from *Explore* comes in 2.20);
+- **Public / private:** a public channel is visible to everyone in its scope (2.21: they find and join it in *Explore*);
   a private one only to its members. Moderators (`isModerator()`) may manage and archive any channel of their scope but
   never read a private one they are not a member of, and are never named in system lines.
 - **Rules:** names are normalised (2–60 characters, a letter or number, no control or bidi characters, no mixed
@@ -1072,11 +1072,18 @@ nowo_chat_kit:
   while others remain (409 `last_admin`); someone who is a member through a group is told to close the channel
   instead of leaving (422 `leave_through_group`); an archived channel is read-only for everyone.
 - **Web UI:** *Create channel* next to *New message* (and `?new=channel` on any page with the dock), *Channel settings*
-  and *Add members* in the window header of an owned channel.
+  and *Add members* in the window header of an owned channel. 2.21: *Explore channels* next to them (and
+  `?browse=channels`): a search over the public channels of the person's scopes and their own channels (name and
+  description, look-alike spellings folded), a page at a time, with **Join** or **Open** on each row.
 - **Client API v1:** `/channels…` routes when `me.features.channelManagement` is true; an owned channel belongs to the
   context `contextOf()` maps its scope to. See `docs/openapi/chat-client-v1.yaml`.
 - **Host code and MCP tools:** `Nowo\ChatKitBundle\Contract\ChatChannelsInterface` (create, update, archive, leave,
-  rules, `channelsOf($scope)`, `canWrite($user, $channelUuid)`), with the same checks and codes.
+  rules, `channelsOf($scope)`, `canWrite($user, $channelUuid)`; 2.21: `explore($user, $q, $cursor, $limit, $context)`
+  and `join($user, $uuidOrKey, origin: mcp, idempotencyKey: …)`), with the same checks and codes. Recommended agent
+  tools: `explore` and `join` on by default (read tools and a join only add the agent's own person to a public channel).
+- **Your own channels in *Explore* (2.21, optional):** implement `ChatChannelDiscoveryInterface::discoverable($user,
+  $scope, $query, $cursor, $limit)` and set `channels.discovery_source`. They are listed after ChatKit's channels, scope
+  by scope, read only (people join them in your application).
 - **Events:** `ChatChannelChangedEvent` (one per change: `created`, `renamed`, `member_added` …, with the actor's
   reference, their capacity and the origin) and `ChatChannelDeniedEvent` for your audit log.
 - **Import:** `bin/console nowo:chat:channels:import [--dry-run] [--batch=100] [--after-key=…]` moves your channels in

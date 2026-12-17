@@ -37,6 +37,17 @@ final class ChatChannelsOffTest extends DatabaseTestCase
         self::assertSame([], $owned->rowsFor($ana));
         self::assertSame([], $owned->groupsOf($ana, 'org:acme'));
         self::assertSame([], $owned->members(new ChatChannel(ChatConversation::channel('chatkit:x'), 'org:acme', 'X', null, ChatChannelVisibility::Public, $ana, new DateTimeImmutable())));
+        foreach ([
+            static fn (): mixed => $facade->explore($ana),
+            static fn (): mixed => $facade->join($ana, '00000000-0000-4000-8000-000000000000'),
+        ] as $call) {
+            try {
+                $call();
+                self::fail('off');
+            } catch (ChatChannelActionException $refused) {
+                self::assertSame(404, $refused->status);
+            }
+        }
         try {
             $facade->create($ana, new ChatChannelDraft('Ops'));
             self::fail('off');

@@ -32,6 +32,8 @@ final class ChatClientApiChannelsOffTest extends ChannelTestCase
         $features = $this->ok('GET', '/api/chat/v1/me', 'ana-r', 'org:acme')['features'];
         self::assertFalse($features['channelManagement']);
         self::assertFalse($features['channelCreate']);
+        self::assertFalse($features['channelExplore']);
+        self::assertError($this->call('GET', '/api/chat/v1/channels', 'ana-r', 'org:acme'), 404, 'not_found');
         self::assertError($this->call('GET', '/api/chat/v1/channels/scopes', 'ana-r', 'org:acme'), 404, 'not_found');
         self::assertError($this->call('GET', '/api/chat/v1/channels/0190a1b2-0000-7000-8000-000000000000', 'ana-r', 'org:acme'), 404, 'not_found');
     }

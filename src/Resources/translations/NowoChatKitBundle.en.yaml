@@ -353,6 +353,8 @@ chat:
     removed_moderator: 'A moderator removed a member'
     role: '%actor% changed a member''s role'
     role_moderator: 'A moderator changed a member''s role'
+    # 2.21 (Explore / join).
+    joined: '%actor% joined the channel'
   system_line_unknown: 'Channel update'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Create channel'
@@ -399,6 +401,18 @@ chat:
   channel_error_scope_required: 'Choose where to create the channel.'
   channel_error_rate_limited: 'Too many requests: wait a moment.'
   channel_read_only: 'This channel is read only.'
+  # 2.21 (spec 010): Explore channels and join.
+  channel_explore: 'Explore channels'
+  channel_explore_search: 'Search channels'
+  channel_explore_empty: 'No channels found.'
+  channel_explore_more: 'Show more'
+  channel_join: 'Join'
+  channel_open: 'Open'
+  channel_joined: 'Joined'
+  channel_members_count: 'Members: %count%'
+  channel_archived_badge: 'Archived'
+  channel_private_badge: 'Private'
+  channel_joining: 'Joining…'
   mute: 'Mute conversation'
   unmute: 'Unmute conversation'
   muted: 'Muted'

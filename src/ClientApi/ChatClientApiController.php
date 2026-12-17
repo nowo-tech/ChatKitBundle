@@ -336,6 +336,8 @@ final readonly class ChatClientApiController
                 // caller may create a channel in the request's context.
                 'channelManagement' => $this->channelManagement(),
                 'channelCreate'     => $this->channelManagement() && $this->canCreateChannel($call),
+                // 2.21: GET channels (Explore) and POST channels/{key}/join — offered with the other channel routes.
+                'channelExplore' => $this->channelManagement(),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -434,7 +436,25 @@ final readonly class ChatClientApiController
     #[Route('/conversations/{uuid}', name: 'conversation', requirements: ['uuid' => self::UUID], methods: ['GET'])]
     public function conversation(string $uuid, Request $request): JsonResponse
     {
-        $call             = $this->guard->authenticate($request);
+        $call = $this->guard->authenticate($request);
+
+        return $this->json(['conversation' => $this->conversationView($request, $call, $uuid)]);
+    }
+
+    /**
+     * The `conversation` object of `GET conversations/{uuid}` for an authenticated call (2.21: also the answer of
+     * `POST channels/{key}/join`). The audited 404 when the caller cannot see it in the request's context.
+     *
+     * @param Request $request The request
+     * @param ChatClientCall $call The authenticated call
+     * @param string $uuid Conversation uuid
+     *
+     * @return array<string, mixed>
+     *
+     * @internal
+     */
+    public function conversationView(Request $request, ChatClientCall $call, string $uuid): array
+    {
         $user             = $call->principal->user;
         $conversation     = $this->find($request, $call, $uuid);
         $id               = (int) $conversation->getId();
@@ -442,13 +462,13 @@ final readonly class ChatClientApiController
         $unread           = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), [$id]);
         $row              = $this->presentList($call, [$conversation], $unread, $muted, isset($closed[$id]))[0];
 
-        return $this->json(['conversation' => $row + [
+        return $row + [
             'membersCount' => count($this->recipients->of($conversation)),
             // What the caller may do here (2.5: the write routes, when the server offers them, follow the same rule).
             'permissions' => ['send' => $row['canSend']],
             // 2.6 (spec 259): the host's composer actions (Desktop builds its own flow; the dialog URL is web only).
             'composerActions' => $this->composerActions($user, $conversation, $row['canSend'] === true, $call->contextKey),
-        ]]);
+        ];
     }
 
     /**

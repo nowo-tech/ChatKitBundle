@@ -13,6 +13,7 @@ use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Enum\ChatChannelRuleKind;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -166,6 +167,42 @@ class ChatChannelRepository extends ServiceEntityRepository
         $channels = $this->scoped($scopeKey)->setMaxResults($limit)->getQuery()->getResult();
 
         return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey));
+    }
+
+    /**
+     * 2.21 (Explore): public, unarchived channels of these scopes after a position, by name skeleton then id (the
+     * `(scope_key, visibility, archived_at)` index; `name_key` has a binary collation, so the order is the byte order).
+     *
+     * @param list<string> $scopes The scopes
+     * @param array{string, int}|null $after The `(name_key, id)` of the last channel already read; null for the start
+     * @param int $limit At most this many
+     *
+     * @return list<ChatChannel>
+     */
+    public function findExplorable(array $scopes, ?array $after, int $limit): array
+    {
+        if ($scopes === []) {
+            return [];
+        }
+        $qb = $this->createQueryBuilder('ch')
+            ->innerJoin('ch.conversation', 'c')->addSelect('c')
+            ->where('ch.scopeKey IN (:scopes)')
+            ->andWhere('ch.visibility = :public')
+            ->andWhere('ch.archivedAt IS NULL')
+            ->setParameter('scopes', $scopes)
+            ->setParameter('public', ChatChannelVisibility::Public)
+            ->orderBy('ch.nameKey', 'ASC')
+            ->addOrderBy('ch.id', 'ASC')
+            ->setMaxResults($limit);
+        if ($after !== null) {
+            $qb->andWhere('(ch.nameKey > :afterName OR (ch.nameKey = :afterName AND ch.id > :afterId))')
+                ->setParameter('afterName', $after[0])
+                ->setParameter('afterId', $after[1]);
+        }
+        /** @var list<ChatChannel> $channels */
+        $channels = $qb->getQuery()->getResult();
+
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isPrivate() && !$channel->isArchived()));
     }
 
     /**
