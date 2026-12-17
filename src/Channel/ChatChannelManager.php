@@ -230,6 +230,12 @@ final readonly class ChatChannelManager
                 if ($expectedVersion !== null && $expectedVersion !== $channel->getVersion()) {
                     throw new ChatChannelActionException('channel_conflict', 409, ['version' => $channel->getVersion()]);
                 }
+                if ($visibility instanceof ChatChannelVisibility && $visibility !== $channel->getVisibility()) {
+                    // 2.22: asked again under the lock (the host rule may have changed meanwhile); audited (ZMI-L2).
+                    // 2.22.1: before any other change, so a refused PATCH saves nothing (the name and description
+                    // stay as they were: the request is all or nothing).
+                    $this->assertVisibilityAllowed($actor, $channel->getScopeKey(), $visibility, $origin, $channel->getUuid());
+                }
                 $now     = $this->clock->now();
                 $changes = [];
                 if ($name !== null && $name !== $channel->getName()) {
@@ -244,8 +250,6 @@ final readonly class ChatChannelManager
                     $changes[] = [ChatChannelChange::DescriptionChanged, []];
                 }
                 if ($visibility instanceof ChatChannelVisibility && $visibility !== $channel->getVisibility()) {
-                    // 2.22: asked again under the lock (the host rule may have changed meanwhile); audited (ZMI-L2).
-                    $this->assertVisibilityAllowed($actor, $channel->getScopeKey(), $visibility, $origin, $channel->getUuid());
                     $old = $channel->getVisibility();
                     $channel->changeVisibility($visibility, $now);
                     $this->line($channel, $actor, $capacity, $visibility === ChatChannelVisibility::Private ? 'private' : 'public', [], $now);

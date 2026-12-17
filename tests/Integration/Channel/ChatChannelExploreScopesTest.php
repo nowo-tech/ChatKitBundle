@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Tests\Integration\Channel;
 
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
+use Nowo\ChatKitBundle\Channel\ChatChannelExplorer;
 use Nowo\ChatKitBundle\Channel\ChatChannelImporter;
 use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
@@ -143,6 +144,23 @@ final class ChatChannelExploreScopesTest extends ChannelTestCase
         self::assertTrue($owned->isExplorable($ana, TestChannelPolicy::SCOPE));
         self::assertTrue($owned->allowsPublic($ana, TestChannelPolicy::SCOPE));
         self::assertTrue($owned->allowsPublic(null, TestChannelPolicy::SCOPE));
+    }
+
+    /**
+     * 2.22.1 (audit ZMI-v-I1): canJoin is the voter's JOIN rule, which first asks whether ChatKit owns the key — a
+     * channel stored under another key prefix (the prefix was changed) is listed to its members but never joinable.
+     */
+    public function testCanJoinNeedsAKeyChatKitOwns(): void
+    {
+        $ana = $this->user('Ana');
+        $bea = $this->user('Bea');
+        $this->createChannel($ana, 'Ops');
+        $owned    = new ChatOwnedChannels($this->get(ChatChannelRepository::class), $this->get(ChatChannelRuleRepository::class), $this->get(ChatChannelRequestMemo::class), $this->get(ChatAccessPolicyInterface::class), true, 'renamed:', $this->policy());
+        $explorer = new ChatChannelExplorer($owned, $this->get(ChatChannelRepository::class));
+
+        self::assertSame([['Ops', false, false]], array_map(static fn (array $row): array => [$row['name'], $row['joined'], $row['canJoin']], $explorer->explore($bea)['channels']));
+        // The configured prefix: joinable.
+        self::assertSame([true], array_column($this->get(ChatChannelsInterface::class)->explore($bea)['channels'], 'canJoin'));
     }
 
     public function testThePublicRuleOnCreateAndUpdate(): void

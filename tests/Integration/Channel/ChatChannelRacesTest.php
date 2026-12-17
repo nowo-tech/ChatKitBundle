@@ -199,6 +199,30 @@ final class ChatChannelRacesTest extends ChannelTestCase
         self::assertTrue($this->get(ChatChannelRepository::class)->findOneByKey($channel->getKey())?->isPrivate());
     }
 
+    /**
+     * 2.22.1: a PATCH refused for its visibility under the lock saves nothing — the rename and the description that
+     * came with it are not written either (no line, no change event, the version unchanged).
+     */
+    public function testAPatchRefusedForItsVisibilityUnderTheLockSavesNothing(): void
+    {
+        $ana                  = $this->user('Ana');
+        $channel              = $this->createChannel($ana, 'Ops', ChatChannelVisibility::Private, [], [], 'Before');
+        $version              = $channel->getVersion();
+        $lines                = $this->em->getRepository(ChatMessage::class)->count(['conversation' => $channel->getConversation()]);
+        $this->runner->before = function (): void {
+            $this->policy()->privateOnly = [TestChannelPolicy::SCOPE => true];
+        };
+        $heard = $this->record(ChatChannelChangedEvent::class);
+
+        self::assertRefused('visibility_forbidden', 403, fn (): mixed => $this->racing->update($ana, $channel, 'Ops room', 'After', ChatChannelVisibility::Public, null, ChatChannelOrigin::Web));
+        self::assertSame(['Ops', 'Before', true], [$channel->getName(), $channel->getDescription(), $channel->isPrivate()]);
+        self::assertSame([], $heard->events);
+        $this->em->clear();
+        $stored = $this->get(ChatChannelRepository::class)->findOneByKey($channel->getKey());
+        self::assertSame(['Ops', 'Before', true, $version], [$stored?->getName(), $stored?->getDescription(), $stored?->isPrivate(), $stored?->getVersion()]);
+        self::assertSame($lines, $this->em->getRepository(ChatMessage::class)->count(['conversation' => $stored?->getConversation()]));
+    }
+
     public function testAJoinRacingAnotherJoinWithoutAKeyIsTheSameAnswer(): void
     {
         $ana                  = $this->user('Ana');

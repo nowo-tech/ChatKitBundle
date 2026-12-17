@@ -706,6 +706,25 @@ Clients send `visibility: private` where `canCreatePublic` is `false`, and offer
 channel where the caller may no longer make channels public answers the channel with `visibility: private`: it comes
 back private.
 
+**2.22.1 — the contract, point by point.**
+
+1. **A PATCH is all or nothing.** `PATCH channels/{uuid}` that renames (or describes) the channel and also asks for
+   `visibility: public` where the host allows no public channel answers `403 visibility_forbidden` and saves nothing:
+   the name, the description and the visibility stay as they were, with no timeline line, no change event and the
+   same `version`. The client keeps its edits and may resend them without `visibility` (or with `private`).
+2. **`permissions.makePublic`** says whether the caller may set the visibility to `public` *now*. It is only
+   meaningful on a private channel: `false` where the host allows no public channel in its scope. On a channel that
+   is already public it is the same as `permissions.manage`, whatever the host rule: a PATCH that keeps the
+   visibility it already has asks nothing and is never refused for it (making it private is always allowed to whoever
+   may manage it).
+3. **`visibility_forbidden` carries no `details`**: the body is `{ok: false, error: "visibility_forbidden",
+   request_id}`. A `POST channels` without `visibility` is a public channel (the default), so in a scope where the
+   host allows no public channel (`canCreatePublic: false`) it answers `403 visibility_forbidden` and creates nothing.
+4. **Members keep their channels.** A member of a channel in a scope that is not one of their explorable scopes still
+   finds it in `GET channels` (`joined: true`) and opens it with `GET channels/{uuid}` (`200`), and reads and writes
+   in it as before. Only someone who is not a member gets the audited `404 not_found` (for `GET channels/{uuid}` and
+   the join), and does not find the channel in `GET channels`.
+
 | Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
 |-------|-------|--------|---------|
 | `GET channels?q=&cursor=&limit=` | `chat:read` | `{channels: [{key, name, description, membersCount, membersCountCapped, joined, canJoin, uuid, conversationUuid, visibility, archived}], nextCursor}` | `400 invalid_cursor` |
