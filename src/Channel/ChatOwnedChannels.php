@@ -40,13 +40,13 @@ use function strlen;
  */
 final readonly class ChatOwnedChannels
 {
+    /** Audit ZMH-L1: the most candidates `memberCount()` examines. */
+    public const int MEMBERS_COUNT_CAP = 1000;
+
     /**
      * @param bool $enabled `channels.enabled`
      * @param string $prefix `channels.key_prefix`
      */
-    /** Audit ZMH-L1: the most candidates `memberCount()` examines. */
-    public const int MEMBERS_COUNT_CAP = 1000;
-
     public function __construct(
         private ChatChannelRepository $channels,
         private ChatChannelRuleRepository $rules,
