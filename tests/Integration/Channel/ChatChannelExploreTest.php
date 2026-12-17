@@ -19,7 +19,6 @@ use Nowo\ChatKitBundle\Model\ChatDiscoveredChannel;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
-use Nowo\ChatKitBundle\Security\ChatChannelVoter;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 
@@ -110,7 +109,7 @@ final class ChatChannelExploreTest extends ChannelTestCase
             $this->createChannel($ana, $name, ChatChannelVisibility::Private, [$luis->getChatPublicId() => ChatChannelRole::Member]);
         }
         // Small batches: the member rows are merged at every batch boundary.
-        $explorer = new ChatChannelExplorer($this->get(ChatOwnedChannels::class), $this->get(ChatChannelVoter::class), $this->get(ChatChannelRepository::class), null, 2, 500);
+        $explorer = new ChatChannelExplorer($this->get(ChatOwnedChannels::class), $this->get(ChatChannelRepository::class), null, 2, 500);
 
         $names  = [];
         $cursor = null;
@@ -138,7 +137,7 @@ final class ChatChannelExploreTest extends ChannelTestCase
         foreach (['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo'] as $name) {
             $this->createChannel($ana, $name);
         }
-        $explorer = new ChatChannelExplorer($this->get(ChatOwnedChannels::class), $this->get(ChatChannelVoter::class), $this->get(ChatChannelRepository::class), null, 2, 4);
+        $explorer = new ChatChannelExplorer($this->get(ChatOwnedChannels::class), $this->get(ChatChannelRepository::class), null, 2, 4);
 
         $first = $explorer->explore($bea, 'echo', null);
         self::assertSame([], $first['channels'], 'four rows read, none matched');
@@ -289,7 +288,7 @@ final class ChatChannelExploreTest extends ChannelTestCase
                     : ['channels' => [new ChatDiscoveredChannel('project:zulu', 'Zulu')], 'nextCursor' => ''];
             }
         };
-        $explorer = new ChatChannelExplorer($this->get(ChatOwnedChannels::class), $this->get(ChatChannelVoter::class), $this->get(ChatChannelRepository::class), $discovery);
+        $explorer = new ChatChannelExplorer($this->get(ChatOwnedChannels::class), $this->get(ChatChannelRepository::class), $discovery);
 
         $first = $explorer->explore($bea);
         self::assertSame(['Ops'], array_column($first['channels'], 'name'));

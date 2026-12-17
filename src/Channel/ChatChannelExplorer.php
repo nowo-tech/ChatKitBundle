@@ -10,8 +10,8 @@ use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatDiscoveredChannel;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
-use Nowo\ChatKitBundle\Security\ChatChannelVoter;
 
+use function array_fill_keys;
 use function array_filter;
 use function array_slice;
 use function array_values;
@@ -65,7 +65,6 @@ final readonly class ChatChannelExplorer
 
     /**
      * @param ChatOwnedChannels $owned Scopes, membership and members
-     * @param ChatChannelVoter $voter The `channel.join` decision
      * @param ChatChannelRepository $channels The channel rows
      * @param ChatChannelDiscoveryInterface|null $discovery The host's channels (`channels.discovery_source`)
      * @param int $batch Rows read per database round trip
@@ -73,7 +72,6 @@ final readonly class ChatChannelExplorer
      */
     public function __construct(
         private ChatOwnedChannels $owned,
-        private ChatChannelVoter $voter,
         private ChatChannelRepository $channels,
         private ?ChatChannelDiscoveryInterface $discovery = null,
         private int $batch = 100,
@@ -251,16 +249,21 @@ final readonly class ChatChannelExplorer
     private function answer(ChatUserInterface $user, array $rows, ?string $next): array
     {
         $channels = [];
+        // Audit ZMI-I6: the explorable scopes and reachability are asked once per page (also outside a request, where
+        // nothing is memoised); canJoin is the `channel.join` rule on them.
+        $explorable = array_fill_keys($rows === [] ? [] : $this->owned->explorableScopesOf($user), true);
+        $reachable  = $rows !== [] && $this->owned->isReachable($user);
         foreach ($rows as $row) {
             $count      = $this->owned->memberCount($row);
+            $joined     = $this->owned->isMember($user, $row);
             $channels[] = [
                 'key'                => $row->getKey(),
                 'name'               => $row->getName(),
                 'description'        => $row->getDescription(),
                 'membersCount'       => $count['count'],
                 'membersCountCapped' => $count['capped'],
-                'joined'             => $this->owned->isMember($user, $row),
-                'canJoin'            => $this->voter->decide(ChatChannelVoter::JOIN, $row, $user),
+                'joined'             => $joined,
+                'canJoin'            => !$joined && !$row->isPrivate() && !$row->isArchived() && isset($explorable[$row->getScopeKey()]) && $reachable,
                 'uuid'               => $row->getUuid(),
                 'conversationUuid'   => $row->getConversation()->getUuid(),
                 'visibility'         => $row->getVisibility()->value,

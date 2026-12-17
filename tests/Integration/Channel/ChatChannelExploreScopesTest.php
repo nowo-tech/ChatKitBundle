@@ -15,9 +15,11 @@ use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Enum\ChatChannelChange;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Model\ChatChannelDecision;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
@@ -206,6 +208,55 @@ final class ChatChannelExploreScopesTest extends ChannelTestCase
         self::assertStringContainsString('Import: 0 added, 0 renamed, 3 skipped, 0 refused.', $tester->getDisplay());
         self::assertStringContainsString('0 made private', $tester->getDisplay());
         self::assertSame([false, false, false], array_column($this->get(ChatChannelImporter::class)->page(null, 10, true), 'madePrivate'));
+    }
+
+    /**
+     * Audit ZMI-I4: an archived public channel comes back private where the unarchiving person may not make it public.
+     */
+    public function testUnarchiveMakesAPublicChannelPrivateWhereNoLongerAllowed(): void
+    {
+        $ana    = $this->user('Ana');
+        $admin  = $this->user('Admin Ada');
+        $facade = $this->get(ChatChannelsInterface::class);
+        $lobby  = $this->createChannel($ana, 'Lobby');
+        $hall   = $this->createChannel($admin, 'Hall');
+        $facade->archive($ana, $lobby->getUuid());
+        $facade->archive($admin, $hall->getUuid());
+        $this->policy()->privateOnly = [TestChannelPolicy::SCOPE => true];
+        $heard                       = $this->record(ChatChannelChangedEvent::class);
+
+        $back = $facade->archive($ana, $lobby->getUuid(), false);
+        self::assertSame(['private', false], [$back['visibility'], $back['archived']]);
+        self::assertSame([ChatChannelChange::Unarchived, ChatChannelChange::VisibilityChanged], array_map(static fn (ChatChannelChangedEvent $event): ChatChannelChange => $event->change, $heard->events));
+        self::assertSame('public', $facade->archive($admin, $hall->getUuid(), false)['visibility'], 'allowed for this person: kept');
+    }
+
+    /**
+     * Audit ZMI-L1: a failing optional port denies (nothing public to find, join or create; the import goes on).
+     */
+    public function testFailingPortsDeny(): void
+    {
+        $ana                     = $this->user('Ana');
+        $bea                     = $this->user('Bea');
+        $ops                     = $this->createChannel($ana, 'Ops');
+        $mine                    = $this->createChannel($ana, 'Mine', ChatChannelVisibility::Private, [$bea->getChatPublicId() => ChatChannelRole::Member]);
+        $this->policy()->failing = true;
+        $facade                  = $this->get(ChatChannelsInterface::class);
+        $denied                  = $this->record(ChatChannelDeniedEvent::class);
+
+        self::assertSame(['Mine'], array_column($facade->explore($bea)['channels'], 'name'));
+        self::assertRefused('not_found', 404, static fn (): mixed => $facade->join($bea, $ops->getUuid()));
+        self::assertTrue($facade->canWrite($bea, $mine->getUuid()));
+        self::assertFalse($this->get(ChatChannels::class)->scopes($ana)['scopes'][0]['canCreatePublic']);
+        self::assertRefused('visibility_forbidden', 403, static fn (): mixed => $facade->create($ana, new ChatChannelDraft('Lobby')));
+        self::assertSame(['visibility_forbidden'], array_map(static fn (ChatChannelDeniedEvent $event): string => $event->error, $denied->events));
+
+        $this->get(TestChannelImportSource::class)->channels = [
+            new ChatChannelImport('chatkit:44444444-4444-4444-8444-444444444444', '44444444-4444-4444-8444-444444444444', TestChannelPolicy::SCOPE, 'Imported', null, ChatChannelVisibility::Public, null, null, null, new DateTimeImmutable('2026-01-02'), []),
+        ];
+        $tester = new CommandTester($this->get(ChatChannelsImportCommand::class));
+        self::assertSame(Command::SUCCESS, $tester->execute([]));
+        self::assertStringContainsString('1 made private', $tester->getDisplay());
     }
 
     /**

@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
+use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
 use Nowo\ChatKitBundle\Model\ChatChannelImport;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
@@ -189,8 +190,11 @@ final class ChatChannelRacesTest extends ChannelTestCase
         $this->runner->before = function (): void {
             $this->policy()->privateOnly = [TestChannelPolicy::SCOPE => true];
         };
+        $denied = $this->record(ChatChannelDeniedEvent::class);
 
         self::assertRefused('visibility_forbidden', 403, fn (): mixed => $this->racing->update($ana, $channel, null, false, ChatChannelVisibility::Public, null, ChatChannelOrigin::Web));
+        // Audit ZMI-L2: the refusal under the lock is audited too.
+        self::assertSame([['visibility_forbidden', $channel->getUuid(), ChatChannelOrigin::Web]], array_map(static fn (ChatChannelDeniedEvent $event): array => [$event->error, $event->channelUuid, $event->origin], $denied->events));
         $this->em->clear();
         self::assertTrue($this->get(ChatChannelRepository::class)->findOneByKey($channel->getKey())?->isPrivate());
     }

@@ -13,6 +13,8 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
  * (its public channels are neither listed in *Explore* nor joinable, nor visible to a non-member).
  *
  * Framework-free (REQ-ARCH-001 rules 1 and 3). Asked on every request (memoised for the request only, worker mode).
+ * An exception denies: no scope is explorable (the classes are logged, never the message). Detected with `instanceof`
+ * on the `channels.policy` service: a decorator or proxy of it must implement and forward this interface.
  */
 interface ChatChannelExplorePolicyInterface
 {

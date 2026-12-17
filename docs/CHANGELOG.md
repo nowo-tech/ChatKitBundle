@@ -357,8 +357,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `ChatChannelExplorePolicyInterface::explorableScopesOf($user)`: the scopes whose public channels a person may find,
     open and join (intersected with `scopesOf()`). *Explore* (web, client API, MCP) lists public channels only of these
     scopes; the person's own channels are still listed whatever their scope. Join and look-up of a public channel
-    outside them by a non-member answer the same audited `404 not_found` as an unknown channel, decided again under the
-    channel row lock. Membership, reading, recipients and counts keep using `scopesOf()`.
+    outside them by a non-member answer the same `404 not_found` as an unknown channel (audited with
+    `ChatClientApiDeniedEvent` on the client API, as an unknown one), decided again under the channel row lock. Membership, reading, recipients and counts keep using `scopesOf()`.
   - `ChatChannelVisibilityPolicyInterface::allowsPublic(?$actor, $scope)`: asked when a channel is created public, when
     it is made public (again under the lock) and on import (no actor). Refusal: `403 visibility_forbidden` (audited
     with `ChatChannelDeniedEvent`). `GET channels/scopes` (web and client API) gains `canCreatePublic` per scope and the
@@ -366,6 +366,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     is not allowed (translations ×7).
   - `nowo:chat:channels:import` imports a public channel of such a scope as private, reports it (`madePrivate`,
     "N made private") and stays idempotent on a re-run.
+  - Unarchiving a public channel of a scope where the person may no longer make channels public brings it back
+    **private** (a system line and a `visibility_changed` change; the answer's `visibility` is `private`).
+  - A port that throws denies (audit ZMI-L1): `explorableScopesOf()` → no explorable scope, `allowsPublic()` → private
+    only (the import goes on and makes the channel private); only the policy and exception classes are logged.
 
 ### Changed
 

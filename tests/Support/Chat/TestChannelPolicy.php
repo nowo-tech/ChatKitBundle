@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Model\ChatChannelDecision;
 use Nowo\ChatKitBundle\Model\ChatRequestContext;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use RuntimeException;
 
 use function array_filter;
 use function array_slice;
@@ -40,6 +41,9 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannel
 
     /** @var list<array{string|null, string}> */
     public array $visibilityCalls = [];
+
+    /** Audit ZMI-L1: the optional ports throw. */
+    public bool $failing = false;
 
     public const string SCOPE = 'org:acme';
 
@@ -95,12 +99,19 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannel
 
     public function explorableScopesOf(ChatUserInterface $user): array
     {
+        if ($this->failing) {
+            throw new RuntimeException('explore policy down');
+        }
+
         return $this->explorable[$user->getChatDisplayName()] ?? $this->scopesOf($user);
     }
 
     public function allowsPublic(?ChatUserInterface $actor, string $scopeKey): bool
     {
         $this->visibilityCalls[] = [$actor?->getChatDisplayName(), $scopeKey];
+        if ($this->failing) {
+            throw new RuntimeException('visibility policy down');
+        }
 
         return !isset($this->privateOnly[$scopeKey]) || ($actor instanceof ChatUserInterface && str_starts_with($actor->getChatDisplayName(), 'Admin'));
     }

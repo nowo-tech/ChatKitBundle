@@ -221,7 +221,7 @@ final readonly class ChatChannelManager
             $this->assertVisibilityAllowed($actor, $channel->getScopeKey(), $visibility, $origin, $channel->getUuid());
         }
         try {
-            [$capacity, $changes] = $this->write(function () use ($actor, &$channel, $name, $description, $visibility, $expectedVersion): array {
+            [$capacity, $changes] = $this->write(function () use ($actor, &$channel, $name, $description, $visibility, $expectedVersion, $origin): array {
                 $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
                 if ($channel->isArchived()) {
                     // Audit ZKF-I4: an archived channel is read only, its settings too (unarchive first).
@@ -244,8 +244,8 @@ final readonly class ChatChannelManager
                     $changes[] = [ChatChannelChange::DescriptionChanged, []];
                 }
                 if ($visibility instanceof ChatChannelVisibility && $visibility !== $channel->getVisibility()) {
-                    // 2.22: asked again under the lock (the host rule may have changed meanwhile).
-                    $this->assertVisibilityAllowed($actor, $channel->getScopeKey(), $visibility, null);
+                    // 2.22: asked again under the lock (the host rule may have changed meanwhile); audited (ZMI-L2).
+                    $this->assertVisibilityAllowed($actor, $channel->getScopeKey(), $visibility, $origin, $channel->getUuid());
                     $old = $channel->getVisibility();
                     $channel->changeVisibility($visibility, $now);
                     $this->line($channel, $actor, $capacity, $visibility === ChatChannelVisibility::Private ? 'private' : 'public', [], $now);
@@ -264,7 +264,9 @@ final readonly class ChatChannelManager
 
     /**
      * Archives the channel for everyone (read only for every member; no new rule), or unarchives it (admins and
-     * moderators). Archiving an archived channel changes nothing.
+     * moderators). Archiving an archived channel changes nothing. 2.22: unarchiving a public channel of a scope where
+     * the actor may no longer make channels public (ChatChannelVisibilityPolicyInterface) makes it private (a system
+     * line and a `visibility_changed` change).
      *
      * @param ChatUserInterface $actor Who does it
      * @param ChannelRow $channel The channel
@@ -284,8 +286,15 @@ final readonly class ChatChannelManager
             $now = $this->clock->now();
             $channel->archive($actor, $capacity === ChatChannelCapacity::Moderator, $archived ? $now : null, $now);
             $this->line($channel, $actor, $capacity, $archived ? 'archived' : 'unarchived', [], $now);
+            $changes = [[$archived ? ChatChannelChange::Archived : ChatChannelChange::Unarchived, []]];
+            // Audit ZMI-I4 (2.22): a public channel comes back private where the host no longer allows public ones.
+            if (!$archived && !$channel->isPrivate() && !$this->owned->allowsPublic($actor, $channel->getScopeKey())) {
+                $channel->changeVisibility(ChatChannelVisibility::Private, $now);
+                $this->line($channel, $actor, $capacity, 'private', [], $now);
+                $changes[] = [ChatChannelChange::VisibilityChanged, ['old' => ChatChannelVisibility::Public->value, 'new' => ChatChannelVisibility::Private->value]];
+            }
 
-            return [$capacity, [[$archived ? ChatChannelChange::Archived : ChatChannelChange::Unarchived, []]]];
+            return [$capacity, $changes];
         });
         $this->after($channel, $actor, $capacity, $origin, $changes, []);
 
@@ -394,16 +403,14 @@ final readonly class ChatChannelManager
 
     /**
      * 2.22: a public channel needs the host's ChatChannelVisibilityPolicyInterface::allowsPublic() (403
-     * `visibility_forbidden`, audited when an origin is given). Private is always allowed.
+     * `visibility_forbidden`, audited with ChatChannelDeniedEvent). Private is always allowed.
      */
-    private function assertVisibilityAllowed(ChatUserInterface $actor, string $scope, ?ChatChannelVisibility $visibility, ?ChatChannelOrigin $origin, ?string $channelUuid = null): void
+    private function assertVisibilityAllowed(ChatUserInterface $actor, string $scope, ?ChatChannelVisibility $visibility, ChatChannelOrigin $origin, ?string $channelUuid = null): void
     {
         if ($visibility !== ChatChannelVisibility::Public || $this->owned->allowsPublic($actor, $scope)) {
             return;
         }
-        if ($origin instanceof ChatChannelOrigin) {
-            $this->denied('visibility_forbidden', $actor, $channelUuid, $scope, $origin);
-        }
+        $this->denied('visibility_forbidden', $actor, $channelUuid, $scope, $origin);
 
         throw new ChatChannelActionException('visibility_forbidden', 403);
     }

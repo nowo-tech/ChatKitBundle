@@ -672,7 +672,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             ->setArgument('$enabled', $channels['enabled'])
             ->setArgument('$prefix', $channels['key_prefix'])
             ->setArgument('$policy', $channels['policy'] === null ? null : new Reference($channels['policy']))
-            ->setArgument('$groups', $channels['group_source'] === null ? null : new Reference($channels['group_source']));
+            ->setArgument('$groups', $channels['group_source'] === null ? null : new Reference($channels['group_source']))
+            ->setArgument('$logger', new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE));
         $container->getDefinition(ChatChannelManager::class)
             ->setArgument('$maxRulesPerRequest', $channels['max_rules_per_request']);
         $container->getDefinition(ChatChannelImporter::class)

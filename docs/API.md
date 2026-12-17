@@ -702,7 +702,9 @@ outside them that the caller is not a member of. When the host allows no public 
 with `visibility: public` (the default) and `PATCH channels/{uuid}` to `public` answer **`403 visibility_forbidden`**;
 `GET channels/scopes` says so per scope with `canCreatePublic`, and the `channel` object with `permissions.makePublic`.
 Clients send `visibility: private` where `canCreatePublic` is `false`, and offer no *Make public* when `makePublic` is
-`false`. Row fields and the join answer are unchanged.
+`false`. Row fields and the join answer are unchanged. `DELETE channels/{uuid}/archive` (unarchive) of a public
+channel where the caller may no longer make channels public answers the channel with `visibility: private`: it comes
+back private.
 
 | Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
 |-------|-------|--------|---------|

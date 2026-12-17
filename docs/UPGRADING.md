@@ -151,6 +151,18 @@ nothing changes until your channel policy implements one of the two new optional
 - **Clients:** `GET channels/scopes` gains `canCreatePublic`, the `channel` object gains `permissions.makePublic`; new
   error `403 visibility_forbidden`. The dock already honours both. `ChatChannelImporter::page()` rows gain
   `madePrivate`.
+- **Unarchive:** a public channel of a scope where `allowsPublic()` now says no for the person comes back private when
+  they unarchive it (a system line and a `visibility_changed` change). Other existing public channels stay public:
+  make them private yourself if needed.
+- **A failing port denies:** if `explorableScopesOf()` throws, nothing public is explorable; if `allowsPublic()` throws,
+  only private channels are allowed (the import makes such channels private and goes on). Only the class names are
+  logged. `allowsPublic()` must accept a `null` actor (the import).
+- **Decorators / proxies** of your `channels.policy` service must implement and forward both optional interfaces;
+  otherwise ChatKit does not see them and keeps the 2.21 behaviour.
+- `ChatChannelsInterface::channelsOf($scope)` has no viewer and ignores explorable scopes: use it in host code only,
+  never in a person-facing tool (use `explore()`).
+- `ChatChannelExplorer`'s constructor no longer takes the voter (it is a service; only code that builds it by hand is
+  affected).
 - If you implement `ChatChannelsInterface` yourself, nothing changes (no new method).
 
 ## To 2.21.0

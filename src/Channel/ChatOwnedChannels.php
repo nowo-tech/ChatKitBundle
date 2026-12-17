@@ -20,11 +20,14 @@ use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
+use Psr\Log\LoggerInterface;
+use Throwable;
 
 use function array_filter;
 use function array_map;
 use function array_values;
 use function count;
+use function get_debug_type;
 use function in_array;
 use function is_string;
 use function mb_substr;
@@ -58,6 +61,7 @@ final readonly class ChatOwnedChannels
         private string $prefix = 'chatkit:',
         private ?ChatChannelPolicyInterface $policy = null,
         private ?ChatGroupSourceInterface $groups = null,
+        private ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -138,9 +142,17 @@ final readonly class ChatOwnedChannels
             return $scopes;
         }
 
-        return $this->memo->remember('explorable:' . $this->userKey($user), static function () use ($policy, $user, $scopes): array {
+        return $this->memo->remember('explorable:' . $this->userKey($user), function () use ($policy, $user, $scopes): array {
+            try {
+                $answer = $policy->explorableScopesOf($user);
+            } catch (Throwable $failure) {
+                // Audit ZMI-L1: a failing port denies (no public channel to find or join); the class only is logged.
+                $this->logger?->warning('ChatKit: the channel explore policy failed; no public channel is explorable.', ['policy' => get_debug_type($policy), 'exception' => $failure::class]);
+
+                return [];
+            }
             $explorable = [];
-            foreach ($policy->explorableScopesOf($user) as $scope) {
+            foreach ($answer as $scope) {
                 if (is_string($scope)) {
                     $explorable[$scope] = true;
                 }
@@ -170,7 +182,17 @@ final readonly class ChatOwnedChannels
      */
     public function allowsPublic(?ChatUserInterface $actor, string $scopeKey): bool
     {
-        return !$this->policy instanceof ChatChannelVisibilityPolicyInterface || $this->policy->allowsPublic($actor, $scopeKey);
+        if (!$this->policy instanceof ChatChannelVisibilityPolicyInterface) {
+            return true;
+        }
+        try {
+            return $this->policy->allowsPublic($actor, $scopeKey);
+        } catch (Throwable $failure) {
+            // Audit ZMI-L1: a failing port denies (private only); the class only is logged.
+            $this->logger?->warning('ChatKit: the channel visibility policy failed; the channel stays private.', ['policy' => get_debug_type($this->policy), 'exception' => $failure::class]);
+
+            return false;
+        }
     }
 
     /**

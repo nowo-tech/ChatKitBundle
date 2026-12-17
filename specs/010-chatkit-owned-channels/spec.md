@@ -650,7 +650,11 @@ membership.
 - **Import:** a public channel of a scope that may not hold public channels is imported private and reported
   (`madePrivate`, and "N made private" in `nowo:chat:channels:import`); the import source can also hand a channel in as
   private itself. A re-run skips what ChatKit holds.
-- Worker mode: `explorableScopesOf()` is memoised on the main request only; `allowsPublic()` is never memoised.
+- Worker mode: `explorableScopesOf()` is memoised on the main request only (and asked once per Explore page);
+  `allowsPublic()` is never memoised.
+- Audit ZMI (2.22): a port that throws denies (no explorable scope / private only, class names logged); the
+  under-lock refusal is audited; unarchiving a public channel where the person may no longer make it public brings it
+  back private; decorators of the policy must forward both interfaces.
 
 ## Conversation header slot (later)
 
