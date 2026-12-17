@@ -11,6 +11,9 @@
 - [Permissions and exposure](#permissions-and-exposure)
 - [Host responsibilities (residual risks)](#host-responsibilities-residual-risks)
 - [AI security audit](#ai-security-audit)
+  - [Look-alike channel keys (house rule LQ)](#look-alike-channel-keys-house-rule-lq)
+  - [Motion batch (Appendix HW, 2026-11-07)](#motion-batch-appendix-hw-2026-11-07)
+  - [1.21 host options (Appendix GZ, 2026-11-06)](#121-host-options-appendix-gz-2026-11-06)
 - [Reporting a vulnerability](#reporting-a-vulnerability)
 - [Release security checklist (12.4.1)](#release-security-checklist-1241)
 

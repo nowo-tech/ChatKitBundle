@@ -1,6 +1,6 @@
 # Chat Kit Bundle
 
-[![CI](https://github.com/nowo-tech/ChatKitBundle/actions/workflows/ci.yml/badge.svg)](https://github.com/nowo-tech/ChatKitBundle/actions/workflows/ci.yml) [![Packagist Version](https://img.shields.io/packagist/v/nowo-tech/chat-kit-bundle.svg?style=flat)](https://packagist.org/packages/nowo-tech/chat-kit-bundle) [![Packagist Downloads](https://img.shields.io/packagist/dt/nowo-tech/chat-kit-bundle.svg)](https://packagist.org/packages/nowo-tech/chat-kit-bundle) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![PHP](https://img.shields.io/badge/PHP-8.3%2B-777BB4?logo=php)](https://php.net) [![Symfony](https://img.shields.io/badge/Symfony-7.4%20%7C%208.0%20%7C%208.1%2B-000000?logo=symfony)](https://symfony.com) [![GitHub stars](https://img.shields.io/github/stars/nowo-tech/ChatKitBundle.svg?style=social&label=Star)](https://github.com/nowo-tech/ChatKitBundle) [![Coverage](https://img.shields.io/badge/Coverage-100%25-brightgreen)](#tests-and-coverage)
+[![CI](https://github.com/nowo-tech/ChatKitBundle/actions/workflows/ci.yml/badge.svg)](https://github.com/nowo-tech/ChatKitBundle/actions/workflows/ci.yml) [![Packagist Version](https://img.shields.io/packagist/v/nowo-tech/chat-kit-bundle.svg?style=flat)](https://packagist.org/packages/nowo-tech/chat-kit-bundle) [![Packagist Downloads](https://img.shields.io/packagist/dt/nowo-tech/chat-kit-bundle.svg)](https://packagist.org/packages/nowo-tech/chat-kit-bundle) [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE) [![PHP](https://img.shields.io/badge/PHP-8.3%2B-777BB4?logo=php)](https://php.net) [![Symfony](https://img.shields.io/badge/Symfony-7.4%20%7C%208.0%20%7C%208.1%2B-000000?logo=symfony)](https://symfony.com) [![GitHub stars](https://img.shields.io/github/stars/nowo-tech/ChatKitBundle.svg?style=social&label=Star)](https://github.com/nowo-tech/ChatKitBundle) [![Coverage](https://img.shields.io/badge/Coverage-99.93%25-brightgreen)](#tests-and-coverage)
 
 > ⭐ **Found this useful?** [Install from Packagist](https://packagist.org/packages/nowo-tech/chat-kit-bundle) · Give it a **star** on [GitHub](https://github.com/nowo-tech/ChatKitBundle) so more developers can find it.
 
@@ -134,22 +134,22 @@ and `make -C demo/symfony8 demo-screenshots` (see [docs/CONTRIBUTING.md](docs/CO
 - [Installation](docs/INSTALLATION.md)
 - [Configuration](docs/CONFIGURATION.md)
 - [Usage](docs/USAGE.md)
-- [Client API v1](docs/API.md) ([OpenAPI](docs/openapi/chat-client-v1.yaml))
-  - [Standard Symfony host](docs/USAGE.md#standard-symfony-host)
-  - [Using it from a DDD / hexagonal application](docs/USAGE.md#using-it-from-a-ddd--hexagonal-application)
 - [Contributing](docs/CONTRIBUTING.md)
 - [Code of Conduct](CODE_OF_CONDUCT.md)
 - [Changelog](docs/CHANGELOG.md)
 - [Upgrading](docs/UPGRADING.md)
-- [Roadmap](docs/ROADMAP.md)
 - [Release](docs/RELEASE.md)
 - [Security](docs/SECURITY.md)
 - [Engram](docs/ENGRAM.md)
 - [Spec-driven development](docs/SPEC-DRIVEN-DEVELOPMENT.md)
 - [GitHub Spec Kit](docs/SPEC-KIT.md)
+- [Roadmap](docs/ROADMAP.md)
 
 ### Additional documentation
 
+- [Client API v1](docs/API.md) ([OpenAPI](docs/openapi/chat-client-v1.yaml))
+  - [Standard Symfony host](docs/USAGE.md#standard-symfony-host)
+  - [Using it from a DDD / hexagonal application](docs/USAGE.md#using-it-from-a-ddd--hexagonal-application)
 - [Templates (UiKit page contract)](docs/TEMPLATES.md)
 - [Architecture](docs/ARCHITECTURE.md)
 - [PSR evaluation](docs/PSR.md)
@@ -163,11 +163,11 @@ and `make -C demo/symfony8 demo-screenshots` (see [docs/CONTRIBUTING.md](docs/CO
 ## Tests and coverage
 
 - Tests: PHPUnit (unit, integration, functional), Vitest (TypeScript), Playwright (demo e2e)
-- PHP: 100%
-- TS/JS: 99.35%
+- PHP: 99.93%
+- TS/JS: 96.02%
 - Python: N/A
 
-PHP line coverage target: **100%** of includable `src/` (gate **≥ 99%**). TypeScript coverage is the minimum of statements / branches / functions / lines (REQ-TEST-009): statements, functions and lines 100%, branches 99.35% (the remaining branches are unreachable defensive fallbacks); gate **≥ 90%**.
+PHP line coverage target: **100%** of includable `src/` (gate **≥ 99%**; last green CI on `main`: 99.93%, 15298/15309 lines). TypeScript coverage is the minimum of statements / branches / functions / lines (REQ-TEST-009): last green CI on `main`: statements 99.52%, branches 96.02%, functions 98.68%, lines 99.62%; gate **≥ 90%**.
 
 ```bash
 make test

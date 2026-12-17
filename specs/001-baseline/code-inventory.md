@@ -1,8 +1,8 @@
 # Chat Kit Bundle — baseline code inventory
 
 **Package**: `nowo-tech/chat-kit-bundle`  
-**Last audited**: 2026-11-29 (2.12.0: 428 production files; 2.10.0: 385 production files, +2 units of 2.9.0 and 2.10.0, see the last section; 2.7.0: 381 production files; 2.6.0: 342 production files, `git ls-files src` minus the Vitest suite, `assets/README.md` and the build output `nowo-chat.js`; the 5 rows of files removed in 2.0.0 are gone)  
-**Production units**: **428/428** units below (2.12.0: +28 storage, preview, shared-file and unfurl units, see the last section; `ChatAttachments`, `ChatAttachmentScan`, `ChatAttachmentObjects`, `ChatAttachmentDownloads`, `ChatFileStream`, `ChatClientApiController`, `ChatDockExtension`, `NowoChatKitExtension`, `thread.ts`, `api.ts`, `types.ts`, `nowo-chat.css` and the translations extended, `specs/008-files-previews-unfurls/`; 2.11.0: +15 notification preview, desktop heartbeat and request id units, see the last section; 2.7.0: +39 attachment and secret hand-off units, see the last section; `ChatService`, `ChatPresenter`, `ChatNotifier`, `ChatForwarder`, `ChatConversationPurger`, `ChatPersonalData`, `ChatPurgeCommand`, `ChatMessageRepository`, `ChatDigestDispatcher`, `ChatPushDispatcher`, `ChatApiController`, `ChatPageController`, `ChatClientApiController`, `ChatDockExtension`, `UserReferenceListener`, `TablePrefixListener`, `Configuration`, `NowoChatKitExtension`, `services.php`, the templates, `thread.ts`, `thread-panel.ts`, `slots.ts`, `dock.ts`, `api.ts`, `types.ts`, `dom.ts`, `nowo-chat.css` and the translations extended, `specs/006-attachments/`; 2.6.0: +17 typed card and host slot units, see the last section; `ChatReferences`, `ChatReference`, `ChatService`, `ChatForwarder`, `ChatPresenter`, `ChatIdempotency`, `ChatMessageMenu`, `ChatPushDispatcher`, `ChatDigestDispatcher`, `ChatMessageSearch`, `ChatMessageTokens`, `ChatApiController`, `ChatClientApiController`, `ChatDockExtension`, `Configuration`, `NowoChatKitExtension`, the templates, `thread.ts`, `api.ts`, `index.ts`, `types.ts`, `dom.ts`, `message-menu.ts`, `nowo-chat.css` and the translations extended, `specs/005-secret-cards-slots/`; 2.5.0: +1 client API writes unit, `ChatClientApiWriteEvent`; `ChatClientApiController`, `ChatClientApiGuard`, `ChatService`, `ChatClientPrincipal`, `Configuration`, `NowoChatKitExtension` and `services.php` extended, `specs/004-client-api-writes/`; 2.4.1: +2 logout units, `ChatClientTokenRevokerInterface` and `ChatClientLoggedOutEvent`; 2.4: +13 client API units; `ChatNotifier`, `ChatReferences`, `ChatConversationRepository`, `ChatApiException`, `Configuration`, `NowoChatKitExtension`, `services.php`, `dock.ts` and `types.ts` extended); **all 385 files** the audit command returns (2026-11-28) are named in this file (some rows group several files or repeat one file under two sections)  
+**Last audited**: 2026-12-17 (2.20.1: +75 units of 2.16-2.20, bot cards, card actions, owned channels, runtime settings, after-commit events, `webUrl`, message origin, see the last section; 2026-11-29 2.12.0: 428 production files; 2.10.0: 385 production files, +2 units of 2.9.0 and 2.10.0, see the last section; 2.7.0: 381 production files; 2.6.0: 342 production files, `git ls-files src` minus the Vitest suite, `assets/README.md` and the build output `nowo-chat.js`; the 5 rows of files removed in 2.0.0 are gone)  
+**Production units**: **503/503** units below (2.20.1: +75 units, see the last section; 2.12.0: +28 storage, preview, shared-file and unfurl units, see the last section; `ChatAttachments`, `ChatAttachmentScan`, `ChatAttachmentObjects`, `ChatAttachmentDownloads`, `ChatFileStream`, `ChatClientApiController`, `ChatDockExtension`, `NowoChatKitExtension`, `thread.ts`, `api.ts`, `types.ts`, `nowo-chat.css` and the translations extended, `specs/008-files-previews-unfurls/`; 2.11.0: +15 notification preview, desktop heartbeat and request id units, see the last section; 2.7.0: +39 attachment and secret hand-off units, see the last section; `ChatService`, `ChatPresenter`, `ChatNotifier`, `ChatForwarder`, `ChatConversationPurger`, `ChatPersonalData`, `ChatPurgeCommand`, `ChatMessageRepository`, `ChatDigestDispatcher`, `ChatPushDispatcher`, `ChatApiController`, `ChatPageController`, `ChatClientApiController`, `ChatDockExtension`, `UserReferenceListener`, `TablePrefixListener`, `Configuration`, `NowoChatKitExtension`, `services.php`, the templates, `thread.ts`, `thread-panel.ts`, `slots.ts`, `dock.ts`, `api.ts`, `types.ts`, `dom.ts`, `nowo-chat.css` and the translations extended, `specs/006-attachments/`; 2.6.0: +17 typed card and host slot units, see the last section; `ChatReferences`, `ChatReference`, `ChatService`, `ChatForwarder`, `ChatPresenter`, `ChatIdempotency`, `ChatMessageMenu`, `ChatPushDispatcher`, `ChatDigestDispatcher`, `ChatMessageSearch`, `ChatMessageTokens`, `ChatApiController`, `ChatClientApiController`, `ChatDockExtension`, `Configuration`, `NowoChatKitExtension`, the templates, `thread.ts`, `api.ts`, `index.ts`, `types.ts`, `dom.ts`, `message-menu.ts`, `nowo-chat.css` and the translations extended, `specs/005-secret-cards-slots/`; 2.5.0: +1 client API writes unit, `ChatClientApiWriteEvent`; `ChatClientApiController`, `ChatClientApiGuard`, `ChatService`, `ChatClientPrincipal`, `Configuration`, `NowoChatKitExtension` and `services.php` extended, `specs/004-client-api-writes/`; 2.4.1: +2 logout units, `ChatClientTokenRevokerInterface` and `ChatClientLoggedOutEvent`; 2.4: +13 client API units; `ChatNotifier`, `ChatReferences`, `ChatConversationRepository`, `ChatApiException`, `Configuration`, `NowoChatKitExtension`, `services.php`, `dock.ts` and `types.ts` extended); **all 385 files** the audit command returns (2026-11-28) are named in this file (some rows group several files or repeat one file under two sections)  
 **Audit command**: `find src -type f \( -name '*.php' -o -name '*.twig' -o -name '*.yaml' -o -name '*.ts' -o -name '*.css' \) -not -path 'src/Resources/assets/tests/*' | wc -l`
 
 ## Scope notes
@@ -51,7 +51,8 @@
 | Client API module gate and on-demand dialog (2.9, 2.10) | 2 |
 | Notification previews, desktop heartbeat, request ids (2.11) | 15 |
 | Files, previews and link unfurls (2.12) | 28 |
-| **Total** | **428** |
+| Sources added 2.16–2.20 (audit remediation 2026-12-17) | 75 |
+| **Total** | **503** |
 
 ## Bundle, configuration & DI
 
@@ -634,3 +635,83 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/Resources/assets/src/previews.ts` | 2.12: dock previews (sandboxed frames, thumbnails, `<dialog>` lightbox) | FR-PREV-004 (008-files-previews-unfurls) |
 | `src/Resources/assets/src/files-panel.ts` | 2.12: the Files and links panel (kinds, links, paging) | FR-FILES-003 (008-files-previews-unfurls) |
 | `src/Resources/assets/src/unfurls.ts` | 2.12: link cards (http(s) only, local images), *Remove preview* | FR-UNF-004 (008-files-previews-unfurls) |
+
+## Sources added 2.16–2.20 (REQ audit remediation 2026-12-17)
+
+| Source path | Spec section | Requirement ID(s) |
+| --- | --- | --- |
+| `src/Card/ChatBotCards.php` | 2.16-2.20: server-side bot card posting and updating by public uuid | FR-BOT-002, FR-BOT-004 (009-bot-cards) |
+| `src/Card/ChatBots.php` | 2.16-2.20: bot keys per conversation and the bot-only card types | FR-BOT-001 (009-bot-cards) |
+| `src/Card/ChatCardActionRefused.php` | 2.16-2.20: refusal of a card action (`card_action_forbidden`, `_invalid_value`, `_failed`) | FR-ACT-001 (009-bot-cards) |
+| `src/Card/ChatCardActions.php` | 2.16-2.20: card action checks (deny by default) and handler dispatch | FR-ACT-001, FR-ACT-002 (009-bot-cards) |
+| `src/Channel/ChatChannelActionException.php` | 2.16-2.20: channel action refusal with a stable code | Lifecycle (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannelImporter.php` | 2.16-2.20: imports a host channel into a ChatKit-owned one keeping key and uuid | Migrating host channels (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannelInput.php` | 2.16-2.20: stateless validation of channel input (422, never 500) | Lifecycle (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannelManager.php` | 2.16-2.20: create, rename, privacy, archive, leave, rules, promote / demote | Lifecycle, Roles (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannelName.php` | 2.16-2.20: channel name rules (look-alike check) | Lifecycle (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannelRequestMemo.php` | 2.16-2.20: per-request memo of channel answers (worker mode safe) | Permissions, REQ-RUNTIME-002 (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannelResolver.php` | 2.16-2.20: resolution order host vs ChatKit-owned channels and companion policies | Coexistence with host channels (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannelViews.php` | 2.16-2.20: `channel` block of a conversation and `ChannelRule` views | Host ports (010-chatkit-owned-channels) |
+| `src/Channel/ChatChannels.php` | 2.16-2.20: `ChatChannelsInterface` facade by uuid (web, client API, MCP) | Host ports (010-chatkit-owned-channels) |
+| `src/Channel/ChatOwnedChannels.php` | 2.16-2.20: bridges owned channels to the host policy and group port | Coexistence with host channels (010-chatkit-owned-channels) |
+| `src/ClientApi/ChatClientChannelsController.php` | 2.16-2.20: client API channel routes (channels and client writes on) | Lifecycle (010-chatkit-owned-channels) |
+| `src/Command/ChatChannelsImportCommand.php` | 2.16-2.20: idempotent `--dry-run` capable import of host channels | Migrating host channels (010-chatkit-owned-channels) |
+| `src/Contract/ChatBotCardsInterface.php` | 2.16-2.20: server-only bot card port | FR-BOT-002, FR-BOT-004 (009-bot-cards) |
+| `src/Contract/ChatBotIdentityProviderInterface.php` | 2.16-2.20: bot identity port (name, avatar per tenant) | FR-BOT-003 (009-bot-cards) |
+| `src/Contract/ChatCardActionBatchHandlerInterface.php` | 2.16-2.20: batched card action handler (options per page of cards) | FR-ACT-001, FR-ACT-002 (009-bot-cards) |
+| `src/Contract/ChatCardActionHandlerInterface.php` | 2.16-2.20: card action handler, one per card type | FR-ACT-001 (009-bot-cards) |
+| `src/Contract/ChatChannelImportSourceInterface.php` | 2.16-2.20: host port listing channels to import in byte order | Migrating host channels (010-chatkit-owned-channels) |
+| `src/Contract/ChatChannelPolicyInterface.php` | 2.16-2.20: host policy port for owned channels (scopes) | Host ports (010-chatkit-owned-channels) |
+| `src/Contract/ChatChannelsInterface.php` | 2.16-2.20: channels facade port with acting person and origin | Host ports (010-chatkit-owned-channels) |
+| `src/Contract/ChatGroupSourceInterface.php` | 2.16-2.20: optional host group port for membership rules | Host ports (010-chatkit-owned-channels) |
+| `src/Contract/ChatMessageActionsWithOriginInterface.php` | 2.16-2.20: message actions with a per-message origin | CK-MCP-ORIGIN (001-baseline) |
+| `src/Contract/ChatMessagingWithOriginInterface.php` | 2.16-2.20: send / edit with an origin (`mcp`, `api`, `import`) | CK-MCP-ORIGIN (001-baseline) |
+| `src/Contract/ChatServiceWithOriginInterface.php` | 2.16-2.20: `ChatService` send / edit with an origin | CK-MCP-ORIGIN (001-baseline) |
+| `src/Contract/ChatWebUrlResolverInterface.php` | 2.16-2.20: host port that builds `webUrl` for client API items | FR-CAPI-014 (003-client-api-v1) |
+| `src/Controller/ChatCardActionsController.php` | 2.16-2.20: dock routes for card action options and actions | FR-ACT-002 (009-bot-cards) |
+| `src/Controller/ChatChannelsController.php` | 2.16-2.20: web channel routes (origin `web`) | Lifecycle (010-chatkit-owned-channels) |
+| `src/DependencyInjection/Compiler/AfterCommitEventsPass.php` | 2.16-2.20: wires ChatKit event dispatching through the after-commit dispatcher | FR-CONC-002 (001-baseline) |
+| `src/Entity/ChatChannel.php` | 2.16-2.20: owned channel row (`nowo_chat_channel`) | Data model (010-chatkit-owned-channels) |
+| `src/Entity/ChatChannelRule.php` | 2.16-2.20: owned channel membership rule (`nowo_chat_channel_rule`) | Data model (010-chatkit-owned-channels) |
+| `src/Enum/ChatChannelCapacity.php` | 2.16-2.20: channel capacity values | Data model (010-chatkit-owned-channels) |
+| `src/Enum/ChatChannelChange.php` | 2.16-2.20: kinds of channel change carried by the changed event | Lifecycle (010-chatkit-owned-channels) |
+| `src/Enum/ChatChannelOrigin.php` | 2.16-2.20: where a channel comes from (host or ChatKit) | Coexistence with host channels (010-chatkit-owned-channels) |
+| `src/Enum/ChatChannelRole.php` | 2.16-2.20: channel roles (admin, member) | Roles (010-chatkit-owned-channels) |
+| `src/Enum/ChatChannelRuleKind.php` | 2.16-2.20: rule kinds (person, group) | Data model (010-chatkit-owned-channels) |
+| `src/Enum/ChatChannelVisibility.php` | 2.16-2.20: public or private channel | Privacy (010-chatkit-owned-channels) |
+| `src/Event/ChatChannelChangedEvent.php` | 2.16-2.20: channel change event (ids only, after commit) | Lifecycle (010-chatkit-owned-channels) |
+| `src/Event/ChatChannelDeniedEvent.php` | 2.16-2.20: channel refusal security signal (ids only) | Permissions (010-chatkit-owned-channels) |
+| `src/Event/ChatImmediateEventInterface.php` | 2.16-2.20: marks events dispatched at once, not after commit | FR-CONC-002 (001-baseline) |
+| `src/Model/ChatBotIdentity.php` | 2.16-2.20: bot display name and same-origin avatar (not a person) | FR-BOT-003 (009-bot-cards) |
+| `src/Model/ChatCardActionOption.php` | 2.16-2.20: one option of a card action (value, label) | FR-ACT-002 (009-bot-cards) |
+| `src/Model/ChatCardActionResult.php` | 2.16-2.20: answer of a card action handler | FR-ACT-001 (009-bot-cards) |
+| `src/Model/ChatChannelDecision.php` | 2.16-2.20: policy decision for a channel action | Host ports (010-chatkit-owned-channels) |
+| `src/Model/ChatChannelDraft.php` | 2.16-2.20: validated input to create a channel | Lifecycle (010-chatkit-owned-channels) |
+| `src/Model/ChatChannelImport.php` | 2.16-2.20: channel to import (key, uuid, rules) | Migrating host channels (010-chatkit-owned-channels) |
+| `src/Model/ChatChannelImportRule.php` | 2.16-2.20: one rule of an imported channel | Migrating host channels (010-chatkit-owned-channels) |
+| `src/Model/ChatChannelScope.php` | 2.16-2.20: scope a host policy applies to | Host ports (010-chatkit-owned-channels) |
+| `src/Model/ChatGroupRef.php` | 2.16-2.20: group reference (type, id) for membership rules | Host ports (010-chatkit-owned-channels) |
+| `src/Model/ChatGroupView.php` | 2.16-2.20: group picker entry (two-level) | Host ports (010-chatkit-owned-channels) |
+| `src/Model/ChatMessageOrigin.php` | 2.16-2.20: how a message was written (null = a person) | CK-MCP-ORIGIN (001-baseline) |
+| `src/Model/ChatWebUrlTarget.php` | 2.16-2.20: target of a `webUrl` (conversation, message, thread root) | FR-CAPI-014 (003-client-api-v1) |
+| `src/Repository/ChatChannelRepository.php` | 2.16-2.20: owned channel rows (binary collation reads) | Data model (010-chatkit-owned-channels) |
+| `src/Repository/ChatChannelRuleRepository.php` | 2.16-2.20: owned channel rule rows | Data model (010-chatkit-owned-channels) |
+| `src/Resources/assets/src/card-actions.ts` | 2.16-2.20: dock card action buttons and option pickers | FR-ACT-002 (009-bot-cards) |
+| `src/Resources/assets/src/channels.ts` | 2.16-2.20: dock channel dialogs and actions | Lifecycle (010-chatkit-owned-channels) |
+| `src/Resources/assets/src/origin.ts` | 2.16-2.20: origin badge helpers | CK-MCP-ORIGIN (001-baseline) |
+| `src/Resources/views/_origin_badge.html.twig` | 2.16-2.20: origin badge partial | CK-MCP-ORIGIN (001-baseline) |
+| `src/Security/ChatChannelVoter.php` | 2.16-2.20: voter for channel actions (request memoised only) | Permissions (010-chatkit-owned-channels) |
+| `src/Service/ChatChannelConversations.php` | 2.16-2.20: conversation rows of channels (members come from the host) | Coexistence with host channels (010-chatkit-owned-channels) |
+| `src/Settings/ChatKitConfig.php` | 2.16-2.20: effective runtime settings value object | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/ChatKitConfigProviderInterface.php` | 2.16-2.20: runtime settings provider port | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/ChatKitConfigRetentionPolicyProvider.php` | 2.16-2.20: retention from the runtime settings source | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/ChatKitSettings.php` | 2.16-2.20: declared runtime settings list | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/ChatKitSettingsSection.php` | 2.16-2.20: `chat_kit` Instance Settings section | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/ConfiguredChatKitConfigProvider.php` | 2.16-2.20: provider over bundle configuration and env | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/GuardedChatKitConfigProvider.php` | 2.16-2.20: provider decorator keeping links under the env-only policy | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/InstanceSettingsChatKitConfigProvider.php` | 2.16-2.20: provider over Instance Settings | REQ-RUNTIME-004 (001-baseline) |
+| `src/Settings/LinkUrlPolicy.php` | 2.16-2.20: env-only guard of links that may come from the database | REQ-RUNTIME-004 (001-baseline) |
+| `src/Transaction/ChatAfterCommit.php` | 2.16-2.20: defers realtime, push and digest dispatch until the outer transaction commits | FR-CONC-002 (001-baseline) |
+| `src/Transaction/ChatAfterCommitEventDispatcher.php` | 2.16-2.20: dispatches ChatKit events through ChatAfterCommit | FR-CONC-002 (001-baseline) |
+| `src/WebUrl/ChatWebUrls.php` | 2.16-2.20: `webUrl` building with reader access checks | FR-CAPI-014 (003-client-api-v1) |
+| `src/WebUrl/NullChatWebUrlResolver.php` | 2.16-2.20: default resolver: `webUrl: null` | FR-CAPI-014 (003-client-api-v1) |
