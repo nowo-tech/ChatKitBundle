@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Channel;
 
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatGroupSourceInterface;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatChannel as ChannelRow;
 use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -13,12 +14,15 @@ use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
+use Nowo\ChatKitBundle\Model\ChatChannelRef;
 use Nowo\ChatKitBundle\Model\ChatChannelScope;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatRequestContext;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
+use Nowo\ChatKitBundle\Repository\ChatMessageMentionRepository;
+use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Security\ChatChannelVoter;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
 
@@ -56,6 +60,8 @@ final readonly class ChatChannels implements ChatChannelsInterface
         private ChatChannelRepository $channels,
         private ChatChannelRuleRepository $rules,
         private ChatChannelExplorer $explorer,
+        private ChatMessageRepository $messages,
+        private ChatMessageMentionRepository $mentions,
     ) {
     }
 
@@ -83,6 +89,39 @@ final readonly class ChatChannels implements ChatChannelsInterface
     public function channelsFor(ChatUserInterface $actor): array
     {
         return array_map(fn (ChannelRow $row): array => $this->views->channel($row, $actor), $this->owned->rowsFor($actor));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function channelRefsFor(ChatUserInterface $user): array
+    {
+        $rows = $this->owned->rowsFor($user);
+        if ($rows === []) {
+            return [];
+        }
+        $ids = [];
+        foreach ($rows as $row) {
+            $ids[] = (int) $row->getConversation()->getId();
+        }
+        // One query each, whatever the number of channels (the conversation list's own counts).
+        $unread    = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
+        $mentioned = $this->mentions->countUnreadByConversation($user, $ids);
+
+        return array_map(static function (ChannelRow $row) use ($unread, $mentioned): ChatChannelRef {
+            $id = (int) $row->getConversation()->getId();
+
+            return new ChatChannelRef(
+                $row->getKey(),
+                $row->getUuid(),
+                $row->getConversation()->getUuid(),
+                $row->getName(),
+                $row->getVisibility()->value,
+                $row->isArchived(),
+                $unread[$id] ?? 0,
+                ($mentioned[$id] ?? 0) > 0,
+            );
+        }, $rows);
     }
 
     /**

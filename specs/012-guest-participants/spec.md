@@ -189,7 +189,7 @@ Read from the code at 2.18.1 (`main`) and the merged specs 010 and 011:
 Rules:
 
 - **Channels only**: DMs, groups (spec 010 part B), support tickets and host-owned channels refuse a join
-  (`guest_conversation_unsupported`). Part B (2.25 with Q-G-1) must keep this refusal; a test pins it.
+  (`guest_conversation_unsupported`). Part B (2.26 since the 2026-12-17 renumbering; 2.25 in Q-G-1) must keep this refusal; a test pins it.
 - **Same scope**: `nowo_chat_channel.scope_key` must equal the guest's `scope_key`, byte for byte
   (`guest_scope_mismatch`); there are no cross-organisation channels.
 - **Not archived, not importing**: `archived_at IS NULL` and `import_state` null or `sealed`

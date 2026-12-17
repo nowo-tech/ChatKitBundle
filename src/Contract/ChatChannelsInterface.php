@@ -9,6 +9,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
+use Nowo\ChatKitBundle\Model\ChatChannelRef;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
@@ -34,6 +35,17 @@ interface ChatChannelsInterface
      * @return list<array<string, mixed>> `channel` views
      */
     public function channelsFor(ChatUserInterface $actor): array;
+
+    /**
+     * 2.23: the channels the person is a member of now, light, for a host sidebar drawn on every page load. The same
+     * channels as channelsFor() (archived ones included) in a constant number of queries whatever their number: no
+     * member count, no permissions, no per-channel query. The group source is asked once per scope of the person.
+     *
+     * @param ChatUserInterface $user The person
+     *
+     * @return list<ChatChannelRef> In channel creation order
+     */
+    public function channelRefsFor(ChatUserInterface $user): array;
 
     /**
      * Host code only (amendment E: alert channels, AI channels, list tools): every channel of a scope, archived ones

@@ -674,6 +674,13 @@ caller cannot see (private, archived private, out of context, unknown uuid) answ
 not_found`**, never `403`, on every route: uuids cannot be probed. `403` only comes for a channel the caller can see
 but may not change.
 
+**A host sidebar (2.23, PHP only).** A host that draws the person's channels on every page load reads them with
+`ChatChannelsInterface::channelRefsFor($user)`: a `list<ChatChannelRef>` with `key`, `uuid`, `conversationUuid`,
+`name`, `visibility`, `archived`, `unread` (the conversation list's unread count) and `mentioned` (an unread message
+mentions the person). The same channels as `channelsFor()` (archived ones included, group membership too), in a
+constant number of queries whatever their number; no member count and no permissions (open the channel with `GET
+channels/{uuid}` for those). There is no client API route for it: clients use `GET conversations`.
+
 | Route | Scope | Answer | Errors (besides `401`, `429`, `404 not_found`) |
 |-------|-------|--------|---------|
 | `GET channels/scopes` | `chat:read` | `{scopes: [{key, default, canCreate, canCreatePublic}]}` (only scopes of the context; `canCreatePublic` since 2.22) | — |

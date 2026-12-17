@@ -1079,8 +1079,14 @@ nowo_chat_kit:
   context `contextOf()` maps its scope to. See `docs/openapi/chat-client-v1.yaml`.
 - **Host code and MCP tools:** `Nowo\ChatKitBundle\Contract\ChatChannelsInterface` (create, update, archive, leave,
   rules, `channelsOf($scope)`, `canWrite($user, $channelUuid)`; 2.21: `explore($user, $q, $cursor, $limit, $context)`
-  and `join($user, $uuidOrKey, origin: mcp, idempotencyKey: …)`), with the same checks and codes. Recommended agent
+  and `join($user, $uuidOrKey, origin: mcp, idempotencyKey: …)`; 2.23: `channelRefsFor($user)`), with the same checks
+  and codes. Recommended agent
   tools: `explore` and `join` on by default (read tools and a join only add the agent's own person to a public channel).
+- **A sidebar of the person's channels (2.23):** `ChatChannelsInterface::channelRefsFor($user)` returns
+  `list<ChatChannelRef>` (`key`, `uuid`, `conversationUuid`, `name`, `visibility`, `archived`, `unread`, `mentioned`;
+  `toArray()` for JSON) — the channels `channelsFor()` returns, in creation order, in a constant number of queries
+  (the channel list, the unread counts and the unread mentions; the group source once per scope of the person). Use it
+  on every page load instead of `channelsFor()`, which builds the full view (member count, permissions) per channel.
 - **Your own channels in *Explore* (2.21, optional):** implement `ChatChannelDiscoveryInterface::discoverable($user,
   $scope, $query, $cursor, $limit)` and set `channels.discovery_source`. They are listed after ChatKit's channels, scope
   by scope, read only (people join them in your application).

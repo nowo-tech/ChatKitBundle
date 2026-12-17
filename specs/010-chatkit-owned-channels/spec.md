@@ -716,9 +716,10 @@ ETAs are estimates from 2026-12-15 (each phase: build, house audit, fixes, draft
 | 2 | 2.21.0 | Explore / join (web + API + MCP facade). 2.20.0 shipped the message origin badge instead | 2026-12-24 |
 | 2b | later | Header actions slot (web + API), UiKit 2.84 floor when tagged (not in 2.21; to be scheduled) | — |
 | 2c | 2.22.0 | Explorable scopes and visibility by scope (CK-EXPLORE-SCOPES, host request 2026-12-17) | 2026-12-18 |
-| 3 | 2.23.0 | Part C: named threads (titles, per-channel threads list, close/reopen a thread, API, MCP) | 2026-12-31 |
-| 4 | 2.24.0 | Part D: send with undo (pending messages, delayed Messenger delivery, CLIENTS contract points) | 2027-01-12 |
-| 5 | 2.25.0 | Part B: group conversations (multi-person "New message", DM reach rules, member cap) | 2027-01-19 |
+| 2d | 2.23.0 | Light read of a person's channels for a host sidebar (`ChatChannelsInterface::channelRefsFor()`, constant query count; host request 2026-12-17) | 2026-12-18 |
+| 3 | 2.24.0 | Part C: named threads (titles, per-channel threads list, close/reopen a thread, API, MCP) | 2026-12-31 |
+| 4 | 2.25.0 | Part D: send with undo (pending messages, delayed Messenger delivery, CLIENTS contract points) | 2027-01-12 |
+| 5 | 2.26.0 | Part B: group conversations (multi-person "New message", DM reach rules, member cap) | 2027-01-19 |
 
 Part C before D and B because threads already exist and C is the cheapest (the request's own advice). Each phase gets
 its own `specs/NNN-*` folder.
