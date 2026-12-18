@@ -14,6 +14,8 @@ use Nowo\ChatKitBundle\Enum\ChatChannelRuleKind;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
+use function array_chunk;
+use function array_unique;
 use function array_values;
 
 /**
@@ -45,6 +47,33 @@ class ChatChannelRuleRepository extends ServiceEntityRepository
     {
         /** @var list<ChatChannelRule> $rules */
         $rules = $this->findBy(['channel' => $channel], ['id' => 'ASC']);
+
+        return $rules;
+    }
+
+    /**
+     * 2.23.1: every rule of these channels in one query (ChatChannelRowMap), by channel id, oldest first. A channel
+     * without rules is absent.
+     *
+     * @param list<int> $channelIds Channel ids
+     *
+     * @return array<int, list<ChatChannelRule>> channel id => rules
+     */
+    public function rulesOfMany(array $channelIds): array
+    {
+        $rules = [];
+        foreach (array_chunk(array_values(array_unique($channelIds)), ChatChannelRepository::BATCH) as $chunk) {
+            /** @var list<ChatChannelRule> $found */
+            $found = $this->createQueryBuilder('r')
+                ->where('IDENTITY(r.channel) IN (:ids)')
+                ->setParameter('ids', $chunk)
+                ->orderBy('r.id', 'ASC')
+                ->getQuery()
+                ->getResult();
+            foreach ($found as $rule) {
+                $rules[(int) $rule->getChannel()->getId()][] = $rule;
+            }
+        }
 
         return $rules;
     }

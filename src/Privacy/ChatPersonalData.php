@@ -13,6 +13,7 @@ use Doctrine\ORM\QueryBuilder;
 use InvalidArgumentException;
 use LogicException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
+use Nowo\ChatKitBundle\Channel\ChatChannelRowMap;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatUserReferenceDirectoryInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
@@ -125,6 +126,7 @@ final readonly class ChatPersonalData
      * @param ChatAttachmentCleanup|null $attachments 2.7 (spec 259): exports and erases the person's uploads; null: attachments off
      * @param ChatChannelRepository|null $channelRows 2.19 (spec 010): the ChatKit-owned channels the person created or archived
      * @param ChatChannelRuleRepository|null $channelRules 2.19 (spec 010): the person's channel rules and the rules they added
+     * @param ChatChannelRowMap|null $channelRowMap 2.23.1: the request's channel rows and rules, emptied by an erasure
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -142,6 +144,7 @@ final readonly class ChatPersonalData
         private ?ChatAttachmentCleanup $attachments = null,
         private ?ChatChannelRepository $channelRows = null,
         private ?ChatChannelRuleRepository $channelRules = null,
+        private ?ChatChannelRowMap $channelRowMap = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -413,6 +416,7 @@ final readonly class ChatPersonalData
             }
             $this->channelRules?->forget($user);
             $this->channelRows?->forget($user);
+            $this->channelRowMap?->reset();
             // The messages the user wrote become tombstones, then their mention, link, card and revision rows go.
             $authored = $this->exactIds(ChatMessage::class, 'author', $user);
             if ($authored !== []) {

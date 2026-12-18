@@ -195,8 +195,11 @@ final class ChatApiController extends AbstractController
         $this->channelConversations?->ensure($user, $channels);
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
         // Participant rows outlive access (left channel, demoted agent): list only what the user may read today.
+        $list = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT);
+        // 2.23.1: the ChatKit-owned channels of the list in one query (most are already read by channelsFor()).
+        $this->ownedChannels?->owned()->primeKeys(self::channelKeysOf($list));
         $list = array_values(array_filter(
-            $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT),
+            $list,
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
         ));
         $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
@@ -1732,6 +1735,25 @@ final class ChatApiController extends AbstractController
         }
 
         return $summary;
+    }
+
+    /**
+     * 2.23.1: the channel keys of the channel conversations of a list.
+     *
+     * @param list<ChatConversation> $conversations The conversations
+     *
+     * @return list<string>
+     */
+    private static function channelKeysOf(array $conversations): array
+    {
+        $keys = [];
+        foreach ($conversations as $conversation) {
+            if ($conversation->isChannel()) {
+                $keys[] = (string) $conversation->getChannelKey();
+            }
+        }
+
+        return $keys;
     }
 
     /** Whether the user is the requester of the support conversation. */

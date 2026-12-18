@@ -28,9 +28,11 @@ use function array_map;
 use function array_values;
 use function count;
 use function get_debug_type;
+use function implode;
 use function in_array;
 use function is_string;
 use function mb_substr;
+use function sort;
 use function str_starts_with;
 use function strlen;
 
@@ -48,13 +50,17 @@ final readonly class ChatOwnedChannels
     /** Audit ZMH-L1: the most candidates `memberCount()` examines. */
     public const int MEMBERS_COUNT_CAP = 1000;
 
+    /** 2.23.1: the request's channel rows and rules (one read per channel, in batches). */
+    private ChatChannelRowMap $map;
+
     /**
      * @param bool $enabled `channels.enabled`
      * @param string $prefix `channels.key_prefix`
+     * @param ChatChannelRowMap|null $rows 2.23.1: the request's channel rows and rules; null reads the database each time
      */
     public function __construct(
         private ChatChannelRepository $channels,
-        private ChatChannelRuleRepository $rules,
+        ChatChannelRuleRepository $rules,
         private ChatChannelRequestMemo $memo,
         private ChatAccessPolicyInterface $access,
         private bool $enabled = false,
@@ -62,7 +68,9 @@ final readonly class ChatOwnedChannels
         private ?ChatChannelPolicyInterface $policy = null,
         private ?ChatGroupSourceInterface $groups = null,
         private ?LoggerInterface $logger = null,
+        ?ChatChannelRowMap $rows = null,
     ) {
+        $this->map = $rows ?? new ChatChannelRowMap($channels, $rules);
     }
 
     /**
@@ -246,7 +254,51 @@ final readonly class ChatOwnedChannels
      */
     public function row(string $key): ?ChannelRow
     {
-        return $this->owns($key) ? $this->channels->findOneByKey($key) : null;
+        return $this->owns($key) ? $this->map->byKey($key) : null;
+    }
+
+    /**
+     * 2.23.1: the ChatKit channel of a public uuid (owned keys only), from the request's identity map.
+     *
+     * @param string $uuid The channel uuid
+     */
+    public function rowByUuid(string $uuid): ?ChannelRow
+    {
+        $row = $this->enabled() ? $this->map->byUuid($uuid) : null;
+
+        return $row instanceof ChannelRow && $this->owns($row->getKey()) ? $row : null;
+    }
+
+    /**
+     * 2.23.1: keeps rows a list already loaded in the request's identity map, so the per-channel checks that follow
+     * read neither the row nor (after the first one, in one batch) the rules again.
+     *
+     * @param iterable<ChannelRow> $rows The rows
+     */
+    public function prime(iterable $rows): void
+    {
+        if ($this->enabled()) {
+            $this->map->prime($rows);
+        }
+    }
+
+    /**
+     * 2.23.1: loads the owned channels of these keys the request has not read yet, in one query (other keys are
+     * ignored), before a list checks them one by one.
+     *
+     * @param iterable<string> $keys Channel keys
+     */
+    public function primeKeys(iterable $keys): void
+    {
+        $owned = [];
+        foreach ($keys as $key) {
+            if ($this->owns($key)) {
+                $owned[] = $key;
+            }
+        }
+        if ($owned !== []) {
+            $this->map->primeKeys($owned);
+        }
     }
 
     /**
@@ -291,10 +343,13 @@ final readonly class ChatOwnedChannels
             $groups[$scope] = $this->groupsOf($user, $scope);
         }
 
-        return array_values(array_filter(
+        $rows = array_values(array_filter(
             $this->channels->findForMember($scopes, $user, $groups),
             fn (ChannelRow $row): bool => $this->owns($row->getKey()),
         ));
+        $this->map->prime($rows);
+
+        return $rows;
     }
 
     /**
@@ -324,7 +379,7 @@ final readonly class ChatOwnedChannels
             $mine[$ref->key()] = true;
         }
         $viaGroup = null;
-        foreach ($this->rules->rulesOf($channel) as $rule) {
+        foreach ($this->map->rulesOf($channel) as $rule) {
             if ($rule->isPerson() && $rule->getUserReference() !== null && $rule->getUserReference() === ChatUserReferences::reference($user)) {
                 return $rule;
             }
@@ -370,7 +425,7 @@ final readonly class ChatOwnedChannels
         return $this->memo->remember('count:' . $channel->getUuid() . ':' . $cap, function () use ($channel, $cap): array {
             $people = [];
             $groups = [];
-            foreach ($this->rules->rulesOf($channel) as $rule) {
+            foreach ($this->map->rulesOf($channel) as $rule) {
                 $user  = $rule->getUser();
                 $group = $rule->getGroup();
                 if ($user instanceof ChatUserInterface) {
@@ -379,11 +434,9 @@ final readonly class ChatOwnedChannels
                     $groups[] = $group;
                 }
             }
-            if ($groups !== [] && $this->groups instanceof ChatGroupSourceInterface) {
-                $people = [...$people, ...$this->groups->members($groups, $channel->getScopeKey())];
-            }
-            $seen  = [];
-            $count = 0;
+            $people = [...$people, ...$this->groupMembers($groups, $channel->getScopeKey())];
+            $seen   = [];
+            $count  = 0;
             foreach ($people as $person) {
                 $key = $person instanceof ChatUserInterface ? ChatUserReferences::key($person) : null;
                 if ($key === null || isset($seen[$key])) {
@@ -417,7 +470,7 @@ final readonly class ChatOwnedChannels
         }
         $people = [];
         $groups = [];
-        foreach ($this->rules->rulesOf($channel) as $rule) {
+        foreach ($this->map->rulesOf($channel) as $rule) {
             $user  = $rule->getUser();
             $group = $rule->getGroup();
             if ($user instanceof ChatUserInterface) {
@@ -426,9 +479,7 @@ final readonly class ChatOwnedChannels
                 $groups[] = $group;
             }
         }
-        if ($groups !== [] && $this->groups instanceof ChatGroupSourceInterface) {
-            $people = [...$people, ...$this->groups->members($groups, $channel->getScopeKey())];
-        }
+        $people  = [...$people, ...$this->groupMembers($groups, $channel->getScopeKey())];
         $members = [];
         foreach ($people as $person) {
             $key = $person instanceof ChatUserInterface ? ChatUserReferences::key($person) : null;
@@ -460,6 +511,30 @@ final readonly class ChatOwnedChannels
     public function isReachable(ChatUserInterface $user): bool
     {
         return $this->reachable($user);
+    }
+
+    /**
+     * 2.23.1: the people of these groups in the scope (host group port), memoised for the request by scope and group
+     * set, so channels of a list that share their groups ask the port once.
+     *
+     * @param list<ChatGroupRef> $groups The channel's group rules
+     * @param string $scopeKey The channel's scope
+     *
+     * @return array<mixed>
+     */
+    private function groupMembers(array $groups, string $scopeKey): array
+    {
+        $source = $this->groups;
+        if ($groups === [] || !$source instanceof ChatGroupSourceInterface) {
+            return [];
+        }
+        $keys = [];
+        foreach ($groups as $group) {
+            $keys[] = strlen($group->key()) . '#' . $group->key();
+        }
+        sort($keys);
+
+        return $this->memo->remember('group-members:' . strlen($scopeKey) . '#' . $scopeKey . ':' . implode(',', $keys), static fn (): array => $source->members($groups, $scopeKey));
     }
 
     private function reachable(ChatUserInterface $user): bool

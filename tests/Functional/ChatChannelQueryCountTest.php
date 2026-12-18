@@ -1,0 +1,169 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Tests\Functional;
+
+use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
+use Nowo\ChatKitBundle\Enum\ChatChannelRole;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Model\ChatChannelRef;
+use Nowo\ChatKitBundle\Model\ChatGroupRef;
+use Nowo\ChatKitBundle\Model\ChatSidebarItem;
+use Nowo\ChatKitBundle\Model\ChatSidebarSection;
+use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestSidebarProvider;
+use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
+use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\HttpFoundation\Request;
+
+use function array_map;
+use function assert;
+use function count;
+use function implode;
+use function json_decode;
+use function sprintf;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * 2.23.1 (Beacon): the SQL statements of the dock's channel lists do not grow with the number of ChatKit-owned channels
+ * the viewer is a member of (ChatChannelRowMap: rows and rules read once per request, in batches). Each list is
+ * measured with 1, 5 and 25 channels; the counts must be identical.
+ */
+final class ChatChannelQueryCountTest extends ChannelTestCase
+{
+    private KernelBrowser $client;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $client = $this->kernel->getContainer()->get('test.client');
+        assert($client instanceof KernelBrowser);
+        $client->disableReboot();
+        $this->client = $client;
+    }
+
+    protected function sidebarProviders(): bool
+    {
+        return true;
+    }
+
+    public function testTheSidebarDoesNotScaleWithChannels(): void
+    {
+        $this->assertConstant('/chat/api/sidebar', static function (array $body): int {
+            /** @var list<array{items: list<mixed>}> $sections */
+            $sections = $body['sections'];
+
+            return count($sections[0]['items'] ?? []);
+        });
+    }
+
+    public function testExploreDoesNotScaleWithChannels(): void
+    {
+        $this->assertConstant('/chat/api/channels?limit=50', static function (array $body): int {
+            /** @var list<array{joined: bool, membersCount: int}> $channels */
+            $channels = $body['channels'];
+            foreach ($channels as $channel) {
+                self::assertTrue($channel['joined']);
+                self::assertSame(3, $channel['membersCount'], 'Ana, Bea and the group member Gil');
+            }
+
+            return count($channels);
+        });
+    }
+
+    public function testTheConversationListDoesNotScaleWithChannels(): void
+    {
+        $this->assertConstant('/chat/api/conversations', static function (array $body): int {
+            /** @var list<array{channel: array{myRole: string|null}|null}> $rows */
+            $rows     = $body['conversations'];
+            $channels = 0;
+            foreach ($rows as $row) {
+                if ($row['channel'] !== null) {
+                    self::assertSame('member', $row['channel']['myRole']);
+                    ++$channels;
+                }
+            }
+
+            return $channels;
+        });
+    }
+
+    /**
+     * @param callable(array<string, mixed>): int $listed How many channels the answer lists
+     */
+    private function assertConstant(string $url, callable $listed): void
+    {
+        $counts = [];
+        foreach ([1, 5, 25] as $channels) {
+            [$queries, $seen] = $this->measure($channels, $url, $listed);
+            self::assertSame($channels, $seen, sprintf('%s lists the %d channels', $url, $channels));
+            $counts[$channels] = $queries;
+        }
+
+        self::assertSame($counts[1], $counts[5], sprintf('%s: the same SQL for 1 and 5 channels (%s)', $url, self::describe($counts)));
+        self::assertSame($counts[1], $counts[25], sprintf('%s: the same SQL for 1 and 25 channels (%s)', $url, self::describe($counts)));
+    }
+
+    /**
+     * Seeds a fresh database with `$channels` channels Bea is a member of (person rule; a group rule too), signs Bea in
+     * and counts the SQL statements of one GET.
+     *
+     * @param callable(array<string, mixed>): int $listed
+     *
+     * @return array{int, int} queries, channels listed
+     */
+    private function measure(int $channels, string $url, callable $listed): array
+    {
+        $this->tearDown();
+        $this->setUp();
+        $ana = $this->user('Ana');
+        $bea = $this->user('Bea');
+        $this->user('Gil');
+        $this->groupSource()->members["user_group\nteam"] = ['Gil'];
+        for ($i = 0; $i < $channels; ++$i) {
+            $this->createChannel($ana, sprintf('Channel %02d', $i), ChatChannelVisibility::Public, [$bea->getChatPublicId() => ChatChannelRole::Member], [new ChatGroupRef('user_group', 'team')]);
+        }
+        $this->em->clear();
+        $this->sidebarLikeBeacon($bea);
+
+        $this->client->loginUser($bea);
+        $this->client->request(Request::METHOD_GET, '/page');
+        $counter = $this->get(QueryCounter::class);
+        $counter->clear();
+        $this->client->request(Request::METHOD_GET, $url);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+
+        /** @var array<string, mixed> $body */
+        $body = json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR);
+
+        return [$counter->count(), $listed($body)];
+    }
+
+    /**
+     * A host sidebar section like Beacon's: the viewer's channels through channelRefsFor(), one row each.
+     */
+    private function sidebarLikeBeacon(TestUser $viewer): void
+    {
+        $channels                                     = $this->get(ChatChannelsInterface::class);
+        $this->get(TestSidebarProvider::class)->build = static fn (): iterable => [new ChatSidebarSection('channels', 'Channels', items: array_map(
+            static fn (ChatChannelRef $ref): ChatSidebarItem => new ChatSidebarItem($ref->uuid, $ref->name, conversationUuid: $ref->conversationUuid, unread: $ref->unread),
+            $channels->channelRefsFor($viewer),
+        ))];
+    }
+
+    /**
+     * @param array<int, int> $counts
+     */
+    private static function describe(array $counts): string
+    {
+        $parts = [];
+        foreach ($counts as $channels => $queries) {
+            $parts[] = sprintf('%d channels: %d queries', $channels, $queries);
+        }
+
+        return implode(', ', $parts);
+    }
+}

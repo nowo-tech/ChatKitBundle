@@ -403,6 +403,8 @@ final readonly class ChatClientApiController
         }
         $page       = array_slice($scan, 0, $limit);
         $nextCursor = count($scan) > $limit ? ChatClientCursor::after($page[count($page) - 1]) : null;
+        // 2.23.1: the ChatKit-owned channels of the list in one query (most are already read by channelsFor()).
+        $this->ownedChannels?->owned()->primeKeys(array_map(static fn (ChatConversation $conversation): string => (string) $conversation->getChannelKey(), array_filter($scan, static fn (ChatConversation $conversation): bool => $conversation->isChannel())));
 
         $visible          = $this->visible($call, $position === null ? $scan : $page);
         $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $visible);
