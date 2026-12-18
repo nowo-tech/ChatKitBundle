@@ -587,6 +587,7 @@ final class Configuration implements ConfigurationInterface
                             ->append($this->supportNode())
                             ->append($this->botsNode())
                             ->append($this->channelsNode())
+                            ->append($this->importNode())
                             ->arrayNode('limits')
                                 ->addDefaultsIfNotSet()
                                 ->children()
@@ -613,6 +614,11 @@ final class Configuration implements ConfigurationInterface
                                     ->end()
                                 ->end()
                             ->end()
+                        ->end()
+                        // 2.25 (spec 011): the import writes ChatKit-owned channels only.
+                        ->validate()
+                            ->ifTrue(static fn (array $profile): bool => $profile['import']['enabled'] === true && $profile['channels']['enabled'] !== true)
+                            ->thenInvalid('import.enabled needs channels.enabled (imported history goes into ChatKit-owned channels).')
                         ->end()
                     ->end()
                 ->end()
@@ -1179,6 +1185,49 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $channels): bool => $channels['enabled'] === true && $channels['policy'] === null)
                 ->thenInvalid('channels.enabled needs channels.policy (a service implementing Nowo\\ChatKitBundle\\Contract\\ChatChannelPolicyInterface).')
+            ->end();
+
+        return $node;
+    }
+
+    /**
+     * `import` (2.25, spec 011): the host-side import facade of external chat history (ChatImportInterface).
+     */
+    private function importNode(): ArrayNodeDefinition
+    {
+        $node = (new TreeBuilder('import'))->getRootNode();
+        $node
+            ->info('2.25 (spec 011): import external chat history into ChatKit-owned channels through ChatImportInterface (host code only: no HTTP route, no MCP tool). Off (default): every call throws import_disabled. Needs channels.enabled.')
+            ->addDefaultsIfNotSet()
+            ->children()
+                ->booleanNode('enabled')
+                    ->info('Turn the import facade on (needs import.policy and channels.enabled).')
+                    ->defaultFalse()
+                ->end()
+                ->scalarNode('policy')
+                    ->info('Service id of Nowo\\ChatKitBundle\\Contract\\ChatImportPolicyInterface (required when enabled; asked on every call).')
+                    ->defaultNull()
+                ->end()
+                ->integerNode('chunk_size')
+                    ->info('Most messages per importMessages() call; a larger chunk is refused (chunk_too_large).')
+                    ->defaultValue(200)->min(1)->max(1000)
+                ->end()
+                ->integerNode('chunk_bytes')
+                    ->info('Most body bytes per importMessages() call; more is refused (chunk_too_large).')
+                    ->defaultValue(2097152)->min(4096)->max(16777216)
+                ->end()
+                ->integerNode('max_guests')
+                    ->info('Most guests per upsertGuests() call.')
+                    ->defaultValue(500)->min(1)->max(2000)
+                ->end()
+                ->integerNode('lease_seconds')
+                    ->info('How long one call holds its run (a killed worker frees it after this many seconds).')
+                    ->defaultValue(120)->min(10)->max(3600)
+                ->end()
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $import): bool => $import['enabled'] === true && $import['policy'] === null)
+                ->thenInvalid('import.enabled needs import.policy (a service implementing Nowo\\ChatKitBundle\\Contract\\ChatImportPolicyInterface).')
             ->end();
 
         return $node;

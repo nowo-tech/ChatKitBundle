@@ -1,0 +1,129 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Entity;
+
+use DateTimeImmutable;
+use Doctrine\ORM\Mapping as ORM;
+use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
+
+/**
+ * 2.25 (spec 011, Q-I-1): the mapping of one imported object to its row: `(scope_key, kind, container_id,
+ * external_id)` is unique and decides idempotency. `container_id` is 0 for channels and the conversation id for
+ * messages (a source message id is unique per channel only). The mapping is forgettable after the import (the history
+ * stays; only resumes end).
+ */
+#[ORM\Entity(repositoryClass: ChatImportRefRepository::class)]
+#[ORM\Table(name: 'nowo_chat_import_ref')]
+#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_import_ref', columns: ['scope_key', 'kind', 'container_id', 'external_id'])]
+#[ORM\Index(name: 'idx_nowo_chat_import_ref_target', columns: ['kind', 'target_id'])]
+class ChatImportRef
+{
+    public const string CHANNEL = 'channel';
+    public const string MESSAGE = 'message';
+    public const string FILE    = 'file';
+
+    #[ORM\Id]
+    #[ORM\GeneratedValue]
+    #[ORM\Column(type: 'bigint')]
+    private int|string|null $id = null;
+
+    #[ORM\Column(name: 'created_at')]
+    private DateTimeImmutable $createdAt;
+
+    /**
+     * A new mapping (unpersisted).
+     *
+     * @param ChatImport|null $import The run that wrote it
+     * @param string $scopeKey The run's scope
+     * @param string $kind `channel`, `message` or `file`
+     * @param int $containerId 0 for channels, the conversation id otherwise
+     * @param string $externalId The id in the source
+     * @param int $targetId The channel, message or attachment id
+     * @param DateTimeImmutable $now When
+     */
+    public function __construct(
+        #[ORM\ManyToOne(targetEntity: ChatImport::class)]
+        #[ORM\JoinColumn(name: 'import_id', nullable: true, onDelete: 'SET NULL')]
+        private ?ChatImport $import,
+        #[ORM\Column(name: 'scope_key', length: 120)]
+        private string $scopeKey,
+        #[ORM\Column(length: 16)]
+        private string $kind,
+        #[ORM\Column(name: 'container_id', options: ['default' => 0])]
+        private int $containerId,
+        #[ORM\Column(name: 'external_id', length: 191)]
+        private string $externalId,
+        #[ORM\Column(name: 'target_id', type: 'bigint')]
+        private int|string $targetId,
+        DateTimeImmutable $now,
+    ) {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->createdAt = $now;
+    }
+
+    /**
+     * Doctrine identifier.
+     */
+    public function getId(): ?int
+    {
+        return $this->id === null ? null : (int) $this->id;
+    }
+
+    /**
+     * The run that wrote it (null once that run row is gone).
+     */
+    public function getImport(): ?ChatImport
+    {
+        return $this->import;
+    }
+
+    /**
+     * The run's scope.
+     */
+    public function getScopeKey(): string
+    {
+        return $this->scopeKey;
+    }
+
+    /**
+     * `channel`, `message` or `file`.
+     */
+    public function getKind(): string
+    {
+        return $this->kind;
+    }
+
+    /**
+     * 0 for channels; the conversation id otherwise.
+     */
+    public function getContainerId(): int
+    {
+        return $this->containerId;
+    }
+
+    /**
+     * The id in the source.
+     */
+    public function getExternalId(): string
+    {
+        return $this->externalId;
+    }
+
+    /**
+     * The row id it maps to.
+     */
+    public function getTargetId(): int
+    {
+        return (int) $this->targetId;
+    }
+
+    /**
+     * When it was written.
+     */
+    public function getCreatedAt(): DateTimeImmutable
+    {
+        return $this->createdAt;
+    }
+}

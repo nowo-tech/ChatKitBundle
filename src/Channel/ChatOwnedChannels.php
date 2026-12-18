@@ -254,7 +254,10 @@ final readonly class ChatOwnedChannels
      */
     public function row(string $key): ?ChannelRow
     {
-        return $this->owns($key) ? $this->map->byKey($key) : null;
+        $row = $this->owns($key) ? $this->map->byKey($key) : null;
+
+        // 2.25 (spec 011): a channel an import is writing does not exist for anyone until it is sealed.
+        return $row instanceof ChannelRow && !$row->isImporting() ? $row : null;
     }
 
     /**
@@ -266,7 +269,7 @@ final readonly class ChatOwnedChannels
     {
         $row = $this->enabled() ? $this->map->byUuid($uuid) : null;
 
-        return $row instanceof ChannelRow && $this->owns($row->getKey()) ? $row : null;
+        return $row instanceof ChannelRow && $this->owns($row->getKey()) && !$row->isImporting() ? $row : null;
     }
 
     /**

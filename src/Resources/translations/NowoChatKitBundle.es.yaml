@@ -1,5 +1,12 @@
 # NowoChatKitBundle — floating chat (override any key in your app translations, same domain).
 chat:
+  # 2.25 (spec 011): imported history.
+  import:
+    line: 'Importado de %source% el %date%'
+    guest_name: '%name% (%source%)'
+    placeholder: 'Mensaje original no importado'
+    mark: 'Importado'
+    mark_title: 'Importado de %source% el %date%'
   launcher: 'Mensajes'
   new_message: 'Nuevo mensaje'
   search: 'Buscar conversaciones'

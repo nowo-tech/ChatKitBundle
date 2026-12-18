@@ -53,6 +53,8 @@ use Nowo\ChatKitBundle\Doctrine\UserReferenceListener;
 use Nowo\ChatKitBundle\Event\ChatMessageDeletedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageEditedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageSentEvent;
+use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
+use Nowo\ChatKitBundle\Import\ChatImporter;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\ChatUserReferenceInterface;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
@@ -404,6 +406,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setParameter(Configuration::ALIAS . '.web_ui.message_context_menu', $profile['web_ui']['message_context_menu']);
         $this->registerClientApi($container, $profile['client_api'], $profile['realtime_events']);
         $this->registerChannels($container, $profile['channels']);
+        $this->registerImport($container, $profile['import']);
         $this->registerAttachments($container, $profile['attachments']);
         $this->registerUnfurls($container, $profile['unfurls']);
         /** @var array{source: string, allowed_hosts: list<string>} $runtimeSettings */
@@ -685,6 +688,26 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
                 ->setDecoratedService(ChatChannelPort::class)
                 ->setArguments([new Reference('.inner'), new Reference(ChatOwnedChannels::class), new Reference(ChatChannelRequestMemo::class), new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE)]);
         }
+    }
+
+    /**
+     * 2.25 (spec 011): the import facade. Off, every call throws `import_disabled`; on, the host's policy is wired in.
+     *
+     * @param array{enabled: bool, policy: string|null, chunk_size: int, chunk_bytes: int, max_guests: int, lease_seconds: int} $import The processed `import` options
+     */
+    private function registerImport(ContainerBuilder $container, array $import): void
+    {
+        foreach ($import as $key => $value) {
+            $container->setParameter(Configuration::ALIAS . '.import.' . $key, $value);
+        }
+        $container->getDefinition(ChatImporter::class)
+            ->setArgument('$policy', $import['policy'] === null ? null : new Reference($import['policy']))
+            ->setArgument('$enabled', $import['enabled'])
+            ->setArgument('$leaseSeconds', $import['lease_seconds'])
+            ->setArgument('$maxGuests', $import['max_guests']);
+        $container->getDefinition(ChatImportChunkWriter::class)
+            ->setArgument('$chunkSize', $import['chunk_size'])
+            ->setArgument('$chunkBytes', $import['chunk_bytes']);
     }
 
     /**

@@ -91,6 +91,14 @@ final class ConfigurationTest extends TestCase
                 'discovery_source'      => null,
                 'max_rules_per_request' => 50,
             ],
+            'import' => [
+                'enabled'       => false,
+                'policy'        => null,
+                'chunk_size'    => 200,
+                'chunk_bytes'   => 2_097_152,
+                'max_guests'    => 500,
+                'lease_seconds' => 120,
+            ],
             'limits' => [
                 'send_per_minute'       => 30,
                 'actions_per_minute'    => 240,

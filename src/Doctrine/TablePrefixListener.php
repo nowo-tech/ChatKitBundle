@@ -43,8 +43,14 @@ final readonly class TablePrefixListener
         'channel_rule'      => 'nowo_chat_channel_rule',
         'conversation'      => 'nowo_chat_conversation',
         'conversation_link' => 'nowo_chat_conversation_link',
+        // 2.25 (spec 011): guest authors of imported history.
+        'guest_author' => 'nowo_chat_guest_author',
         // 1.36: idempotency keys, edit history and thread read state (alphabetical, as the schema lists them).
-        'idempotency'      => 'nowo_chat_idempotency',
+        'idempotency' => 'nowo_chat_idempotency',
+        // 2.25 (spec 011): import runs, their channels and the external id mappings.
+        'import'           => 'nowo_chat_import',
+        'import_channel'   => 'nowo_chat_import_channel',
+        'import_ref'       => 'nowo_chat_import_ref',
         'message'          => 'nowo_chat_message',
         'message_link'     => 'nowo_chat_message_link',
         'message_mention'  => 'nowo_chat_message_mention',

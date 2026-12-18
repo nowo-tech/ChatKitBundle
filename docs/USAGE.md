@@ -29,6 +29,7 @@
   - [Page mode (1.13)](#page-mode-113)
   - [Sidebar sections (1.25)](#sidebar-sections-125)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
+- [Importing chat history (2.25)](#importing-chat-history-225)
 - [Client API for native clients (2.4)](#client-api-for-native-clients-24)
 - [Events](#events)
   - [Event id getters (2.0)](#event-id-getters-20)
@@ -1103,6 +1104,111 @@ nowo_chat_kit:
   reference, their capacity and the origin) and `ChatChannelDeniedEvent` for your audit log.
 - **Import:** `bin/console nowo:chat:channels:import [--dry-run] [--batch=100] [--after-key=…]` moves your channels in
   through `ChatChannelImportSourceInterface`, keeping keys and uuids (so messages, mutes, read state and links stay).
+
+## Importing chat history (2.25)
+
+ChatKit can take the history of another chat system (messages, threads, reactions, pins) into its own channels. The
+import is a PHP facade for **host code only** (a console command or a Messenger job of yours that reads the export): there
+is no HTTP route and no MCP tool. Direct messages are out of scope; files are not stored yet (they are counted and
+listed, the message is kept).
+
+```yaml
+nowo_chat_kit:
+    profiles:
+        default:
+            channels: { enabled: true, policy: App\Chat\ChannelPolicy }
+            import:
+                enabled: true
+                policy: App\Chat\ImportPolicy   # required with enabled
+                # chunk_size: 200, chunk_bytes: 2097152, max_guests: 500, lease_seconds: 120
+```
+
+### The policy port
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatImportPolicyInterface;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+
+final class ImportPolicy implements ChatImportPolicyInterface
+{
+    public function mayImport(?ChatUserInterface $actor, string $scopeKey, string $source): bool
+    {
+        // $actor is who began the run (null for a console job). Answer from current data: it is asked on every call
+        // of the facade, never remembered, so revoking the right stops a running import at its next call.
+        return $actor === null || $this->admins->managesScope($actor, $scopeKey);
+    }
+}
+```
+
+### The facade
+
+`Nowo\ChatKitBundle\Contract\ChatImportInterface` (autowire it). Every call may throw
+`Nowo\ChatKitBundle\Import\ChatImportException` with a `$reason` (`import_disabled`, `import_forbidden`, `run_not_found`,
+`run_finished`, `run_busy`, `channel_not_found`, `channel_sealed`, `channel_has_native_messages`, `channels_not_sealed`,
+`invalid_external_id`, `invalid_name`, `chunk_too_large`, `conflict`) and, for `run_busy` and `conflict`
+(`CONFLICT_001`), a `$retryAfterSeconds`.
+
+| Call | What it does |
+|------|--------------|
+| `begin(ChatImportStart)` | Opens a run, idempotent by `(scopeKey, source, runKey)`: the same key answers the same run (`resumed: true`). |
+| `upsertChannel(run, ChatImportChannel)` | Creates or updates the channel of an external key in the run's scope (name, topic, visibility, archived, members as person rules). A taken or refused name gets `-2`, `-3` … or `import-<id>` (`renamed: true`). **The channel stays hidden** (no list, Explore, search, client API, write) until it is sealed. Members outside the scope or unreachable are skipped and counted (`membersSkipped`). |
+| `upsertGuests(run, list<ChatImportGuest>)` | People of the source without an account: a guest author row each (never a user), idempotent by external id. Returns `externalId => guest uuid`. |
+| `importMessages(run, channelKey, list<ChatImportMessage>)` | At most `chunk_size` messages per call, idempotent by external id (a re-run counts `duplicates`). The channel key is ChatKit's key or the external key. |
+| `sealChannel(run, channelKey)` | Ends the channel's import: thread counters, the newest `max_pins` pins kept, a system line "Imported from <source> on <date>" (in the reader's language), the read floor, the activity time; the channel becomes visible. |
+| `discardChannel(run, channelKey)` | Drops what the run imported into the channel: a new channel goes entirely; a delta keeps the history that was there. |
+| `finish(run)` | Closes the run (`channels_not_sealed` while one is still importing) and reports the totals. |
+| `status(run)` | The run's channels and counts (works after `finish` too). |
+
+What a chunk does with each message:
+
+- **Bodies** are Markdown, sanitised as `send` does; card tokens (`!link[…](…)`) and references (`#[…](…)`) become plain
+  text; a mention `@[Name](publicId)` stays one only for the people you list in `mentionable` (in the scope and
+  reachable, at most 20); others become `@Name`. Bodies over 4000 characters are cut at a word with
+  "… (shortened on import)". A body that is not UTF-8 is skipped (`invalid_body`).
+- **Times**: `createdAt` (and `editedAt`) are kept; a time in the future or before 2000 is skipped (`invalid_timestamp`);
+  a message older than `retention_days` on its original time is never imported (`retention`).
+- **Authors**: `ChatImportAuthor::user($user)` or `ChatImportAuthor::guest($externalId, $name)` (the name creates or
+  renames the guest inline; without one the guest must exist: `unknown_guest`).
+- **Threads**: `threadParentExternalId` puts a reply in its root's thread. A reply that comes before its root gets a
+  placeholder root ("Original message not imported") that the root fills in place when it arrives.
+- **Reactions** of mapped people with accepted emoji are stored; others are dropped and counted
+  (`reactionsDropped`, `reactorsDropped`, plus your own `unmappedCount`).
+- **Nothing else happens**: no notification, push, unread count, Mentions-feed row, realtime event, digest, link card or
+  message event. Members see the channel on their next list after the seal; everything imported is read for everyone.
+- Imported messages cannot be edited and do not offer "Mark unread"; their mapped author may delete them at any time.
+
+```php
+$run = $import->begin(new ChatImportStart('org:42', 'other_chat', 'workspace-T1', $admin));
+$channel = $import->upsertChannel($run->uuid, new ChatImportChannel('other_chat:T1:C1', 'general', 'Company news',
+    members: [new ChatImportMember($ana), new ChatImportMember($luis, ChatChannelRole::Admin)]));
+$import->upsertGuests($run->uuid, [new ChatImportGuest('U9', 'Former colleague')]);
+foreach ($export->chunks('C1', 200) as $chunk) {
+    $view = $import->importMessages($run->uuid, $channel->channelKey, array_map(fn ($m) => new ChatImportMessage(
+        $m['ts'], $m['user'] ? ChatImportAuthor::user($m['user']) : ChatImportAuthor::guest($m['guest']),
+        $m['text'], $m['at'], threadParentExternalId: $m['thread_ts'], mentionable: $m['mentioned'],
+    ), $chunk));
+    // $view->imported, $view->duplicates, $view->skipped (externalId + reason), $view->counts
+}
+$import->sealChannel($run->uuid, $channel->channelKey);
+$report = $import->finish($run->uuid);
+```
+
+**Resuming** after a crash: call `begin()` with the same key and send the same chunks again; what was stored counts as
+`duplicates`. **Later deltas**: a new run may add newer messages to a sealed channel as long as nobody has written in
+it since (`channel_has_native_messages` otherwise).
+
+**One call per run at a time**: every call takes the run's lease; a second call of the same run meanwhile gets
+`run_busy` (retry after `$retryAfterSeconds`). Process a run's channels one after another, or use one run per channel.
+A worker killed mid-call frees the lease after `lease_seconds`.
+
+**Events** (audit): `ChatImportedEvent` per sealed channel, `ChatChannelChangedEvent` (`imported`, origin `import`,
+capacity `system`), `ChatImportFinishedEvent` per run. No message event is dispatched for imported rows.
+
+**Privacy**: imported messages of mapped people are theirs (`ChatPersonalData::export()` marks them `imported`,
+`erase()` removes them like any other). Guests: find one with `ChatGuestAuthorsInterface::find($scopeKey, $source,
+$externalId)`, then `ChatPersonalData::exportGuest($uuid)` / `eraseGuest($uuid)` (messages become text-less
+tombstones shown as "Deleted user", the source id is forgotten, `ChatGuestErasedEvent`). Deleting a conversation also
+deletes its import mappings.
 
 ## Client API for native clients (2.4)
 

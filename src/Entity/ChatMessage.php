@@ -17,6 +17,8 @@ use Nowo\ChatKitBundle\Search\ChatSearchText;
 
 use function is_string;
 
+use const DATE_ATOM;
+
 /**
  * One chat message. `body` keeps the author's Markdown, `bodyHtml` the sanitised render
  * (ChatMarkdownRenderer); a deleted message keeps its row as a tombstone (body cleared).
@@ -26,6 +28,7 @@ use function is_string;
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_message_uuid', columns: ['uuid'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_unread', columns: ['conversation_id', 'thread_root_id', 'id', 'author_id', 'deleted_at'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_created', columns: ['created_at'])]
+#[ORM\Index(name: 'idx_nowo_chat_message_guest', columns: ['guest_author_id'])]
 class ChatMessage
 {
     use PublicIdTrait;
@@ -85,7 +88,9 @@ class ChatMessage
      *
      * 2.16: a bot card keeps its author identity (`bot`) and its card `revision`.
      *
-     * @var array{domain?: string|null, params?: array<string, string>, topic?: string|null, message?: string, moderated?: bool, mentionAll?: string, bot?: array{key: string, name: string, avatar: string|null}, revision?: int}|null
+     * 2.25 (spec 011): an imported row keeps `import` (`source`, `at` = import time; `placeholder` on a placeholder root).
+     *
+     * @var array{domain?: string|null, params?: array<string, string>, topic?: string|null, message?: string, moderated?: bool, mentionAll?: string, bot?: array{key: string, name: string, avatar: string|null}, revision?: int, actor?: bool, import?: array{source: string, at: string, placeholder?: bool}}|null
      */
     #[ORM\Column(type: 'json', nullable: true)]
     private ?array $meta = null;
@@ -158,6 +163,14 @@ class ChatMessage
      */
     #[ORM\Column(name: 'origin', length: 32, nullable: true)]
     private ?string $origin = null;
+
+    /**
+     * 2.25 (spec 011): the guest author of an imported message (a source person without an account); null otherwise.
+     * A message has an author, a guest author, or neither — never both.
+     */
+    #[ORM\ManyToOne(targetEntity: ChatGuestAuthor::class)]
+    #[ORM\JoinColumn(name: 'guest_author_id', nullable: true, onDelete: 'SET NULL')]
+    private ?ChatGuestAuthor $guestAuthor = null;
 
     /** 2.20 (CK-MCP-ORIGIN): the origin of the latest edit (null: never edited, or a person made the latest edit). */
     #[ORM\Column(name: 'edited_origin', length: 32, nullable: true)]
@@ -248,6 +261,158 @@ class ChatMessage
     }
 
     /**
+     * 2.25 (spec 011): an imported text message, with its original author (a user or a guest, never both), time and
+     * `meta.import`.
+     *
+     * @param ChatConversation $conversation The channel's conversation
+     * @param ChatUserInterface|null $author The mapped user; null for a guest
+     * @param ChatGuestAuthor|null $guest The guest author; null for a user
+     * @param string $body The Markdown (already through the import pipeline)
+     * @param string $bodyHtml Its sanitised render
+     * @param DateTimeImmutable $createdAt The original time
+     * @param string $source The source system (`other_chat`)
+     * @param DateTimeImmutable $importedAt The import time
+     *
+     * @throws InvalidArgumentException `author_conflict` with both an author and a guest
+     *
+     * @return self The new, unpersisted message
+     */
+    public static function imported(ChatConversation $conversation, ?ChatUserInterface $author, ?ChatGuestAuthor $guest, string $body, string $bodyHtml, DateTimeImmutable $createdAt, string $source, DateTimeImmutable $importedAt): self
+    {
+        if ($author instanceof ChatUserInterface && $guest instanceof ChatGuestAuthor) {
+            throw new InvalidArgumentException('author_conflict');
+        }
+        $message              = new self($conversation, $author, $body, $bodyHtml, $createdAt);
+        $message->guestAuthor = $guest;
+        $message->meta        = ['import' => ['source' => $source, 'at' => $importedAt->format(DATE_ATOM)]];
+
+        return $message;
+    }
+
+    /**
+     * 2.25 (spec 011, Q-I-7): a placeholder root for replies whose parent is not imported (yet): no text, the reply's
+     * author, flagged `meta.import.placeholder` until the parent fills it ({@see self::fillImported()}).
+     *
+     * @param ChatConversation $conversation The channel's conversation
+     * @param ChatUserInterface|null $author The reply's mapped author
+     * @param ChatGuestAuthor|null $guest The reply's guest author
+     * @param DateTimeImmutable $createdAt One second before the reply
+     * @param string $source The source system
+     * @param DateTimeImmutable $importedAt The import time
+     *
+     * @return self The new, unpersisted message
+     */
+    public static function importPlaceholder(ChatConversation $conversation, ?ChatUserInterface $author, ?ChatGuestAuthor $guest, DateTimeImmutable $createdAt, string $source, DateTimeImmutable $importedAt): self
+    {
+        $message       = self::imported($conversation, $author, $guest, '', '', $createdAt, $source, $importedAt);
+        $message->meta = ['import' => ['source' => $source, 'at' => $importedAt->format(DATE_ATOM), 'placeholder' => true]];
+
+        return $message;
+    }
+
+    /**
+     * 2.25 (spec 011): the line "Imported from <source> on <date>" posted at seal (no author; rendered per reader).
+     *
+     * @param ChatConversation $conversation The channel's conversation
+     * @param string $body Translation key
+     * @param string $domain Translation domain
+     * @param string $source The source system
+     * @param DateTimeImmutable $importedAt The import time (also the line's time)
+     *
+     * @return self The new, unpersisted message
+     */
+    public static function importLine(ChatConversation $conversation, string $body, string $domain, string $source, DateTimeImmutable $importedAt): self
+    {
+        $message       = self::system($conversation, $body, $domain, ['source' => $source, 'date' => $importedAt->format('Y-m-d')], $importedAt);
+        $message->meta = [...$message->meta ?? [], 'import' => ['source' => $source, 'at' => $importedAt->format(DATE_ATOM)]];
+
+        return $message;
+    }
+
+    /**
+     * 2.25 (spec 011): fills a placeholder root in place with the parent that arrived (its id, thread and replies stay).
+     *
+     * @param ChatUserInterface|null $author The mapped author
+     * @param ChatGuestAuthor|null $guest The guest author
+     * @param string $body The Markdown
+     * @param string $bodyHtml Its sanitised render
+     * @param DateTimeImmutable $createdAt The original time
+     * @param DateTimeImmutable|null $editedAt The original edit time
+     *
+     * @throws InvalidArgumentException `author_conflict` with both an author and a guest
+     */
+    public function fillImported(?ChatUserInterface $author, ?ChatGuestAuthor $guest, string $body, string $bodyHtml, DateTimeImmutable $createdAt, ?DateTimeImmutable $editedAt): void
+    {
+        if ($author instanceof ChatUserInterface && $guest instanceof ChatGuestAuthor) {
+            throw new InvalidArgumentException('author_conflict');
+        }
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->author = $author;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->authorRef = ChatUserReferences::reference($author);
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->guestAuthor = $guest;
+        $this->redact($body, $bodyHtml);
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->createdAt = $createdAt;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->editedAt = $editedAt;
+        $import         = $this->meta['import'] ?? null;
+        if ($import !== null) {
+            unset($import['placeholder']);
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->meta = [...$this->meta ?? [], 'import' => $import];
+        }
+    }
+
+    /**
+     * 2.25 (spec 011): sets the original edit time of an imported message (the "edited" mark; no revision row).
+     *
+     * @param DateTimeImmutable|null $editedAt The original edit time; null when never edited
+     */
+    public function importedEdit(?DateTimeImmutable $editedAt): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->editedAt = $editedAt;
+    }
+
+    /**
+     * 2.25 (spec 011): whether the row was written by an import (messages, placeholders and the import line).
+     */
+    public function isImported(): bool
+    {
+        return isset($this->meta['import']);
+    }
+
+    /**
+     * 2.25 (spec 011): whether this is a placeholder root still waiting for its parent.
+     */
+    public function isImportPlaceholder(): bool
+    {
+        return ($this->meta['import']['placeholder'] ?? false) === true;
+    }
+
+    /**
+     * 2.25 (spec 011): the import mark (`source`, `at`); null for a native row.
+     *
+     * @return array{source: string, at: string}|null
+     */
+    public function getImport(): ?array
+    {
+        $import = $this->meta['import'] ?? null;
+
+        return $import === null ? null : ['source' => $import['source'], 'at' => $import['at']];
+    }
+
+    /**
+     * 2.25 (spec 011): the guest author of an imported message; null otherwise.
+     */
+    public function getGuestAuthor(): ?ChatGuestAuthor
+    {
+        return $this->guestAuthor;
+    }
+
+    /**
      * Whether this is an automatic reply.
      *
      * @return bool True for an automatic reply
@@ -274,7 +439,7 @@ class ChatMessage
      */
     public function isPinnable(): bool
     {
-        return $this->kind === self::KIND_TEXT && !$this->isDeleted();
+        return $this->kind === self::KIND_TEXT && !$this->isDeleted() && !$this->isImportPlaceholder();
     }
 
     /**

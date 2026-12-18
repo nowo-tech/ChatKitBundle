@@ -1,0 +1,488 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Import;
+
+use DateInterval;
+use DateTimeImmutable;
+use Doctrine\ORM\EntityManagerInterface;
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
+use Nowo\ChatKitBundle\Entity\ChatImport;
+use Nowo\ChatKitBundle\Entity\ChatImportChannel;
+use Nowo\ChatKitBundle\Entity\ChatImportRef;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageLink;
+use Nowo\ChatKitBundle\Entity\ChatReaction;
+use Nowo\ChatKitBundle\Link\ChatLinks;
+use Nowo\ChatKitBundle\Model\Import\ChatImportChunkView;
+use Nowo\ChatKitBundle\Model\Import\ChatImportMessage;
+use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
+use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
+use Nowo\ChatKitBundle\Repository\ChatGuestAuthorRepository;
+use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
+use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
+use Nowo\ChatKitBundle\Service\ChatMentions;
+use Nowo\ChatKitBundle\Service\ChatReferences;
+use Nowo\ChatKitBundle\Support\ChatRetention;
+use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
+use Nowo\TransactionContract\TransactionRunnerInterface;
+use Psr\Log\LoggerInterface;
+use Psr\Log\NullLogger;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
+
+use function array_slice;
+use function array_values;
+use function count;
+use function in_array;
+use function preg_match;
+use function preg_replace;
+use function preg_replace_callback;
+use function spl_object_id;
+use function str_replace;
+use function strlen;
+use function trim;
+
+/**
+ * 2.25 (spec 011): writes one importMessages() chunk in one unit of work, under the channel's row lock then the
+ * conversation's (spec 010's order). The mappings, the rows they point at and the guest authors of the chunk are
+ * read in one batch each, so the statements read per chunk do not grow with its size (2.23.1 discipline); the inserts
+ * are one per new row.
+ *
+ * The body goes through the send pipeline's pure steps (ChatMarkdownRenderer::clean() and render(), the length cap) with
+ * the import rules on top: reserved card and reference tokens become plain text, a mention stays one only for the
+ * message's `mentionable` people in the scope, and nothing else of `send` runs — no participant row, read cursor,
+ * mention row, realtime publish, push, digest, unfurl, auto-reply or message event (Q-I-9, Q-I-14). The Links tab rows
+ * are written (no link is fetched).
+ *
+ * Stateless: every collaborator is a service and every call reads what it needs.
+ */
+final readonly class ChatImportChunkWriter
+{
+    /** Distinct emoji kept per message. */
+    public const int MAX_EMOJI = 50;
+
+    /** Mapped reactors kept per emoji. */
+    public const int MAX_REACTORS = 500;
+
+    /** How far in the future a time may be (clock skew). */
+    private const string FUTURE_MARGIN = 'PT5M';
+
+    /** The earliest time accepted. */
+    private const string EARLIEST = '2000-01-01T00:00:00+00:00';
+
+    /** The card token of a link (`!link[title](url)`) becomes an ordinary link. */
+    private const string CARD_TOKEN = '~!link(\[[^\]\n]{0,300}\]\(https?://[^\s<>"\'`)]+\))~i';
+
+    /**
+     * @param EntityManagerInterface $entityManager ChatKit's entity manager
+     * @param TransactionRunnerInterface $transactions ChatKit's runner
+     * @param ChatOwnedChannels $owned Scopes and reachability of the mentioned people
+     * @param ChatChannelRepository $channels The channel row lock
+     * @param ChatConversationRepository $conversations The conversation row lock
+     * @param ChatImportRefRepository $refs The mappings
+     * @param ChatGuestAuthorRepository $guests The guest authors
+     * @param ChatMarkdownRenderer $markdown The sanitiser of `send`
+     * @param ChatLinks|null $links The Links tab index (null: links off)
+     * @param RetentionPolicyProviderInterface|null $retention The host's retention, asked on every chunk
+     * @param list<string> $reactions The accepted reactions
+     * @param int $retentionDays The configured `retention_days`
+     * @param int $chunkSize `import.chunk_size`
+     * @param int $chunkBytes `import.chunk_bytes`
+     * @param ClockInterface $clock The clock
+     * @param LoggerInterface $logger Retention corrections
+     */
+    public function __construct(
+        private EntityManagerInterface $entityManager,
+        private TransactionRunnerInterface $transactions,
+        private ChatOwnedChannels $owned,
+        private ChatChannelRepository $channels,
+        private ChatConversationRepository $conversations,
+        private ChatImportRefRepository $refs,
+        private ChatGuestAuthorRepository $guests,
+        private ChatMarkdownRenderer $markdown,
+        private ?ChatLinks $links = null,
+        private ?RetentionPolicyProviderInterface $retention = null,
+        private array $reactions = [],
+        private int $retentionDays = 365,
+        private int $chunkSize = 200,
+        private int $chunkBytes = 2097152,
+        private ClockInterface $clock = new Clock(),
+        private LoggerInterface $logger = new NullLogger(),
+    ) {
+    }
+
+    /**
+     * Refuses a chunk over the limits (before anything else).
+     *
+     * @param list<ChatImportMessage> $messages The chunk
+     *
+     * @throws ChatImportException `chunk_too_large`
+     */
+    public function assertSize(array $messages): void
+    {
+        $bytes = 0;
+        foreach ($messages as $message) {
+            $bytes += strlen($message->body);
+        }
+        if (count($messages) > $this->chunkSize || $bytes > $this->chunkBytes) {
+            throw new ChatImportException(ChatImportException::CHUNK_TOO_LARGE);
+        }
+    }
+
+    /**
+     * Writes the chunk in one unit of work (the caller retries once on a duplicate key).
+     *
+     * @param ChatImport $run The run
+     * @param ChatImportChannel $runChannel The run's channel row (importing)
+     * @param list<ChatImportMessage> $messages The chunk
+     *
+     * @throws ChatImportException `channel_sealed` when the channel was sealed or discarded meanwhile
+     */
+    public function write(ChatImport $run, ChatImportChannel $runChannel, array $messages): ChatImportChunkView
+    {
+        $now      = $this->clock->now();
+        $cutoff   = $now->sub(new DateInterval('P' . (new ChatRetention($this->retentionDays, $this->retention, $this->logger))->days() . 'D'));
+        $prepared = [];
+        foreach ($messages as $message) {
+            $prepared[] = $this->prepare($message, $run->getScopeKey());
+        }
+
+        // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
+        [$view, $rows] = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, fn (): array => $this->unit($run, $runChannel, $messages, $prepared, $now, $cutoff));
+        $this->release($rows);
+
+        return $view;
+    }
+
+    /**
+     * Worker mode: the rows the chunk wrote or read leave ChatKit's manager (with the reactions and links that point at
+     * them), so a long import job does not grow; nothing else the manager holds is touched.
+     *
+     * @param list<object> $rows The chunk's rows
+     */
+    private function release(array $rows): void
+    {
+        $messages = [];
+        foreach ($rows as $row) {
+            if ($row instanceof ChatMessage) {
+                $messages[spl_object_id($row)] = true;
+            }
+        }
+        $map = $this->entityManager->getUnitOfWork()->getIdentityMap();
+        foreach ([ChatReaction::class, ChatMessageLink::class] as $class) {
+            foreach ($map[$class] ?? [] as $entity) {
+                if (($entity instanceof ChatReaction || $entity instanceof ChatMessageLink) && isset($messages[spl_object_id($entity->getMessage())])) {
+                    $this->entityManager->detach($entity);
+                }
+            }
+        }
+        foreach ($rows as $row) {
+            if ($this->entityManager->contains($row)) {
+                $this->entityManager->detach($row);
+            }
+        }
+    }
+
+    /**
+     * @param list<ChatImportMessage> $messages
+     * @param list<array{body: string, html: string, truncated: bool, mentions: int, plain: int}|null> $prepared
+     *
+     * @return array{ChatImportChunkView, list<object>} The view and the rows to release after the commit
+     */
+    private function unit(ChatImport $run, ChatImportChannel $runChannel, array $messages, array $prepared, DateTimeImmutable $now, DateTimeImmutable $cutoff): array
+    {
+        $runChannel = ChatKitWrites::attach($this->entityManager, $runChannel);
+        $channel    = ChatKitWrites::attach($this->entityManager, $runChannel->getChannel());
+        $this->channels->lock($channel);
+        $conversation = $channel->getConversation();
+        $this->conversations->lockActivity($conversation);
+        // Read again under the lock: a seal or a discard that committed meanwhile ends the import of this channel.
+        $this->entityManager->refresh($runChannel);
+        $this->entityManager->refresh($channel);
+        if (!$runChannel->isImporting() || !$channel->isImporting()) {
+            throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+        }
+        $scope          = $run->getScopeKey();
+        $source         = $run->getSource();
+        $conversationId = (int) $conversation->getId();
+
+        // One batch each: the mappings of every external id the chunk names, the rows they point at, the guests.
+        $wanted = [];
+        $guests = [];
+        foreach ($messages as $message) {
+            $wanted[] = $message->externalId;
+            if ($message->threadParentExternalId !== null) {
+                $wanted[] = $message->threadParentExternalId;
+            }
+            if ($message->author->guestExternalId !== null) {
+                $guests[] = $message->author->guestExternalId;
+            }
+        }
+        $mapped = $this->refs->targets($scope, ChatImportRef::MESSAGE, $conversationId, $wanted);
+        $rows   = $this->messagesById(array_values($mapped));
+        /** @var array<string, ChatMessage> $byExternal */
+        $byExternal = [];
+        foreach ($mapped as $external => $id) {
+            if (isset($rows[$id])) {
+                $byExternal[$external] = $rows[$id];
+            }
+        }
+        $guestRows = $guests === [] ? [] : $this->guests->findByExternalIds($scope, $source, $guests);
+
+        $counts     = [];
+        $skipped    = [];
+        $imported   = 0;
+        $duplicates = 0;
+        $newRefs    = [];
+        $last       = null;
+        $newest     = $runChannel->getNewestCreatedAt();
+        $latest     = $now->add(new DateInterval(self::FUTURE_MARGIN));
+        $earliest   = new DateTimeImmutable(self::EARLIEST);
+        foreach ($messages as $index => $message) {
+            $existing = $byExternal[$message->externalId] ?? null;
+            if ($existing instanceof ChatMessage ? !$existing->isImportPlaceholder() : isset($mapped[$message->externalId])) {
+                // Held already (or purged by retention since, or twice in the chunk): a re-run changes nothing.
+                ++$duplicates;
+
+                continue;
+            }
+            $body = $prepared[$index];
+            if ($body === null) {
+                $this->skip($skipped, $counts, $message->externalId, 'invalid_body', 'skippedInvalid');
+
+                continue;
+            }
+            if ($message->createdAt > $latest || $message->createdAt < $earliest || ($message->editedAt instanceof DateTimeImmutable && ($message->editedAt > $latest || $message->editedAt < $earliest))) {
+                $this->skip($skipped, $counts, $message->externalId, 'invalid_timestamp', 'skippedInvalid');
+
+                continue;
+            }
+            if ($message->createdAt < $cutoff) {
+                // Q-I-10: older than the retention cutoff on its original time: never imported.
+                $this->skip($skipped, $counts, $message->externalId, 'retention', 'skippedRetention');
+
+                continue;
+            }
+            $guest = null;
+            if ($message->author->guestExternalId !== null) {
+                $guest = $this->guest($guestRows, $scope, $source, $message->author->guestExternalId, $message->author->guestDisplayName, $now, $counts);
+                if (!$guest instanceof ChatGuestAuthor) {
+                    $this->skip($skipped, $counts, $message->externalId, 'unknown_guest', 'skippedInvalid');
+
+                    continue;
+                }
+            }
+            $author = $message->author->user;
+            if ($existing instanceof ChatMessage) {
+                // Q-I-7: the parent arrived: the placeholder is filled in place (its id, thread and replies stay).
+                $existing->fillImported($author, $guest, $body['body'], $body['html'], $message->createdAt, $message->editedAt);
+                $row = $existing;
+                $this->add($counts, 'placeholdersFilled');
+            } else {
+                $row = ChatMessage::imported($conversation, $author, $guest, $body['body'], $body['html'], $message->createdAt, $source, $now);
+                $row->importedEdit($message->editedAt);
+                $this->entityManager->persist($row);
+                $byExternal[$message->externalId] = $row;
+                $newRefs[$message->externalId]    = $row;
+            }
+            $parent = $message->threadParentExternalId;
+            if ($parent !== null && $parent !== $message->externalId && !$existing instanceof ChatMessage) {
+                $root = $byExternal[$parent] ?? null;
+                if (!$root instanceof ChatMessage) {
+                    // Q-I-7: the parent is later in the export, or not in it: a placeholder root takes the reply now.
+                    $root = ChatMessage::importPlaceholder($conversation, $author, $guest, $message->createdAt->modify('-1 second'), $source, $now);
+                    $this->entityManager->persist($root);
+                    $byExternal[$parent] = $root;
+                    $newRefs[$parent]    = $root;
+                    $this->add($counts, 'placeholders');
+                }
+                $row->replyIn($root);
+                $this->add($counts, 'replies');
+            } else {
+                $this->add($counts, 'messages');
+                if ($newest instanceof DateTimeImmutable && $message->createdAt < $newest) {
+                    // Stored (it is history), but the host's feed is not in time order.
+                    $this->add($counts, 'outOfOrder');
+                }
+                if (!$newest instanceof DateTimeImmutable || $message->createdAt > $newest) {
+                    $newest = $message->createdAt;
+                }
+            }
+            if ($message->pinned) {
+                $row->pin($message->pinnedBy, $message->createdAt);
+                $this->add($counts, 'pins');
+            }
+            $this->reactions($row, $message, $counts);
+            foreach ($message->files as $file) {
+                // 2.25.0: files are not stored yet (spec 011 phase 2); the message is kept.
+                $this->skip($skipped, $counts, $file->externalId, 'files_not_supported', 'filesRefused');
+            }
+            $this->add($counts, 'truncated', $body['truncated'] ? 1 : 0);
+            $this->add($counts, 'mentions', $body['mentions']);
+            $this->add($counts, 'mentionsPlain', $body['plain']);
+            $this->links?->index($row);
+            $last = $message->externalId;
+            ++$imported;
+        }
+        // The ids of the new rows, then their mappings (the unique key is the last line against a racing run).
+        $this->entityManager->flush();
+        $released = [...array_values($byExternal), ...array_values($guestRows)];
+        foreach ($newRefs as $external => $row) {
+            $ref = new ChatImportRef($run, $scope, ChatImportRef::MESSAGE, $conversationId, (string) $external, (int) $row->getId(), $now);
+            $this->entityManager->persist($ref);
+            $released[] = $ref;
+        }
+        $runChannel->count($counts);
+        $runChannel->advance($last, $newest);
+
+        return [new ChatImportChunkView($imported, $duplicates, array_slice($skipped, 0, ChatImportChunkView::MAX_LISTED), $counts), $released];
+    }
+
+    /**
+     * The body as the import stores it, rendered outside the unit of work; null for a body that is not valid UTF-8.
+     *
+     * @return array{body: string, html: string, truncated: bool, mentions: int, plain: int}|null
+     */
+    private function prepare(ChatImportMessage $message, string $scope): ?array
+    {
+        if (preg_match('//u', $message->body) !== 1) {
+            return null;
+        }
+        $body = trim(str_replace(["\r\n", "\r"], "\n", ChatMarkdownRenderer::clean($message->body)));
+        // Reserved tokens: an imported body never shares a card or a #reference (plain text instead).
+        $body = (string) preg_replace(self::CARD_TOKEN, '$1', $body);
+        $body = (string) preg_replace_callback(ChatReferences::TOKEN, static fn (array $match): string => '#' . $match[1], $body);
+        // Q-I-9: a mention stays one only for a mentionable person (in the scope, reachable); others become `@name`.
+        $allowed = [];
+        foreach ($message->mentionable as $user) {
+            if ($this->owned->inScope($user, $scope) && $this->owned->isReachable($user)) {
+                $allowed[$user->getChatPublicId()] = true;
+            }
+        }
+        $kept  = 0;
+        $plain = 0;
+        $body  = (string) preg_replace_callback(ChatMentions::TOKEN, static function (array $match) use ($allowed, &$kept, &$plain): string {
+            if (isset($allowed[$match[2]]) && $kept < ChatMentions::MAX_MENTIONS) {
+                ++$kept;
+
+                return $match[0];
+            }
+            ++$plain;
+
+            return '@' . $match[1];
+        }, $body);
+        [$body, $truncated] = ChatImportRules::shorten($body);
+
+        return ['body' => $body, 'html' => $body === '' ? '' : $this->markdown->render($body), 'truncated' => $truncated, 'mentions' => $kept, 'plain' => $plain];
+    }
+
+    /**
+     * The guest of an external id: known, or created / renamed inline with a display name; null when unknown.
+     *
+     * @param array<string, ChatGuestAuthor> $guests The chunk's guests (updated)
+     * @param array<string, int> $counts
+     */
+    private function guest(array &$guests, string $scope, string $source, string $externalId, ?string $displayName, DateTimeImmutable $now, array &$counts): ?ChatGuestAuthor
+    {
+        $guest = $guests[$externalId] ?? null;
+        if ($guest instanceof ChatGuestAuthor) {
+            if ($displayName !== null) {
+                $guest->rename($displayName, $now);
+            }
+
+            return $guest;
+        }
+        if ($displayName === null) {
+            return null;
+        }
+        $guest = new ChatGuestAuthor($scope, $source, $externalId, $displayName, $now);
+        $this->entityManager->persist($guest);
+        $guests[$externalId] = $guest;
+        $this->add($counts, 'guests');
+
+        return $guest;
+    }
+
+    /**
+     * Reactions of mapped people with accepted emoji (Q-I-8): others are dropped and counted. A new or filled row has
+     * none yet, so every insert is new.
+     *
+     * @param array<string, int> $counts
+     */
+    private function reactions(ChatMessage $row, ChatImportMessage $message, array &$counts): void
+    {
+        $emoji = 0;
+        foreach ($message->reactions as $reaction) {
+            $this->add($counts, 'reactorsDropped', $reaction->unmappedCount);
+            if (!in_array($reaction->emoji, $this->reactions, true) || $emoji >= self::MAX_EMOJI) {
+                $this->add($counts, 'reactionsDropped');
+
+                continue;
+            }
+            ++$emoji;
+            $seen = [];
+            foreach ($reaction->users as $user) {
+                $key = (string) ChatUserReferences::key($user);
+                if (isset($seen[$key])) {
+                    continue;
+                }
+                if (count($seen) >= self::MAX_REACTORS) {
+                    $this->add($counts, 'reactorsDropped');
+
+                    continue;
+                }
+                $seen[$key] = true;
+                $this->entityManager->persist(new ChatReaction($row, $user, $reaction->emoji, $message->createdAt));
+                $this->add($counts, 'reactions');
+            }
+        }
+    }
+
+    /**
+     * The messages of some ids (one query; none for an empty list).
+     *
+     * @param list<int> $ids
+     *
+     * @return array<int, ChatMessage>
+     */
+    private function messagesById(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        /** @var list<ChatMessage> $rows */
+        $rows = $this->entityManager->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')
+            ->where('m.id IN (:ids)')->setParameter('ids', $ids)->getQuery()->getResult();
+        $found = [];
+        foreach ($rows as $row) {
+            $found[(int) $row->getId()] = $row;
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param list<array{externalId: string, reason: string}> $skipped
+     * @param array<string, int> $counts
+     */
+    private function skip(array &$skipped, array &$counts, string $externalId, string $reason, string $count): void
+    {
+        $skipped[] = ['externalId' => $externalId, 'reason' => $reason];
+        $this->add($counts, $count);
+    }
+
+    /**
+     * @param array<string, int> $counts
+     */
+    private function add(array &$counts, string $name, int $amount = 1): void
+    {
+        if ($amount > 0) {
+            $counts[$name] = ($counts[$name] ?? 0) + $amount;
+        }
+    }
+}

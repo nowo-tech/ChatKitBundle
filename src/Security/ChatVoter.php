@@ -137,14 +137,20 @@ final class ChatVoter extends Voter
         }
         // 2.19 (spec 010): a channel line names its actor as author, but it is nobody's message to edit or delete.
         $ownInWindow = !$message->isSystem() && $message->isAuthoredBy($user) && $message->isWithinEditWindow($this->clock->now());
+        // 2.25 (spec 011, Q-I-3 / Q-I-15): nobody edits an imported message or marks it unread; its mapped author may
+        // delete it at any time; a placeholder root takes no action but replies.
+        $imported = $message->isImported();
+        if ($message->isImportPlaceholder() && $attribute !== self::THREAD) {
+            return false;
+        }
 
         return match ($attribute) {
-            self::EDIT => $ownInWindow && !$message->isBuzz() && $this->canSend($conversation, $user),
+            self::EDIT => !$imported && $ownInWindow && !$message->isBuzz() && $this->canSend($conversation, $user),
             // Only the author, within the edit window: nobody deletes someone else's message.
-            self::DELETE => $ownInWindow && $this->canView($conversation, $user),
+            self::DELETE => ($ownInWindow || ($imported && !$message->isSystem() && $message->isAuthoredBy($user))) && $this->canView($conversation, $user),
             // 1.35: the message menu's own items (each only when offered).
             self::SAVE        => $this->menu?->saveEnabled() === true && $message->isPinnable() && $this->canView($conversation, $user),
-            self::MARK_UNREAD => $this->menu?->markUnreadEnabled() === true && !$message->isAuthoredBy($user) && $this->canView($conversation, $user),
+            self::MARK_UNREAD => !$imported && $this->menu?->markUnreadEnabled() === true && !$message->isAuthoredBy($user) && $this->canView($conversation, $user),
             self::INFO        => $this->menu?->infoEnabled() === true && $this->canView($conversation, $user) && $this->menu->mayReadInfo($user, $message),
             // 1.36: forward a text message (not a line, a bot message or a tombstone); from a ticket only with `from_support`.
             self::FORWARD => $this->options?->forwardEnabled() === true && $message->isPinnable()

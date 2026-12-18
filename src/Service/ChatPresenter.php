@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Service;
 
 use DateTimeImmutable;
+use DateTimeZone;
+use IntlDateFormatter;
 use Nowo\ChatKitBundle\Avatar\ChatAvatars;
 use Nowo\ChatKitBundle\Badge\ChatAuthorBadges;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\ChatAuthorBadgeVariant;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
@@ -18,11 +21,15 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Support\ChatSupportPolicy;
 use Nowo\ChatKitBundle\Support\ChatSupportTopics;
+use Symfony\Contracts\Translation\LocaleAwareInterface;
 use Symfony\Contracts\Translation\TranslatorInterface;
 
 use function array_map;
+use function class_exists;
 use function is_string;
 use function str_contains;
+use function str_replace;
+use function ucfirst;
 
 use const DATE_ATOM;
 use const ENT_QUOTES;
@@ -274,12 +281,19 @@ final readonly class ChatPresenter
             ? ['html' => $this->markdown->htmlOf($message), 'references' => [], 'pending' => false]
             : $this->references->fill($this->markdown->htmlOf($message), $message->getBody(), $viewer, $message->getConversation(), $cardContext, $cardApi, $message->getBotKey());
 
+        // 2.25 (spec 011): a guest author shows its name with the source, initials and no avatar; an erased one is a
+        // deleted user. A placeholder root shows "Original message not imported".
+        $guest       = $message->getGuestAuthor();
+        $import      = $message->getImport();
+        $guestName   = $guest instanceof ChatGuestAuthor && !$guest->isErased() ? $this->guestName($guest->getDisplayName(), $guest->getSource()) : null;
+        $placeholder = $message->isImportPlaceholder();
+
         return [
             'id'              => $message->getId(),
             'uuid'            => $message->getUuid(),
             'authorUuid'      => $author?->getChatPublicId(),
-            'authorName'      => $bot ? $this->trans('chat.support_bot') : ($botCard['name'] ?? $author?->getChatDisplayName() ?? $this->trans('chat.deleted_user')),
-            'authorInitials'  => $bot ? '★' : ($botCard !== null ? mb_strtoupper(mb_substr($botCard['name'], 0, 1)) : ($author?->getChatInitials() ?? '?')),
+            'authorName'      => $bot ? $this->trans('chat.support_bot') : ($botCard['name'] ?? $author?->getChatDisplayName() ?? $guestName ?? $this->trans('chat.deleted_user')),
+            'authorInitials'  => $bot ? '★' : ($botCard !== null ? mb_strtoupper(mb_substr($botCard['name'], 0, 1)) : ($author?->getChatInitials() ?? ($guest instanceof ChatGuestAuthor && !$guest->isErased() ? mb_strtoupper(mb_substr($guest->getDisplayName(), 0, 1)) : '?'))),
             'authorAvatarUrl' => $bot ? null : ($botCard !== null ? $botCard['avatar'] : $this->avatarUrl($author)),
             'mine'            => $viewer instanceof ChatUserInterface && $message->isAuthoredBy($viewer),
             'kind'            => $message->getKind(),
@@ -287,8 +301,9 @@ final readonly class ChatPresenter
             'html' => ChatMarkdownRenderer::stripAttributes(match (true) {
                 $bot => $this->botHtml($message),
                 // 1.24: a system line is always text (its key translated, its parameters escaped with it).
-                $system => '<p>' . $this->escape($this->botText($message)) . '</p>',
-                default => $filled['html'],
+                $system      => '<p>' . $this->escape($this->botText($message)) . '</p>',
+                $placeholder => '<p>' . $this->escape($this->trans('chat.import.placeholder')) . '</p>',
+                default      => $filled['html'],
             }),
             'createdAt' => $message->getCreatedAt()->format(DATE_ATOM),
             'edited'    => $message->isEdited(),
@@ -321,6 +336,10 @@ final readonly class ChatPresenter
             + ($attachments === null ? [] : ['attachments' => $message->isDeleted() ? [] : $attachments])
             // 2.20 (CK-MCP-ORIGIN): only on messages written or edited through an agent (others keep 2.19's shape); the
             // client shows the "via agent" badge (its label from the host's map, in the reader's locale).
+            // 2.25 (spec 011): only on imported rows (other rows keep their shape).
+            + ($import === null ? [] : ['imported' => ['source' => $import['source'], 'importedAt' => $import['at']]])
+            + ($placeholder ? ['importPlaceholder' => true] : [])
+            + ($guest instanceof ChatGuestAuthor ? ['authorGuest' => ['id' => $guest->getUuid(), 'source' => $guest->getSource()]] : [])
             + ($message->getOrigin() === null ? [] : ['origin' => $message->getOrigin()])
             + ($message->getEditedOrigin() === null ? [] : ['editedOrigin' => $message->getEditedOrigin()])
             + ($message->getThreadReplyCount() > 0 ? ['thread' => [
@@ -405,6 +424,11 @@ final readonly class ChatPresenter
         if (($meta['actor'] ?? false) === true) {
             $params['%actor%'] = $message->getAuthor()?->getChatDisplayName() ?? $this->trans('chat.deleted_user');
         }
+        // 2.25 (spec 011, Q-I-17): the import line names the source and the date in the reader's locale.
+        if (isset($meta['import']) && $message->isSystem()) {
+            $params['%source%'] = $this->sourceLabel($meta['import']['source']);
+            $params['%date%']   = $this->date($meta['params']['date'] ?? '');
+        }
         $domain = $meta['domain'] ?? null;
         $text   = $this->topics->text($message->getBody(), $domain, $params);
 
@@ -467,6 +491,34 @@ final readonly class ChatPresenter
         return $this->references instanceof ChatReferences
             ? $this->references->plainText($this->markdown, $body, $viewer, $maxLength, null, $conversation, $cardContext, $cardApi, $botKey)
             : $this->markdown->plainText($body, $maxLength);
+    }
+
+    /**
+     * "María (Other chat)": a guest's name with its source.
+     */
+    private function guestName(string $name, string $source): string
+    {
+        return $this->translator->trans('chat.import.guest_name', ['%name%' => $name, '%source%' => $this->sourceLabel($source)], self::DOMAIN);
+    }
+
+    /**
+     * The label of a source slug (`other_chat` → `Other chat`).
+     */
+    private function sourceLabel(string $source): string
+    {
+        return ucfirst(str_replace('_', ' ', $source));
+    }
+
+    /**
+     * A `Y-m-d` date in the reader's locale (medium format); the value itself when it is not a date or intl is missing.
+     */
+    private function date(string $date): string
+    {
+        $value     = DateTimeImmutable::createFromFormat('!Y-m-d', $date, new DateTimeZone('UTC'));
+        $locale    = $this->translator instanceof LocaleAwareInterface ? $this->translator->getLocale() : 'en';
+        $formatted = $value instanceof DateTimeImmutable && class_exists(IntlDateFormatter::class) ? (new IntlDateFormatter($locale, IntlDateFormatter::MEDIUM, IntlDateFormatter::NONE, 'UTC'))->format($value) : false;
+
+        return is_string($formatted) ? $formatted : $date;
     }
 
     private function trans(string $key): string

@@ -18,6 +18,10 @@ use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
+use Nowo\ChatKitBundle\Entity\ChatImport;
+use Nowo\ChatKitBundle\Entity\ChatImportChannel;
+use Nowo\ChatKitBundle\Entity\ChatImportRef;
 
 use function array_keys;
 use function array_unique;
@@ -69,6 +73,11 @@ final readonly class ChannelKeyCollationListener
         ChatConversation::class => [self::FIELD],
         ChatChannel::class      => ['scopeKey', 'nameKey'],
         ChatChannelRule::class  => ['groupType', 'groupId'],
+        // 2.25 (spec 011): the import's keys and external ids (their unique keys decide idempotency).
+        ChatImport::class        => ['scopeKey', 'runKey'],
+        ChatImportChannel::class => ['lastExternalId'],
+        ChatImportRef::class     => ['scopeKey', 'externalId'],
+        ChatGuestAuthor::class   => ['scopeKey', 'externalId'],
     ];
 
     /**
@@ -126,7 +135,7 @@ final readonly class ChannelKeyCollationListener
         $editor = method_exists(Table::class, 'edit') && method_exists(Schema::class, 'edit') && method_exists($args, 'setSchema');
         /** @var array<non-empty-string, Table> $edited */
         $edited  = [];
-        $classes = [ChatConversation::class, ...array_keys(UserReferenceListener::RELATIONS)];
+        $classes = [ChatConversation::class, ...array_keys(self::EXACT_FIELDS), ...array_keys(UserReferenceListener::RELATIONS)];
         foreach (array_unique($classes) as $class) {
             $fields = self::fieldsOf($class, $this->refs->isStringMode());
             if ($fields === [] || $factory->isTransient($class)) {
