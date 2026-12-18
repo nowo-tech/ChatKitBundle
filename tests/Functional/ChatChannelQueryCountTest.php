@@ -11,14 +11,20 @@ use Nowo\ChatKitBundle\Model\ChatChannelRef;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatSidebarItem;
 use Nowo\ChatKitBundle\Model\ChatSidebarSection;
+use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestSidebarProvider;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestWebContextResolver;
+use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_column;
+use function array_filter;
 use function array_map;
+use function array_replace_recursive;
 use function assert;
 use function count;
 use function implode;
@@ -30,11 +36,25 @@ use const JSON_THROW_ON_ERROR;
 /**
  * 2.23.1 (Beacon): the SQL statements of the dock's channel lists do not grow with the number of ChatKit-owned channels
  * the viewer is a member of (ChatChannelRowMap: rows and rules read once per request, in batches). Each list is
- * measured with 1, 5 and 25 channels; the counts must be identical.
+ * measured with 1, 5 and 25 channels; the counts must be identical. 2.24: the same with the host's web context
+ * (ChatWebContextResolverInterface), which adds no query: its counts equal the unfiltered ones.
  */
 final class ChatChannelQueryCountTest extends ChannelTestCase
 {
+    use ClientApiCalls;
+
     private KernelBrowser $client;
+
+    /** 2.24: the web context of the measured request (null: no filter). */
+    private ?string $context = null;
+
+    /** 2.24: Bea also has a direct conversation with Ana, older than every channel. */
+    private bool $direct = false;
+
+    protected function chatKitConfig(): array
+    {
+        return array_replace_recursive(self::channelsConfig(), self::clientApiConfig(['client_api' => ['web_context_resolver' => TestWebContextResolver::class]]));
+    }
 
     protected function setUp(): void
     {
@@ -92,9 +112,93 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
     }
 
     /**
-     * @param callable(array<string, mixed>): int $listed How many channels the answer lists
+     * 2.24: the sidebar, Explore and the conversation list narrowed to the channels' context run the same SQL as
+     * without a context, whatever the number of channels.
      */
-    private function assertConstant(string $url, callable $listed): void
+    public function testAContextFilterDoesNotAddQueries(): void
+    {
+        $sidebar = static function (array $body): int {
+            /** @var list<array{items: list<mixed>}> $sections */
+            $sections = $body['sections'];
+            self::assertContains($body['hiddenUnread'], [null, 0]);
+
+            return count($sections[0]['items'] ?? []);
+        };
+        $explore = static function (array $body): int {
+            /** @var list<mixed> $channels */
+            $channels = $body['channels'];
+
+            return count($channels);
+        };
+        $list = static function (array $body): int {
+            /** @var list<array{channel: array<string, mixed>|null}> $rows */
+            $rows = $body['conversations'];
+            self::assertContains($body['hiddenUnread'], [null, 0]);
+
+            return count(array_filter($rows, static fn (array $row): bool => $row['channel'] !== null));
+        };
+        foreach (['/chat/api/sidebar' => $sidebar, '/chat/api/channels?limit=50' => $explore, '/chat/api/conversations' => $list] as $url => $listed) {
+            $this->context = null;
+            $plain         = $this->assertConstant($url, $listed);
+            $this->context = 'org:acme';
+            self::assertSame($plain, $this->assertConstant($url, $listed), sprintf('%s: a context filter adds no query', $url));
+        }
+    }
+
+    /**
+     * 2.24: a context that hides every channel keeps the counts constant too, and `hiddenUnread` counts them.
+     */
+    public function testAContextHidingTheChannelsDoesNotScaleWithChannels(): void
+    {
+        $this->context = 'personal';
+        $counts        = [];
+        foreach ([1, 5, 25] as $channels) {
+            [$queries, $seen] = $this->measure($channels, '/chat/api/conversations', static function (array $body): int {
+                self::assertSame([], $body['conversations'], 'no channel is listed');
+                self::assertIsInt($body['hiddenUnread']);
+
+                return $body['hiddenUnread'];
+            });
+            self::assertSame($channels, $seen, 'every hidden channel has an unread message');
+            $counts[$channels] = $queries;
+        }
+
+        self::assertSame($counts[1], $counts[5], self::describe($counts));
+        self::assertSame($counts[1], $counts[25], self::describe($counts));
+    }
+
+    /**
+     * 2.24 (audit ZMM-L1): with a context, the list reads past the 50 it shows. Bea's direct conversation is older than
+     * every channel; with 60 channels the first 50 rows are all hidden, and the direct conversation is still listed —
+     * with the same SQL as for one channel.
+     */
+    public function testAQuietContextBehindTheListLimitIsStillListed(): void
+    {
+        $this->context = 'personal';
+        $this->direct  = true;
+        $counts        = [];
+        foreach ([1, 60] as $channels) {
+            [$queries, $seen] = $this->measure($channels, '/chat/api/conversations', static function (array $body): int {
+                /** @var list<array{kind: string}> $rows */
+                $rows = $body['conversations'];
+                self::assertSame(['direct'], array_column($rows, 'kind'));
+                self::assertIsInt($body['hiddenUnread']);
+
+                return $body['hiddenUnread'];
+            });
+            self::assertSame($channels, $seen, 'every channel is hidden and counted');
+            $counts[$channels] = $queries;
+        }
+
+        self::assertSame($counts[1], $counts[60], self::describe($counts));
+    }
+
+    /**
+     * @param callable(array<string, mixed>): int $listed How many channels the answer lists
+     *
+     * @return int The queries of one request (the same for every number of channels)
+     */
+    private function assertConstant(string $url, callable $listed): int
     {
         $counts = [];
         foreach ([1, 5, 25] as $channels) {
@@ -105,6 +209,8 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
 
         self::assertSame($counts[1], $counts[5], sprintf('%s: the same SQL for 1 and 5 channels (%s)', $url, self::describe($counts)));
         self::assertSame($counts[1], $counts[25], sprintf('%s: the same SQL for 1 and 25 channels (%s)', $url, self::describe($counts)));
+
+        return $counts[1];
     }
 
     /**
@@ -122,12 +228,17 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
         $ana = $this->user('Ana');
         $bea = $this->user('Bea');
         $this->user('Gil');
+        if ($this->direct) {
+            $chat = $this->get(ChatService::class);
+            $chat->send($ana, $chat->openDirect($ana, $bea), 'Hola');
+        }
         $this->groupSource()->members["user_group\nteam"] = ['Gil'];
         for ($i = 0; $i < $channels; ++$i) {
             $this->createChannel($ana, sprintf('Channel %02d', $i), ChatChannelVisibility::Public, [$bea->getChatPublicId() => ChatChannelRole::Member], [new ChatGroupRef('user_group', 'team')]);
         }
         $this->em->clear();
         $this->sidebarLikeBeacon($bea);
+        $this->get(TestWebContextResolver::class)->key = $this->context;
 
         $this->client->loginUser($bea);
         $this->client->request(Request::METHOD_GET, '/page');

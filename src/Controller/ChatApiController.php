@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
 use Nowo\ChatKitBundle\Card\ChatCards;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
@@ -126,6 +127,7 @@ final class ChatApiController extends AbstractController
      * @param ChatAttachments|null $attachments 2.7 (spec 259): sends with files; null while attachments are off
      * @param ChatAttachmentViews|null $attachmentViews 2.7: the files of presented messages; null while attachments are off
      * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
+     * @param ChatWebContext|null $webContext 2.24: the host's context narrows the conversation list
      */
     public function __construct(
         private readonly ChatServiceInterface $chat,
@@ -173,6 +175,7 @@ final class ChatApiController extends AbstractController
         private readonly ?ChatAttachmentViews $attachmentViews = null,
         private readonly ?ChatChannelConversations $channelConversations = null,
         private readonly ?ChatChannels $ownedChannels = null,
+        private readonly ?ChatWebContext $webContext = null,
     ) {
     }
 
@@ -183,7 +186,11 @@ final class ChatApiController extends AbstractController
      *
      * @param Request $request The request (query `archived`)
      *
-     * @return JsonResponse `{conversations, unreadTotal}`
+     * 2.24: with a ChatWebContextResolverInterface context, only the conversations of that context are listed and
+     * counted in `unreadTotal`; `hiddenUnread` counts the conversations with unread messages (not muted) it hides (null
+     * without a context).
+     *
+     * @return JsonResponse `{conversations, unreadTotal, hiddenUnread}`
      */
     #[Route('/conversations', name: 'conversations', methods: ['GET'])]
     public function conversations(Request $request): JsonResponse
@@ -194,17 +201,24 @@ final class ChatApiController extends AbstractController
         // 2.18.1: a channel the user may read is listed before its first message (no participant row needed).
         $this->channelConversations?->ensure($user, $channels);
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
+        // 2.24 (audit ZMM-L1): with a host context, up to ChatWebContext::SCAN_MAX rows are read and filtered first.
+        $context = $this->webContext?->keyFor($user);
         // Participant rows outlive access (left channel, demoted agent): list only what the user may read today.
-        $list = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT);
+        $list = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $context === null ? self::LIST_LIMIT : ChatWebContext::SCAN_MAX);
         // 2.23.1: the ChatKit-owned channels of the list in one query (most are already read by channelsFor()).
         $this->ownedChannels?->owned()->primeKeys($this->channelKeysOf($list));
         $list = array_values(array_filter(
             $list,
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
         ));
+        // 2.24: the host's context (ChatWebContextResolverInterface) narrows the list; the hidden ones only count.
+        [$list, $hidden]  = $this->inWebContext($user, $context, $list);
         $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
-        $unread           = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
-        [$closed, $muted] = $this->participantStates($user, $ids);
+        $hiddenIds        = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $hidden);
+        $unread           = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), [...$ids, ...$hiddenIds]);
+        [$closed, $muted] = $this->participantStates($user, [...$ids, ...$hiddenIds]);
+        $hiddenUnread     = $context === null ? null : count(array_filter($hiddenIds, static fn (int $id): bool => ($unread[$id] ?? 0) > 0 && !isset($muted[$id])));
+        $unread           = array_diff_key($unread, array_flip($hiddenIds));
         $list             = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => isset($closed[(int) $conversation->getId()]) === $archived));
         $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
         $latest           = $this->messages->findLatestByConversationIds($ids);
@@ -234,7 +248,8 @@ final class ChatApiController extends AbstractController
         }
 
         // 1.24: a muted conversation keeps its own unread count but leaves the total badge.
-        return $this->json(['conversations' => $rows, 'unreadTotal' => array_sum(array_diff_key($unread, $muted))]);
+        // 2.24: `hiddenUnread`: conversations with unread messages (not muted) the host's context hides; null without one.
+        return $this->json(['conversations' => $rows, 'unreadTotal' => array_sum(array_diff_key($unread, $muted)), 'hiddenUnread' => $hiddenUnread]);
     }
 
     /**
@@ -343,10 +358,13 @@ final class ChatApiController extends AbstractController
     {
         $user        = $this->writer($request);
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $context     = $this->webContext?->keyFor($user);
         $list        = array_values(array_filter(
-            $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT),
+            $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $context === null ? self::LIST_LIMIT : ChatWebContext::SCAN_MAX),
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
         ));
+        // 2.24: only the list the person sees (the host's context, ChatWebContextResolverInterface).
+        [$list]   = $this->inWebContext($user, $context, $list);
         $ids      = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
         $unread   = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
         [$closed] = $this->participantStates($user, $ids);
@@ -1786,6 +1804,26 @@ final class ChatApiController extends AbstractController
             'pins'   => array_map(fn (ChatMessage $message): array => $this->presenter->message($message, $user, [], null, false, $this->filesOf($files, $message)), $pinned),
             'canPin' => $this->access->canPin($conversation, $user),
         ];
+    }
+
+    /**
+     * 2.24: the first LIST_LIMIT conversations in the host's web context (ChatWebContextResolverInterface) and the ones
+     * it hides (audit ZMM-L1: the caller read up to ChatWebContext::SCAN_MAX rows with a context); without a context
+     * every conversation is shown.
+     *
+     * @param string|null $context ChatWebContext::keyFor()
+     * @param list<ChatConversation> $list Conversations the user may read, newest activity first
+     *
+     * @return array{list<ChatConversation>, list<ChatConversation>} shown, hidden
+     */
+    private function inWebContext(ChatUserInterface $user, ?string $context, array $list): array
+    {
+        if ($context === null || !$this->webContext instanceof ChatWebContext) {
+            return [$list, []];
+        }
+        [$shown, $hidden] = $this->webContext->split($user, $context, $list);
+
+        return [array_slice($shown, 0, self::LIST_LIMIT), $hidden];
     }
 
     /**

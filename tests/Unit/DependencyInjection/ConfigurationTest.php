@@ -55,7 +55,7 @@ final class ConfigurationTest extends TestCase
             'attachments'                  => ['enabled' => false, 'scanner' => null, 'policy' => null, 'scope_resolver' => null, 'storage' => null, 'previews' => ['provider' => null, 'builtin_images' => true, 'url_ttl_seconds' => 120], 'files_tab' => true, 'max_bytes' => 26_214_400, 'max_per_message' => 10, 'max_pending_per_user' => 20, 'pending_ttl_hours' => 24, 'types' => ['image', 'pdf', 'text', 'markdown', 'code', 'office', 'audio', 'video'], 'extra_types' => [], 'scan' => ['timeout_seconds' => 60, 'lease_seconds' => 300, 'max_attempts' => 5, 'unscannable' => 'block', 'alert_after_seconds' => 300], 'download' => ['url_ttl_seconds' => 300, 'bind_session' => true, 'storage_ttl_seconds' => 60], 'audit_downloads' => false, 'limits' => ['uploads_per_minute' => 20, 'upload_bytes_per_hour' => 524_288_000, 'downloads_per_minute' => 600]],
             'links'                        => ['enabled' => true, 'max_pinned' => 20, 'allow_http' => false, 'channel_managers' => 'members', 'providers' => Configuration::DEFAULT_LINK_PROVIDERS],
             'unfurls'                      => ['enabled' => false, 'fetcher' => null, 'max_per_message' => 3],
-            'client_api'                   => ['principal_resolver' => null, 'context_policy' => null, 'token_revoker' => null, 'writes' => false, 'prefix' => '/api', 'context_header' => 'X-Chat-Context', 'limits' => ['per_ip_per_minute' => 300, 'per_token_per_minute' => 60, 'writes_per_token_per_minute' => 30, 'previews_per_person_per_minute' => 60, 'presence_per_token_per_minute' => 5]],
+            'client_api'                   => ['principal_resolver' => null, 'context_policy' => null, 'web_context_resolver' => null, 'token_revoker' => null, 'writes' => false, 'prefix' => '/api', 'context_header' => 'X-Chat-Context', 'limits' => ['per_ip_per_minute' => 300, 'per_token_per_minute' => 60, 'writes_per_token_per_minute' => 30, 'previews_per_person_per_minute' => 60, 'presence_per_token_per_minute' => 5]],
             'search'                       => ['enabled' => false, 'dock_entry' => true, 'conversation_entry' => true, 'fulltext' => true, 'postgresql_config' => 'simple', 'mysql_min_token_length' => 3, 'min_query_length' => 2, 'max_query_length' => 200, 'page_size' => 20],
             'search_kit'                   => ['enabled' => false, 'priority' => 30, 'messages' => ['enabled' => true, 'max_candidates' => 100], 'channels' => ['enabled' => true, 'priority' => 35, 'max_candidates' => 100, 'direct_scan' => 200]],
             'message_menu'                 => [
@@ -147,13 +147,14 @@ final class ConfigurationTest extends TestCase
         $profile = $this->process([[]])['profiles']['default'];
         self::assertSame('full', $profile['realtime_events']);
         self::assertSame([
-            'principal_resolver' => null,
-            'context_policy'     => null,
-            'token_revoker'      => null,
-            'writes'             => false,
-            'prefix'             => '/api',
-            'context_header'     => 'X-Chat-Context',
-            'limits'             => ['per_ip_per_minute' => 300, 'per_token_per_minute' => 60, 'writes_per_token_per_minute' => 30, 'previews_per_person_per_minute' => 60, 'presence_per_token_per_minute' => 5],
+            'principal_resolver'   => null,
+            'context_policy'       => null,
+            'web_context_resolver' => null,
+            'token_revoker'        => null,
+            'writes'               => false,
+            'prefix'               => '/api',
+            'context_header'       => 'X-Chat-Context',
+            'limits'               => ['per_ip_per_minute' => 300, 'per_token_per_minute' => 60, 'writes_per_token_per_minute' => 30, 'previews_per_person_per_minute' => 60, 'presence_per_token_per_minute' => 5],
         ], $profile['client_api']);
         self::assertSame('', $this->process([['profiles' => ['default' => ['client_api' => ['prefix' => '']]]]])['profiles']['default']['client_api']['prefix']);
 
@@ -163,6 +164,7 @@ final class ConfigurationTest extends TestCase
             [['context_header' => 'X Context'], 'client_api.context_header must be an HTTP header name'],
             [['context_policy' => 'app.contexts'], 'client_api.context_policy needs client_api.principal_resolver'],
             [['token_revoker' => 'app.revoker'], 'client_api.token_revoker needs client_api.principal_resolver'],
+            [['principal_resolver' => 'app.tokens', 'web_context_resolver' => 'app.web_contexts'], 'client_api.web_context_resolver needs client_api.context_policy'],
             [['writes' => true], 'client_api.writes needs client_api.principal_resolver'],
         ] as [$clientApi, $message]) {
             try {

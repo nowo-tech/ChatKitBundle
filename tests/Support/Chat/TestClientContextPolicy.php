@@ -27,6 +27,9 @@ final class TestClientContextPolicy implements ChatClientContextPolicyInterface
     /** @var list<ChatClientConversationRef> */
     public array $asked = [];
 
+    /** @var list<ChatClientPrincipal> 2.24: the principal of every includes() call */
+    public array $principals = [];
+
     public function contextsFor(ChatClientPrincipal $principal): array
     {
         $contexts = [new ChatClientContext('personal', "Personal\u{202E}")];
@@ -44,7 +47,8 @@ final class TestClientContextPolicy implements ChatClientContextPolicyInterface
 
     public function includes(ChatClientPrincipal $principal, string $contextKey, ChatClientConversationRef $conversation): bool
     {
-        $this->asked[] = $conversation;
+        $this->asked[]      = $conversation;
+        $this->principals[] = $principal;
         if (in_array($conversation->uuid, $this->hidden, true)) {
             return false;
         }

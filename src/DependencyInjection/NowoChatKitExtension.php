@@ -29,6 +29,7 @@ use Nowo\ChatKitBundle\Channel\ChatChannelResolver;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentsInterface;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
 use Nowo\ChatKitBundle\Contract\ChatBotIdentityProviderInterface;
@@ -636,7 +637,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      * 2.4.1: the host's token revoker (`client_api.token_revoker`) goes on the guard too (`POST logout`).
      * 2.5: `client_api.writes` turns the write routes on (guard), exposed as `nowo_chat_kit.client_api.writes`.
      *
-     * @param array{principal_resolver: string|null, context_policy: string|null, token_revoker: string|null, writes: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
+     * 2.24: the host's web context resolver (`client_api.web_context_resolver`) and the context policy go on ChatWebContext.
+     *
+     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
      * @param string $realtimeEvents The profile's `realtime_events`
      *
      * @throws InvalidConfigurationException When a context policy is configured with `realtime_events: full`
@@ -654,6 +657,10 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $guard->setArgument('$resolver', $clientApi['principal_resolver'] === null ? null : new Reference($clientApi['principal_resolver']));
         $guard->setArgument('$contexts', $clientApi['context_policy'] === null ? null : new Reference($clientApi['context_policy']));
         $guard->setArgument('$revoker', $clientApi['token_revoker'] === null ? null : new Reference($clientApi['token_revoker']));
+        // 2.24: the web lists narrowed to the host's context, placed by the same context policy.
+        $webContext = $container->getDefinition(ChatWebContext::class);
+        $webContext->setArgument('$resolver', $clientApi['web_context_resolver'] === null ? null : new Reference($clientApi['web_context_resolver']));
+        $webContext->setArgument('$policy', $clientApi['web_context_resolver'] === null || $clientApi['context_policy'] === null ? null : new Reference($clientApi['context_policy']));
         // 2.5: the write routes (deny by default: client_api.writes).
         $guard->setArgument('$writes', $clientApi['principal_resolver'] !== null && $clientApi['writes']);
         $container->setParameter(Configuration::ALIAS . '.client_api.writes', $clientApi['principal_resolver'] !== null && $clientApi['writes']);
