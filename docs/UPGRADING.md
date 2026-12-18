@@ -142,7 +142,8 @@ This guide lists the changes integrators must apply when upgrading between versi
 ## To 2.25.0
 
 From **2.24.x**. A minor release (spec 011, import of external chat history). **Nothing changes until you
-set `import.enabled: true`**, but the schema gains **four tables and three nullable columns**: apply them before
+set `import.enabled: true`**, except one fix for every MySQL / MariaDB host (the reaction emoji collation, below). The
+schema gains **four tables and three nullable columns**: apply them before
 deploying (Doctrine's schema tool or `doctrine:migrations:diff` produce the same DDL; with a `doctrine.table_name_prefix`
 the names change like every other ChatKit name).
 
@@ -164,6 +165,23 @@ CREATE INDEX idx_nowo_chat_message_guest ON nowo_chat_message (guest_author_id);
 ALTER TABLE nowo_chat_channel ADD import_state VARCHAR(16) DEFAULT NULL;
 ALTER TABLE nowo_chat_conversation ADD import_floor_message_id INT DEFAULT NULL;
 ```
+
+**MySQL / MariaDB, every host (import on or off):** the reaction emoji now gets the exact collation, so one person's
+different emoji on a message are different reactions (with `utf8mb4_unicode_ci` or `utf8mb4_general_ci` every emoji
+compared equal: a second emoji removed the first). Rows that are unique under the old collation stay unique, so the
+ALTER cannot fail on duplicates. Until you run it, ChatKit never removes the other emoji and an import drops and
+counts the second one (`reactionsDropped`).
+
+```sql
+-- MySQL 8
+ALTER TABLE nowo_chat_reaction MODIFY emoji VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_bin NOT NULL;
+-- MariaDB
+ALTER TABLE nowo_chat_reaction MODIFY emoji VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NOT NULL;
+-- MySQL 5.7
+ALTER TABLE nowo_chat_reaction MODIFY emoji VARCHAR(32) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL;
+```
+
+PostgreSQL and SQLite need nothing for the reactions.
 
 PostgreSQL (byte-exact comparisons already, no collation):
 
@@ -228,8 +246,11 @@ To turn the import on:
 2. Implement `Nowo\ChatKitBundle\Contract\ChatImportPolicyInterface` and set `import.enabled: true` and
    `import.policy` (the build fails without either). See USAGE, "Importing chat history".
 3. If you listen to `ChatChannelChangedEvent`, expect the change `imported` (origin `import`, capacity `system`).
-4. Clients: the message JSON of imported rows gains `imported`, `importPlaceholder` and `authorGuest`; nothing changes
-   for other rows. Translations: new keys `chat.import.*` (all 7 bundled languages).
+4. Clients: the web message JSON of imported rows gains `imported`, `importPlaceholder` and `authorGuest`; the client
+   API (`/api/chat/v1`) gains only `placeholder: true` on a thread root whose original was not imported (empty `body`,
+   no author: show your own text). Nothing changes for other rows. Group messages by author with care: imported
+   guests have no uuid (compare `author.name` when it is null). `readUpTo` is never below the imported history.
+   Translations: new keys `chat.import.*` (all 7 bundled languages).
 5. If you implement `ChatImportInterface` or `ChatGuestAuthorsInterface` yourself, follow the contracts: ChatKit may add
    methods to them in minor versions (decorate ChatKit's services instead).
 

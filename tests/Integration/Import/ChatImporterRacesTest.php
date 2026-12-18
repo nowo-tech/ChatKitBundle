@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Doctrine\DBAL\Driver\PDO\Exception as PdoDriverException;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Nowo\ChatKitBundle\Contract\ChatImportInterface;
+use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
@@ -15,6 +16,7 @@ use Nowo\ChatKitBundle\Import\ChatImporter;
 use Nowo\ChatKitBundle\Import\ChatImportException;
 use Nowo\ChatKitBundle\Model\Import\ChatImportGuest;
 use Nowo\ChatKitBundle\Model\Import\ChatImportStart;
+use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Repository\ChatImportRepository;
 use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Transaction\HookedTransactionRunner;
@@ -160,6 +162,58 @@ final class ChatImporterRacesTest extends ImportTestCase
             $this->em->getConnection()->executeStatement("UPDATE nowo_chat_channel SET import_state = 'importing'");
             $this->em->clear();
         }
+    }
+
+    public function testAGuestErasedWhileAChunkReadsItIsNotWrittenToNorRenamedBack(): void
+    {
+        $ana  = $this->user('Ana');
+        $run  = $this->begin($ana);
+        $view = $this->upsert($run);
+        $this->importer()->importMessages($run, $view->channelKey, [self::text('1', 'g1', 'First', 1)]);
+        // The chunk's manager already holds the guest (as a worker that read it before the erasure committed) …
+        $held = $this->em->getRepository(ChatGuestAuthor::class)->findOneBy(['externalId' => 'g1']);
+        self::assertInstanceOf(ChatGuestAuthor::class, $held);
+        // … and the erasure commits in another request (spec 011 race: guest erasure vs an import chunk; audit ZMP-L5).
+        $this->runner->before = function () use ($held): void {
+            $this->em->getConnection()->executeStatement("UPDATE nowo_chat_guest_author SET erased_at = ?, display_name = '' WHERE id = ?", ['2026-01-01 00:00:00', $held->getId()]);
+        };
+
+        $chunk = $this->racing->importMessages($run, $view->channelKey, [self::text('2', 'g1', 'After the erasure', 2)]);
+
+        self::assertSame([0, 1], [$chunk->imported, $chunk->count('skippedInvalid')]);
+        self::assertSame('unknown_guest', $chunk->skipped[0]['reason'] ?? null);
+        self::assertSame('', $this->em->getConnection()->fetchOne('SELECT display_name FROM nowo_chat_guest_author WHERE id = ?', [$held->getId()]), 'the name is not written back');
+        self::assertSame(0, $this->em->getRepository(ChatMessage::class)->count(['body' => 'After the erasure']));
+    }
+
+    public function testAnErasureLocksTheGuestAndIsIdempotent(): void
+    {
+        $ana  = $this->user('Ana');
+        $run  = $this->begin($ana);
+        $view = $this->upsert($run);
+        $this->importer()->importMessages($run, $view->channelKey, [self::text('1', 'g1', 'First', 1)]);
+        $guest = $this->em->getRepository(ChatGuestAuthor::class)->findOneBy(['externalId' => 'g1']);
+        self::assertInstanceOf(ChatGuestAuthor::class, $guest);
+        $privacy = $this->get(ChatPersonalData::class);
+
+        self::assertTrue($privacy->eraseGuest($guest->getUuid()));
+        self::assertTrue($privacy->eraseGuest($guest->getUuid()), 'a second erasure finds nothing left to erase');
+        $this->em->clear();
+        self::assertSame(1, $this->em->getRepository(ChatMessage::class)->count(['body' => '']));
+    }
+
+    public function testASecondRunCannotImportAChannelAnotherRunIsImporting(): void
+    {
+        $first = $this->begin(null, 'job-1');
+        $view  = $this->upsert($first);
+        $other = $this->begin(null, 'job-2');
+
+        $refused = self::refused(fn (): mixed => $this->upsert($other));
+        self::assertSame(ChatImportException::CHANNEL_BUSY, $refused->reason);
+
+        // Once the first run sealed it, the second one imports a delta.
+        $this->importer()->sealChannel($first, $view->channelKey);
+        self::assertSame($view->channelUuid, $this->upsert($other)->channelUuid);
     }
 
     public function testThePolicyIsAskedOnEveryCall(): void

@@ -292,7 +292,7 @@ final readonly class ChatPresenter
             'id'              => $message->getId(),
             'uuid'            => $message->getUuid(),
             'authorUuid'      => $author?->getChatPublicId(),
-            'authorName'      => $bot ? $this->trans('chat.support_bot') : ($botCard['name'] ?? $author?->getChatDisplayName() ?? $guestName ?? $this->trans('chat.deleted_user')),
+            'authorName'      => $bot ? $this->trans('chat.support_bot') : ($botCard['name'] ?? $author?->getChatDisplayName() ?? $guestName ?? $this->trans($placeholder ? 'chat.import.placeholder_author' : 'chat.deleted_user')),
             'authorInitials'  => $bot ? '★' : ($botCard !== null ? mb_strtoupper(mb_substr($botCard['name'], 0, 1)) : ($author?->getChatInitials() ?? ($guest instanceof ChatGuestAuthor && !$guest->isErased() ? mb_strtoupper(mb_substr($guest->getDisplayName(), 0, 1)) : '?'))),
             'authorAvatarUrl' => $bot ? null : ($botCard !== null ? $botCard['avatar'] : $this->avatarUrl($author)),
             'mine'            => $viewer instanceof ChatUserInterface && $message->isAuthoredBy($viewer),

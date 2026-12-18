@@ -747,7 +747,8 @@ final class ChatApiController extends AbstractController
         return $this->json([
             'messages' => array_map(fn (ChatMessage $message): array => $this->presenter->message($message, $user, $reactions[(int) $message->getId()] ?? [], null, false, $this->filesOf($files, $message)), $page),
             'hasMore'  => $hasMore,
-            'readUpTo' => $this->participants->findOneFor($conversation, $user)?->getLastReadMessageId(),
+            // 2.25 (audit ZMP-L7): never below the import's read floor.
+            'readUpTo' => $conversation->readUpTo($this->participants->findOneFor($conversation, $user)?->getLastReadMessageId()),
             // Other people's read receipts (✓✓ / "Seen by N"; 1.35: never moved back by "Mark unread from here").
             'readers' => array_map(static fn (ChatParticipant $participant): array => [
                 'userUuid'  => $participant->getUser()->getChatPublicId(),

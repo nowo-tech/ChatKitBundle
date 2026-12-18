@@ -6,9 +6,11 @@ namespace Nowo\ChatKitBundle\Import;
 
 use DateInterval;
 use DateTimeImmutable;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatImport;
@@ -18,6 +20,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatReaction;
 use Nowo\ChatKitBundle\Link\ChatLinks;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChunkView;
 use Nowo\ChatKitBundle\Model\Import\ChatImportMessage;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
@@ -68,12 +71,6 @@ final readonly class ChatImportChunkWriter
 
     /** Mapped reactors kept per emoji. */
     public const int MAX_REACTORS = 500;
-
-    /** How far in the future a time may be (clock skew). */
-    private const string FUTURE_MARGIN = 'PT5M';
-
-    /** The earliest time accepted. */
-    private const string EARLIEST = '2000-01-01T00:00:00+00:00';
 
     /** The card token of a link (`!link[title](url)`) becomes an ordinary link. */
     private const string CARD_TOKEN = '~!link(\[[^\]\n]{0,300}\]\(https?://[^\s<>"\'`)]+\))~i';
@@ -233,16 +230,18 @@ final readonly class ChatImportChunkWriter
             }
         }
         $guestRows = $guests === [] ? [] : $this->guests->findByExternalIds($scope, $source, $guests);
+        // Audit ZMP-L5: locked and read again, so a guest erased meanwhile is not written to (nor renamed back).
+        $this->guests->lockRows(array_values($guestRows));
 
         $counts     = [];
         $skipped    = [];
         $imported   = 0;
         $duplicates = 0;
         $newRefs    = [];
+        $pending    = [];
+        $people     = [];
         $last       = null;
         $newest     = $runChannel->getNewestCreatedAt();
-        $latest     = $now->add(new DateInterval(self::FUTURE_MARGIN));
-        $earliest   = new DateTimeImmutable(self::EARLIEST);
         foreach ($messages as $index => $message) {
             $existing = $byExternal[$message->externalId] ?? null;
             if ($existing instanceof ChatMessage ? !$existing->isImportPlaceholder() : isset($mapped[$message->externalId])) {
@@ -257,7 +256,7 @@ final readonly class ChatImportChunkWriter
 
                 continue;
             }
-            if ($message->createdAt > $latest || $message->createdAt < $earliest || ($message->editedAt instanceof DateTimeImmutable && ($message->editedAt > $latest || $message->editedAt < $earliest))) {
+            if (!ChatImportRules::inTimeRange($message->createdAt, $now) || ($message->editedAt instanceof DateTimeImmutable && !ChatImportRules::inTimeRange($message->editedAt, $now))) {
                 $this->skip($skipped, $counts, $message->externalId, 'invalid_timestamp', 'skippedInvalid');
 
                 continue;
@@ -278,6 +277,12 @@ final readonly class ChatImportChunkWriter
                 }
             }
             $author = $message->author->user;
+            if ($author instanceof ChatUserInterface && !$this->inScope($people, $author, $scope)) {
+                // Audit ZMP-L2: an author outside the run's scope (or unreachable) is never written into its channel.
+                $this->skip($skipped, $counts, $message->externalId, 'unknown_author', 'skippedInvalid');
+
+                continue;
+            }
             if ($existing instanceof ChatMessage) {
                 // Q-I-7: the parent arrived: the placeholder is filled in place (its id, thread and replies stay).
                 $existing->fillImported($author, $guest, $body['body'], $body['html'], $message->createdAt, $message->editedAt);
@@ -295,7 +300,8 @@ final readonly class ChatImportChunkWriter
                 $root = $byExternal[$parent] ?? null;
                 if (!$root instanceof ChatMessage) {
                     // Q-I-7: the parent is later in the export, or not in it: a placeholder root takes the reply now.
-                    $root = ChatMessage::importPlaceholder($conversation, $author, $guest, $message->createdAt->modify('-1 second'), $source, $now);
+                    // Audit ZMP-L6: authored by no one until the parent arrives (never the replier's).
+                    $root = ChatMessage::importPlaceholder($conversation, $message->createdAt->modify('-1 second'), $source, $now);
                     $this->entityManager->persist($root);
                     $byExternal[$parent] = $root;
                     $newRefs[$parent]    = $root;
@@ -314,10 +320,15 @@ final readonly class ChatImportChunkWriter
                 }
             }
             if ($message->pinned) {
-                $row->pin($message->pinnedBy, $message->createdAt);
-                $this->add($counts, 'pins');
+                if ($message->pinnedBy instanceof ChatUserInterface && !$this->inScope($people, $message->pinnedBy, $scope)) {
+                    // Audit ZMP-L2: a pinner outside the run's scope: the pin is dropped and counted.
+                    $this->add($counts, 'pinsDropped');
+                } else {
+                    $row->pin($message->pinnedBy, $message->createdAt);
+                    $this->add($counts, 'pins');
+                }
             }
-            $this->reactions($row, $message, $counts);
+            $pending = [...$pending, ...$this->reactions($row, $message, $scope, $people, $counts)];
             foreach ($message->files as $file) {
                 // 2.25.0: files are not stored yet (spec 011 phase 2); the message is kept.
                 $this->skip($skipped, $counts, $file->externalId, 'files_not_supported', 'filesRefused');
@@ -332,6 +343,13 @@ final readonly class ChatImportChunkWriter
         }
         // The ids of the new rows, then their mappings (the unique key is the last line against a racing run).
         $this->entityManager->flush();
+        // Audit ZMP-M1: each reaction through its own savepoint, once its message has an id. A schema whose emoji column
+        // folds emoji (MySQL / MariaDB `_unicode_ci`, before the UPGRADING ALTER) refuses a person's second emoji: it is
+        // dropped and counted instead of failing the chunk.
+        foreach ($pending as [$row, $user, $emoji, $at]) {
+            $refused = ChatKitRows::insert($this->entityManager, new ChatReaction($row, $user, $emoji, $at));
+            $this->add($counts, $refused instanceof UniqueConstraintViolationException ? 'reactionsDropped' : 'reactions');
+        }
         $released = [...array_values($byExternal), ...array_values($guestRows)];
         foreach ($newRefs as $external => $row) {
             $ref = new ChatImportRef($run, $scope, ChatImportRef::MESSAGE, $conversationId, (string) $external, (int) $row->getId(), $now);
@@ -391,6 +409,9 @@ final readonly class ChatImportChunkWriter
     private function guest(array &$guests, string $scope, string $source, string $externalId, ?string $displayName, DateTimeImmutable $now, array &$counts): ?ChatGuestAuthor
     {
         $guest = $guests[$externalId] ?? null;
+        if ($guest instanceof ChatGuestAuthor && $guest->isErased()) {
+            return null;
+        }
         if ($guest instanceof ChatGuestAuthor) {
             if ($displayName !== null) {
                 $guest->rename($displayName, $now);
@@ -410,38 +431,58 @@ final readonly class ChatImportChunkWriter
     }
 
     /**
-     * Reactions of mapped people with accepted emoji (Q-I-8): others are dropped and counted. A new or filled row has
-     * none yet, so every insert is new.
+     * Reactions of mapped people with accepted emoji (Q-I-8): others are dropped and counted. The same emoji in two
+     * entries (a source's skin-tone variants mapped to one emoji) is one emoji, and each person counts once per emoji
+     * (audit ZMP-L1). Reactors outside the run's scope are dropped (audit ZMP-L2). A new or filled row has none yet;
+     * the rows are inserted after the flush.
      *
+     * @param array<string, bool> $people The chunk's scope answers by user reference (updated)
      * @param array<string, int> $counts
+     *
+     * @return list<array{ChatMessage, ChatUserInterface, string, DateTimeImmutable}> The reactions to insert
      */
-    private function reactions(ChatMessage $row, ChatImportMessage $message, array &$counts): void
+    private function reactions(ChatMessage $row, ChatImportMessage $message, string $scope, array &$people, array &$counts): array
     {
-        $emoji = 0;
+        $emoji   = [];
+        $seen    = [];
+        $pending = [];
         foreach ($message->reactions as $reaction) {
             $this->add($counts, 'reactorsDropped', $reaction->unmappedCount);
-            if (!in_array($reaction->emoji, $this->reactions, true) || $emoji >= self::MAX_EMOJI) {
+            if (!in_array($reaction->emoji, $this->reactions, true) || (!isset($emoji[$reaction->emoji]) && count($emoji) >= self::MAX_EMOJI)) {
                 $this->add($counts, 'reactionsDropped');
 
                 continue;
             }
-            ++$emoji;
-            $seen = [];
+            $emoji[$reaction->emoji] ??= 0;
             foreach ($reaction->users as $user) {
-                $key = (string) ChatUserReferences::key($user);
+                $key = $reaction->emoji . "\0" . ChatUserReferences::key($user);
                 if (isset($seen[$key])) {
                     continue;
                 }
-                if (count($seen) >= self::MAX_REACTORS) {
+                if ($emoji[$reaction->emoji] >= self::MAX_REACTORS || !$this->inScope($people, $user, $scope)) {
                     $this->add($counts, 'reactorsDropped');
 
                     continue;
                 }
                 $seen[$key] = true;
-                $this->entityManager->persist(new ChatReaction($row, $user, $reaction->emoji, $message->createdAt));
-                $this->add($counts, 'reactions');
+                ++$emoji[$reaction->emoji];
+                $pending[] = [$row, $user, $reaction->emoji, $message->createdAt];
             }
         }
+
+        return $pending;
+    }
+
+    /**
+     * Whether a person of the source is in the run's scope and reachable (the members rule), asked once per chunk.
+     *
+     * @param array<string, bool> $people The chunk's answers by user reference (updated)
+     */
+    private function inScope(array &$people, ChatUserInterface $user, string $scope): bool
+    {
+        $key = (string) ChatUserReferences::key($user);
+
+        return $people[$key] ??= $this->owned->inScope($user, $scope) && $this->owned->isReachable($user);
     }
 
     /**

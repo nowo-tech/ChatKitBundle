@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Import;
 
+use DateTimeImmutable;
 use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 
@@ -37,6 +38,12 @@ final class ChatImportRules
     /** The marker of a body cut on import. */
     public const string SHORTENED = '… (shortened on import)';
 
+    /** The earliest time accepted (a message, an edit, a channel's creation). */
+    public const string EARLIEST = '2000-01-01T00:00:00+00:00';
+
+    /** How far after now a time may be (clock skew). */
+    public const string FUTURE_MARGIN = '+5 minutes';
+
     private const string FORBIDDEN = '/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u';
 
     private const string PADDED = '/\A[\s\p{Z}]|[\s\p{Z}]\z/u';
@@ -51,6 +58,17 @@ final class ChatImportRules
     {
         return $id !== '' && strlen($id) <= $max && preg_match('//u', $id) === 1
             && preg_match(self::FORBIDDEN, $id) !== 1 && preg_match(self::PADDED, $id) !== 1;
+    }
+
+    /**
+     * Whether a source time is accepted: from {@see self::EARLIEST} to now plus {@see self::FUTURE_MARGIN}.
+     *
+     * @param DateTimeImmutable $at The time
+     * @param DateTimeImmutable $now The clock's now
+     */
+    public static function inTimeRange(DateTimeImmutable $at, DateTimeImmutable $now): bool
+    {
+        return $at >= new DateTimeImmutable(self::EARLIEST) && $at <= $now->modify(self::FUTURE_MARGIN);
     }
 
     /**

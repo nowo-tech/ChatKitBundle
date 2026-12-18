@@ -503,7 +503,8 @@ final readonly class ChatClientApiController
         return $this->json([
             'messages' => $this->presentMessages($user, $page, $call->contextKey, $call->principal->tokenId),
             'hasMore'  => $hasMore,
-            'readUpTo' => $this->participants->findOneFor($conversation, $user)?->getLastReadMessageId(),
+            // 2.25 (audit ZMP-L7): never below the import's read floor.
+            'readUpTo' => $conversation->readUpTo($this->participants->findOneFor($conversation, $user)?->getLastReadMessageId()),
         ]);
     }
 
@@ -553,7 +554,7 @@ final readonly class ChatClientApiController
             $this->chat->markRead($user, $conversation, $upTo);
         }
 
-        return $this->json(['ok' => true, 'readUpTo' => $this->participants->findOneFor($conversation, $user)?->getLastReadMessageId()]);
+        return $this->json(['ok' => true, 'readUpTo' => $conversation->readUpTo($this->participants->findOneFor($conversation, $user)?->getLastReadMessageId())]);
     }
 
     /**
@@ -1664,6 +1665,11 @@ final readonly class ChatClientApiController
             if (array_key_exists($optional, $view)) {
                 $row[$optional] = $view[$optional];
             }
+        }
+        // 2.25 (spec 011, audit ZMP-L6): a thread root whose original message was not imported (empty body, no author);
+        // the client shows its own text. Absent on every other message.
+        if (($view['importPlaceholder'] ?? false) === true) {
+            $row['placeholder'] = true;
         }
         if (isset($row['thread']) && is_array($row['thread'])) {
             // 2.18: the root's thread panel in the web UI, while threads are on.

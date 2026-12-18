@@ -5,6 +5,7 @@ chat:
     line: 'Geïmporteerd uit %source% op %date%'
     guest_name: '%name% (%source%)'
     placeholder: 'Oorspronkelijk bericht niet geïmporteerd'
+    placeholder_author: 'Onbekende auteur'
     mark: 'Geïmporteerd'
     mark_title: 'Geïmporteerd uit %source% op %date%'
   launcher: 'Berichten'

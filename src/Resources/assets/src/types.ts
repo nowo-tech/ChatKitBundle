@@ -106,6 +106,12 @@ export interface ChatMessage {
   origin?: string;
   /** 2.20: the latest edit was made through an agent; absent otherwise. */
   editedOrigin?: string;
+  /** 2.25 (spec 011): written by an import (`source`, `importedAt`); absent on native messages. */
+  imported?: { source: string; importedAt: string };
+  /** 2.25: a thread root whose original message was not imported; absent otherwise. */
+  importPlaceholder?: true;
+  /** 2.25: an imported guest author (no account: no uuid, profile or direct message); absent otherwise. */
+  authorGuest?: { id: string; source: string };
 }
 
 /** 1.36: the viewer's view of a thread on a page (`threads` of `GET …/messages`). */

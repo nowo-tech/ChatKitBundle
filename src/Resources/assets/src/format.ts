@@ -177,6 +177,16 @@ export function listTimeLabel(iso: string | null, locale: string, now: Date = ne
   return date.toLocaleDateString(locale, { day: 'numeric', month: 'short' });
 }
 
+/** What startsGroup() reads of a message. */
+export interface GroupedMessage {
+  authorUuid: string | null;
+  createdAt: string;
+  authorBot?: string;
+  /** 2.25: an imported guest author (no uuid). */
+  authorGuest?: { id: string; source: string };
+  authorName?: string;
+}
+
 /**
  * Messages of the same author within 5 minutes share one header (avatar + name).
  *
@@ -185,11 +195,15 @@ export function listTimeLabel(iso: string | null, locale: string, now: Date = ne
  * @returns True when the current message starts a new group.
  */
 export function startsGroup(
-  previous: { authorUuid: string | null; createdAt: string; authorBot?: string } | undefined,
-  current: { authorUuid: string | null; createdAt: string; authorBot?: string },
+  previous: GroupedMessage | undefined,
+  current: GroupedMessage,
 ): boolean {
   // 2.16: a bot card never joins another author's group (nor a deleted user's, who has no uuid either).
   if (previous === undefined || previous.authorUuid !== current.authorUuid || previous.authorBot !== current.authorBot) {
+    return true;
+  }
+  // 2.25 (audit ZMP-M2): imported guests have no uuid either: two guests (or a guest and a deleted user) are two groups.
+  if (previous.authorGuest?.id !== current.authorGuest?.id || (current.authorUuid === null && previous.authorName !== current.authorName)) {
     return true;
   }
   const gap = new Date(current.createdAt).getTime() - new Date(previous.createdAt).getTime();

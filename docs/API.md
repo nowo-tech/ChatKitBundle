@@ -221,6 +221,11 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
 - Each message has `reactions`, a list of `{emoji, count, mine}` (`mine`: the reader reacted). A thread root has
   `thread: {count, lastReplyAt}` and a reply has `threadRootUuid`. Timeline pages hold no thread replies: read them
   through `…/thread`.
+- 2.25: in a channel imported from another chat, `placeholder: true` marks a thread root whose original message was not
+  imported: its `body` has no text and its `author` is nobody (`uuid` null). Show your own text ("Original message not
+  imported"). The key is absent on every other message. Imported guests also have `author.uuid` null, with the source
+  in `author.name` ("Ana (Other chat)"): when grouping consecutive messages, compare `author.name` when `uuid` is null.
+  `readUpTo` is never below the imported history (all of it is read).
 - `previews` lists the reader's link previews: at most 3 per message and 30 per response. The host's
   `ChatLinkPreviewProviderInterface` is asked 10 URLs at a time, and anything it answers that was not asked is dropped.
 - `lastMessage.preview` in the conversation list is plain text for the reader. A reference the reader may not open reads

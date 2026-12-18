@@ -20,10 +20,12 @@ use function array_filter;
 use function array_map;
 use function array_replace_recursive;
 use function array_search;
+use function array_values;
 use function assert;
 use function is_array;
 use function json_decode;
 
+use const DATE_ATOM;
 use const JSON_THROW_ON_ERROR;
 
 /**
@@ -122,11 +124,38 @@ final class ChatImportWebContextTest extends ImportTestCase
         }
         $byKind = array_column($messages, null, 'kind');
         self::assertArrayHasKey('system', $byKind, 'the import line');
+        // Audit ZMP-L7: no cursor yet, but everything imported is read (the floor is the import line).
+        self::assertSame($byKind['system']['id'], $this->ok('GET', self::API . '/conversations/' . $view->conversationUuid . '/messages', 'ana-token', 'org:acme')['readUpTo']);
+        $web = $this->client();
+        $web->loginUser($ana);
+        self::assertSame($byKind['system']['id'], $this->json($web, '/chat/api/conversations/' . $view->conversationUuid . '/messages')['readUpTo']);
         $names = array_map(static fn (array $message): mixed => $message['author']['name'] ?? null, $messages);
         self::assertContains('Guest u9 (Other chat)', $names);
         $guest = $messages[array_search('Guest u9 (Other chat)', $names, true)];
         self::assertNull($guest['author']['uuid']);
-        self::assertCount(1, array_filter($messages, static fn (array $message): bool => isset($message['thread']) && $message['author']['name'] === 'Bea'), 'the placeholder root, written as the reply\'s author');
+        // Only the placeholder root carries `placeholder` (audit ZMP-L6): no text, authored by no one, at the source's time.
+        self::assertSame([true], array_values(array_filter(array_column($messages, 'placeholder'))));
+        $this->tokens()->grant('bea-token', $bea);
+        $this->contexts()->acmeMembers[$bea->getChatPublicId()] = true;
+        $rows                                                   = $this->ok('GET', self::API . '/conversations/' . $view->conversationUuid . '/messages', 'bea-token', 'org:acme')['messages'];
+        self::assertIsArray($rows);
+        $placeholder = array_values(array_filter($rows, static fn (mixed $message): bool => is_array($message) && ($message['placeholder'] ?? false) === true))[0];
+        self::assertIsArray($placeholder);
+        self::assertFalse($placeholder['mine'], 'never the replier\'s');
+        self::assertNull($placeholder['author']['uuid']);
+        self::assertSame('Unknown author', $placeholder['author']['name']);
+        self::assertSame([], $placeholder['body']['blocks'] ?? []);
+        self::assertSame(self::at(2)->modify('-1 second')->format(DATE_ATOM), $placeholder['createdAt'], 'the source time, not the import time');
+        self::assertArrayHasKey('thread', $placeholder);
+    }
+
+    private function client(): KernelBrowser
+    {
+        $client = $this->kernel->getContainer()->get('test.client');
+        assert($client instanceof KernelBrowser);
+        $client->disableReboot();
+
+        return $client;
     }
 
     /**

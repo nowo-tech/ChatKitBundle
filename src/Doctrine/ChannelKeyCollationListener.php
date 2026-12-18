@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatImportChannel;
 use Nowo\ChatKitBundle\Entity\ChatImportRef;
+use Nowo\ChatKitBundle\Entity\ChatReaction;
 
 use function array_keys;
 use function array_unique;
@@ -78,6 +79,9 @@ final readonly class ChannelKeyCollationListener
         ChatImportChannel::class => ['lastExternalId'],
         ChatImportRef::class     => ['scopeKey', 'externalId'],
         ChatGuestAuthor::class   => ['scopeKey', 'externalId'],
+        // 2.25 (audit ZMP-M1): `_unicode_ci` / `_general_ci` weigh every emoji the same, so the reaction key folded a
+        // person's different emoji into one.
+        ChatReaction::class => ['emoji'],
     ];
 
     /**

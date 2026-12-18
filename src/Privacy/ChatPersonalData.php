@@ -433,7 +433,13 @@ final readonly class ChatPersonalData
         $qb  = $this->entityManager->createQueryBuilder(...);
         $ids = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($qb, $guest): array {
             $guest = ChatKitWrites::attach($this->entityManager, $guest);
-            $now   = $this->clock->now();
+            // Audit ZMP-L5: the import chunk locks the same row, so its messages are all in the list below (or the
+            // chunk, once this commits, sees the guest erased and writes nothing for it).
+            $this->guests?->lockRows([$guest]);
+            if ($guest->isErased()) {
+                return [];
+            }
+            $now = $this->clock->now();
             /** @var list<int> $ids */
             $ids = array_map(intval(...), $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.guestAuthor = :g AND m.deletedAt IS NULL')
                 ->setParameter('g', $guest)->getQuery()->getSingleColumnResult());

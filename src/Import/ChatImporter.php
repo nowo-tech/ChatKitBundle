@@ -179,6 +179,10 @@ final readonly class ChatImporter implements ChatImportInterface
         if (count($channel->members) > self::MAX_MEMBERS) {
             throw new ChatImportException(ChatImportException::CHUNK_TOO_LARGE);
         }
+        if ($channel->createdAt instanceof DateTimeImmutable && !ChatImportRules::inTimeRange($channel->createdAt, $this->clock->now())) {
+            // Audit ZMP-L8: the message bounds; never a far-future activity time or a driver's range error.
+            throw new ChatImportException(ChatImportException::INVALID_TIMESTAMP);
+        }
 
         return $this->leased($runUuid, function (ChatImport $run) use ($channel): ChatImportChannelView {
             $runChannel = $this->retrying(fn (): ChatImportChannel => $this->write(fn (): ChatImportChannel => $this->upsertUnit($run, $channel)));
@@ -455,8 +459,12 @@ final readonly class ChatImporter implements ChatImportInterface
                 throw new ChatImportException($runChannel->getState() === ChatImportChannel::SEALED ? ChatImportException::CHANNEL_SEALED : ChatImportException::CHANNEL_NOT_FOUND);
             }
             if (!$runChannel instanceof ChatImportChannel) {
+                if ($row->isImporting()) {
+                    // Audit ZMP-L4: another run is importing this channel; one run at a time.
+                    throw new ChatImportException(ChatImportException::CHANNEL_BUSY);
+                }
                 // A delta import (Q-I-4): only while no native message follows the imported history.
-                if (!$row->isImporting() && $this->hasNativeMessages($row->getConversation())) {
+                if ($this->hasNativeMessages($row->getConversation())) {
                     throw new ChatImportException(ChatImportException::CHANNEL_HAS_NATIVE_MESSAGES);
                 }
                 $runChannel = new ChatImportChannel($run, $row);
@@ -474,16 +482,22 @@ final readonly class ChatImporter implements ChatImportInterface
             if ($description !== $row->getDescription()) {
                 $row->describe($description, $now);
             }
-            if ($input->visibility !== $row->getVisibility()) {
+            // Audit ZMP-L3: visibility and members are the source's only until the first seal; a delta never undoes
+            // what the channel's admins changed since (a private channel stays private, a removed person stays out).
+            $first = $row->getConversation()->getImportFloorMessageId() === null;
+            if ($first && $input->visibility !== $row->getVisibility()) {
                 $row->changeVisibility($input->visibility, $now);
             }
         } else {
+            $first            = true;
             [$name, $renamed] = $this->freeName($scope, $base, null);
             $created          = $input->createdAt ?? $now;
-            $uuid             = Uuid::v7()->toRfc4122();
-            $conversation     = ChatConversation::channel($this->owned->prefix() . $uuid, $created);
+            // Audit ZMP-L2: a creator outside the run's scope (or unreachable) is not written.
+            $creator      = $input->createdBy instanceof ChatUserInterface && $this->owned->inScope($input->createdBy, $scope) && $this->owned->isReachable($input->createdBy) ? $input->createdBy : null;
+            $uuid         = Uuid::v7()->toRfc4122();
+            $conversation = ChatConversation::channel($this->owned->prefix() . $uuid, $created);
             $this->entityManager->persist($conversation);
-            $row = new ChatChannel($conversation, $scope, $name, ChatImportRules::plain($input->topic, ChatChannel::DESCRIPTION_MAX_LENGTH), $input->visibility, $input->createdBy, $created, $uuid);
+            $row = new ChatChannel($conversation, $scope, $name, ChatImportRules::plain($input->topic, ChatChannel::DESCRIPTION_MAX_LENGTH), $input->visibility, $creator, $created, $uuid);
             $row->importing(true);
             $this->entityManager->persist($row);
             $this->entityManager->flush();
@@ -495,7 +509,7 @@ final readonly class ChatImporter implements ChatImportInterface
         if ($input->archived && !$row->isArchived()) {
             $row->archive(null, false, $now, $now);
         }
-        $runChannel->count(['membersSkipped' => $this->members($row, $input, $scope, $now)]);
+        $runChannel->count(['membersSkipped' => $first ? $this->members($row, $input, $scope, $now) : 0]);
         $runChannel->renamed($renamed);
 
         return $runChannel;
@@ -663,7 +677,8 @@ final readonly class ChatImporter implements ChatImportInterface
         if ($floor === null) {
             $this->refs->deleteContainer(ChatImportRef::MESSAGE, $id);
             $this->refs->deleteTargets(ChatImportRef::CHANNEL, [(int) $row->getId()]);
-            $qb()->delete(ChatImportChannel::class, 'ic')->where('ic.channel = :ch')->setParameter('ch', $row)->getQuery()->execute();
+            // Audit ZMP-L4: only this run's row (another run never imports the channel at the same time).
+            $qb()->delete(ChatImportChannel::class, 'ic')->where('ic.channel = :ch AND ic.import = :run')->setParameter('ch', $row)->setParameter('run', $runChannel->getImport())->getQuery()->execute();
             $qb()->delete(ChatChannelRule::class, 'r')->where('r.channel = :ch')->setParameter('ch', $row)->getQuery()->execute();
             $qb()->delete(ChatChannel::class, 'ch')->where('ch.id = :ch')->setParameter('ch', $row->getId())->getQuery()->execute();
             ChatKitManagedRows::forgetGone($this->entityManager, [ChatChannel::class, ChatChannelRule::class, ChatImportChannel::class]);

@@ -42,13 +42,25 @@ items marked *deferred* stay open for a later minor.
       `files_not_supported`, and keeps the message)
 - [ ] T014 *Partly done.* Done: guest author name, placeholder text, localised import line, translations ×7, message
       JSON fields. Open: dock "Imported" mark, Vitest, Playwright 390 px + desktop, axe
-- [ ] T015 *Deferred.* Client API: `author.kind`, `author.guest`, `imported`, `importPlaceholder`, `channel.imported`;
-      OpenAPI + parity test; API.md
+- [ ] T015 *Partly done.* Done: `placeholder: true` on placeholder roots (OpenAPI, API.md), `readUpTo` with the read
+      floor. Deferred: `author.kind`, `author.guest`, `imported`, `channel.imported`
 - [ ] T016 *Partly done.* Done: imported rows in the user export, `exportGuest`, `eraseGuest`, `ChatGuestAuthorsInterface::find()`,
       mapping rows purged with their conversation. Open: `nowo:chat:import:forget`, purge of orphan guests
 - [x] T017 Docs: USAGE (import chapter), CONFIGURATION, SECURITY, CONCURRENCY, UPGRADING (To 2.25.0 with the DDL),
       CHANGELOG
 - [x] T018 House checks: PHPUnit, PHPStan, CS, Rector, Igor, PHPDoc gate, translation parity
+
+## Audit ZMP (PR #186 @ e6093a2) follow-ups, done in this PR
+
+- [x] M1 reaction emoji exact collation (listener + UPGRADING ALTER), `findOneFor()` emoji check, import reactions in
+      savepoints (folding schemas drop and count), CHANGELOG Fixed, DB-matrix test (native + import)
+- [x] M2 dock author groups: guests (no uuid) compared by guest id and name; Vitest; assets rebuilt
+- [x] L1 one emoji per distinct value, each person once; L2 authors, reactors, pinners, creator scope-checked;
+      L3 visibility and members only until the first seal; L4 `channel_busy`, discard deletes only the run's row;
+      L5 guest row locks (chunk + erasure) with the race test; L6 placeholder authored by no one, client API
+      `placeholder`; L7 `readUpTo` with the floor; L8 channel `createdAt` bounds (`invalid_timestamp`)
+- [x] I8 spec neutralised, `/specs` export-ignored; I9 exact emoji mapping in USAGE
+- [ ] I1–I7 recorded only (see the audit appendix)
 
 ## Later
 

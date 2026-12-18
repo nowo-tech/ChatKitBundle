@@ -16,6 +16,7 @@ use Nowo\ChatKitBundle\Model\ChatUserReferenceInterface;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 
 use function in_array;
+use function max;
 use function strlen;
 
 use const SORT_STRING;
@@ -687,6 +688,19 @@ class ChatConversation
     public function getImportFloorMessageId(): ?int
     {
         return $this->importFloorMessageId;
+    }
+
+    /**
+     * 2.25 (audit ZMP-L7): a reader's read position with the read floor applied: the floor when the reader has no
+     * cursor or one below it (imported history is read for everyone).
+     *
+     * @param int|null $cursor The reader's own cursor (`last_read_message_id`); null when none
+     *
+     * @return int|null The read position; null with neither a cursor nor a floor
+     */
+    public function readUpTo(?int $cursor): ?int
+    {
+        return $this->importFloorMessageId === null ? $cursor : max($cursor ?? 0, $this->importFloorMessageId);
     }
 
     /**

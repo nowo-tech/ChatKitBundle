@@ -1225,11 +1225,19 @@ What a chunk does with each message:
 - **Times**: `createdAt` (and `editedAt`) are kept; a time in the future or before 2000 is skipped (`invalid_timestamp`);
   a message older than `retention_days` on its original time is never imported (`retention`).
 - **Authors**: `ChatImportAuthor::user($user)` or `ChatImportAuthor::guest($externalId, $name)` (the name creates or
-  renames the guest inline; without one the guest must exist: `unknown_guest`).
+  renames the guest inline; without one the guest must exist: `unknown_guest`). A person outside the run's scope (or
+  unreachable), as for members, is never written: the message is skipped (`unknown_author`); a reactor is dropped
+  (`reactorsDropped`), a pin by such a person too (`pinsDropped`), and a channel creator is not kept. An erased guest
+  is never written to again (`unknown_guest`); a later delta that names the same source id creates a new guest, so stop
+  importing an erased person (or map them to nobody).
 - **Threads**: `threadParentExternalId` puts a reply in its root's thread. A reply that comes before its root gets a
-  placeholder root ("Original message not imported") that the root fills in place when it arrives.
+  placeholder root ("Original message not imported", authored by no one: "Unknown author") that the root fills in
+  place when it arrives.
 - **Reactions** of mapped people with accepted emoji are stored; others are dropped and counted
-  (`reactionsDropped`, `reactorsDropped`, plus your own `unmappedCount`).
+  (`reactionsDropped`, `reactorsDropped`, plus your own `unmappedCount`). Map the source's emoji to the accepted list
+  **exactly**: the comparison is byte for byte, so `❤` without the variation selector U+FE0F is not `❤️`, and a
+  skin-tone variant is not its base emoji. Two entries with the same emoji (variants you mapped to one) are one emoji;
+  each person counts once.
 - **Nothing else happens**: no notification, push, unread count, Mentions-feed row, realtime event, digest, link card or
   message event. Members see the channel on their next list after the seal; everything imported is read for everyone.
 - Imported messages cannot be edited and do not offer "Mark unread"; their mapped author may delete them at any time.
@@ -1252,7 +1260,11 @@ $report = $import->finish($run->uuid);
 
 **Resuming** after a crash: call `begin()` with the same key and send the same chunks again; what was stored counts as
 `duplicates`. **Later deltas**: a new run may add newer messages to a sealed channel as long as nobody has written in
-it since (`channel_has_native_messages` otherwise).
+it since (`channel_has_native_messages` otherwise). A delta never changes what the channel's admins decided since the
+first seal: the source's visibility and members apply only until then (a channel made private stays private, a person
+removed stays out); the name, topic and archiving still follow the source. A channel that another run is still
+importing is refused (`channel_busy`): finish or discard that run first. A channel's `createdAt` outside
+2000-01-01 … now + 5 minutes is refused (`invalid_timestamp`).
 
 **One call per run at a time**: every call takes the run's lease; a second call of the same run meanwhile gets
 `run_busy` (retry after `$retryAfterSeconds`). Process a run's channels one after another, or use one run per channel.

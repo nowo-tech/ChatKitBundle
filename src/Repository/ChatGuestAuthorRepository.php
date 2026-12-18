@@ -6,11 +6,14 @@ namespace Nowo\ChatKitBundle\Repository;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
 use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 
 use function array_chunk;
 use function array_keys;
+use function array_map;
 use function array_values;
 
 /**
@@ -73,5 +76,31 @@ class ChatGuestAuthorRepository extends ServiceEntityRepository
         $guest = $uuid === '' ? null : $this->findOneBy(['uuid' => $uuid]);
 
         return $guest instanceof ChatGuestAuthor && $guest->getUuid() === $uuid ? $guest : null;
+    }
+
+    /**
+     * Audit ZMP-L5: locks the guests' rows for the caller's transaction and reads them again, so an erasure that
+     * committed meanwhile is seen (and one that starts later waits for the caller's commit). Ids ascending.
+     *
+     * @param list<ChatGuestAuthor> $guests Managed guests (none: nothing)
+     */
+    public function lockRows(array $guests): void
+    {
+        if ($guests === []) {
+            return;
+        }
+        $metadata   = $this->getClassMetadata();
+        $connection = $this->getEntityManager()->getConnection();
+        $id         = $metadata->getSingleIdentifierColumnName();
+        $ids        = array_map(static fn (ChatGuestAuthor $guest): int => (int) $guest->getId(), $guests);
+        ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
+            ->select($id)
+            ->from($metadata->getTableName())
+            ->where($id . ' IN (:ids)')
+            ->orderBy($id)
+            ->setParameter('ids', $ids, ArrayParameterType::INTEGER));
+        // One query reads them all again into the managed objects.
+        $this->createQueryBuilder('g')->where('g.id IN (:ids)')->setParameter('ids', $ids, ArrayParameterType::INTEGER)
+            ->getQuery()->setHint(Query::HINT_REFRESH, true)->getResult();
     }
 }

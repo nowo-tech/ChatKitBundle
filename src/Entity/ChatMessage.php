@@ -290,21 +290,20 @@ class ChatMessage
     }
 
     /**
-     * 2.25 (spec 011, Q-I-7): a placeholder root for replies whose parent is not imported (yet): no text, the reply's
-     * author, flagged `meta.import.placeholder` until the parent fills it ({@see self::fillImported()}).
+     * 2.25 (spec 011, Q-I-7): a placeholder root for replies whose parent is not imported (yet): no text and no author
+     * (audit ZMP-L6: never the replier's), flagged `meta.import.placeholder` until the parent fills it
+     * ({@see self::fillImported()}).
      *
      * @param ChatConversation $conversation The channel's conversation
-     * @param ChatUserInterface|null $author The reply's mapped author
-     * @param ChatGuestAuthor|null $guest The reply's guest author
      * @param DateTimeImmutable $createdAt One second before the reply
      * @param string $source The source system
      * @param DateTimeImmutable $importedAt The import time
      *
      * @return self The new, unpersisted message
      */
-    public static function importPlaceholder(ChatConversation $conversation, ?ChatUserInterface $author, ?ChatGuestAuthor $guest, DateTimeImmutable $createdAt, string $source, DateTimeImmutable $importedAt): self
+    public static function importPlaceholder(ChatConversation $conversation, DateTimeImmutable $createdAt, string $source, DateTimeImmutable $importedAt): self
     {
-        $message       = self::imported($conversation, $author, $guest, '', '', $createdAt, $source, $importedAt);
+        $message       = self::imported($conversation, null, null, '', '', $createdAt, $source, $importedAt);
         $message->meta = ['import' => ['source' => $source, 'at' => $importedAt->format(DATE_ATOM), 'placeholder' => true]];
 
         return $message;

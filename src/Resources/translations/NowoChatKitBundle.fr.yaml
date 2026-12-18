@@ -5,6 +5,7 @@ chat:
     line: 'Importé depuis %source% le %date%'
     guest_name: '%name% (%source%)'
     placeholder: 'Message d’origine non importé'
+    placeholder_author: 'Auteur inconnu'
     mark: 'Importé'
     mark_title: 'Importé depuis %source% le %date%'
   launcher: 'Messagerie'

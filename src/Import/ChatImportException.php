@@ -22,6 +22,7 @@ final class ChatImportException extends RuntimeException
     public const string RUN_BUSY                    = 'run_busy';
     public const string CHANNEL_NOT_FOUND           = 'channel_not_found';
     public const string CHANNEL_SEALED              = 'channel_sealed';
+    public const string CHANNEL_BUSY                = 'channel_busy';
     public const string CHANNEL_HAS_NATIVE_MESSAGES = 'channel_has_native_messages';
     public const string CHANNELS_NOT_SEALED         = 'channels_not_sealed';
     public const string INVALID_EXTERNAL_ID         = 'invalid_external_id';
@@ -29,6 +30,7 @@ final class ChatImportException extends RuntimeException
     public const string NAME_TAKEN                  = 'name_taken';
     public const string UNKNOWN_GUEST               = 'unknown_guest';
     public const string INVALID_BODY                = 'invalid_body';
+    public const string INVALID_TIMESTAMP           = 'invalid_timestamp';
     public const string CHUNK_TOO_LARGE             = 'chunk_too_large';
     public const string CONFLICT                    = 'conflict';
 

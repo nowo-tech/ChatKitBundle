@@ -82,7 +82,9 @@ final class ChatImportEntitiesTest extends TestCase
         } catch (InvalidArgumentException $refused) {
             self::assertSame('author_conflict', $refused->getMessage());
         }
-        $placeholder = ChatMessage::importPlaceholder($conversation, null, $guest, $now, 'other_chat', $now);
+        $placeholder = ChatMessage::importPlaceholder($conversation, $now, 'other_chat', $now);
+        self::assertNull($placeholder->getAuthor());
+        self::assertNull($placeholder->getGuestAuthor());
         $this->expectExceptionObject(new InvalidArgumentException('author_conflict'));
         $placeholder->fillImported($ana, $guest, 'x', '<p>x</p>', $now, null);
     }
