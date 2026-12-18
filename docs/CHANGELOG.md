@@ -393,6 +393,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   sealed imported history never counts as unread there. The client API (`/api/chat/v1`) keeps its message payload
   shape (no new keys); the import line comes as a `system` message, a guest's `author.name` is the translated guest
   name (`author.uuid` null) and a placeholder root carries no text.
+- `ChatLinks::index()` takes an optional `$fresh` flag (default `false`): for rows not stored yet it skips replacing
+  earlier link rows (used by the import chunk writer).
 
 ## [2.24.0] - 2026-12-18
 

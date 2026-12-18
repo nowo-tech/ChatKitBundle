@@ -108,6 +108,7 @@ use function class_exists;
 use function dirname;
 use function is_string;
 use function str_repeat;
+use function str_starts_with;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_iterator;
 
@@ -269,8 +270,10 @@ final class TestKernel extends Kernel
         $container->extension('ux_icons', ['icon_dir' => __DIR__ . '/icons', 'iconify' => ['enabled' => false]]);
         $container->extension('doctrine', [
             // 1.30: DBAL 3 nests transactions with savepoints only when asked (DBAL 4 always does); ChatKit needs them.
-            'dbal' => (self::databaseUrl() === null ? ['driver' => 'pdo_sqlite', 'memory' => true] : ['url' => self::databaseUrl()]) + (self::dbal3() ? ['use_savepoints' => true] : []),
-            'orm'  => [
+            'dbal' => (self::databaseUrl() === null ? ['driver' => 'pdo_sqlite', 'memory' => true] : ['url' => self::databaseUrl()]) + (self::dbal3() ? ['use_savepoints' => true] : [])
+                // 2.25: DBAL 3 creates MySQL tables in 3-byte `utf8` unless told; the import's emoji reactions need utf8mb4 (as DBAL 4).
+                + (self::dbal3() && str_starts_with((string) self::databaseUrl(), 'mysql') ? ['default_table_options' => ['charset' => 'utf8mb4']] : []),
+            'orm' => [
                 // 1.27: an application filter the private entity manager mirrors (disabled by default).
                 'filters'  => ['test_kind' => ['class' => TestKindFilter::class, 'enabled' => false]],
                 'mappings' => [

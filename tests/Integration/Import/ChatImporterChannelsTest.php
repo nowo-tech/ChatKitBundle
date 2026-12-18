@@ -252,7 +252,7 @@ final class ChatImporterChannelsTest extends ImportTestCase
         self::assertSame('sealed', $report->channels[0]->state);
         self::assertSame('finished', $this->importer()->status($run)->state);
         self::assertTrue($this->importer()->begin(new ChatImportStart(self::SCOPE, 'other_chat', 'job-1'))->resumed);
-        self::assertInstanceOf(DateTimeImmutable::class, $this->em->getRepository(ChatImport::class)->findAll()[0]->getFinishedAt());
+        self::assertInstanceOf(DateTimeImmutable::class, $this->em->getRepository(ChatImport::class)->findOneBy(['runKey' => 'job-1'])?->getFinishedAt());
     }
 
     public function testUnknownRunsAreNotFound(): void

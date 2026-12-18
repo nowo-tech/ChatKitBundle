@@ -325,7 +325,8 @@ final readonly class ChatImportChunkWriter
             $this->add($counts, 'truncated', $body['truncated'] ? 1 : 0);
             $this->add($counts, 'mentions', $body['mentions']);
             $this->add($counts, 'mentionsPlain', $body['plain']);
-            $this->links?->index($row);
+            // New rows, or a placeholder filled in place (an empty body, so no link rows): nothing to replace.
+            $this->links?->index($row, true);
             $last = $message->externalId;
             ++$imported;
         }
