@@ -174,8 +174,13 @@ final class ChatImporterMessagesTest extends ImportTestCase
         $run  = $this->begin($ana);
         $view = $this->upsert($run);
         /** @var list<string> $accepted */
-        $accepted    = $this->kernel->getContainer()->getParameter('nowo_chat_kit.accepted_reactions');
-        $reactions   = array_map(static fn (string $emoji): ChatImportReaction => new ChatImportReaction($emoji, [$ana]), array_slice($accepted, 0, ChatImportChunkWriter::MAX_EMOJI + 1));
+        $accepted = $this->kernel->getContainer()->getParameter('nowo_chat_kit.accepted_reactions');
+        // One person per emoji: a MySQL/MariaDB collation that weighs every emoji the same (utf8mb4_unicode_ci) would
+        // otherwise see one person's two emoji as the same reaction row.
+        $reactions = [];
+        foreach (array_slice($accepted, 0, ChatImportChunkWriter::MAX_EMOJI + 1) as $i => $emoji) {
+            $reactions[] = new ChatImportReaction($emoji, [$i === 0 ? $ana : $this->user('R' . $i)]);
+        }
         $reactions[] = new ChatImportReaction(':party_parrot:', [$ana], 4);
         $chunk       = $this->importer()->importMessages($run, $view->channelKey, [new ChatImportMessage('1', ChatImportAuthor::user($ana), 'Hi', self::at(1), reactions: $reactions)]);
 
