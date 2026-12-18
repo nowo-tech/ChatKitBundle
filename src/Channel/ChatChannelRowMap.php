@@ -228,7 +228,7 @@ final class ChatChannelRowMap implements ResetInterface
      */
     private function fresh(?ChannelRow $row): bool
     {
-        if ($row === null || $this->channels->manages($row)) {
+        if (!$row instanceof ChannelRow || $this->channels->manages($row)) {
             return true;
         }
         $request = $this->request;

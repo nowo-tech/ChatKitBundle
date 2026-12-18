@@ -197,7 +197,7 @@ final class ChatApiController extends AbstractController
         // Participant rows outlive access (left channel, demoted agent): list only what the user may read today.
         $list = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT);
         // 2.23.1: the ChatKit-owned channels of the list in one query (most are already read by channelsFor()).
-        $this->ownedChannels?->owned()->primeKeys(self::channelKeysOf($list));
+        $this->ownedChannels?->owned()->primeKeys($this->channelKeysOf($list));
         $list = array_values(array_filter(
             $list,
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
@@ -1744,7 +1744,7 @@ final class ChatApiController extends AbstractController
      *
      * @return list<string>
      */
-    private static function channelKeysOf(array $conversations): array
+    private function channelKeysOf(array $conversations): array
     {
         $keys = [];
         foreach ($conversations as $conversation) {
