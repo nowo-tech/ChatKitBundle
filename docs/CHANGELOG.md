@@ -376,9 +376,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   unchanged: conversations opened by URL and channel joins still work. The resolver is asked once per person and main
   request and its answer is kept on the request (FrankenPHP worker mode; `kernel.reset` and the request boundary
   listener drop it too). The filter adds no query per conversation: the sidebar, Explore and the conversation list run
-  the same number of queries with and without a context, for 1, 5 and 25 channels.
+  the same number of queries with and without a context, for 1, 5 and 25 channels. With a context, the conversation
+  list (dock and page) reads up to 500 recent conversations (`ChatWebContext::SCAN_MAX`) before keeping the 50 it
+  shows, so a quiet context is not left with a short list. A client API (Bearer) request never asks the resolver.
 - **`hiddenUnread`** in `GET …/api/conversations` and `GET …/api/sidebar`: how many conversations with unread messages
-  (muted ones left out) the host context hides; `null` without a context.
+  (muted ones left out) the host context hides among the rows read; `null` without a context.
 
 ## [2.23.1] - 2026-12-18
 

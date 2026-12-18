@@ -45,6 +45,8 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use Symfony\Component\Routing\Attribute\Route;
 use Symfony\Component\Security\Csrf\CsrfTokenManagerInterface;
 
+use function array_slice;
+
 /**
  * Full-page chat (`/chat`, `/chat/{uuid}`): the dock's "open in a page", the small-screen view and the no-JS
  * fallback — server-rendered list and thread, plain form POST + redirect (PRG). Same permissions as the API.
@@ -265,14 +267,15 @@ final class ChatPageController extends AbstractController
         // 2.18.1: a channel the user may read is listed before its first message (no participant row needed).
         $this->channelConversations?->ensure($user, $channels);
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
-        $list        = array_values(array_filter(
-            $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT),
+        // 2.24: the host's context (ChatWebContextResolverInterface) narrows the list (a conversation opened by URL still
+        // opens); audit ZMM-L1: up to ChatWebContext::SCAN_MAX rows are read and filtered before the list's limit.
+        $context = $this->webContext?->keyFor($user);
+        $list    = array_values(array_filter(
+            $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $context === null ? self::LIST_LIMIT : ChatWebContext::SCAN_MAX),
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
         ));
-        // 2.24: the host's context (ChatWebContextResolverInterface) narrows the list (a conversation opened by URL still opens).
-        $context = $this->webContext?->keyFor($user);
-        if ($context !== null) {
-            $list = $this->webContext->split($user, $context, $list)[0];
+        if ($context !== null && $this->webContext instanceof ChatWebContext) {
+            $list = array_slice($this->webContext->split($user, $context, $list)[0], 0, self::LIST_LIMIT);
         }
         $ids = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
         // 1.10: conversations the viewer closed are listed apart (`?archived=1`); the open one always shows.

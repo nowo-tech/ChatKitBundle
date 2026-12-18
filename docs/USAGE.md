@@ -297,10 +297,18 @@ nowo_chat_kit:
   `null` for no filter. A per-person "show every context" preference is simply `null`. A key that does not match
   `ChatClientPrincipal::KEY_PATTERN` throws `UnexpectedValueException`. ChatKit asks once per person and main request
   and keeps the answer on the request (never in a service), so FrankenPHP worker mode without a kernel reset is safe.
+  While your resolver runs, the person has no context: a resolver that reads the chat (`channelRefsFor()` …) gets
+  unfiltered answers and is not called again. A client API request (Bearer) never asks the resolver: its own context
+  header applies.
 - **What is narrowed**: the conversation rows of your sidebar sections (`GET …/api/sidebar`), the conversation list
   (`GET …/api/conversations`, dock and page) and its `unreadTotal`, *Close all read*, *Explore channels*
   (`GET …/api/channels`) and `ChatChannelsInterface::channelRefsFor()` while a main request is current. Search,
   mentions, saved messages and the forward picker are not narrowed.
+- **Bounds**: with a context, the conversation list (dock and page) reads the person's 500 most recent conversations
+  (`ChatWebContext::SCAN_MAX`, one read whatever the number), keeps those of the context and shows the first 50, the
+  list's usual limit; a context whose conversations are all older than those 500 shows a short list. *Close all read*
+  closes the read conversations among those 50. Sidebar sections keep their own limit of 200 rows each
+  (`ChatSidebar::MAX_ITEMS`), taken before the filter.
 - **The rule is the client API's**: a ChatKit-owned channel belongs to the context
   `ChatChannelPolicyInterface::contextOf()` maps its scope to; every other conversation is asked to your
   `ChatClientContextPolicyInterface::includes()`, with a principal whose token id is `web` (`ChatWebContext::TOKEN_ID`),
@@ -308,11 +316,14 @@ nowo_chat_kit:
   in every context, a project channel in its organisation). The filter adds no query per conversation: the channel rows
   and direct peers of a list are read in one query each, as for the client API.
 - **Access is unchanged.** The filter only narrows lists: a conversation opened by URL, a link or a notification still
-  opens, and joining a channel still works.
+  opens, and joining a channel still works. A conversation opened by URL outside the context opens in the main pane,
+  but is not added to the list on the left.
 - **`hiddenUnread`**: the conversation list and the sidebar answer it next to their rows: the number of conversations
   with unread messages (muted ones left out) the context hides, so the dock can hint at "unread elsewhere". It is `null`
-  without a context. The conversation list's number covers every conversation of the person; the sidebar's covers only
-  the rows your sections listed.
+  without a context. The conversation list's number covers the 500 most recent conversations read above. The
+  sidebar's covers only the conversation rows your sections listed: ChatKit-owned channels your section builds from
+  `channelRefsFor()` are already narrowed there, so they never count in the sidebar's number (use the conversation
+  list's).
 - **Realtime** is unchanged: `realtime_events: ids`, which `context_policy` already requires.
 
 Without the port (the default) or with `null`, every list is exactly what it was before 2.24.

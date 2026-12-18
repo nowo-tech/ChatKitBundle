@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Integration\ClientApi;
 
+use Nowo\ChatKitBundle\ClientApi\ChatClientCall;
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatService;
@@ -67,6 +68,31 @@ final class ChatWebContextTest extends ChannelTestCase
         $this->resolver()->key = 'personal';
         self::assertSame('personal', $this->context()->keyFor($ana));
         self::assertSame(5, $this->resolver()->calls);
+    }
+
+    public function testASubRequestSharesTheAnswerOfItsMainRequest(): void
+    {
+        $ana                   = $this->user('Ana');
+        $this->resolver()->key = 'personal';
+        $requests              = $this->get(RequestStack::class);
+        $requests->push(new Request());
+        self::assertSame('personal', $this->context()->keyFor($ana));
+
+        $requests->push(Request::create('/_fragment'));
+        $this->resolver()->key = 'org:acme';
+        self::assertSame('personal', $this->context()->keyFor($ana), 'the main request answers');
+        self::assertSame(1, $this->resolver()->calls);
+    }
+
+    public function testAClientApiRequestHasNoWebContext(): void
+    {
+        $this->resolver()->key = 'personal';
+        $request               = new Request();
+        $request->attributes->set(ChatClientCall::ATTRIBUTE, true);
+        $this->get(RequestStack::class)->push($request);
+
+        self::assertNull($this->context()->keyFor($this->user('Ana')));
+        self::assertSame(0, $this->resolver()->calls, 'the client API has its own context header');
     }
 
     public function testAMalformedKeyIsRefused(): void

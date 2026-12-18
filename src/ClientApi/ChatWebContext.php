@@ -41,6 +41,13 @@ final readonly class ChatWebContext implements ResetInterface
      */
     public const string TOKEN_ID = 'web';
 
+    /**
+     * Conversations a list reads at most while a context narrows it (the list keeps its own limit after the filter), so
+     * a quiet context is not left with a short list by busier ones. One read whatever the number: the query count stays
+     * constant.
+     */
+    public const int SCAN_MAX = 500;
+
     /** Request attribute holding the resolver's answers: public id => key|null. */
     private const string MEMO = '_nowo_chat_web_context';
 
@@ -70,7 +77,9 @@ final readonly class ChatWebContext implements ResetInterface
 
     /**
      * The context the person's web lists are narrowed to in the main request; null: no filter (no resolver, no policy,
-     * no request, or the resolver answered null).
+     * no request, a client API request — Bearer, ChatClientCall::ATTRIBUTE: its own context header applies — or the
+     * resolver answered null). While the resolver runs, the person's answer is null, so a resolver that reads the
+     * chat (channelRefsFor() …) sees unfiltered lists instead of calling itself again.
      *
      * @param ChatUserInterface $user The signed-in person
      *
@@ -79,7 +88,8 @@ final readonly class ChatWebContext implements ResetInterface
     public function keyFor(ChatUserInterface $user): ?string
     {
         $request = $this->requests?->getMainRequest();
-        if (!$this->resolver instanceof ChatWebContextResolverInterface || !$this->policy instanceof ChatClientContextPolicyInterface || !$request instanceof Request) {
+        if (!$this->resolver instanceof ChatWebContextResolverInterface || !$this->policy instanceof ChatClientContextPolicyInterface || !$request instanceof Request
+            || $request->attributes->has(ChatClientCall::ATTRIBUTE)) {
             return null;
         }
         $memo = $request->attributes->get(self::MEMO);
@@ -89,7 +99,12 @@ final readonly class ChatWebContext implements ResetInterface
             /* @var string|null */
             return $memo[$id];
         }
-        $key = $this->resolver->contextFor($user, $request);
+        // Audit ZMM-I1: a placeholder first, so a resolver that reads the chat does not call itself again.
+        $memo[$id] = null;
+        $request->attributes->set(self::MEMO, $memo);
+        $key  = $this->resolver->contextFor($user, $request);
+        $memo = $request->attributes->get(self::MEMO);
+        $memo = is_array($memo) ? $memo : [];
         if ($key !== null && preg_match(ChatClientPrincipal::KEY_PATTERN, $key) !== 1) {
             throw new UnexpectedValueException('ChatWebContextResolverInterface::contextFor() must answer null or a key matching ' . ChatClientPrincipal::KEY_PATTERN . '.');
         }

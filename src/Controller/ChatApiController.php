@@ -201,8 +201,10 @@ final class ChatApiController extends AbstractController
         // 2.18.1: a channel the user may read is listed before its first message (no participant row needed).
         $this->channelConversations?->ensure($user, $channels);
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
+        // 2.24 (audit ZMM-L1): with a host context, up to ChatWebContext::SCAN_MAX rows are read and filtered first.
+        $context = $this->webContext?->keyFor($user);
         // Participant rows outlive access (left channel, demoted agent): list only what the user may read today.
-        $list = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT);
+        $list = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $context === null ? self::LIST_LIMIT : ChatWebContext::SCAN_MAX);
         // 2.23.1: the ChatKit-owned channels of the list in one query (most are already read by channelsFor()).
         $this->ownedChannels?->owned()->primeKeys($this->channelKeysOf($list));
         $list = array_values(array_filter(
@@ -210,16 +212,16 @@ final class ChatApiController extends AbstractController
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
         ));
         // 2.24: the host's context (ChatWebContextResolverInterface) narrows the list; the hidden ones only count.
-        [$list, $hidden, $context] = $this->inWebContext($user, $list);
-        $ids                       = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
-        $hiddenIds                 = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $hidden);
-        $unread                    = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), [...$ids, ...$hiddenIds]);
-        [$closed, $muted]          = $this->participantStates($user, [...$ids, ...$hiddenIds]);
-        $hiddenUnread              = $context === null ? null : count(array_filter($hiddenIds, static fn (int $id): bool => ($unread[$id] ?? 0) > 0 && !isset($muted[$id])));
-        $unread                    = array_diff_key($unread, array_flip($hiddenIds));
-        $list                      = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => isset($closed[(int) $conversation->getId()]) === $archived));
-        $ids                       = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
-        $latest                    = $this->messages->findLatestByConversationIds($ids);
+        [$list, $hidden]  = $this->inWebContext($user, $context, $list);
+        $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
+        $hiddenIds        = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $hidden);
+        $unread           = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), [...$ids, ...$hiddenIds]);
+        [$closed, $muted] = $this->participantStates($user, [...$ids, ...$hiddenIds]);
+        $hiddenUnread     = $context === null ? null : count(array_filter($hiddenIds, static fn (int $id): bool => ($unread[$id] ?? 0) > 0 && !isset($muted[$id])));
+        $unread           = array_diff_key($unread, array_flip($hiddenIds));
+        $list             = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => isset($closed[(int) $conversation->getId()]) === $archived));
+        $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
+        $latest           = $this->messages->findLatestByConversationIds($ids);
         // Peers of direct threads in one query (memoized in ChatAccess, so the per-row SEND vote reuses them) and
         // their presence and status in one cache round trip (the custom text shows even to viewers who hide presence).
         $peerIds = [];
@@ -356,12 +358,13 @@ final class ChatApiController extends AbstractController
     {
         $user        = $this->writer($request);
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $context     = $this->webContext?->keyFor($user);
         $list        = array_values(array_filter(
-            $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT),
+            $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $context === null ? self::LIST_LIMIT : ChatWebContext::SCAN_MAX),
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
         ));
         // 2.24: only the list the person sees (the host's context, ChatWebContextResolverInterface).
-        [$list]   = $this->inWebContext($user, $list);
+        [$list]   = $this->inWebContext($user, $context, $list);
         $ids      = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
         $unread   = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
         [$closed] = $this->participantStates($user, $ids);
@@ -1804,21 +1807,23 @@ final class ChatApiController extends AbstractController
     }
 
     /**
-     * 2.24: the conversations in the host's web context (ChatWebContextResolverInterface), the ones it hides, and the
-     * context; without a context every conversation is shown.
+     * 2.24: the first LIST_LIMIT conversations in the host's web context (ChatWebContextResolverInterface) and the ones
+     * it hides (audit ZMM-L1: the caller read up to ChatWebContext::SCAN_MAX rows with a context); without a context
+     * every conversation is shown.
      *
-     * @param list<ChatConversation> $list Conversations the user may read
+     * @param string|null $context ChatWebContext::keyFor()
+     * @param list<ChatConversation> $list Conversations the user may read, newest activity first
      *
-     * @return array{list<ChatConversation>, list<ChatConversation>, string|null} shown, hidden, context
+     * @return array{list<ChatConversation>, list<ChatConversation>} shown, hidden
      */
-    private function inWebContext(ChatUserInterface $user, array $list): array
+    private function inWebContext(ChatUserInterface $user, ?string $context, array $list): array
     {
-        $context = $this->webContext?->keyFor($user);
-        if ($context === null) {
-            return [$list, [], null];
+        if ($context === null || !$this->webContext instanceof ChatWebContext) {
+            return [$list, []];
         }
+        [$shown, $hidden] = $this->webContext->split($user, $context, $list);
 
-        return [...$this->webContext->split($user, $context, $list), $context];
+        return [array_slice($shown, 0, self::LIST_LIMIT), $hidden];
     }
 
     /**

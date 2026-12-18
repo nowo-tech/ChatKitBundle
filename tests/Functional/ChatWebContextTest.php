@@ -5,14 +5,18 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
 use DateTimeImmutable;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatChannelRef;
+use Nowo\ChatKitBundle\Model\ChatClientConversationRef;
+use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Model\ChatSidebarItem;
 use Nowo\ChatKitBundle\Model\ChatSidebarSection;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
@@ -20,6 +24,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestSidebarProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestWebContextResolver;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use RuntimeException;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
@@ -27,6 +32,7 @@ use function array_column;
 use function array_map;
 use function array_replace_recursive;
 use function assert;
+use function count;
 use function is_array;
 use function json_decode;
 use function sort;
@@ -205,6 +211,74 @@ final class ChatWebContextTest extends ChannelTestCase
 
         $this->resolver()->key = null;
         self::assertSame($this->uuids($this->owned, $this->hosted), $this->sorted(array_column($this->getJson('/chat/api/conversations')['conversations'], 'uuid')));
+    }
+
+    public function testAResolverThatThrowsFailsTheRequestWithoutLeakingAnything(): void
+    {
+        $this->resolver()->during = static fn (): never => throw new RuntimeException('org:secret-tenant-42');
+
+        $this->client->request(Request::METHOD_GET, '/chat/api/conversations');
+        self::assertSame(500, $this->client->getResponse()->getStatusCode());
+        self::assertStringNotContainsString('secret-tenant', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testThePolicySeesTheWebPrincipal(): void
+    {
+        $this->resolver()->key = 'personal';
+        $this->getJson('/chat/api/conversations');
+
+        $principals = $this->contexts()->principals;
+        self::assertNotSame([], $principals, 'the direct and the host channel are asked to includes()');
+        foreach ($principals as $principal) {
+            self::assertSame(ChatWebContext::TOKEN_ID, $principal->tokenId);
+            self::assertSame([ChatClientPrincipal::SCOPE_READ], $principal->scopes);
+            self::assertNull($principal->contextKey);
+            self::assertSame($this->ana->getChatPublicId(), $principal->user->getChatPublicId());
+        }
+        self::assertNotContains($this->owned->getUuid(), array_map(static fn (ChatClientConversationRef $ref): string => $ref->uuid, $this->contexts()->asked), 'an owned channel is placed by its scope');
+    }
+
+    public function testTicketsAndClosedConversationsFollowTheContext(): void
+    {
+        $service = $this->get(ChatService::class);
+        $ticket  = $service->openSupport($this->ana);
+        $service->send($this->ana, $ticket, 'Help');
+        $service->archive($this->ana, [$this->direct, $this->hosted], true);
+        $this->resolver()->key = 'personal';
+
+        $open = $this->getJson('/chat/api/conversations');
+        self::assertSame([$ticket->getUuid()], array_column($open['conversations'], 'uuid'), 'tickets belong to every context here');
+        $closed = $this->getJson('/chat/api/conversations?archived=1');
+        self::assertSame([$this->direct->getUuid()], array_column($closed['conversations'], 'uuid'), 'the closed host channel stays hidden');
+        self::assertSame($open['hiddenUnread'], $closed['hiddenUnread'], 'the same hidden conversations in both lists');
+    }
+
+    public function testAResolverThatReadsTheChatDoesNotCallItself(): void
+    {
+        $channels                 = $this->get(ChatChannelsInterface::class);
+        $seen                     = [];
+        $this->resolver()->key    = 'personal';
+        $this->resolver()->during = static function (ChatUserInterface $user) use ($channels, &$seen): void {
+            $seen[] = count($channels->channelRefsFor($user));
+        };
+
+        self::assertSame([$this->direct->getUuid()], array_column($this->getJson('/chat/api/conversations')['conversations'], 'uuid'));
+        self::assertSame(1, $this->resolver()->calls);
+        self::assertSame([1], $seen, 'unfiltered inside the resolver');
+    }
+
+    public function testTheClientApiIgnoresTheWebResolver(): void
+    {
+        $this->tokens()->grant('ana-token', $this->ana);
+        $this->contexts()->acmeMembers = [$this->ana->getChatPublicId() => true];
+        $this->resolver()->key         = 'personal';
+
+        $response = $this->call('GET', '/api/chat/v1/conversations', 'ana-token', 'org:acme');
+        self::assertSame(200, $response->getStatusCode(), (string) $response->getContent());
+        /** @var array{conversations: list<array{uuid: string}>} $body */
+        $body = json_decode((string) $response->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        self::assertSame($this->uuids($this->direct, $this->owned, $this->hosted), $this->sorted(array_column($body['conversations'], 'uuid')));
+        self::assertSame(0, $this->resolver()->calls);
     }
 
     private function resolver(): TestWebContextResolver

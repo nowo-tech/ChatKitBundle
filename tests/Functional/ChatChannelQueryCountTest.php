@@ -11,6 +11,7 @@ use Nowo\ChatKitBundle\Model\ChatChannelRef;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatSidebarItem;
 use Nowo\ChatKitBundle\Model\ChatSidebarSection;
+use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestSidebarProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestWebContextResolver;
@@ -20,6 +21,7 @@ use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
+use function array_column;
 use function array_filter;
 use function array_map;
 use function array_replace_recursive;
@@ -45,6 +47,9 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
 
     /** 2.24: the web context of the measured request (null: no filter). */
     private ?string $context = null;
+
+    /** 2.24: Bea also has a direct conversation with Ana, older than every channel. */
+    private bool $direct = false;
 
     protected function chatKitConfig(): array
     {
@@ -163,6 +168,32 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
     }
 
     /**
+     * 2.24 (audit ZMM-L1): with a context, the list reads past the 50 it shows. Bea's direct conversation is older than
+     * every channel; with 60 channels the first 50 rows are all hidden, and the direct conversation is still listed —
+     * with the same SQL as for one channel.
+     */
+    public function testAQuietContextBehindTheListLimitIsStillListed(): void
+    {
+        $this->context = 'personal';
+        $this->direct  = true;
+        $counts        = [];
+        foreach ([1, 60] as $channels) {
+            [$queries, $seen] = $this->measure($channels, '/chat/api/conversations', static function (array $body): int {
+                /** @var list<array{kind: string}> $rows */
+                $rows = $body['conversations'];
+                self::assertSame(['direct'], array_column($rows, 'kind'));
+                self::assertIsInt($body['hiddenUnread']);
+
+                return $body['hiddenUnread'];
+            });
+            self::assertSame($channels, $seen, 'every channel is hidden and counted');
+            $counts[$channels] = $queries;
+        }
+
+        self::assertSame($counts[1], $counts[60], self::describe($counts));
+    }
+
+    /**
      * @param callable(array<string, mixed>): int $listed How many channels the answer lists
      *
      * @return int The queries of one request (the same for every number of channels)
@@ -197,6 +228,10 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
         $ana = $this->user('Ana');
         $bea = $this->user('Bea');
         $this->user('Gil');
+        if ($this->direct) {
+            $chat = $this->get(ChatService::class);
+            $chat->send($ana, $chat->openDirect($ana, $bea), 'Hola');
+        }
         $this->groupSource()->members["user_group\nteam"] = ['Gil'];
         for ($i = 0; $i < $channels; ++$i) {
             $this->createChannel($ana, sprintf('Channel %02d', $i), ChatChannelVisibility::Public, [$bea->getChatPublicId() => ChatChannelRole::Member], [new ChatGroupRef('user_group', 'team')]);
