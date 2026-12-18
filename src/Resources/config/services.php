@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientChannelsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Contract\ChatAccessInterface;
 use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
@@ -270,6 +271,8 @@ return static function (ContainerConfigurator $container): void {
             service(ChatKitTransactionRunner::SERVICE_ID)->ignoreOnUninitialized(),
             // 2.23.1: the channel rows and rules of the request (ChatKit-owned channels).
             service(ChatChannelRowMap::class)->ignoreOnUninitialized(),
+            // 2.24: the host's web context of the request (kept on the request; kernel.reset by autoconfiguration).
+            service(ChatWebContext::class)->ignoreOnUninitialized(),
         ]));
     // 2.23.1: `kernel.reset` as well (FrankenPHP worker mode); the map also forgets a main request it was not filled in.
     $services->get(ChatChannelRowMap::class)->tag('kernel.reset', ['method' => 'reset']);

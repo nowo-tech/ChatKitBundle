@@ -45,9 +45,12 @@ final class ChatSidebarController extends AbstractController
     /**
      * The viewer's host sections, ordered by position (`{sections: []}` without a provider).
      *
+     * 2.24: with a ChatWebContextResolverInterface context, conversation rows outside it are left out; `hiddenUnread`
+     * counts those with unread messages (not muted), null without a context.
+     *
      * @param Request $request The request (its origin bounds the dialog URLs)
      *
-     * @return JsonResponse `{sections: list<{key, label, position, collapsible, collapsedByDefault, items, actions}>}`
+     * @return JsonResponse `{sections: list<{key, label, position, collapsible, collapsedByDefault, items, actions}>, hiddenUnread: int|null}`
      */
     #[Route('/sidebar', name: 'sidebar', methods: ['GET'])]
     public function sections(Request $request): JsonResponse
@@ -60,7 +63,7 @@ final class ChatSidebarController extends AbstractController
         if (!$this->readLimiter->create('nowo_chat_read_' . $user->getChatPublicId())->consume()->isAccepted()) {
             throw new ChatApiException('rate_limited', Response::HTTP_TOO_MANY_REQUESTS);
         }
-        $response = new JsonResponse(['sections' => $this->sidebar->view($user, $request->getSchemeAndHttpHost())]);
+        $response = new JsonResponse($this->sidebar->answer($user, $request->getSchemeAndHttpHost()));
         $response->headers->set('Cache-Control', 'no-store, private');
 
         return $response;

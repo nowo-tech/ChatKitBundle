@@ -589,6 +589,8 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | --- | --- | --- |
 | `src/ClientApi/ChatClientNotificationsController.php` | 2.11: `GET notifications/preview/{messageUuid}` and `POST presence/desktop` of the client API v1 | FR-CAPI-001 |
 | `src/ClientApi/ChatClientVisibility.php` | 2.11: the client API's conversation visibility rule (voter, then context policy), shared by both controllers | FR-CAPI-001 |
+| `src/ClientApi/ChatWebContext.php` | 2.24: the web lists narrowed to the host's web context (resolver answer kept on the main request; split by `ChatClientVisibility::inContext()`) | FR-CAPI-001 |
+| `src/Contract/ChatWebContextResolverInterface.php` | 2.24: optional host port, the context the person chose in the host's header for the web lists | FR-CAPI-001 |
 | `src/ClientApi/ChatClientRequestId.php` | 2.11: `X-Request-Id` on every client API answer, `request_id` in error bodies | FR-CAPI-001 |
 | `src/Contract/ChatNotificationPreviewPolicyInterface.php` | 2.11: host port of the preview maximum per conversation | FR-CAPI-001 |
 | `src/Contract/ChatNotificationPreviewsInterface.php` | 2.11: preview and read-now check of a message for a viewer | FR-CAPI-001 |

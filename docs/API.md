@@ -127,6 +127,9 @@ default `X-Chat-Context`; Beacon uses `X-Beacon-Context`). A key is 1–128 char
   this is the host-without-tenants case.
 - A `context_policy` requires `realtime_events: ids`, otherwise the container build fails (see [Realtime](#realtime)).
 - The API never writes the person's web context (a "current organization" stored on the server).
+- 2.24: the same policy can narrow the **web** chat lists (session API, dock and page) to the context the person chose
+  in the host's header, through the optional `client_api.web_context_resolver`
+  ([USAGE.md](USAGE.md#chatwebcontextresolverinterface-optional-224)). The client API is not affected by it.
 - The checked context is a request attribute (`ChatClientCall::ATTRIBUTE`, `_nowo_chat_client`). Host ports that need
   it can read it from the current request. It is never stored in a service.
 
