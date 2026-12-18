@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Card\ChatBotCards;
 use Nowo\ChatKitBundle\Card\ChatBots;
 use Nowo\ChatKitBundle\Card\ChatCardActions;
 use Nowo\ChatKitBundle\Card\ChatCardUpdates;
+use Nowo\ChatKitBundle\Channel\ChatChannelRowMap;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
@@ -267,7 +268,11 @@ return static function (ContainerConfigurator $container): void {
             service(StringReferenceSchemaGuard::class)->ignoreOnUninitialized(),
             // 1.30: a shared manager closed by a failed chat write is replaced at the boundary (never mid-request).
             service(ChatKitTransactionRunner::SERVICE_ID)->ignoreOnUninitialized(),
+            // 2.23.1: the channel rows and rules of the request (ChatKit-owned channels).
+            service(ChatChannelRowMap::class)->ignoreOnUninitialized(),
         ]));
+    // 2.23.1: `kernel.reset` as well (FrankenPHP worker mode); the map also forgets a main request it was not filled in.
+    $services->get(ChatChannelRowMap::class)->tag('kernel.reset', ['method' => 'reset']);
     // 1.34: the shared lock-conflict policy (409 by default); absent when the host did not register nowo-tech/transaction-doctrine's bundle (the listener then uses 409 + 1 s).
     $services->set(ChatApiExceptionListener::class)
         ->arg('$policy', service('nowo_transaction_doctrine.conflict_response_policy')->nullOnInvalid())

@@ -149,9 +149,9 @@ final readonly class ChatChannels implements ChatChannelsInterface
      */
     public function canWrite(ChatUserInterface $user, string $channelUuid): bool
     {
-        $row = $this->owned->enabled() ? $this->channels->findOneByChannelUuid($channelUuid) : null;
+        $row = $this->owned->rowByUuid($channelUuid);
 
-        return $row instanceof ChannelRow && $this->owned->owns($row->getKey()) && !$row->isArchived() && $this->owned->isMember($user, $row);
+        return $row instanceof ChannelRow && !$row->isArchived() && $this->owned->isMember($user, $row);
     }
 
     /**
@@ -394,9 +394,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
      */
     public function row(string $channelUuid): ?ChannelRow
     {
-        $row = $this->channels->findOneByChannelUuid($channelUuid);
-
-        return $row instanceof ChannelRow && $this->owned->owns($row->getKey()) ? $row : null;
+        return $this->owned->rowByUuid($channelUuid);
     }
 
     /**
@@ -420,7 +418,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
      */
     public function visible(ChatUserInterface $actor, string $channelUuid): ChannelRow
     {
-        $row = $this->owned->enabled() ? $this->channels->findOneByChannelUuid($channelUuid) : null;
+        $row = $this->owned->rowByUuid($channelUuid);
         if (!$row instanceof ChannelRow || !$this->voter->decide(ChatChannelVoter::SEE, $row, $actor)) {
             throw ChatChannelActionException::notFound();
         }

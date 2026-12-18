@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Sidebar;
 
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatSidebarSectionProviderInterface;
 use Nowo\ChatKitBundle\DependencyInjection\Configuration;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -99,6 +100,7 @@ final class ChatSidebar
      * @param IconRendererInterface|null $iconRenderer UX Icons renderer (UX icon names); null without symfony/ux-icons
      * @param string $iconSet `ux_icon` renders UX icon names; `svg_inline` never does
      * @param LoggerInterface|null $logger Where a provider that throws is reported (it is skipped)
+     * @param ChatOwnedChannels|null $owned 2.23.1: ChatKit-owned channels (the rows' channels read in one query)
      */
     public function __construct(
         #[AutowireIterator(ChatSidebarSectionProviderInterface::TAG)]
@@ -112,6 +114,7 @@ final class ChatSidebar
         private readonly ?IconRendererInterface $iconRenderer = null,
         private readonly string $iconSet = 'ux_icon',
         private readonly ?LoggerInterface $logger = null,
+        private readonly ?ChatOwnedChannels $owned = null,
     ) {
     }
 
@@ -245,6 +248,14 @@ final class ChatSidebar
         foreach (array_chunk(array_slice(array_values(array_unique($uuids)), 0, self::MAX_UUIDS), self::UUID_CHUNK) as $chunk) {
             $found = [...$found, ...array_values($this->conversations->findByUuids($chunk))];
         }
+        $keys = [];
+        foreach ($found as $conversation) {
+            if ($conversation->isChannel()) {
+                $keys[] = (string) $conversation->getChannelKey();
+            }
+        }
+        // 2.23.1: the ChatKit-owned channels of the rows in one query (a provider that listed them read them already).
+        $this->owned?->primeKeys($keys);
         $readable = [];
         foreach ($found as $conversation) {
             // Never trust the provider for what the chat then shows: the same rule as opening the conversation.

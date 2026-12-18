@@ -252,7 +252,9 @@ final readonly class ChatChannelExplorer
         // Audit ZMI-I6: the explorable scopes and reachability are asked once per page (also outside a request, where
         // nothing is memoised); canJoin is the `channel.join` rule on them.
         $explorable = array_fill_keys($rows === [] ? [] : $this->owned->explorableScopesOf($user), true);
-        $reachable  = $rows !== [] && $this->owned->isReachable($user);
+        // 2.23.1: the page's rows kept for the request, so their rules are read in one query (members, joined).
+        $this->owned->prime($rows);
+        $reachable = $rows !== [] && $this->owned->isReachable($user);
         foreach ($rows as $row) {
             $count      = $this->owned->memberCount($row);
             $joined     = $this->owned->isMember($user, $row);

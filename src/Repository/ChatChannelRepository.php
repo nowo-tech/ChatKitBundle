@@ -18,7 +18,9 @@ use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
+use function array_chunk;
 use function array_filter;
+use function array_unique;
 use function array_values;
 use function implode;
 use function in_array;
@@ -32,6 +34,9 @@ use function sprintf;
  */
 class ChatChannelRepository extends ServiceEntityRepository
 {
+    /** 2.23.1: the most keys of one `IN` list (findManyByKeys()). */
+    public const int BATCH = 500;
+
     /**
      * @param ManagerRegistry $registry Doctrine
      * @param ChatUserReferences $refs How rows point at users
@@ -61,6 +66,47 @@ class ChatChannelRepository extends ServiceEntityRepository
             ->getOneOrNullResult();
 
         return $channel instanceof ChatChannel && $channel->getKey() === $key ? $channel : null;
+    }
+
+    /**
+     * 2.23.1: the channels of these conversation keys in one query (ChatChannelRowMap), by key. Invalid keys and keys
+     * without a channel are absent; every hit is re-checked byte for byte (house rule LQ).
+     *
+     * @param list<string> $keys Channel keys
+     *
+     * @return array<string, ChatChannel> key => channel
+     */
+    public function findManyByKeys(array $keys): array
+    {
+        $keys  = array_values(array_unique(array_filter($keys, ChatChannelKey::isValid(...))));
+        $found = [];
+        foreach (array_chunk($keys, self::BATCH) as $chunk) {
+            /** @var list<ChatChannel> $channels */
+            $channels = $this->createQueryBuilder('ch')
+                ->innerJoin('ch.conversation', 'c')->addSelect('c')
+                ->where('c.channelKey IN (:keys)')
+                ->setParameter('keys', $chunk)
+                ->getQuery()
+                ->getResult();
+            foreach ($channels as $channel) {
+                if (in_array($channel->getKey(), $chunk, true)) {
+                    $found[$channel->getKey()] = $channel;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * 2.23.1: whether the row is managed by the manager this repository reads through now (a row of a replaced or
+     * cleared manager is not: ChatChannelRowMap then reads it again).
+     *
+     * @param ChatChannel $channel The channel
+     */
+    public function manages(ChatChannel $channel): bool
+    {
+        return $this->getEntityManager()->contains($channel);
     }
 
     /**

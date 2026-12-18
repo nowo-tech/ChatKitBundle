@@ -81,6 +81,7 @@ preview, and kept sending digests to a user who had opted out (memoised `ChatUse
 | `ChatAvatars::$urls` | public id => sanitised picture URL | `ChatRequestBoundaryListener` + `kernel.reset` |
 | `ChatUserSettingsRepository::$memo` | user id => managed `ChatUserSettings` | `ChatRequestBoundaryListener` + `kernel.reset` |
 | `UserReferenceListener::$resolved` (id mode only) | `WeakMap` of entities whose users are set | `ChatRequestBoundaryListener` + `kernel.reset` |
+| `ChatChannelRowMap` (2.23.1) | ChatKit-owned channel rows (by key, uuid, id, "not found" too) and their rules, for one main request; never a viewer's decision | `ChatRequestBoundaryListener` + `kernel.reset`; also a new main request, a row the current manager no longer holds, and `ChatChannelRequestMemo::reset()` after every channel write; nothing is kept without a request |
 | `ChatAccess` | access answers on the main request's attributes | the request itself (no property) |
 
 **Boundary events** (`src/Worker/ChatRequestBoundaryListener.php`, registered in the bundle's `services.php`): main
