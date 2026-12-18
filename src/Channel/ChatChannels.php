@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Channel;
 
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatGroupSourceInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -51,6 +52,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
      * @param ChatChannelRepository $channels The channel rows
      * @param ChatChannelRuleRepository $rules The membership rules
      * @param ChatChannelExplorer $explorer 2.21: *Explore channels*
+     * @param ChatWebContext|null $webContext 2.24: the host's web context narrows channelRefsFor()
      */
     public function __construct(
         private ChatOwnedChannels $owned,
@@ -62,6 +64,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
         private ChatChannelExplorer $explorer,
         private ChatMessageRepository $messages,
         private ChatMessageMentionRepository $mentions,
+        private ?ChatWebContext $webContext = null,
     ) {
     }
 
@@ -97,6 +100,15 @@ final readonly class ChatChannels implements ChatChannelsInterface
     public function channelRefsFor(ChatUserInterface $user): array
     {
         $rows = $this->owned->rowsFor($user);
+        // 2.24: while a request with a host context is current (ChatWebContextResolverInterface), only its channels.
+        $context = $this->webContext?->keyFor($user);
+        if ($context !== null && $rows !== []) {
+            $shown = [];
+            foreach ($this->webContext->split($user, $context, array_map(static fn (ChannelRow $row): ChatConversation => $row->getConversation(), $rows))[0] as $conversation) {
+                $shown[(int) $conversation->getId()] = true;
+            }
+            $rows = array_values(array_filter($rows, static fn (ChannelRow $row): bool => isset($shown[(int) $row->getConversation()->getId()])));
+        }
         if ($rows === []) {
             return [];
         }

@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.24.0](#to-2240)
 - [To 2.23.0](#to-2230)
 - [To 2.22.0](#to-2220)
 - [To 2.21.0](#to-2210)
@@ -136,6 +137,24 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.24.0
+
+From **2.23.x**. A minor release (spec 305). **No schema change.** Nothing changes until you configure the new port.
+
+- New optional host port `Nowo\ChatKitBundle\Contract\ChatWebContextResolverInterface` and option
+  `client_api.web_context_resolver` (service id; needs `client_api.context_policy`, which needs
+  `client_api.principal_resolver` and `realtime_events: ids`). Answer the context the person chose in your header, or
+  `null` for no filter. See [USAGE.md](USAGE.md#chatwebcontextresolverinterface-optional-224).
+- With a context, the web lists are placed by your `ChatClientContextPolicyInterface::includes()` (ChatKit-owned
+  channels by `ChatChannelPolicyInterface::contextOf()`). `includes()` then also receives web principals: token id
+  `web`, scope `chat:read`, no bound context. If your policy reads the token id, accept `web`.
+- `GET …/api/conversations` and `GET …/api/sidebar` gain `hiddenUnread` (`int`, or `null` without a context). Clients
+  that read these answers strictly should accept the new key. With a context, `unreadTotal` counts only the listed
+  conversations.
+- `ChatChannelsInterface::channelRefsFor()` follows the person's web context while a main request is current; outside a
+  request (console, Messenger) it is unchanged.
+- `ChatSidebar::answer()` returns the sidebar together with `hiddenUnread`; `view()` is unchanged.
 
 ## To 2.23.0
 

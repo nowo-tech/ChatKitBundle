@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Unit\DependencyInjection;
 
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
@@ -66,6 +67,20 @@ final class NowoChatKitExtensionMessageMenuTest extends TestCase
         $container = new ContainerBuilder();
         (new NowoChatKitExtension())->load([['profiles' => ['default' => ['user_class' => TestUser::class, 'client_api' => ['principal_resolver' => 'app.tokens', 'token_revoker' => 'app.revoker']]]]], $container);
         self::assertEquals(new Reference('app.revoker'), $container->getDefinition(ChatClientApiGuard::class)->getArgument('$revoker'));
+    }
+
+    public function testTheWebContextResolverAndThePolicyGoOnTheWebContext(): void
+    {
+        // 2.24: the web lists use the client API's context policy, only with a web context resolver.
+        $container = new ContainerBuilder();
+        (new NowoChatKitExtension())->load([['profiles' => ['default' => ['user_class' => TestUser::class, 'realtime_events' => 'ids', 'client_api' => ['principal_resolver' => 'app.tokens', 'context_policy' => 'app.contexts', 'web_context_resolver' => 'app.web_contexts']]]]], $container);
+        self::assertEquals(new Reference('app.web_contexts'), $container->getDefinition(ChatWebContext::class)->getArgument('$resolver'));
+        self::assertEquals(new Reference('app.contexts'), $container->getDefinition(ChatWebContext::class)->getArgument('$policy'));
+
+        $container = new ContainerBuilder();
+        (new NowoChatKitExtension())->load([['profiles' => ['default' => ['user_class' => TestUser::class, 'realtime_events' => 'ids', 'client_api' => ['principal_resolver' => 'app.tokens', 'context_policy' => 'app.contexts']]]]], $container);
+        self::assertNull($container->getDefinition(ChatWebContext::class)->getArgument('$resolver'));
+        self::assertNull($container->getDefinition(ChatWebContext::class)->getArgument('$policy'), 'no filter without a web context resolver');
     }
 
     public function testSlotsTakeTheirPlaceInTheOrder(): void

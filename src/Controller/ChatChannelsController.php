@@ -9,6 +9,7 @@ use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
 use Nowo\ChatKitBundle\Channel\ChatChannelExplorer;
 use Nowo\ChatKitBundle\Channel\ChatChannelInput;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Http\ChatApiException;
@@ -60,6 +61,7 @@ final class ChatChannelsController extends AbstractController
      * @param RateLimiterFactoryInterface $actionLimiter The person's action budget
      * @param int $maxRules `channels.max_rules_per_request`
      * @param ChatCurrentUserPort|null $currentUser Who the signed-in user is in the chat
+     * @param ChatWebContext|null $webContext 2.24: the host's context narrows Explore
      */
     public function __construct(
         private readonly ChatChannels $channels,
@@ -71,6 +73,7 @@ final class ChatChannelsController extends AbstractController
         #[Autowire(param: 'nowo_chat_kit.channels.max_rules_per_request')]
         private readonly int $maxRules = 50,
         private readonly ?ChatCurrentUserPort $currentUser = null,
+        private readonly ?ChatWebContext $webContext = null,
     ) {
     }
 
@@ -89,6 +92,7 @@ final class ChatChannelsController extends AbstractController
 
     /**
      * 2.21 (*Explore channels*): public channels of the person's scopes and their own channels (`?q=&cursor=&limit=`).
+     * 2.24: with a ChatWebContextResolverInterface context, only the scopes and channels of that context.
      *
      * @return JsonResponse `{channels: [{key, name, description, membersCount, joined, canJoin, uuid, conversationUuid,
      *                      visibility, archived}], nextCursor}`
@@ -99,7 +103,8 @@ final class ChatChannelsController extends AbstractController
         $user   = $this->reader();
         $cursor = $request->query->get('cursor');
 
-        return $this->run(fn (): JsonResponse => $this->json($this->channels->explore($user, $this->query($request), $cursor === null ? null : (string) $cursor, $request->query->getInt('limit', ChatChannelExplorer::PAGE_MAX))));
+        // 2.24: the host's context (ChatWebContextResolverInterface) narrows Explore like a client API context does.
+        return $this->run(fn (): JsonResponse => $this->json($this->channels->explore($user, $this->query($request), $cursor === null ? null : (string) $cursor, $request->query->getInt('limit', ChatChannelExplorer::PAGE_MAX), $this->webContext?->keyFor($user))));
     }
 
     /**

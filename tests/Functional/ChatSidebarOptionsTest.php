@@ -41,7 +41,7 @@ final class ChatSidebarOptionsTest extends DatabaseTestCase
 
         // No provider: no section; the read budget applies (1 per minute here).
         $client->request(Request::METHOD_GET, '/chat/api/sidebar');
-        self::assertSame('{"sections":[]}', $client->getResponse()->getContent());
+        self::assertSame('{"sections":[],"hiddenUnread":null}', $client->getResponse()->getContent());
         $client->request(Request::METHOD_GET, '/chat/api/sidebar');
         self::assertSame(429, $client->getResponse()->getStatusCode());
     }

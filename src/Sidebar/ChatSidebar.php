@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Sidebar;
 
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatSidebarSectionProviderInterface;
 use Nowo\ChatKitBundle\DependencyInjection\Configuration;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -26,6 +27,7 @@ use Throwable;
 use UnexpectedValueException;
 
 use function array_chunk;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_slice;
@@ -101,6 +103,7 @@ final class ChatSidebar
      * @param string $iconSet `ux_icon` renders UX icon names; `svg_inline` never does
      * @param LoggerInterface|null $logger Where a provider that throws is reported (it is skipped)
      * @param ChatOwnedChannels|null $owned 2.23.1: ChatKit-owned channels (the rows' channels read in one query)
+     * @param ChatWebContext|null $webContext 2.24: the host's context narrows the conversation rows
      */
     public function __construct(
         #[AutowireIterator(ChatSidebarSectionProviderInterface::TAG)]
@@ -115,6 +118,7 @@ final class ChatSidebar
         private readonly string $iconSet = 'ux_icon',
         private readonly ?LoggerInterface $logger = null,
         private readonly ?ChatOwnedChannels $owned = null,
+        private readonly ?ChatWebContext $webContext = null,
     ) {
     }
 
@@ -146,6 +150,21 @@ final class ChatSidebar
      */
     public function view(ChatUserInterface $viewer, string $origin): array
     {
+        return $this->answer($viewer, $origin)['sections'];
+    }
+
+    /**
+     * 2.24: the viewer's host sections and `hiddenUnread`, as `GET …/api/sidebar` answers them. With a
+     * ChatWebContextResolverInterface context, conversation rows outside it are left out and `hiddenUnread` counts those
+     * with unread messages (not muted); without one it is null.
+     *
+     * @param ChatUserInterface $viewer The signed-in chat user
+     * @param string $origin Scheme, host and port of the request (`https://app.example`), for the dialog URLs
+     *
+     * @return array{sections: list<array{key: string, label: string, position: int, collapsible: bool, collapsedByDefault: bool, items: list<array<string, mixed>>, actions: list<array<string, mixed>>}>, hiddenUnread: int|null}
+     */
+    public function answer(ChatUserInterface $viewer, string $origin): array
+    {
         $sections = [];
         $seen     = [];
         foreach ($this->providers as $provider) {
@@ -163,8 +182,8 @@ final class ChatSidebar
         // Only the rows that can be shown (first of each key, at most MAX_ITEMS per section) are looked up.
         $rows = array_map($this->candidates(...), $sections);
 
-        $states = $this->conversationStates($viewer, $rows);
-        $view   = [];
+        [$states, $hiddenUnread] = $this->conversationStates($viewer, $rows);
+        $view                    = [];
         foreach ($sections as $index => $section) {
             $view[] = [
                 'key'                => $section->key,
@@ -177,7 +196,7 @@ final class ChatSidebar
             ];
         }
 
-        return $view;
+        return ['sections' => $view, 'hiddenUnread' => $hiddenUnread];
     }
 
     /**
@@ -232,7 +251,11 @@ final class ChatSidebar
      *
      * @param list<list<ChatSidebarItem>> $sections The rows of each section
      *
-     * @return array<string, array{unread: int, mentions: int, muted: bool}> uuid => state (unreadable and unknown uuids are absent)
+     * @return array{array<string, array{unread: int, mentions: int, muted: bool}>, int|null} uuid => state (unreadable,
+     *                                                                                        unknown and, 2.24, out-of-context
+     *                                                                                        uuids are absent), and the
+     *                                                                                        out-of-context rows with unread
+     *                                                                                        messages (null without a context)
      */
     private function conversationStates(ChatUserInterface $viewer, array $sections): array
     {
@@ -263,10 +286,23 @@ final class ChatSidebar
                 $readable[(int) $conversation->getId()] = $conversation;
             }
         }
+        // 2.24: the host's context (ChatWebContextResolverInterface) leaves the other rows out; they only count.
+        $context = $this->webContext?->keyFor($viewer);
+        $hidden  = [];
+        if ($context !== null) {
+            [$shown, $out] = $this->webContext->split($viewer, $context, array_values($readable));
+            $readable      = [];
+            foreach ($shown as $conversation) {
+                $readable[(int) $conversation->getId()] = $conversation;
+            }
+            foreach ($out as $conversation) {
+                $hidden[] = (int) $conversation->getId();
+            }
+        }
         $ids          = array_keys($readable);
-        $unread       = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($viewer), $ids);
+        $unread       = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($viewer), [...$ids, ...$hidden]);
         $mentions     = $this->mentions->countUnreadByConversation($viewer, $ids);
-        $participants = $this->participants->findForUser($viewer, $ids);
+        $participants = $this->participants->findForUser($viewer, [...$ids, ...$hidden]);
         $now          = $this->clock->now();
         $states       = [];
         foreach ($readable as $id => $conversation) {
@@ -276,8 +312,9 @@ final class ChatSidebar
                 'muted'    => isset($participants[$id]) && $participants[$id]->isMuted($now),
             ];
         }
+        $hiddenUnread = $context === null ? null : count(array_filter($hidden, static fn (int $id): bool => ($unread[$id] ?? 0) > 0 && (!isset($participants[$id]) || !$participants[$id]->isMuted($now))));
 
-        return $states;
+        return [$states, $hiddenUnread];
     }
 
     /**
