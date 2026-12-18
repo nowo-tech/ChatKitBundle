@@ -34,7 +34,9 @@ use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatDigestSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatGuestAuthorsInterface;
 use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMentionInboxInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageActionsInterface;
@@ -64,6 +66,9 @@ use Nowo\ChatKitBundle\Forward\AllowAllChatForwardPolicy;
 use Nowo\ChatKitBundle\History\NoChatHistoryReaders;
 use Nowo\ChatKitBundle\Http\ChatApiExceptionListener;
 use Nowo\ChatKitBundle\Http\ChatConflictResponseFormatter;
+use Nowo\ChatKitBundle\Import\ChatGuestAuthors;
+use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
+use Nowo\ChatKitBundle\Import\ChatImporter;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Link\ChatLinkUrls;
 use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
@@ -151,6 +156,8 @@ return static function (ContainerConfigurator $container): void {
             // 1.34: registered below only when nowo-tech/transaction-doctrine's Symfony conflict API exists.
             '../../Http/ChatConflictResponseFormatter.php',
             '../../Service/ChatChannelDeniedException.php',
+            // 2.25 (spec 011): a refusal and the pure format rules of the import, never services.
+            '../../Import/{ChatImportException,ChatImportRules}.php',
             // 2.19 (spec 010): a refusal, a static helper, and the resolver the extension registers only with channels on.
             '../../Channel/{ChatChannelActionException,ChatChannelInput,ChatChannelName,ChatChannelResolver}.php',
             '../../Realtime/ChatTopics.php',
@@ -466,4 +473,14 @@ return static function (ContainerConfigurator $container): void {
     $services->get(ChatPurgeCommand::class)
         ->arg('$retentionDays', param('nowo_chat_kit.retention_days'))
         ->arg('$retention', service(RetentionPolicyProviderInterface::class));
+    // 2.25 (spec 011): the import facade (host code only); the extension wires the policy and the limits.
+    $services->alias(ChatImportInterface::class, ChatImporter::class)->public();
+    $services->alias(ChatGuestAuthorsInterface::class, ChatGuestAuthors::class)->public();
+    $services->get(ChatImporter::class)
+        ->arg('$maxPins', param('nowo_chat_kit.max_pins'));
+    $services->get(ChatImportChunkWriter::class)
+        ->arg('$reactions', param('nowo_chat_kit.accepted_reactions'))
+        ->arg('$retentionDays', param('nowo_chat_kit.retention_days'))
+        ->arg('$retention', service(RetentionPolicyProviderInterface::class))
+        ->arg('$logger', service('logger')->nullOnInvalid());
 };

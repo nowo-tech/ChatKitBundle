@@ -242,15 +242,18 @@ final readonly class ChatLinks
      * bot message, or with the feature off. Persists without flushing: the caller flushes.
      *
      * @param ChatMessage $message The sent or edited message
+     * @param bool $fresh 2.25: the message is not stored yet (an import chunk), so it has no earlier rows to replace; the
+     *                    delete is skipped, which also keeps the links of the chunk's other new messages (a pre-assigned
+     *                    sequence id would otherwise forget them before the flush)
      *
      * @return int Links indexed
      */
-    public function index(ChatMessage $message): int
+    public function index(ChatMessage $message, bool $fresh = false): int
     {
         if (!$this->enabled) {
             return 0;
         }
-        if ($message->getId() !== null) {
+        if (!$fresh && $message->getId() !== null) {
             // @igor-ignore - a DQL delete through the repository, not worker state.
             $this->index->removeForMessageIds([$message->getId()]);
         }

@@ -1,0 +1,756 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Import;
+
+use Closure;
+use DateTimeImmutable;
+use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\ParameterType;
+use Doctrine\ORM\EntityManagerInterface;
+use Nowo\ChatKitBundle\Channel\ChatChannelName;
+use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
+use Nowo\ChatKitBundle\Channel\ChatChannelRowMap;
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\Contract\ChatImportInterface;
+use Nowo\ChatKitBundle\Contract\ChatImportPolicyInterface;
+use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
+use Nowo\ChatKitBundle\Entity\ChatImport;
+use Nowo\ChatKitBundle\Entity\ChatImportChannel;
+use Nowo\ChatKitBundle\Entity\ChatImportRef;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageLink;
+use Nowo\ChatKitBundle\Entity\ChatReaction;
+use Nowo\ChatKitBundle\Enum\ChatChannelCapacity;
+use Nowo\ChatKitBundle\Enum\ChatChannelChange;
+use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
+use Nowo\ChatKitBundle\Enum\ChatChannelRole;
+use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
+use Nowo\ChatKitBundle\Event\ChatImportedEvent;
+use Nowo\ChatKitBundle\Event\ChatImportFinishedEvent;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Model\Import\ChatImportChannel as ChannelInput;
+use Nowo\ChatKitBundle\Model\Import\ChatImportChannelView;
+use Nowo\ChatKitBundle\Model\Import\ChatImportChunkView;
+use Nowo\ChatKitBundle\Model\Import\ChatImportGuest;
+use Nowo\ChatKitBundle\Model\Import\ChatImportReport;
+use Nowo\ChatKitBundle\Model\Import\ChatImportRunView;
+use Nowo\ChatKitBundle\Model\Import\ChatImportStart;
+use Nowo\ChatKitBundle\NowoChatKitBundle;
+use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
+use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
+use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
+use Nowo\ChatKitBundle\Repository\ChatGuestAuthorRepository;
+use Nowo\ChatKitBundle\Repository\ChatImportChannelRepository;
+use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
+use Nowo\ChatKitBundle\Repository\ChatImportRepository;
+use Nowo\ChatKitBundle\Service\ChatConversationPurger;
+use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
+use Nowo\TransactionContract\TransactionRunnerInterface;
+use Nowo\TransactionContract\TransientStorageFailure;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\ClockInterface;
+use Symfony\Component\Uid\Uuid;
+use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+
+use function array_map;
+use function array_slice;
+use function bin2hex;
+use function count;
+use function intval;
+use function mb_strlen;
+use function mb_substr;
+use function random_bytes;
+use function str_starts_with;
+use function strrpos;
+use function substr;
+
+/**
+ * 2.25 (spec 011): the import facade (ChatImportInterface). Framework-free for its caller; no HTTP, no MCP.
+ *
+ * - **Policy**: every call asks ChatImportPolicyInterface::mayImport() with the run's actor (never remembered).
+ * - **Lease**: every call of a run takes the run's lease (one short UPDATE) and frees it when it returns; a second call
+ *   of the same run at the same time gets `run_busy`. A killed worker frees it after `import.lease_seconds`.
+ * - **Idempotency**: channels, messages and guests are found by external id within the run's scope (unique keys;
+ *   a duplicate key from a racing run rolls the unit back and the call is retried once under the locks, then `conflict`).
+ * - **Hidden while importing**: a channel being imported has `import_state = importing`: no listing, search, client API
+ *   answer, realtime recipient or write but the import's until sealChannel().
+ * - **No side effect**: no notification, push, unread, mention row, realtime hint, digest, unfurl or message event;
+ *   only ChatImportedEvent / ChatChannelChangedEvent(imported) at seal and ChatImportFinishedEvent at finish.
+ *
+ * Stateless (FrankenPHP worker mode without a kernel reset): every call reads the run, the policy and the rows again.
+ */
+final readonly class ChatImporter implements ChatImportInterface
+{
+    /** Most members per upsertChannel() call. */
+    public const int MAX_MEMBERS = 5000;
+
+    /** The system line posted at seal. */
+    public const string LINE_KEY = 'chat.import.line';
+
+    /**
+     * @param EntityManagerInterface $entityManager ChatKit's entity manager
+     * @param TransactionRunnerInterface $transactions ChatKit's runner
+     * @param ChatOwnedChannels $owned The owned channels (prefix, scopes, reachability)
+     * @param ChatChannelRepository $channels Channel rows
+     * @param ChatChannelRuleRepository $rules Channel rules
+     * @param ChatConversationRepository $conversations Conversation rows
+     * @param ChatImportRepository $runs Runs
+     * @param ChatImportChannelRepository $runChannels Channels of runs
+     * @param ChatImportRefRepository $refs Mappings
+     * @param ChatGuestAuthorRepository $guests Guest authors
+     * @param ChatImportChunkWriter $writer The chunk unit
+     * @param ChatChannelRequestMemo $memo The request memo (emptied on every call: no answer outlives a call)
+     * @param ChatChannelRowMap $rowMap The request's channel rows (emptied after every channel write)
+     * @param ChatConversationPurger $purger Deletes a discarded channel's conversation
+     * @param ChatImportPolicyInterface|null $policy The host's policy (required when enabled)
+     * @param EventDispatcherInterface|null $events The audit events
+     * @param ClockInterface $clock The clock
+     * @param bool $enabled `import.enabled`
+     * @param int $leaseSeconds `import.lease_seconds`
+     * @param int $maxGuests `import.max_guests`
+     * @param int $maxPins `max_pins`
+     */
+    public function __construct(
+        private EntityManagerInterface $entityManager,
+        private TransactionRunnerInterface $transactions,
+        private ChatOwnedChannels $owned,
+        private ChatChannelRepository $channels,
+        private ChatChannelRuleRepository $rules,
+        private ChatConversationRepository $conversations,
+        private ChatImportRepository $runs,
+        private ChatImportChannelRepository $runChannels,
+        private ChatImportRefRepository $refs,
+        private ChatGuestAuthorRepository $guests,
+        private ChatImportChunkWriter $writer,
+        private ChatChannelRequestMemo $memo,
+        private ChatChannelRowMap $rowMap,
+        private ChatConversationPurger $purger,
+        private ?ChatImportPolicyInterface $policy = null,
+        private ?EventDispatcherInterface $events = null,
+        private ClockInterface $clock = new Clock(),
+        private bool $enabled = false,
+        private int $leaseSeconds = 120,
+        private int $maxGuests = 500,
+        private int $maxPins = 20,
+    ) {
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function begin(ChatImportStart $start): ChatImportRunView
+    {
+        $this->allow($start->actor, $start->scopeKey, $start->source);
+        $run = $this->runs->findRun($start->scopeKey, $start->source, $start->runKey);
+        if ($run instanceof ChatImport) {
+            return new ChatImportRunView($run->getUuid(), $run->getState(), true);
+        }
+        try {
+            // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
+            $run = $this->write(function () use ($start): ChatImport {
+                $run = new ChatImport($start->scopeKey, $start->source, $start->runKey, $start->actor, $start->label, $this->clock->now());
+                $this->entityManager->persist($run);
+
+                return $run;
+            });
+        } catch (UniqueConstraintViolationException) {
+            // A parallel begin() with the same key won: that run is the handle.
+            $run = $this->runs->findRun($start->scopeKey, $start->source, $start->runKey) ?? throw new ChatImportException(ChatImportException::CONFLICT, 1);
+
+            return new ChatImportRunView($run->getUuid(), $run->getState(), true);
+        }
+
+        return new ChatImportRunView($run->getUuid(), $run->getState());
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function upsertChannel(string $runUuid, ChannelInput $channel): ChatImportChannelView
+    {
+        if (count($channel->members) > self::MAX_MEMBERS) {
+            throw new ChatImportException(ChatImportException::CHUNK_TOO_LARGE);
+        }
+        if ($channel->createdAt instanceof DateTimeImmutable && !ChatImportRules::inTimeRange($channel->createdAt, $this->clock->now())) {
+            // Audit ZMP-L8: the message bounds; never a far-future activity time or a driver's range error.
+            throw new ChatImportException(ChatImportException::INVALID_TIMESTAMP);
+        }
+
+        return $this->leased($runUuid, function (ChatImport $run) use ($channel): ChatImportChannelView {
+            $runChannel = $this->retrying(fn (): ChatImportChannel => $this->write(fn (): ChatImportChannel => $this->upsertUnit($run, $channel)));
+            $this->rowMap->reset();
+
+            return $this->view($runChannel, $channel->externalKey);
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function upsertGuests(string $runUuid, array $guests): array
+    {
+        if (count($guests) > $this->maxGuests) {
+            throw new ChatImportException(ChatImportException::CHUNK_TOO_LARGE);
+        }
+
+        return $this->leased($runUuid, fn (ChatImport $run): array => $this->retrying(fn (): array => $this->write(function () use ($run, $guests): array {
+            $now   = $this->clock->now();
+            $ids   = [];
+            $names = [];
+            foreach ($guests as $guest) {
+                /* @var ChatImportGuest $guest */
+                $ids[]                     = $guest->externalId;
+                $names[$guest->externalId] = $guest->displayName;
+            }
+            $rows = $this->guests->findByExternalIds($run->getScopeKey(), $run->getSource(), $ids);
+            foreach ($names as $externalId => $name) {
+                $externalId = (string) $externalId;
+                if (isset($rows[$externalId])) {
+                    $rows[$externalId]->rename($name, $now);
+
+                    continue;
+                }
+                $rows[$externalId] = new ChatGuestAuthor($run->getScopeKey(), $run->getSource(), $externalId, $name, $now);
+                $this->entityManager->persist($rows[$externalId]);
+            }
+            $this->entityManager->flush();
+            $uuids = [];
+            foreach ($names as $externalId => $name) {
+                $uuids[(string) $externalId] = $rows[(string) $externalId]->getUuid();
+            }
+
+            return $uuids;
+        })));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function importMessages(string $runUuid, string $channelKey, array $messages): ChatImportChunkView
+    {
+        $this->writer->assertSize($messages);
+
+        return $this->leased($runUuid, function (ChatImport $run) use ($channelKey, $messages): ChatImportChunkView {
+            $runChannel = $this->importing($run, $channelKey);
+
+            return $this->retrying(fn (): ChatImportChunkView => $this->writer->write($run, $runChannel, $messages));
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function sealChannel(string $runUuid, string $channelKey): ChatImportChannelView
+    {
+        return $this->leased($runUuid, function (ChatImport $run) use ($channelKey): ChatImportChannelView {
+            $runChannel = $this->importing($run, $channelKey);
+            $runChannel = $this->retrying(fn (): ChatImportChannel => $this->write(fn (): ChatImportChannel => $this->sealUnit($run, $runChannel)));
+            $this->rowMap->reset();
+            $channel = $runChannel->getChannel();
+            $this->events?->dispatch(new ChatImportedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $channel->getUuid(), $channel->getConversation()->getUuid(), $run->getStartedByReference(), $runChannel->getCounts()));
+            // Q-I-14: no realtime hint; members see the channel on their next listing.
+            $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::Imported, $channel->getUuid(), $channel->getConversation()->getUuid(), $channel->getScopeKey(), $run->getStartedByReference(), ChatChannelCapacity::System, ChatChannelOrigin::Import, ['renamed' => false, 'madePrivate' => false]));
+
+            return $this->view($runChannel, null);
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function finish(string $runUuid): ChatImportReport
+    {
+        return $this->leased($runUuid, function (ChatImport $run): ChatImportReport {
+            $rows   = $this->runChannels->findByRun($run);
+            $totals = [];
+            $sealed = 0;
+            foreach ($rows as $row) {
+                if ($row->isImporting()) {
+                    throw new ChatImportException(ChatImportException::CHANNELS_NOT_SEALED);
+                }
+                if ($row->getState() === ChatImportChannel::SEALED) {
+                    ++$sealed;
+                    foreach ($row->getCounts() as $name => $amount) {
+                        $totals[$name] = ($totals[$name] ?? 0) + $amount;
+                    }
+                }
+            }
+            $this->write(function () use ($run, $totals): void {
+                ChatKitWrites::attach($this->entityManager, $run)->finish($totals, $this->clock->now());
+            });
+            $this->events?->dispatch(new ChatImportFinishedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $run->getStartedByReference(), $sealed, $totals));
+
+            return $this->report($run);
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function status(string $runUuid): ChatImportReport
+    {
+        $this->memo->reset();
+
+        return $this->report($this->run($runUuid));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function discardChannel(string $runUuid, string $channelKey): void
+    {
+        $this->leased($runUuid, function (ChatImport $run) use ($channelKey): void {
+            $runChannel   = $this->importing($run, $channelKey);
+            $conversation = $this->retrying(fn (): ?string => $this->write(fn (): ?string => $this->discardUnit($runChannel)));
+            if ($conversation !== null) {
+                $this->purger->purgeConversation($conversation);
+            }
+            $this->rowMap->reset();
+        });
+    }
+
+    /**
+     * The open run of a uuid, allowed by the policy (status() reads finished runs too).
+     *
+     * @throws ChatImportException
+     */
+    private function run(string $runUuid): ChatImport
+    {
+        if (!$this->enabled) {
+            throw new ChatImportException(ChatImportException::IMPORT_DISABLED);
+        }
+        $run = $this->runs->findOneByUuid($runUuid) ?? throw new ChatImportException(ChatImportException::RUN_NOT_FOUND);
+        $this->allow($run->getStartedBy(), $run->getScopeKey(), $run->getSource());
+
+        return $run;
+    }
+
+    /**
+     * Runs `$work` holding the run's lease (taken here, freed when it returns or throws).
+     *
+     * @template T
+     *
+     * @param Closure(ChatImport): T $work
+     *
+     * @throws ChatImportException
+     *
+     * @return T
+     */
+    private function leased(string $runUuid, Closure $work): mixed
+    {
+        $this->memo->reset();
+        $run = $this->run($runUuid);
+        if ($run->isFinished()) {
+            throw new ChatImportException(ChatImportException::RUN_FINISHED);
+        }
+        $token = bin2hex(random_bytes(16));
+        $now   = $this->clock->now();
+        $until = $now->modify('+' . $this->leaseSeconds . ' seconds');
+        if (!$this->runs->claimLease($run, $token, $now, $until)) {
+            throw new ChatImportException(ChatImportException::RUN_BUSY, $this->leaseSeconds);
+        }
+        try {
+            return $work($run);
+        } finally {
+            $this->runs->releaseLease($run, $token);
+        }
+    }
+
+    /**
+     * @throws ChatImportException `import_disabled`, `import_forbidden`
+     */
+    private function allow(?ChatUserInterface $actor, string $scopeKey, string $source): void
+    {
+        if (!$this->enabled || !$this->policy instanceof ChatImportPolicyInterface) {
+            throw new ChatImportException(ChatImportException::IMPORT_DISABLED);
+        }
+        if (!$this->policy->mayImport($actor, $scopeKey, $source)) {
+            throw new ChatImportException(ChatImportException::IMPORT_FORBIDDEN);
+        }
+    }
+
+    /**
+     * Runs a unit once more after a duplicate key (a racing run inserted the same keys first: the retry reads them under
+     * the locks and only inserts what is missing); a second failure, or a transient storage failure, is `conflict`.
+     *
+     * @template T
+     *
+     * @param Closure(): T $unit
+     *
+     * @return T
+     */
+    private function retrying(Closure $unit): mixed
+    {
+        for ($attempt = 1;; ++$attempt) {
+            try {
+                return $unit();
+            } catch (UniqueConstraintViolationException $exception) {
+                if ($attempt >= 2) {
+                    throw new ChatImportException(ChatImportException::CONFLICT, 1, $exception);
+                }
+            } catch (TransientStorageFailure $exception) {
+                throw new ChatImportException(ChatImportException::CONFLICT, $exception->retryAfterSeconds() ?? 1, $exception);
+            }
+        }
+    }
+
+    /**
+     * @template T
+     *
+     * @param callable(): T $work
+     *
+     * @return T
+     */
+    private function write(callable $work): mixed
+    {
+        return ChatKitWrites::runRecovering($this->transactions, $this->entityManager, $work);
+    }
+
+    /**
+     * The importing channel of a key (ChatKit key or external key) in the run.
+     *
+     * @throws ChatImportException `channel_not_found`, `channel_sealed`
+     */
+    private function importing(ChatImport $run, string $channelKey): ChatImportChannel
+    {
+        $row = $this->owned->owns($channelKey) ? $this->channels->findOneByKey($channelKey) : null;
+        if (!$row instanceof ChatChannel) {
+            $id  = ChatImportRules::isExternalId($channelKey) ? $this->refs->targets($run->getScopeKey(), ChatImportRef::CHANNEL, 0, [$channelKey])[$channelKey] ?? null : null;
+            $row = $id === null ? null : $this->channels->find($id);
+        }
+        $runChannel = $row instanceof ChatChannel && $row->getScopeKey() === $run->getScopeKey() ? $this->runChannels->findFor($run, $row) : null;
+        if (!$runChannel instanceof ChatImportChannel || $runChannel->getState() === ChatImportChannel::DISCARDED) {
+            throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
+        }
+        if (!$runChannel->isImporting()) {
+            throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+        }
+
+        return $runChannel;
+    }
+
+    /**
+     * Inside the unit of work: the channel of the external key created or brought up to date, hidden, with its rules.
+     *
+     * @throws ChatImportException
+     */
+    private function upsertUnit(ChatImport $run, ChannelInput $input): ChatImportChannel
+    {
+        $run   = ChatKitWrites::attach($this->entityManager, $run);
+        $now   = $this->clock->now();
+        $scope = $run->getScopeKey();
+        $id    = $this->refs->targets($scope, ChatImportRef::CHANNEL, 0, [$input->externalKey])[$input->externalKey] ?? null;
+        $row   = $id === null ? null : $this->channels->find($id);
+        $base  = $this->baseName($input);
+        if ($row instanceof ChatChannel) {
+            $this->channels->lock($row);
+            $this->conversations->lockActivity($row->getConversation());
+            $this->entityManager->refresh($row);
+            $runChannel = $this->runChannels->findFor($run, $row);
+            if ($runChannel instanceof ChatImportChannel && !$runChannel->isImporting()) {
+                throw new ChatImportException($runChannel->getState() === ChatImportChannel::SEALED ? ChatImportException::CHANNEL_SEALED : ChatImportException::CHANNEL_NOT_FOUND);
+            }
+            if (!$runChannel instanceof ChatImportChannel) {
+                if ($row->isImporting()) {
+                    // Audit ZMP-L4: another run is importing this channel; one run at a time.
+                    throw new ChatImportException(ChatImportException::CHANNEL_BUSY);
+                }
+                // A delta import (Q-I-4): only while no native message follows the imported history.
+                if ($this->hasNativeMessages($row->getConversation())) {
+                    throw new ChatImportException(ChatImportException::CHANNEL_HAS_NATIVE_MESSAGES);
+                }
+                $runChannel = new ChatImportChannel($run, $row);
+                $this->entityManager->persist($runChannel);
+            }
+            $row->importing(true);
+            $renamed = false;
+            if ($row->getName() !== $base && !str_starts_with($row->getName(), $base . '-')) {
+                [$name, $renamed] = $this->freeName($scope, $base, $row);
+                $row->rename($name, $now);
+            } else {
+                $renamed = $row->getName() !== $input->name;
+            }
+            $description = ChatImportRules::plain($input->topic, ChatChannel::DESCRIPTION_MAX_LENGTH);
+            if ($description !== $row->getDescription()) {
+                $row->describe($description, $now);
+            }
+            // Audit ZMP-L3: visibility and members are the source's only until the first seal; a delta never undoes
+            // what the channel's admins changed since (a private channel stays private, a removed person stays out).
+            $first = $row->getConversation()->getImportFloorMessageId() === null;
+            if ($first && $input->visibility !== $row->getVisibility()) {
+                $row->changeVisibility($input->visibility, $now);
+            }
+        } else {
+            $first            = true;
+            [$name, $renamed] = $this->freeName($scope, $base, null);
+            $created          = $input->createdAt ?? $now;
+            // Audit ZMP-L2: a creator outside the run's scope (or unreachable) is not written.
+            $creator      = $input->createdBy instanceof ChatUserInterface && $this->owned->inScope($input->createdBy, $scope) && $this->owned->isReachable($input->createdBy) ? $input->createdBy : null;
+            $uuid         = Uuid::v7()->toRfc4122();
+            $conversation = ChatConversation::channel($this->owned->prefix() . $uuid, $created);
+            $this->entityManager->persist($conversation);
+            $row = new ChatChannel($conversation, $scope, $name, ChatImportRules::plain($input->topic, ChatChannel::DESCRIPTION_MAX_LENGTH), $input->visibility, $creator, $created, $uuid);
+            $row->importing(true);
+            $this->entityManager->persist($row);
+            $this->entityManager->flush();
+            $this->entityManager->persist(new ChatImportRef($run, $scope, ChatImportRef::CHANNEL, 0, $input->externalKey, (int) $row->getId(), $now));
+            $runChannel = new ChatImportChannel($run, $row);
+            $this->entityManager->persist($runChannel);
+        }
+        $renamed = $renamed || $row->getName() !== $input->name;
+        if ($input->archived && !$row->isArchived()) {
+            $row->archive(null, false, $now, $now);
+        }
+        $runChannel->count(['membersSkipped' => $first ? $this->members($row, $input, $scope, $now) : 0]);
+        $runChannel->renamed($renamed);
+
+        return $runChannel;
+    }
+
+    /**
+     * Adds the person rules (only added; an existing rule keeps its role unless the call says admin). Unreachable or
+     * out-of-scope people are skipped and counted. The run's actor is never added.
+     */
+    private function members(ChatChannel $row, ChannelInput $input, string $scope, DateTimeImmutable $now): int
+    {
+        if ($input->members === []) {
+            return 0;
+        }
+        $existing = [];
+        foreach ($row->getId() === null ? [] : $this->rules->rulesOf($row) as $rule) {
+            if ($rule->isPerson()) {
+                $existing[(string) $rule->getUserReference()] = $rule;
+            }
+        }
+        $skipped = 0;
+        foreach ($input->members as $member) {
+            if (!$this->owned->inScope($member->user, $scope) || !$this->owned->isReachable($member->user)) {
+                ++$skipped;
+
+                continue;
+            }
+            $ref  = (string) ChatUserReferences::reference($member->user);
+            $rule = $existing[$ref] ?? null;
+            if ($rule instanceof ChatChannelRule) {
+                if ($member->role === ChatChannelRole::Admin && !$rule->isAdmin()) {
+                    $rule->changeRole(ChatChannelRole::Admin);
+                }
+
+                continue;
+            }
+            $existing[$ref] = ChatChannelRule::person($row, $member->user, $member->role, null, $now);
+            $this->entityManager->persist($existing[$ref]);
+        }
+
+        return $skipped;
+    }
+
+    /**
+     * The normalised source name; a refused one falls back to `<source>-<last part of the key>`, then `channel-<hash>`.
+     */
+    private function baseName(ChannelInput $input): string
+    {
+        $name = ChatChannelName::normalise($input->name)['name'];
+        if ($name !== null) {
+            return $name;
+        }
+        $cut = strrpos($input->externalKey, ':');
+
+        return ChatChannelName::normalise(mb_substr('import-' . substr($input->externalKey, $cut === false ? 0 : $cut + 1), 0, ChatChannelName::MAX_LENGTH))['name']
+            ?? 'channel-' . substr(bin2hex($input->externalKey), 0, 8);
+    }
+
+    /**
+     * The name to store: the base, suffixed `-2`, `-3` … until no other channel of the scope holds its skeleton.
+     *
+     * @return array{string, bool} The name and whether it was suffixed
+     */
+    private function freeName(string $scope, string $base, ?ChatChannel $except): array
+    {
+        $name = $base;
+        for ($n = 2; $this->channels->findNameHolder($scope, ChatChannelName::skeleton($name), $except) instanceof ChatChannel; ++$n) {
+            $suffix = '-' . $n;
+            $name   = mb_substr($base, 0, ChatChannelName::MAX_LENGTH - mb_strlen($suffix)) . $suffix;
+        }
+
+        return [$name, $name !== $base];
+    }
+
+    /**
+     * Whether a message follows the imported history (Q-I-4): any row above the read floor.
+     */
+    private function hasNativeMessages(ChatConversation $conversation): bool
+    {
+        $metadata = $this->entityManager->getClassMetadata(ChatMessage::class);
+
+        return $this->entityManager->getConnection()->createQueryBuilder()
+            ->select('1')->from($metadata->getTableName())
+            ->where('conversation_id = :c AND id > :floor')
+            ->setParameter('c', $conversation->getId(), ParameterType::INTEGER)
+            ->setParameter('floor', (int) $conversation->getImportFloorMessageId(), ParameterType::INTEGER)
+            ->setMaxResults(1)
+            ->executeQuery()->fetchOne() !== false;
+    }
+
+    /**
+     * Inside the unit of work: thread counters, pins, the system line, the read floor, the activity time, visible.
+     *
+     * @throws ChatImportException `channel_sealed` when sealed or discarded meanwhile
+     */
+    private function sealUnit(ChatImport $run, ChatImportChannel $runChannel): ChatImportChannel
+    {
+        $runChannel = ChatKitWrites::attach($this->entityManager, $runChannel);
+        $row        = ChatKitWrites::attach($this->entityManager, $runChannel->getChannel());
+        $this->channels->lock($row);
+        $conversation = $row->getConversation();
+        $stored       = $this->conversations->lockActivity($conversation);
+        $this->entityManager->refresh($runChannel);
+        $this->entityManager->refresh($conversation);
+        if (!$runChannel->isImporting()) {
+            throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+        }
+        $now        = $this->clock->now();
+        $connection = $this->entityManager->getConnection();
+        $table      = $this->entityManager->getClassMetadata(ChatMessage::class)->getTableName();
+        $id         = (int) $conversation->getId();
+
+        // Thread counters of every root, recomputed (a resumed run cannot leave them wrong).
+        $threads = $connection->fetchAllAssociative('SELECT thread_root_id AS root_id, COUNT(id) AS reply_count, MAX(created_at) AS last_reply FROM ' . $table . ' WHERE conversation_id = ? AND thread_root_id IS NOT NULL GROUP BY thread_root_id', [$id], [ParameterType::INTEGER]);
+        foreach ($threads as $thread) {
+            $connection->executeStatement('UPDATE ' . $table . ' SET thread_reply_count = ?, thread_last_reply_at = ? WHERE id = ?', [(int) $thread['reply_count'], $thread['last_reply'], (int) $thread['root_id']], [ParameterType::INTEGER, ParameterType::STRING, ParameterType::INTEGER]);
+        }
+        // Q-I-13: the newest `max_pins` pins stay.
+        $pinned  = $connection->fetchFirstColumn('SELECT id FROM ' . $table . ' WHERE conversation_id = ? AND pinned_at IS NOT NULL ORDER BY pinned_at DESC, id DESC', [$id], [ParameterType::INTEGER]);
+        $dropped = array_slice($pinned, $this->maxPins);
+        if ($dropped !== []) {
+            $connection->executeStatement('UPDATE ' . $table . ' SET pinned_at = NULL, pinned_by_id = NULL WHERE id IN (?)', [$dropped], [ArrayParameterType::INTEGER]);
+        }
+        $placeholders = ($runChannel->getCounts()['placeholders'] ?? 0) - ($runChannel->getCounts()['placeholdersFilled'] ?? 0);
+        $runChannel->count(['pinsDropped' => count($dropped), 'placeholdersEmpty' => $placeholders]);
+
+        // Q-I-17: "Imported from <source> on <date>", rendered per reader; below the read floor.
+        $line = ChatMessage::importLine($conversation, self::LINE_KEY, NowoChatKitBundle::TRANSLATION_DOMAIN, $run->getSource(), $now);
+        $this->entityManager->persist($line);
+        $this->entityManager->flush();
+        $delta = $conversation->getImportFloorMessageId() !== null;
+        $conversation->raiseImportFloor((int) $line->getId());
+        // Q-I-14: the list sorts the channel by its real last activity, not by the seal.
+        $newest = $runChannel->getNewestCreatedAt();
+        if ($newest instanceof DateTimeImmutable && (!$delta || !$stored instanceof DateTimeImmutable || $newest > $stored)) {
+            $conversation->touch($newest);
+        }
+        $row->importing(false);
+        $runChannel->seal($now);
+        ChatKitManagedRows::refresh($this->entityManager, ChatMessage::class, $pinned);
+
+        return $runChannel;
+    }
+
+    /**
+     * Inside the unit of work: drops what the run imported into the channel. A new channel goes with its rows (its
+     * conversation is purged after the commit; returned); a delta keeps the history below the read floor.
+     *
+     * @return string|null The conversation uuid to purge; null for a delta
+     */
+    private function discardUnit(ChatImportChannel $runChannel): ?string
+    {
+        $runChannel = ChatKitWrites::attach($this->entityManager, $runChannel);
+        $row        = ChatKitWrites::attach($this->entityManager, $runChannel->getChannel());
+        $this->channels->lock($row);
+        $conversation = $row->getConversation();
+        $this->conversations->lockActivity($conversation);
+        $this->entityManager->refresh($runChannel);
+        if (!$runChannel->isImporting()) {
+            throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+        }
+        $id    = (int) $conversation->getId();
+        $floor = $conversation->getImportFloorMessageId();
+        $qb    = $this->entityManager->createQueryBuilder(...);
+        if ($floor === null) {
+            $this->refs->deleteContainer(ChatImportRef::MESSAGE, $id);
+            $this->refs->deleteTargets(ChatImportRef::CHANNEL, [(int) $row->getId()]);
+            // Audit ZMP-L4: only this run's row (another run never imports the channel at the same time).
+            $qb()->delete(ChatImportChannel::class, 'ic')->where('ic.channel = :ch AND ic.import = :run')->setParameter('ch', $row)->setParameter('run', $runChannel->getImport())->getQuery()->execute();
+            $qb()->delete(ChatChannelRule::class, 'r')->where('r.channel = :ch')->setParameter('ch', $row)->getQuery()->execute();
+            $qb()->delete(ChatChannel::class, 'ch')->where('ch.id = :ch')->setParameter('ch', $row->getId())->getQuery()->execute();
+            ChatKitManagedRows::forgetGone($this->entityManager, [ChatChannel::class, ChatChannelRule::class, ChatImportChannel::class]);
+
+            return $conversation->getUuid();
+        }
+        // A delta: only the rows above the floor (all written by this import) go.
+        $ids = $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.conversation = :c AND m.id > :floor')
+            ->setParameter('c', $conversation)->setParameter('floor', $floor)->getQuery()->getSingleColumnResult();
+        /** @var list<int> $ids */
+        $ids = array_map(intval(...), $ids);
+        if ($ids !== []) {
+            $this->refs->deleteTargets(ChatImportRef::MESSAGE, $ids);
+            foreach ([ChatReaction::class, ChatMessageLink::class] as $class) {
+                $qb()->delete($class, 'x')->where('IDENTITY(x.message) IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
+            }
+            $qb()->delete(ChatMessage::class, 'm')->where('m.id IN (:ids) AND m.threadRoot IS NOT NULL')->setParameter('ids', $ids)->getQuery()->execute();
+            $qb()->delete(ChatMessage::class, 'm')->where('m.id IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
+            ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessage::class, ChatReaction::class, ChatMessageLink::class]);
+        }
+        $runChannel->discard();
+        $row->importing(false);
+
+        return null;
+    }
+
+    /**
+     * The view of a run's channel.
+     */
+    private function view(ChatImportChannel $runChannel, ?string $externalKey): ChatImportChannelView
+    {
+        $row = $runChannel->getChannel();
+
+        return new ChatImportChannelView(
+            $row->getKey(),
+            $externalKey ?? $this->externalKey($row, $runChannel->getImport()->getScopeKey()),
+            $row->getUuid(),
+            $row->getConversation()->getUuid(),
+            $row->getName(),
+            $runChannel->getState(),
+            $runChannel->wasRenamed(),
+            $runChannel->getLastExternalId(),
+            $runChannel->getCounts(),
+        );
+    }
+
+    /**
+     * The external key a channel was imported from (one query; empty once the mappings were forgotten).
+     */
+    private function externalKey(ChatChannel $row, string $scope): string
+    {
+        $ref = $this->refs->findOneBy(['scopeKey' => $scope, 'kind' => ChatImportRef::CHANNEL, 'targetId' => $row->getId()]);
+
+        return $ref instanceof ChatImportRef ? $ref->getExternalId() : '';
+    }
+
+    /**
+     * The run with its channels and totals.
+     */
+    private function report(ChatImport $run): ChatImportReport
+    {
+        $views  = [];
+        $totals = [];
+        foreach ($this->runChannels->findByRun($run) as $row) {
+            $views[] = $this->view($row, null);
+            if ($row->getState() !== ChatImportChannel::DISCARDED) {
+                foreach ($row->getCounts() as $name => $amount) {
+                    $totals[$name] = ($totals[$name] ?? 0) + $amount;
+                }
+            }
+        }
+
+        return new ChatImportReport($run->getUuid(), $run->getState(), $views, $totals);
+    }
+}

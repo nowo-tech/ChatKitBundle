@@ -1,4 +1,4 @@
-# Plan: Import API (Slack import) — 2.21
+# Plan: Import API (import of another chat's history) — 2.25
 
 Spec: [`spec.md`](spec.md). Nothing here is built yet. Builds on [spec 010](../010-chatkit-owned-channels/plan.md)
 (2.19.0 owned channels); work starts once 2.19.0 is merged and the owner has answered Q-I-1..Q-I-20.

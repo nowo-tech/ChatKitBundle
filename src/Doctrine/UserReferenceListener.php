@@ -19,6 +19,7 @@ use Nowo\ChatKitBundle\Entity\ChatChannelRule;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatIdempotencyKey;
+use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
@@ -76,6 +77,8 @@ final class UserReferenceListener implements ResetInterface
         // 2.19 (spec 010): ChatKit-owned channels and their rules (an erased person loses their rules).
         ChatChannel::class     => ['archivedBy' => true, 'createdBy' => true],
         ChatChannelRule::class => ['user' => true, 'addedBy' => true],
+        // 2.25 (spec 011): who started an import run (null after an erasure).
+        ChatImport::class => ['startedBy' => true],
     ];
 
     /**
@@ -90,6 +93,7 @@ final class UserReferenceListener implements ResetInterface
         ChatReaction::class         => ['user_id' => 'idx_nowo_chat_reaction_user'],
         ChatChannel::class          => ['archived_by_id' => 'idx_nowo_chat_channel_archived_by', 'created_by_id' => 'idx_nowo_chat_channel_created_by'],
         ChatChannelRule::class      => ['added_by_id' => 'idx_nowo_chat_channel_rule_added_by'],
+        ChatImport::class           => ['started_by_id' => 'idx_nowo_chat_import_started_by'],
     ];
 
     /**

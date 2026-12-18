@@ -46,6 +46,11 @@ class ChatReactionRepository extends ServiceEntityRepository
     public function findOneFor(ChatMessage $message, ChatUserInterface $user, string $emoji): ?ChatReaction
     {
         $row = $this->findOneBy(['message' => $message, 'emoji' => $emoji] + $this->refs->criteria('user', $user));
+        if ($row instanceof ChatReaction && $row->getEmoji() !== $emoji) {
+            // 2.25 (audit ZMP-M1): a schema whose emoji column folds emoji (MySQL / MariaDB `_unicode_ci` before the
+            // UPGRADING ALTER) answers the person's other emoji: not this reaction.
+            return null;
+        }
         if ($row instanceof ChatReaction && !ChatUserReferences::same($row->getUser(), $user)) {
             // REQ-SEC-006 item 2: exactly this user's reaction. 1.28: the read degrades to null and warns;
             // assertInsertable() refuses the write that follows.

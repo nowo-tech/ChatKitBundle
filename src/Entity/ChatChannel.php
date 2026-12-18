@@ -29,6 +29,12 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\Index(name: 'idx_nowo_chat_channel_explore', columns: ['scope_key', 'visibility', 'archived_at'])]
 class ChatChannel
 {
+    /** 2.25 (spec 011): `import_state` of a channel an import is writing. */
+    public const string IMPORTING = 'importing';
+
+    /** 2.25 (spec 011): `import_state` of an imported channel. */
+    public const string SEALED = 'sealed';
+
     /** Longest description (characters). */
     public const int DESCRIPTION_MAX_LENGTH = 250;
 
@@ -72,6 +78,13 @@ class ChatChannel
 
     #[ORM\Column(name: 'updated_at')]
     private DateTimeImmutable $updatedAt;
+
+    /**
+     * 2.25 (spec 011): `importing` while an import writes it (hidden from everyone, written by the import only),
+     * `sealed` once imported; null for a channel that was never imported.
+     */
+    #[ORM\Column(name: 'import_state', length: 16, nullable: true)]
+    private ?string $importState = null;
 
     /** Bumped by every settings change (`expectedVersion` of the edits). */
     #[ORM\Column(options: ['default' => 1])]
@@ -278,6 +291,33 @@ class ChatChannel
     public function getVersion(): int
     {
         return $this->version;
+    }
+
+    /**
+     * 2.25 (spec 011): `importing`, `sealed`, or null when never imported.
+     */
+    public function getImportState(): ?string
+    {
+        return $this->importState;
+    }
+
+    /**
+     * 2.25 (spec 011): whether an import is writing the channel (hidden from everyone meanwhile).
+     */
+    public function isImporting(): bool
+    {
+        return $this->importState === self::IMPORTING;
+    }
+
+    /**
+     * 2.25 (spec 011): marks the channel as being imported (hidden) or as imported (visible).
+     *
+     * @param bool $importing True while importing, false once sealed
+     */
+    public function importing(bool $importing): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->importState = $importing ? self::IMPORTING : self::SEALED;
     }
 
     /**

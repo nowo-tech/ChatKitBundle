@@ -51,6 +51,14 @@ describe('chat format', () => {
     expect(startsGroup(bot, { ...bot })).toBe(false);
     expect(startsGroup({ authorUuid: null, createdAt: '2026-10-15T10:00:00' }, bot)).toBe(true);
     expect(startsGroup({ authorUuid: 'a', createdAt: '2026-10-14T23:59:00' }, { authorUuid: 'a', createdAt: '2026-10-15T00:01:00' })).toBe(true);
+    // 2.25 (audit ZMP-M2): two imported guests (no uuid) never share a header; the same guest groups.
+    const guest = { authorUuid: null, createdAt: '2026-10-15T10:00:00', authorName: 'Ana (Other chat)', authorGuest: { id: 'g-1', source: 'other_chat' } };
+    expect(startsGroup(guest, { ...guest, authorName: 'Bea (Other chat)', authorGuest: { id: 'g-2', source: 'other_chat' } })).toBe(true);
+    expect(startsGroup(guest, { ...guest, authorName: 'Ana (Other chat)', authorGuest: { id: 'g-2', source: 'other_chat' } })).toBe(true);
+    expect(startsGroup(guest, { ...guest, createdAt: '2026-10-15T10:01:00' })).toBe(false);
+    // A guest and a deleted user (no uuid, no guest), and two rows without uuid and different names.
+    expect(startsGroup(guest, { authorUuid: null, createdAt: '2026-10-15T10:01:00', authorName: 'Deleted user' })).toBe(true);
+    expect(startsGroup({ authorUuid: null, createdAt: '2026-10-15T10:00:00', authorName: 'X' }, { authorUuid: null, createdAt: '2026-10-15T10:01:00', authorName: 'Y' })).toBe(true);
     expect(isNewDay(undefined, a)).toBe(true);
     expect(isNewDay(a, { createdAt: '2026-10-15T23:00:00' })).toBe(false);
     expect(isNewDay(a, { createdAt: '2026-10-16T00:00:00' })).toBe(true);

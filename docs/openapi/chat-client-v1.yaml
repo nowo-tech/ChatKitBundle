@@ -1892,6 +1892,10 @@ components:
           type: string
           pattern: '^[a-z][a-z0-9_-]{0,31}$'
           description: 2.20 — the origin of the latest edit; absent when a person made it (or the message was never edited).
+        placeholder:
+          type: boolean
+          enum: [true]
+          description: 2.25 — `true` on a thread root whose original message was not imported (an imported channel); its `body` has no text and its `author` is nobody (`uuid` null). Show your own text, such as "Original message not imported". Absent on every other message.
         deleted: { type: boolean }
         moderated: { type: boolean }
         deletedReason:

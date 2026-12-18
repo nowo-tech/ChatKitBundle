@@ -199,6 +199,9 @@ class ChatMessageRepository extends ServiceEntityRepository
      * Unread counts per conversation id for one user, one query: messages newer than the read cursor
      * and not written by the user. Conversations without a participant row count every foreign message.
      *
+     * 2.25 (spec 011): messages up to the conversation's import read floor are read for everyone (one more lower bound on
+     * `id`, the conversation joined by primary key; the unread index stays usable).
+     *
      * @param int|string $userId Key of the reader (ChatUserReferences::key())
      * @param list<int> $conversationIds Conversations to count
      *
@@ -210,9 +213,10 @@ class ChatMessageRepository extends ServiceEntityRepository
             return [];
         }
         // Physical names come from the metadata: doctrine.table_name_prefix / table_prefix rename them (REQ-ORM-002).
-        $em           = $this->getEntityManager();
-        $messages     = $em->getClassMetadata(ChatMessage::class)->getTableName();
-        $participants = $em->getClassMetadata(ChatParticipant::class)->getTableName();
+        $em            = $this->getEntityManager();
+        $messages      = $em->getClassMetadata(ChatMessage::class)->getTableName();
+        $participants  = $em->getClassMetadata(ChatParticipant::class)->getTableName();
+        $conversations = $em->getClassMetadata(ChatConversation::class)->getTableName();
         // 1.27 (audit OJ-M1, REQ-SEC-006 item 6): with user references on MySQL / MariaDB the user columns are compared
         // byte for byte in SQL too (a folding legacy column would count a look-alike's read cursor or messages).
         $exact       = $this->refs->isIdMode() && $em->getConnection()->getDatabasePlatform() instanceof AbstractMySQLPlatform;
@@ -222,11 +226,13 @@ class ChatMessageRepository extends ServiceEntityRepository
             'SELECT m.conversation_id AS cid, COUNT(m.id) AS n
                FROM ' . $messages . ' m
           LEFT JOIN ' . $participants . ' p ON p.conversation_id = m.conversation_id AND p.user_id = :user' . $sameUser . '
+               JOIN ' . $conversations . ' c ON c.id = m.conversation_id
               WHERE m.conversation_id IN (:ids)
                 AND m.thread_root_id IS NULL
                 AND m.deleted_at IS NULL
                 AND (m.author_id IS NULL OR ' . $otherAuthor . ')
                 AND m.id > COALESCE(p.last_read_message_id, 0)
+                AND m.id > COALESCE(c.import_floor_message_id, 0)
            GROUP BY m.conversation_id',
             // 1.24: in `doctrine.user_reference: id` the user columns hold the id as text.
             ['user' => $this->refs->sqlValue($userId), 'ids' => $conversationIds],

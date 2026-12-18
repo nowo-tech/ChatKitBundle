@@ -16,6 +16,7 @@ use Nowo\ChatKitBundle\Model\ChatUserReferenceInterface;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 
 use function in_array;
+use function max;
 use function strlen;
 
 use const SORT_STRING;
@@ -118,6 +119,13 @@ class ChatConversation
     private ?DateTimeImmutable $closedAt = null;
 
     /** Set from creation so list ordering needs no COALESCE and stays indexed. */
+    /**
+     * 2.25 (spec 011): the read floor of an imported channel: every message up to this id is read for everyone (the
+     * import's last row at seal). A plain bound, no foreign key; null when nothing was imported.
+     */
+    #[ORM\Column(name: 'import_floor_message_id', nullable: true)]
+    private ?int $importFloorMessageId = null;
+
     #[ORM\Column(name: 'last_message_at')]
     private DateTimeImmutable $lastMessageAt;
 
@@ -672,6 +680,40 @@ class ChatConversation
     public function getLastMessageAt(): DateTimeImmutable
     {
         return $this->lastMessageAt;
+    }
+
+    /**
+     * 2.25 (spec 011): the read floor (messages up to it are read for everyone); null when none.
+     */
+    public function getImportFloorMessageId(): ?int
+    {
+        return $this->importFloorMessageId;
+    }
+
+    /**
+     * 2.25 (audit ZMP-L7): a reader's read position with the read floor applied: the floor when the reader has no
+     * cursor or one below it (imported history is read for everyone).
+     *
+     * @param int|null $cursor The reader's own cursor (`last_read_message_id`); null when none
+     *
+     * @return int|null The read position; null with neither a cursor nor a floor
+     */
+    public function readUpTo(?int $cursor): ?int
+    {
+        return $this->importFloorMessageId === null ? $cursor : max($cursor ?? 0, $this->importFloorMessageId);
+    }
+
+    /**
+     * 2.25 (spec 011): sets the read floor at the seal of an import.
+     *
+     * @param int $messageId The highest id the import wrote
+     */
+    public function raiseImportFloor(int $messageId): void
+    {
+        if ($this->importFloorMessageId === null || $messageId > $this->importFloorMessageId) {
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->importFloorMessageId = $messageId;
+        }
     }
 
     /**

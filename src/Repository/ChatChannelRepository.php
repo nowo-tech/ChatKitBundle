@@ -174,6 +174,9 @@ class ChatChannelRepository extends ServiceEntityRepository
         $qb = $this->createQueryBuilder('ch')
             ->innerJoin('ch.conversation', 'c')->addSelect('c')
             ->where('ch.scopeKey IN (:scopes)')
+            // 2.25 (spec 011): a channel an import is writing is nobody's yet.
+            ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')
+            ->setParameter('importing', ChatChannel::IMPORTING)
             ->setParameter('scopes', $scopes)
             ->orderBy('ch.id', 'ASC');
         $sub = $this->getEntityManager()->createQueryBuilder()->select('r.id')->from(ChatChannelRule::class, 'r')
@@ -196,7 +199,7 @@ class ChatChannelRepository extends ServiceEntityRepository
         /** @var list<ChatChannel> $channels */
         $channels = $qb->getQuery()->getResult();
 
-        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true)));
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isImporting()));
     }
 
     /**
@@ -212,7 +215,7 @@ class ChatChannelRepository extends ServiceEntityRepository
         /** @var list<ChatChannel> $channels */
         $channels = $this->scoped($scopeKey)->setMaxResults($limit)->getQuery()->getResult();
 
-        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey));
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey && !$channel->isImporting()));
     }
 
     /**
@@ -235,6 +238,8 @@ class ChatChannelRepository extends ServiceEntityRepository
             ->where('ch.scopeKey IN (:scopes)')
             ->andWhere('ch.visibility = :public')
             ->andWhere('ch.archivedAt IS NULL')
+            ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')
+            ->setParameter('importing', ChatChannel::IMPORTING)
             ->setParameter('scopes', $scopes)
             ->setParameter('public', ChatChannelVisibility::Public)
             ->orderBy('ch.nameKey', 'ASC')
@@ -248,7 +253,7 @@ class ChatChannelRepository extends ServiceEntityRepository
         /** @var list<ChatChannel> $channels */
         $channels = $qb->getQuery()->getResult();
 
-        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isPrivate() && !$channel->isArchived()));
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isPrivate() && !$channel->isArchived() && !$channel->isImporting()));
     }
 
     /**

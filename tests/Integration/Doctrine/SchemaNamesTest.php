@@ -206,6 +206,16 @@ final class SchemaNamesTest extends TestCase
                 'FK_C437798CB03A8386' => 'created_by_id -> test_user',
             ],
         ],
+        'nowo_chat_guest_author' => [
+            'indexes' => [
+            ],
+            'unique' => [
+                'uniq_nowo_chat_guest_author_ext'  => 'scope_key,source,external_id',
+                'uniq_nowo_chat_guest_author_uuid' => 'uuid',
+            ],
+            'fk' => [
+            ],
+        ],
         'nowo_chat_idempotency' => [
             'indexes' => [
                 'IDX_2B49E36CA76ED395'         => 'user_id',
@@ -218,6 +228,43 @@ final class SchemaNamesTest extends TestCase
                 'FK_2B49E36CA76ED395' => 'user_id -> test_user',
             ],
         ],
+        'nowo_chat_import' => [
+            'indexes' => [
+                'IDX_9A152D449740C9D5' => 'started_by_id',
+            ],
+            'unique' => [
+                'uniq_nowo_chat_import_run'  => 'scope_key,source,run_key',
+                'uniq_nowo_chat_import_uuid' => 'uuid',
+            ],
+            'fk' => [
+                'FK_9A152D449740C9D5' => 'started_by_id -> test_user',
+            ],
+        ],
+        'nowo_chat_import_channel' => [
+            'indexes' => [
+                'IDX_1DA157E8B6A263D9'              => 'import_id',
+                'idx_nowo_chat_import_chan_channel' => 'channel_id',
+            ],
+            'unique' => [
+                'uniq_nowo_chat_import_channel' => 'import_id,channel_id',
+            ],
+            'fk' => [
+                'FK_1DA157E872F5A1AA' => 'channel_id -> nowo_chat_channel',
+                'FK_1DA157E8B6A263D9' => 'import_id -> nowo_chat_import',
+            ],
+        ],
+        'nowo_chat_import_ref' => [
+            'indexes' => [
+                'IDX_5A88A1CEB6A263D9'            => 'import_id',
+                'idx_nowo_chat_import_ref_target' => 'kind,target_id',
+            ],
+            'unique' => [
+                'uniq_nowo_chat_import_ref' => 'scope_key,kind,container_id,external_id',
+            ],
+            'fk' => [
+                'FK_5A88A1CEB6A263D9' => 'import_id -> nowo_chat_import',
+            ],
+        ],
         'nowo_chat_message' => [
             'indexes' => [
                 'IDX_A40D82CC4645CC3E'          => 'forwarded_from_message_id',
@@ -228,12 +275,14 @@ final class SchemaNamesTest extends TestCase
                 'IDX_A40D82CCC8BC80CF'          => 'thread_root_id',
                 'IDX_A40D82CCF675F31B'          => 'author_id',
                 'idx_nowo_chat_message_created' => 'created_at',
+                'idx_nowo_chat_message_guest'   => 'guest_author_id',
                 'idx_nowo_chat_message_unread'  => 'conversation_id,thread_root_id,id,author_id,deleted_at',
             ],
             'unique' => [
                 'uniq_nowo_chat_message_uuid' => 'uuid',
             ],
             'fk' => [
+                'FK_A40D82CC36B0B57E' => 'guest_author_id -> nowo_chat_guest_author',
                 'FK_A40D82CC4645CC3E' => 'forwarded_from_message_id -> nowo_chat_message',
                 'FK_A40D82CC59662AC1' => 'pinned_by_id -> test_user',
                 'FK_A40D82CC9AC0396'  => 'conversation_id -> nowo_chat_conversation',
@@ -247,8 +296,9 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'idx_nowo_chat_message_link_msg' => 'message_id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_C28F783E537A1329' => 'message_id -> nowo_chat_message',
             ],
         ],
@@ -271,8 +321,9 @@ final class SchemaNamesTest extends TestCase
                 'IDX_EF14106F537A1329'           => 'message_id',
                 'idx_nowo_chat_revision_message' => 'message_id,id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_EF14106F537A1329' => 'message_id -> nowo_chat_message',
             ],
         ],
@@ -304,8 +355,9 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'idx_nowo_chat_quick_reply_user' => 'user_id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_7B6D659EA76ED395' => 'user_id -> test_user',
             ],
         ],
@@ -328,8 +380,9 @@ final class SchemaNamesTest extends TestCase
                 'idx_nowo_chat_read_mark_at'   => 'read_at',
                 'idx_nowo_chat_read_mark_upto' => 'participant_id,up_to_message_id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_90713239D1C3019' => 'participant_id -> nowo_chat_participant',
             ],
         ],
@@ -361,13 +414,17 @@ final class SchemaNamesTest extends TestCase
             ],
         ],
         'nowo_chat_ticket_counter' => [
-            'indexes' => [],
-            'unique'  => [],
-            'fk'      => [],
+            'indexes' => [
+            ],
+            'unique' => [
+            ],
+            'fk' => [
+            ],
         ],
         'nowo_chat_user_settings' => [
-            'indexes' => [],
-            'unique'  => [
+            'indexes' => [
+            ],
+            'unique' => [
                 'uniq_nowo_chat_user_settings_user' => 'user_id',
             ],
             'fk' => [
@@ -466,6 +523,16 @@ final class SchemaNamesTest extends TestCase
                 'FK_4F32834B03A8386' => 'created_by_id -> test_user',
             ],
         ],
+        'chat_guest_author' => [
+            'indexes' => [
+            ],
+            'unique' => [
+                'uniq_chat_guest_author_ext'  => 'scope_key,source,external_id',
+                'uniq_chat_guest_author_uuid' => 'uuid',
+            ],
+            'fk' => [
+            ],
+        ],
         'chat_idempotency' => [
             'indexes' => [
                 'IDX_CA5A000EA76ED395'    => 'user_id',
@@ -478,6 +545,43 @@ final class SchemaNamesTest extends TestCase
                 'FK_CA5A000EA76ED395' => 'user_id -> test_user',
             ],
         ],
+        'chat_import' => [
+            'indexes' => [
+                'IDX_FA92F93C9740C9D5' => 'started_by_id',
+            ],
+            'unique' => [
+                'uniq_chat_import_run'  => 'scope_key,source,run_key',
+                'uniq_chat_import_uuid' => 'uuid',
+            ],
+            'fk' => [
+                'FK_FA92F93C9740C9D5' => 'started_by_id -> test_user',
+            ],
+        ],
+        'chat_import_channel' => [
+            'indexes' => [
+                'IDX_A71FA9B6B6A263D9'         => 'import_id',
+                'idx_chat_import_chan_channel' => 'channel_id',
+            ],
+            'unique' => [
+                'uniq_chat_import_channel' => 'import_id,channel_id',
+            ],
+            'fk' => [
+                'FK_A71FA9B672F5A1AA' => 'channel_id -> chat_channel',
+                'FK_A71FA9B6B6A263D9' => 'import_id -> chat_import',
+            ],
+        ],
+        'chat_import_ref' => [
+            'indexes' => [
+                'IDX_47F3DB85B6A263D9'       => 'import_id',
+                'idx_chat_import_ref_target' => 'kind,target_id',
+            ],
+            'unique' => [
+                'uniq_chat_import_ref' => 'scope_key,kind,container_id,external_id',
+            ],
+            'fk' => [
+                'FK_47F3DB85B6A263D9' => 'import_id -> chat_import',
+            ],
+        ],
         'chat_message' => [
             'indexes' => [
                 'IDX_FAB3FC164645CC3E'     => 'forwarded_from_message_id',
@@ -488,12 +592,14 @@ final class SchemaNamesTest extends TestCase
                 'IDX_FAB3FC16C8BC80CF'     => 'thread_root_id',
                 'IDX_FAB3FC16F675F31B'     => 'author_id',
                 'idx_chat_message_created' => 'created_at',
+                'idx_chat_message_guest'   => 'guest_author_id',
                 'idx_chat_message_unread'  => 'conversation_id,thread_root_id,id,author_id,deleted_at',
             ],
             'unique' => [
                 'uniq_chat_message_uuid' => 'uuid',
             ],
             'fk' => [
+                'FK_FAB3FC1636B0B57E' => 'guest_author_id -> chat_guest_author',
                 'FK_FAB3FC164645CC3E' => 'forwarded_from_message_id -> chat_message',
                 'FK_FAB3FC1659662AC1' => 'pinned_by_id -> test_user',
                 'FK_FAB3FC169AC0396'  => 'conversation_id -> chat_conversation',
@@ -507,8 +613,9 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'idx_chat_message_link_msg' => 'message_id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_61D26BA9537A1329' => 'message_id -> chat_message',
             ],
         ],
@@ -531,8 +638,9 @@ final class SchemaNamesTest extends TestCase
                 'IDX_91290510537A1329'      => 'message_id',
                 'idx_chat_revision_message' => 'message_id,id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_91290510537A1329' => 'message_id -> chat_message',
             ],
         ],
@@ -564,8 +672,9 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'idx_chat_quick_reply_user' => 'user_id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_9A7E86FCA76ED395' => 'user_id -> test_user',
             ],
         ],
@@ -588,8 +697,9 @@ final class SchemaNamesTest extends TestCase
                 'idx_chat_read_mark_at'   => 'read_at',
                 'idx_chat_read_mark_upto' => 'participant_id,up_to_message_id',
             ],
-            'unique' => [],
-            'fk'     => [
+            'unique' => [
+            ],
+            'fk' => [
                 'FK_C56D3C339D1C3019' => 'participant_id -> chat_participant',
             ],
         ],
@@ -621,13 +731,17 @@ final class SchemaNamesTest extends TestCase
             ],
         ],
         'chat_ticket_counter' => [
-            'indexes' => [],
-            'unique'  => [],
-            'fk'      => [],
+            'indexes' => [
+            ],
+            'unique' => [
+            ],
+            'fk' => [
+            ],
         ],
         'chat_user_settings' => [
-            'indexes' => [],
-            'unique'  => [
+            'indexes' => [
+            ],
+            'unique' => [
                 'uniq_chat_user_settings_user' => 'user_id',
             ],
             'fk' => [

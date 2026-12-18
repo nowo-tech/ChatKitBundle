@@ -153,6 +153,14 @@ dependencies current. Security fixes are released as patch versions of the suppo
 
 ## Host responsibilities (residual risks)
 
+- **2.25 import facade.** `ChatImportInterface` is host code only (no route, no MCP tool) and asks your
+  `ChatImportPolicyInterface::mayImport()` on every call: answer from current data (never cache). The import trusts the
+  external ids, display names and times you pass (it validates their format, cuts names and bodies, sanitises the
+  Markdown like a send, turns card and reference tokens into plain text, and keeps a mention only for the people you list
+  as `mentionable` and ChatKit finds in the scope and reachable). Map authors and reactors to users yourself: an author you
+  map is shown as that person. Guest authors are personal data: use `ChatGuestAuthorsInterface::find()`,
+  `ChatPersonalData::exportGuest()` and `eraseGuest()` for their requests.
+
 - **2.4 client API.** Your `ChatClientPrincipalResolverInterface` is the authentication of the client API. It must:
   - compare tokens in constant time (look them up by hash);
   - refuse expired and revoked tokens, and tokens of other client families, on every call (never cache);

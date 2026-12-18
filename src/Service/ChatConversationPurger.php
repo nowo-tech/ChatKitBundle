@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
+use Nowo\ChatKitBundle\Entity\ChatImportRef;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
@@ -159,6 +160,9 @@ final readonly class ChatConversationPurger
         $qb()->delete(ChatMessage::class, 'm')->where('IDENTITY(m.conversation) = :c AND m.threadRoot IS NOT NULL')->setParameter('c', $id)->getQuery()->execute();
         $qb()->delete(ChatMessage::class, 'm')->where('IDENTITY(m.conversation) = :c')->setParameter('c', $id)->getQuery()->execute();
         $qb()->delete(ChatConversation::class, 'c')->where('c.id = :c')->setParameter('c', $id)->getQuery()->execute();
+        // 2.25 (spec 011): the source ids of its imported messages go with it.
+        $qb()->delete(ChatImportRef::class, 'ir')->where('ir.kind = :kind AND ir.containerId = :c')
+            ->setParameter('kind', ChatImportRef::MESSAGE)->setParameter('c', $id)->getQuery()->execute();
 
         return $messageIds;
     }

@@ -18,8 +18,10 @@ use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatUserReferenceDirectoryInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
+use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatIdempotencyKey;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
@@ -33,6 +35,7 @@ use Nowo\ChatKitBundle\Entity\ChatReadMark;
 use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
 use Nowo\ChatKitBundle\Entity\ChatThreadRead;
 use Nowo\ChatKitBundle\Entity\ChatUserSettings;
+use Nowo\ChatKitBundle\Event\ChatGuestErasedEvent;
 use Nowo\ChatKitBundle\Event\ChatLinkRemovedEvent;
 use Nowo\ChatKitBundle\Event\ChatMentionsErasedEvent;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -42,6 +45,7 @@ use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
+use Nowo\ChatKitBundle\Repository\ChatGuestAuthorRepository;
 use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
@@ -127,6 +131,7 @@ final readonly class ChatPersonalData
      * @param ChatChannelRepository|null $channelRows 2.19 (spec 010): the ChatKit-owned channels the person created or archived
      * @param ChatChannelRuleRepository|null $channelRules 2.19 (spec 010): the person's channel rules and the rules they added
      * @param ChatChannelRowMap|null $channelRowMap 2.23.1: the request's channel rows and rules, emptied by an erasure
+     * @param ChatGuestAuthorRepository|null $guests 2.25 (spec 011): imported guest authors (exportGuest() / eraseGuest())
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -145,6 +150,7 @@ final readonly class ChatPersonalData
         private ?ChatChannelRepository $channelRows = null,
         private ?ChatChannelRuleRepository $channelRules = null,
         private ?ChatChannelRowMap $channelRowMap = null,
+        private ?ChatGuestAuthorRepository $guests = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -169,7 +175,8 @@ final readonly class ChatPersonalData
             'edited_at'         => $message->getEditedAt()?->format(DATE_ATOM),
             'origin'            => $message->getOrigin(),
             'edited_origin'     => $message->getEditedOrigin(),
-        ], static fn (ChatMessage $message): bool => !$message->getDeletedAt() instanceof DateTimeImmutable && ChatUserReferences::same($message->getAuthor(), $user));
+            // 2.25 (spec 011): an imported message names its source (only on those rows).
+        ] + ($message->getImport() === null ? [] : ['imported' => $message->getImport()['source']]), static fn (ChatMessage $message): bool => !$message->getDeletedAt() instanceof DateTimeImmutable && ChatUserReferences::same($message->getAuthor(), $user));
         $settings = $this->settings->forUser($user);
         $now      = $this->clock->now();
         // 1.10: messages the user pinned (any author), oldest pin first.
@@ -367,6 +374,119 @@ final readonly class ChatPersonalData
         } while (count($ids) === self::EXPORT_BATCH);
 
         return $entries;
+    }
+
+    /**
+     * 2.25 (spec 011): a guest author's data: name, source, source id and the messages they wrote (text, time, channel).
+     * Null for an unknown uuid. The messages are read in pages of EXPORT_BATCH.
+     *
+     * @return array{display_name: string, source: string, external_id: string, erased: bool, messages: list<array{conversation_uuid: string, channel: string|null, text: string, sent_at: string, edited_at: string|null}>}|null
+     */
+    public function exportGuest(string $guestUuid): ?array
+    {
+        $guest = $this->guests?->findOneByUuid($guestUuid);
+        if (!$guest instanceof ChatGuestAuthor) {
+            return null;
+        }
+        $messages = [];
+        $after    = 0;
+        do {
+            /** @var list<ChatMessage> $page */
+            $page = $this->entityManager->createQueryBuilder()->select('m', 'c')->from(ChatMessage::class, 'm')->innerJoin('m.conversation', 'c')
+                ->where('m.guestAuthor = :g AND m.id > :after AND m.deletedAt IS NULL')->setParameter('g', $guest)->setParameter('after', $after)
+                ->orderBy('m.id', 'ASC')->setMaxResults(self::EXPORT_BATCH)->getQuery()->getResult();
+            $channels = $this->channelNames($page);
+            foreach ($page as $message) {
+                $after      = (int) $message->getId();
+                $messages[] = [
+                    'conversation_uuid' => $message->getConversation()->getUuid(),
+                    'channel'           => $channels[(int) $message->getConversation()->getId()] ?? null,
+                    'text'              => $message->getBody(),
+                    'sent_at'           => $message->getCreatedAt()->format(DATE_ATOM),
+                    'edited_at'         => $message->getEditedAt()?->format(DATE_ATOM),
+                ];
+                $this->entityManager->detach($message);
+            }
+        } while (count($page) === self::EXPORT_BATCH);
+
+        return [
+            'display_name' => $guest->getDisplayName(),
+            'source'       => $guest->getSource(),
+            'external_id'  => $guest->isErased() ? '' : $guest->getExternalId(),
+            'erased'       => $guest->isErased(),
+            'messages'     => $messages,
+        ];
+    }
+
+    /**
+     * 2.25 (spec 011): erases a guest author: their messages become text-less tombstones (shown as "Deleted user"),
+     * their link, card and revision rows go, the name is emptied and the source id replaced (the mapping to the source
+     * person is gone). The row stays, so threads and counts keep their shape. One unit of work;
+     * {@see ChatGuestErasedEvent} after it. False for an unknown uuid; erasing twice changes nothing more.
+     */
+    public function eraseGuest(string $guestUuid): bool
+    {
+        $guest = $this->guests?->findOneByUuid($guestUuid);
+        if (!$guest instanceof ChatGuestAuthor) {
+            return false;
+        }
+        $qb  = $this->entityManager->createQueryBuilder(...);
+        $ids = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($qb, $guest): array {
+            $guest = ChatKitWrites::attach($this->entityManager, $guest);
+            // Audit ZMP-L5: the import chunk locks the same row, so its messages are all in the list below (or the
+            // chunk, once this commits, sees the guest erased and writes nothing for it).
+            $this->guests?->lockRows([$guest]);
+            if ($guest->isErased()) {
+                return [];
+            }
+            $now = $this->clock->now();
+            /** @var list<int> $ids */
+            $ids = array_map(intval(...), $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.guestAuthor = :g AND m.deletedAt IS NULL')
+                ->setParameter('g', $guest)->getQuery()->getSingleColumnResult());
+            if ($ids !== []) {
+                $qb()->update(ChatMessage::class, 'm')
+                    ->set('m.body', ':empty')->set('m.bodyHtml', ':empty')->set('m.searchText', ':empty')->set('m.deletedAt', ':now')
+                    ->where('m.id IN (:ids)')
+                    ->setParameter('empty', '')->setParameter('now', $now)->setParameter('ids', $ids)
+                    ->getQuery()->execute();
+                foreach ([ChatMessageLink::class, ChatMessageUnfurl::class, ChatMessageRevision::class] as $class) {
+                    $qb()->delete($class, 'x')->where('IDENTITY(x.message) IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
+                }
+            }
+            $guest->erase($now);
+
+            return $ids;
+        });
+        ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessageLink::class, ChatMessageUnfurl::class, ChatMessageRevision::class]);
+        ChatKitManagedRows::refreshManaged($this->entityManager, ChatMessage::class);
+        $this->events?->dispatch(new ChatGuestErasedEvent($guestUuid, $ids));
+
+        return true;
+    }
+
+    /**
+     * The channel names of a page of messages, by conversation id (one query).
+     *
+     * @param list<ChatMessage> $messages
+     *
+     * @return array<int, string>
+     */
+    private function channelNames(array $messages): array
+    {
+        $ids = [];
+        foreach ($messages as $message) {
+            $ids[(int) $message->getConversation()->getId()] = true;
+        }
+        if ($ids === [] || !$this->channelRows instanceof ChatChannelRepository) {
+            return [];
+        }
+        $names = [];
+        foreach ($this->entityManager->createQueryBuilder()->select('IDENTITY(ch.conversation) AS c', 'ch.name')->from(ChatChannel::class, 'ch')
+            ->where('ch.conversation IN (:ids)')->setParameter('ids', array_keys($ids))->getQuery()->getArrayResult() as $row) {
+            $names[(int) $row['c']] = (string) $row['name'];
+        }
+
+        return $names;
     }
 
     /**
