@@ -45,7 +45,9 @@ interface ChatChannelsInterface
      * channels as channelsFor() (archived ones included) in a constant number of queries whatever their number: no
      * member count, no permissions, no per-channel query. The group source is asked once per scope of the person.
      * Host code only: like channelsFor() there is no client context filter — for a client bound to one context, keep
-     * the channels whose scope contextOf() maps to it.
+     * the channels whose scope contextOf() maps to it. 2.24: while a main request is current and the host's
+     * ChatWebContextResolverInterface answers a context for the person, only the channels of that context are listed
+     * (the web lists' filter); null lists every channel.
      *
      * @param ChatUserInterface $user The person
      *

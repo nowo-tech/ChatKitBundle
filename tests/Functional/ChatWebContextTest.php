@@ -1,0 +1,252 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Tests\Functional;
+
+use DateTimeImmutable;
+use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Enum\ChatChannelRole;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Model\ChatChannel;
+use Nowo\ChatKitBundle\Model\ChatChannelRef;
+use Nowo\ChatKitBundle\Model\ChatSidebarItem;
+use Nowo\ChatKitBundle\Model\ChatSidebarSection;
+use Nowo\ChatKitBundle\Service\ChatService;
+use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestSidebarProvider;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestWebContextResolver;
+use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
+use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\HttpFoundation\Request;
+
+use function array_column;
+use function array_map;
+use function array_replace_recursive;
+use function assert;
+use function is_array;
+use function json_decode;
+use function sort;
+
+use const JSON_THROW_ON_ERROR;
+
+/**
+ * 2.24 (spec 305): the host's web context (ChatWebContextResolverInterface) narrows the web lists — conversation list,
+ * page, sidebar rows, Explore and channelRefsFor() — by the client API's rule: a ChatKit-owned channel by the context
+ * of its scope (TestChannelPolicy: `org:acme`), every other conversation by the context policy's includes()
+ * (TestClientContextPolicy: the host channel in `org:acme` only, direct conversations everywhere). Access is unchanged.
+ */
+final class ChatWebContextTest extends ChannelTestCase
+{
+    use ClientApiCalls;
+
+    private KernelBrowser $client;
+
+    private TestUser $ana;
+
+    private TestUser $bea;
+
+    private ChatConversation $direct;
+
+    private ChatConversation $owned;
+
+    private ChatConversation $hosted;
+
+    protected function chatKitConfig(): array
+    {
+        return array_replace_recursive(self::channelsConfig(), self::clientApiConfig(['client_api' => ['web_context_resolver' => TestWebContextResolver::class]]));
+    }
+
+    protected function sidebarProviders(): bool
+    {
+        return true;
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $client = $this->kernel->getContainer()->get('test.client');
+        assert($client instanceof KernelBrowser);
+        $client->disableReboot();
+        $this->client = $client;
+        $this->ana    = $this->user('Ana');
+        $this->bea    = $this->user('Bea');
+        $service      = $this->get(ChatService::class);
+        $this->owned  = $this->createChannel($this->ana, 'Zebra room', ChatChannelVisibility::Public, [$this->bea->getChatPublicId() => ChatChannelRole::Member])->getConversation();
+        $this->direct = $service->openDirect($this->ana, $this->bea);
+        $this->hosted = $service->channelConversation($this->ana, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        foreach ([$this->direct, $this->owned, $this->hosted] as $conversation) {
+            $service->send($this->bea, $conversation, 'Hola');
+        }
+        $this->client->loginUser($this->ana);
+    }
+
+    public function testWithoutAContextEveryConversationIsListedAndHiddenUnreadIsNull(): void
+    {
+        $list = $this->getJson('/chat/api/conversations');
+
+        self::assertSame($this->uuids($this->direct, $this->owned, $this->hosted), $this->sorted(array_column($list['conversations'], 'uuid')));
+        self::assertSame(3, $list['unreadTotal']);
+        self::assertNull($list['hiddenUnread']);
+        self::assertSame(1, $this->resolver()->calls, 'asked once for the request');
+    }
+
+    public function testAContextNarrowsTheConversationListAndCountsWhatItHides(): void
+    {
+        $this->resolver()->key = 'personal';
+
+        $list = $this->getJson('/chat/api/conversations');
+        self::assertSame([$this->direct->getUuid()], array_column($list['conversations'], 'uuid'), 'direct conversations belong to every context');
+        self::assertSame(1, $list['unreadTotal'], 'only the listed conversations');
+        self::assertSame(2, $list['hiddenUnread'], 'the two channels of org:acme');
+        self::assertSame(1, $this->resolver()->calls, 'one answer per request, kept on the request');
+
+        $this->resolver()->key = 'org:acme';
+        $list                  = $this->getJson('/chat/api/conversations');
+        self::assertSame($this->uuids($this->direct, $this->owned, $this->hosted), $this->sorted(array_column($list['conversations'], 'uuid')));
+        self::assertSame(3, $list['unreadTotal']);
+        self::assertSame(0, $list['hiddenUnread']);
+        self::assertSame(2, $this->resolver()->calls, 'a new request asks again');
+    }
+
+    public function testAMutedHiddenConversationIsNotCounted(): void
+    {
+        $this->get(ChatService::class)->mute($this->ana, $this->hosted, new DateTimeImmutable('+1 day'));
+        $this->resolver()->key = 'personal';
+
+        self::assertSame(1, $this->getJson('/chat/api/conversations')['hiddenUnread']);
+    }
+
+    public function testAHiddenConversationStillOpensByUrl(): void
+    {
+        $this->resolver()->key = 'personal';
+
+        $this->client->request(Request::METHOD_GET, '/chat/api/conversations/' . $this->owned->getUuid());
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        $this->client->request(Request::METHOD_GET, '/chat/api/conversations/' . $this->owned->getUuid() . '/messages');
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        $this->client->request(Request::METHOD_GET, '/chat/' . $this->owned->getUuid());
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+    }
+
+    public function testThePageListIsNarrowedToo(): void
+    {
+        $this->client->request(Request::METHOD_GET, '/chat/');
+        self::assertStringContainsString('Zebra room', (string) $this->client->getResponse()->getContent());
+
+        $this->resolver()->key = 'personal';
+        $this->client->request(Request::METHOD_GET, '/chat/');
+        self::assertSame(200, $this->client->getResponse()->getStatusCode());
+        self::assertStringNotContainsString('Zebra room', (string) $this->client->getResponse()->getContent());
+    }
+
+    public function testExploreListsTheChannelsOfTheContextOnly(): void
+    {
+        $this->resolver()->key = 'personal';
+        self::assertSame([], $this->getJson('/chat/api/channels')['channels']);
+
+        $this->resolver()->key = 'org:acme';
+        self::assertSame(['Zebra room'], array_column($this->getJson('/chat/api/channels')['channels'], 'name'));
+
+        $this->resolver()->key = null;
+        self::assertSame(['Zebra room'], array_column($this->getJson('/chat/api/channels')['channels'], 'name'));
+    }
+
+    public function testTheSidebarLeavesOutRowsOfOtherContextsAndChannelRefsFollowTheRequest(): void
+    {
+        $channels                                     = $this->get(ChatChannelsInterface::class);
+        $direct                                       = $this->direct->getUuid();
+        $hosted                                       = $this->hosted->getUuid();
+        $ana                                          = $this->ana;
+        $this->get(TestSidebarProvider::class)->build = static fn (): iterable => [
+            new ChatSidebarSection('channels', 'Channels', items: array_map(
+                static fn (ChatChannelRef $ref): ChatSidebarItem => new ChatSidebarItem($ref->uuid, $ref->name, conversationUuid: $ref->conversationUuid, unread: $ref->unread),
+                $channels->channelRefsFor($ana),
+            )),
+            new ChatSidebarSection('more', 'More', items: [
+                new ChatSidebarItem('dm', 'Bea', conversationUuid: $direct),
+                new ChatSidebarItem('project', 'Acme', conversationUuid: $hosted),
+                new ChatSidebarItem('docs', 'Docs', url: '/docs'),
+            ]),
+        ];
+
+        $sidebar = $this->getJson('/chat/api/sidebar');
+        self::assertSame(['Zebra room'], array_column($sidebar['sections'][0]['items'], 'label'));
+        self::assertSame(['Bea', 'Acme', 'Docs'], array_column($sidebar['sections'][1]['items'], 'label'));
+        self::assertNull($sidebar['hiddenUnread']);
+
+        $this->resolver()->key = 'personal';
+        $sidebar               = $this->getJson('/chat/api/sidebar');
+        self::assertSame([], $sidebar['sections'][0]['items'], 'channelRefsFor() answers the context of the request');
+        self::assertSame(['Bea', 'Docs'], array_column($sidebar['sections'][1]['items'], 'label'), 'link rows stay');
+        self::assertSame(1, $sidebar['hiddenUnread'], 'the host channel row; the owned channel never reached the section');
+
+        // Outside a request there is no context: host code sees every channel.
+        self::assertCount(1, $channels->channelRefsFor($this->ana));
+    }
+
+    public function testCloseAllReadClosesOnlyTheListedConversations(): void
+    {
+        $service = $this->get(ChatService::class);
+        foreach ([$this->direct, $this->owned, $this->hosted] as $conversation) {
+            $service->markRead($this->ana, $conversation, (int) $service->send($this->ana, $conversation, 'Visto')->getId());
+        }
+        $crawler = $this->client->request(Request::METHOD_GET, '/page');
+        /** @var array{csrf: string} $config */
+        $config                = json_decode((string) $crawler->filter('[data-nowo-chat-config]')->attr('data-nowo-chat-config'), true, 512, JSON_THROW_ON_ERROR);
+        $this->resolver()->key = 'personal';
+
+        $this->client->request(Request::METHOD_POST, '/chat/api/conversations/archive-read', server: ['HTTP_X_CSRF_TOKEN' => $config['csrf'], 'CONTENT_TYPE' => 'application/json']);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        self::assertSame(['archived' => 1], json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR));
+
+        $this->resolver()->key = null;
+        self::assertSame($this->uuids($this->owned, $this->hosted), $this->sorted(array_column($this->getJson('/chat/api/conversations')['conversations'], 'uuid')));
+    }
+
+    private function resolver(): TestWebContextResolver
+    {
+        return $this->get(TestWebContextResolver::class);
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function getJson(string $url): array
+    {
+        $this->client->request(Request::METHOD_GET, $url);
+        self::assertSame(200, $this->client->getResponse()->getStatusCode(), (string) $this->client->getResponse()->getContent());
+        $data = json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR);
+        assert(is_array($data));
+
+        /* @var array<string, mixed> $data */
+        return $data;
+    }
+
+    /**
+     * @return list<string>
+     */
+    private function uuids(ChatConversation ...$conversations): array
+    {
+        return $this->sorted(array_map(static fn (ChatConversation $conversation): string => $conversation->getUuid(), $conversations));
+    }
+
+    /**
+     * @param array<mixed> $uuids
+     *
+     * @return list<string>
+     */
+    private function sorted(array $uuids): array
+    {
+        $list = [];
+        foreach ($uuids as $uuid) {
+            $list[] = (string) $uuid;
+        }
+        sort($list);
+
+        return $list;
+    }
+}

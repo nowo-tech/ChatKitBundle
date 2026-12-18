@@ -8,6 +8,7 @@ use InvalidArgumentException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\DependencyInjection\Configuration;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -72,6 +73,7 @@ final class ChatPageController extends AbstractController
      * @param ChatMessageActions|null $menu 1.35: the Saved list (`message_menu.save`); null: no Saved page
      * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
      * @param ChatChannels|null $ownedChannels 2.19.1 (audit ZKF-L7): the `channel` block of ChatKit-owned channels
+     * @param ChatWebContext|null $webContext 2.24: the host's context narrows the conversation list
      */
     public function __construct(
         private readonly ChatServiceInterface $chat,
@@ -103,6 +105,7 @@ final class ChatPageController extends AbstractController
         private readonly ?ChatAttachmentViews $attachmentViews = null,
         private readonly ?ChatChannelConversations $channelConversations = null,
         private readonly ?ChatChannels $ownedChannels = null,
+        private readonly ?ChatWebContext $webContext = null,
     ) {
     }
 
@@ -266,6 +269,11 @@ final class ChatPageController extends AbstractController
             $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), self::LIST_LIMIT),
             fn (ChatConversation $conversation): bool => $this->access->canView($conversation, $user),
         ));
+        // 2.24: the host's context (ChatWebContextResolverInterface) narrows the list (a conversation opened by URL still opens).
+        $context = $this->webContext?->keyFor($user);
+        if ($context !== null) {
+            $list = $this->webContext->split($user, $context, $list)[0];
+        }
         $ids = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
         // 1.10: conversations the viewer closed are listed apart (`?archived=1`); the open one always shows.
         $closed = [];

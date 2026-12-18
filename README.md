@@ -41,6 +41,7 @@ This bundle is **FrankenPHP worker mode friendly**, including worker mode with t
 - **Realtime** through **Mercure** (FrankenPHP's built-in hub or standalone) with private per-user topics — polling fallback when it is off
 - **Presence** (online dot, reciprocal opt-out), **typing** indicator and **read receipts** (✓✓ / "Seen by")
 - **Edit and delete** your own messages within 15 minutes ("You deleted this message" tombstone; nobody deletes someone else's), **relative times** today with the exact time on hover, **emoji reactions**, **buzz**, configurable **sounds**, **emoji picker**, light **Markdown** (sanitised on the server)
+- **Host contexts** (2.24, optional): the web lists (sidebar, conversation list, Explore) narrowed to the account or workspace the person chose in your header, through the client API's context policy ([usage](docs/USAGE.md#chatwebcontextresolverinterface-optional-224))
 - **Support inbox page data**, "report a problem" links with context (`data-nowo-chat-open`), moderation events
 - **Full-page chat** (`/chat/`) that also works without JavaScript; "open in a page" from every window
 - **Message search** (1.37, opt-in): database full-text search (MySQL / MariaDB FULLTEXT, PostgreSQL `tsvector`) filtered in SQL to the messages each viewer may read, a no-JavaScript search page, a JSON endpoint and an optional Ctrl/⌘+K palette group through `nowo-tech/search-kit-bundle` ([usage](docs/USAGE.md#message-search-137))

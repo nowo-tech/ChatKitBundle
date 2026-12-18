@@ -179,6 +179,7 @@ final class ChatKitSettings
         'channels.discovery_source'                        => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.discovery_source', 'env' => null],
         'channels.max_rules_per_request'                   => ['type' => 'int', 'default' => 50, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.channels.max_rules_per_request', 'env' => null],
         'client_api.context_policy'                        => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.context_policy', 'env' => null],
+        'client_api.web_context_resolver'                  => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.web_context_resolver', 'env' => null],
         'client_api.token_revoker'                         => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.token_revoker', 'env' => null],
         'client_api.writes'                                => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.writes', 'env' => null],
         'client_api.prefix'                                => ['type' => 'string', 'default' => '/api', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.prefix', 'env' => null],
