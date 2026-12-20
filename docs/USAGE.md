@@ -388,6 +388,14 @@ document.addEventListener('nowo-chat:web-context-switch', (event) => {
 Override the four `chat.web_context_*` keys in your `translations/NowoChatKitBundle.<locale>.yaml` to change the
 wording (for example "organisations" instead of "accounts").
 
+The dock receives its strings untranslated and fills `%count%` itself. Since 2.27 it also reads Symfony choice strings
+for every key it shows with a count (the `chat.web_context_hidden_unread*` keys, `chat.unread` …):
+`"%count% unread in another account|%count% unread in other accounts"` shows the first form for 1 and the second one
+otherwise; explicit forms `{0}`, `{1,2}`, `[2,4]`, `]4,Inf[`, `[-Inf,0[` are tried first, in order, and `||` is a
+literal pipe. The browser does not apply the locale's plural rules: two standard forms always mean "1" and "not 1"
+(so French `0` takes the second form; add an explicit `{0}` form for it). Strings rendered on the server use Symfony's
+own translator as usual.
+
 ### `ChatDigestSenderInterface` (optional)
 
 ```php

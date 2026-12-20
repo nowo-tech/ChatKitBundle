@@ -1,7 +1,54 @@
 /** text helpers for the chat dock (i18n interpolation, times, day separators). */
 
+/** An explicit form of a choice string: `{0}`, `{1,2}`, `[1,19]`, `]1,Inf[`, `[-Inf,0]` … then its text. */
+const INTERVAL = /^\s*(?:\{\s*(-?\d+(?:\s*,\s*-?\d+)*)\s*\}|([[\]])\s*(-Inf|-?\d+)\s*,\s*(\+?Inf|-?\d+)\s*([[\]]))\s*([\s\S]*)$/;
+
 /**
- * Translation lookup with `%name%` placeholders.
+ * Whether a number is in an explicit form's set or interval.
+ *
+ * @param match The INTERVAL match.
+ * @param count The number.
+ * @returns True when the form applies.
+ */
+function inInterval(match: RegExpExecArray, count: number): boolean {
+  if (match[1] !== undefined) {
+    return match[1].split(',').some((value) => Number(value) === count);
+  }
+  const low = match[3] === '-Inf' ? -Infinity : Number(match[3]);
+  const high = /Inf$/.test(match[4] as string) ? Infinity : Number(match[4]);
+  return (match[2] === '[' ? count >= low : count > low) && (match[5] === ']' ? count <= high : count < high);
+}
+
+/**
+ * 2.27: a Symfony choice string (`one|many`, with optional `{0}`, `{1,2}`, `[a,b]` / `]a,Inf[` forms) for a count.
+ * The dock receives the strings untranslated, so it picks the form itself: the first explicit form that holds the
+ * count, else the standard forms — the first one for 1, the second one otherwise (`||` is a literal pipe).
+ *
+ * @param text The string.
+ * @param count The count.
+ * @returns The form for the count (the string itself without a pipe).
+ */
+export function choose(text: string, count: number): string {
+  const parts = text.match(/(?:\|\||[^|])+/g) ?? [text];
+  if (parts.length < 2) {
+    return text.split('||').join('|');
+  }
+  const standard: string[] = [];
+  for (const part of parts) {
+    const match = INTERVAL.exec(part);
+    if (match === null) {
+      standard.push(part.trim());
+    } else if (inInterval(match, count)) {
+      return (match[6] as string).split('||').join('|');
+    }
+  }
+  const form = standard[count === 1 ? 0 : Math.min(1, standard.length - 1)] ?? (parts[parts.length - 1] as string).replace(INTERVAL, '$6');
+  return form.split('||').join('|');
+}
+
+/**
+ * Translation lookup with `%name%` placeholders. 2.27: with a `count` parameter, a Symfony choice string (`|`) is
+ * reduced to its form for that count first (choose()).
  *
  * @param i18n Translated strings.
  * @param key Message key (returned as is when missing).
@@ -10,6 +57,9 @@
  */
 export function t(i18n: Record<string, string>, key: string, params: Record<string, string | number> = {}): string {
   let text = i18n[key] ?? key;
+  if (typeof params.count === 'number' && text.includes('|')) {
+    text = choose(text, params.count);
+  }
   for (const [name, value] of Object.entries(params)) {
     text = text.split(`%${name}%`).join(String(value));
   }

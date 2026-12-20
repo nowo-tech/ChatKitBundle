@@ -393,6 +393,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   conversation opened by link belongs to (`null` inside the current context or in none of the person's contexts),
   computed after the usual access check. The window header shows "This conversation is in <name>." with the same
   button; the full page `/chat/{uuid}` shows the notice in its server-rendered header.
+- **Choice strings in the dock.** The dock reads Symfony choice strings (`one|many`, plus `{0}`, `{1,2}`, `[a,b]`,
+  `]a,Inf[` forms) for the keys it shows with a count, so a host can override `chat.web_context_hidden_unread*` or
+  `chat.unread` with a pipe form. Standard forms mean "1" and "not 1" in the browser (no locale plural rules).
 - Without a web context (no resolver, or it answers `null`) the answers, the dock and the page are unchanged.
 
 ## [2.26.1] - 2026-12-20
