@@ -358,15 +358,19 @@ describe('2.26 sidebar hooks in the dock', () => {
     sheet.querySelector<HTMLButtonElement>('[data-part="filter-sheet-close"]')?.click();
     expect(sheet.hasAttribute('open')).toBe(false);
     expect(sheet.contains(select)).toBe(false);
-    expect(document.activeElement).toBe(toggle);
 
     toggle.click();
     sheet.getBoundingClientRect = () => ({ left: 0, right: 100, top: 100, bottom: 200, width: 100, height: 100, x: 0, y: 100, toJSON: () => ({}) });
-    sheet.querySelector('h2')?.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }));
+    const press = (type: string, x: number, y: number): boolean => sheet.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: x, clientY: y }));
+    // A drag that starts inside and ends outside, or a press inside, keeps it open.
+    press('pointerdown', 50, 150);
+    press('pointerup', 5, 5);
     expect(sheet.hasAttribute('open')).toBe(true);
-    sheet.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 50, clientY: 150 }));
+    press('pointerdown', 5, 5);
+    press('pointerup', 50, 150);
     expect(sheet.hasAttribute('open')).toBe(true);
-    sheet.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }));
+    press('pointerdown', 5, 5);
+    press('pointerup', 5, 5);
     expect(sheet.hasAttribute('open')).toBe(false);
 
     // Closed ("archived") loads the closed conversations.

@@ -93,20 +93,19 @@ export class FilterSelect {
     });
     this.toggle.addEventListener('click', () => this.open());
     close.addEventListener('click', () => closeDialog(this.dialog));
-    this.dialog.addEventListener('close', () => {
-      this.panel.append(this.fields);
-      if (this.toggle.isConnected) {
-        this.toggle.focus();
-      }
-    });
+    // MWG dialog: the browser gives the focus back to the toggle that opened the modal (no code for it).
+    this.dialog.addEventListener('close', () => this.panel.append(this.fields));
     if (!hasClosedBy()) {
-      // MWG light dismiss fallback: a click on the backdrop (outside the sheet's box) closes it.
-      this.dialog.addEventListener('click', (event) => {
-        if (event.target !== this.dialog) {
-          return;
-        }
+      // MWG light dismiss fallback: a press and a release both outside the sheet's box (the backdrop) close it; the
+      // pointer position, not the target, so the sheet's own padding never closes it.
+      const outside = (event: MouseEvent): boolean => {
         const box = this.dialog.getBoundingClientRect();
-        if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) {
+        return event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom;
+      };
+      let pressedOutside = false;
+      this.dialog.addEventListener('pointerdown', (event) => (pressedOutside = outside(event)));
+      this.dialog.addEventListener('pointerup', (event) => {
+        if (pressedOutside && outside(event)) {
           closeDialog(this.dialog);
         }
       });
