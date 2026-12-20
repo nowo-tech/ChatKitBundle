@@ -72,6 +72,75 @@ const part = (root: ParentNode, name: string): HTMLElement => {
   return element;
 };
 
+describe('2.26 Explore filter bar and New group', () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  const row = (over: Partial<ExploreChannel> = {}): ExploreChannel => ({ key: 'k', name: 'design', description: null, membersCount: 2, joined: false, canJoin: true, uuid: 'ch', conversationUuid: 'c', visibility: 'public', archived: false, ...over });
+
+  it('filters by account and archived, clears, pages of 25, icon-only buttons', async () => {
+    const urls: string[] = [];
+    const read = vi.fn(async (url: string): Promise<unknown> => {
+      urls.push(url);
+      return url.includes('facets=1') ? { channels: [row()], nextCursor: 'n', scopes: [{ key: 'org:acme', label: 'Acme' }, { key: 'org:beta', label: 'Beta' }] } : { channels: [row({ key: 'k2', name: 'ops' })], nextCursor: null };
+    });
+    const icon = vi.fn((_name: string, _size?: number): Element => document.createElementNS('http://www.w3.org/2000/svg', 'svg'));
+    const host: ChannelsHost = { api: { channelRead: read as never, channelWrite: vi.fn() as never }, endpoints, i18n: { ...i18n, channel_explore_all_accounts: 'All accounts', channel_explore_filter: 'Filter', channel_explore_clear: 'Clear' }, icon };
+    const dialog = openExploreChannels(host, null, vi.fn(), { filterBar: true, filterIcon: 'funnel', clearIcon: 'x' });
+    expect(dialog.classList.contains('nowo-chat-dialog--wide')).toBe(true);
+    await vi.waitFor(() => expect(dialog.querySelectorAll('[data-part="channel-explore-row"]')).toHaveLength(1));
+    expect(urls[0]).toBe('/api/channels?archived=0&limit=25&facets=1');
+    expect(icon).toHaveBeenCalledWith('funnel', 16);
+    expect(icon).toHaveBeenCalledWith('x', 16);
+    const account = part(dialog, 'channel-explore-account') as HTMLSelectElement;
+    expect(part(dialog, 'channel-explore-account-field').hidden).toBe(false);
+    expect([...account.options].map((option) => option.textContent)).toEqual(['All accounts', 'Acme', 'Beta']);
+    expect(part(dialog, 'channel-explore-filter').getAttribute('aria-label')).toBe('Filter');
+    expect(part(dialog, 'channel-explore-clear').getAttribute('aria-label')).toBe('Clear');
+
+    // The next page sends no facets again.
+    part(dialog, 'channel-explore-more').click();
+    await vi.waitFor(() => expect(urls).toHaveLength(2));
+    expect(urls[1]).toBe('/api/channels?cursor=n&archived=0&limit=25');
+
+    account.value = 'org:beta';
+    account.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(urls).toHaveLength(3));
+    expect(urls[2]).toBe('/api/channels?scope=org%3Abeta&archived=0&limit=25');
+    const archived = part(dialog, 'channel-explore-archived') as HTMLInputElement;
+    archived.checked = true;
+    archived.dispatchEvent(new Event('change'));
+    await vi.waitFor(() => expect(urls).toHaveLength(4));
+    expect(urls[3]).toContain('archived=1');
+    (part(dialog, 'channel-explore-search') as HTMLInputElement).value = 'ops';
+    part(dialog, 'channel-explore-filters').dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(urls).toHaveLength(5));
+    expect(urls[4]).toBe('/api/channels?q=ops&scope=org%3Abeta&archived=1&limit=25');
+    part(dialog, 'channel-explore-clear').click();
+    await vi.waitFor(() => expect(urls).toHaveLength(6));
+    expect(urls[5]).toBe('/api/channels?archived=0&limit=25');
+    expect(document.activeElement).toBe(part(dialog, 'channel-explore-search'));
+  });
+
+  it('hides the Account select with one scope and falls back to glyphs without icons', async () => {
+    const read = vi.fn(async (): Promise<unknown> => ({ channels: [], nextCursor: null, scopes: [{ key: 'org:acme', label: 'Acme' }] }));
+    const dialog = openExploreChannels({ api: { channelRead: read as never, channelWrite: vi.fn() as never }, endpoints, i18n }, null, vi.fn(), { filterBar: true });
+    await vi.waitFor(() => expect(read).toHaveBeenCalled());
+    await vi.waitFor(() => expect(part(dialog, 'channel-explore-account-field').hidden).toBe(true));
+    expect(part(dialog, 'channel-explore-filter').textContent).toBe('⏎');
+    expect(part(dialog, 'channel-explore-clear').textContent).toBe('×');
+  });
+
+  it('New group starts private with its own title', async () => {
+    const { host } = fakeHost();
+    const dialog = await openCreateChannelDialog(host, null, vi.fn(), { group: true });
+    expect(dialog.querySelector('h2')?.textContent).toBe('channel_new_group');
+    expect((part(dialog, 'channel-private') as HTMLInputElement).checked).toBe(true);
+  });
+});
+
 describe('ChatKit-owned channels (2.19)', () => {
   afterEach(() => {
     document.body.replaceChildren();

@@ -1,6 +1,6 @@
 /** Chat JSON API client. Every call stays on the page (fetch) — nothing navigates or reloads. */
 import { clearChatStorage } from './state';
-import type { AttachmentPreview, AttachmentStub, CardActionOption, CardActionTarget, LinkUnfurl, SharedFilesPage, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadSummary } from './types';
+import type { AttachmentPreview, AttachmentStub, CardActionOption, CardActionTarget, LinkUnfurl, SharedFilesPage, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SidebarState, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadSummary } from './types';
 
 /** Error of a chat API call that answered with a non-2xx status (the HTTP status and the JSON `error` code). */
 export class ChatApiError extends Error {
@@ -96,11 +96,34 @@ export class ChatApi {
    * @returns The sections, ordered by position (none without an endpoint).
    */
   async sidebar(): Promise<SidebarSection[]> {
+    return (await this.sidebarAnswer()).sections;
+  }
+
+  /**
+   * 2.26: the whole sidebar answer — the sections and, with `state_storage: person`, the person's stored state.
+   *
+   * @returns The sections (none without an endpoint) and the state when the server sent one.
+   */
+  async sidebarAnswer(): Promise<{ sections: SidebarSection[]; state?: SidebarState }> {
     const endpoint = this.config.sidebar?.endpoint ?? null;
     if (endpoint === null) {
-      return [];
+      return { sections: [] };
     }
-    return (await this.get<{ sections: SidebarSection[] }>(endpoint)).sections;
+    return this.get<{ sections: SidebarSection[]; state?: SidebarState }>(endpoint);
+  }
+
+  /**
+   * 2.26 (`state_storage: person`): stores the folds sent (merged over the stored ones) and the Recent / Unread choice.
+   *
+   * @param changed The keys that changed, and the mode when it changed.
+   * @returns The stored state.
+   */
+  async saveSidebarState(changed: Partial<SidebarState>): Promise<SidebarState> {
+    const endpoint = this.config.sidebar?.stateEndpoint;
+    if (endpoint === undefined) {
+      throw new ChatApiError(404, 'not_found');
+    }
+    return (await this.request<{ state: SidebarState }>('PATCH', endpoint, changed)).state;
   }
 
   /**

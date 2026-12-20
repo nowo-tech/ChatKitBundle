@@ -6,7 +6,9 @@
  */
 import { closeWithEffect, finishClosing } from './motion';
 import { ChatApi, channelDeniedReason } from './api';
-import { openCreateChannelDialog, openExploreChannels } from './channels';
+import { type CreateChannelOptions, openCreateChannelDialog, openExploreChannels } from './channels';
+import { emptyStateBlock } from './empty-state';
+import { FilterSelect, type ListFilter } from './list-filter';
 import { h, setBadge } from './dom';
 import { listTimeLabel, t } from './format';
 import { ChatRealtime } from './realtime';
@@ -18,7 +20,7 @@ import { ChatSidebarView } from './sidebar';
 import { loadContextMenuRuntime, takeMessageFromUrl } from './message-menu';
 import { part, Templates, text } from './templates';
 import { isMuted, plain, ThreadView, type ThreadHost } from './thread';
-import type { ChatConfig, ChatMessage, ChatPrefs, Contact, ConversationSummary, LinkPreview, MessageIdsEvent, PeerStatus, RealtimeEvent, SoundName, SupportContext } from './types';
+import type { BuiltInAction, ChatConfig, ChatMessage, ChatPrefs, Contact, ConversationSummary, LinkPreview, MessageIdsEvent, PeerStatus, RealtimeEvent, SoundName, SupportContext } from './types';
 
 /**
  * 2.4: whether a realtime event names a message by its ids only (`realtime_events: ids`).
@@ -30,7 +32,8 @@ function isIdsEvent(event: RealtimeEvent): event is MessageIdsEvent {
   return (event.type === 'message' || event.type === 'message_updated') && !('message' in event && event.message !== undefined);
 }
 
-type Filter = 'all' | 'unread' | 'channel' | 'support' | 'archived';
+/** 2.26: `mentions` (the select filter's Mentions). */
+type Filter = ListFilter;
 
 /** Options of a dock (1.13). */
 export interface ChatDockOptions {
@@ -170,6 +173,10 @@ export class ChatDock implements ThreadHost {
   private readonly sidebar: ChatSidebarView | null;
   /** 1.25: the sidebar action that opened the dialog last (its focus comes back after the sidebar reloads). */
   private sidebarOpener: string | null = null;
+  /** 2.26 (`web_ui.list.filter_control: select`): the select filter and its phone sheet, or null for the chips. */
+  private readonly filterSelect: FilterSelect | null;
+  /** 2.26 (`state_storage: person`): sidebar state writes on their way (a reload keeps the local view meanwhile). */
+  private stateWrites = 0;
 
   /**
    * Builds the dock markup from the templates and binds its events (call start() to load and connect).
@@ -216,6 +223,7 @@ export class ChatDock implements ThreadHost {
     this.statusMenu = this.buildStatusMenu();
     this.page = options.page === undefined || options.page === null ? null : this.attachPage(options.page);
     this.sidebar = this.buildSidebar();
+    this.filterSelect = this.buildFilterSelect();
     this.bind();
     this.store.subscribe((event) => this.onSync(event));
   }
@@ -268,7 +276,102 @@ export class ChatDock implements ThreadHost {
       archive: (summary) => void this.setArchived(summary, true),
       // 1.26: the rows show the last message as the 1.24 list does.
       preview: (summary) => this.previewOf(summary),
+      // 2.26: built-in actions and the person's stored folds.
+      builtIn: (kind, opener) => this.runBuiltIn(kind, opener),
+      persistState: (_state, changed) => {
+        this.stateWrites += 1;
+        void this.api
+          .saveSidebarState(changed)
+          .catch(() => undefined)
+          .finally(() => (this.stateWrites -= 1));
+      },
     });
+  }
+
+  /**
+   * 2.26 (`web_ui.list.filter_control: select`): the select filter replaces the chips, and the search gets its own label.
+   *
+   * @returns The select filter, or null for the chips.
+   */
+  private buildFilterSelect(): FilterSelect | null {
+    const settings = this.config.list;
+    if (settings?.filterControl !== 'select') {
+      return null;
+    }
+    const i18n = this.config.i18n;
+    const select = new FilterSelect(this.filters, {
+      i18n,
+      settings,
+      icon: (name, size) => this.templates.icon(name, size),
+      change: (filter) => this.pickFilter(filter),
+    });
+    if (this.searchInput.id === '') {
+      this.searchInput.id = `nowo-chat-search-${Date.now()}`;
+    }
+    this.searchInput.removeAttribute('aria-label');
+    const label = h('label', { class: 'nowo-chat-search__label', for: this.searchInput.id, text: t(i18n, 'search_label') });
+    (this.searchInput.closest('.nowo-chat-search-wrap') ?? this.searchInput).before(label);
+    select.set(this.filter);
+    return select;
+  }
+
+  /**
+   * 2.26: a built-in action of the sidebar or of the empty state.
+   *
+   * @param kind The action.
+   * @param opener Focused again when its dialog closes.
+   */
+  private runBuiltIn(kind: BuiltInAction, opener: HTMLElement): void {
+    if (kind === 'new_message') {
+      this.openPicker();
+    } else if (kind === 'explore_channels') {
+      this.exploreChannels(opener, true);
+    } else {
+      this.createChannel(opener, { group: kind === 'new_group' }, true);
+    }
+  }
+
+  /**
+   * After a join or a create: the channel opens; from a built-in action the sidebar reloads and the focus lands on the
+   * new row (2.25 header buttons: the composer, as before).
+   *
+   * @param conversationUuid The channel's conversation.
+   * @param builtIn Whether a built-in action started it.
+   */
+  private afterChannel(conversationUuid: string, builtIn: boolean): void {
+    if (!builtIn) {
+      void this.api.conversation(conversationUuid).then((summary) => this.open(summary, true, true)).catch(() => undefined);
+      void this.refreshList();
+      return;
+    }
+    void this.api
+      .conversation(conversationUuid)
+      .then((summary) => this.open(summary, false, true))
+      .catch(() => undefined)
+      .then(() => this.refreshList())
+      .then(() => {
+        if (this.sidebar !== null && this.sidebar.focusConversation(this.listEl, conversationUuid)) {
+          return;
+        }
+        this.listEl.querySelector<HTMLElement>(`[data-uuid="${CSS.escape(conversationUuid)}"]`)?.focus();
+      });
+  }
+
+  /**
+   * 2.26: the select (or a chip) picked a filter.
+   *
+   * @param filter The filter.
+   */
+  private pickFilter(filter: Filter): void {
+    this.setFilter(filter);
+    if (this.filter === 'archived') {
+      void this.loadArchived();
+    }
+    if (this.page !== null) {
+      // Page mode: the address follows the "Closed" filter (`?archived=1`) without a new history entry.
+      this.selectPage(this.page.active, 'replace');
+    }
+    this.renderList();
   }
 
   /**
@@ -284,7 +387,8 @@ export class ChatDock implements ThreadHost {
     const list = h('div', { class: 'nowo-chat-pagemode__list' });
     const thread = h('div', { class: 'nowo-chat-pagemode__thread' });
     const app = h('div', { class: 'nowo-chat-pagemode', 'data-testid': 'nowo-chat-page-mode' }, list, thread);
-    const empty = h('p', { class: 'nowo-chat-pagemode__empty', text: t(i18n, 'page_select') });
+    // 2.26 (`web_ui.page.empty_state`): a block with a picture, a title, a line and actions instead of the sentence.
+    const empty = this.config.emptyState === undefined ? h('p', { class: 'nowo-chat-pagemode__empty', text: t(i18n, 'page_select') }) : h('div', { class: 'nowo-chat-pagemode__empty nowo-chat-pagemode__empty--state' });
     thread.append(empty);
     // The panel keeps its header (status, new message), search, filters, list and people picker; the launcher, the
     // tuck and close buttons belong to the floating dock.
@@ -370,7 +474,16 @@ export class ChatDock implements ThreadHost {
     // A conversation on its way (deep link before the list loads): "Loading", not "Pick a conversation".
     // 1.25 (`openRecent`): with nothing to open, the empty state of a viewer without conversations.
     const none = this.config.openRecent === true && this.listLoaded && this.conversations.size === 0;
-    page.empty.textContent = t(this.config.i18n, page.active !== null ? 'loading' : none ? 'empty_title' : 'page_select');
+    const settings = this.config.emptyState;
+    if (settings !== undefined && page.active === null) {
+      if (page.empty.dataset.state !== 'empty') {
+        page.empty.dataset.state = 'empty';
+        page.empty.replaceChildren(emptyStateBlock(settings, (kind, opener) => this.runBuiltIn(kind, opener), (name, size) => this.templates.icon(name, size)));
+      }
+    } else {
+      delete page.empty.dataset.state;
+      page.empty.textContent = t(this.config.i18n, page.active !== null ? 'loading' : none ? 'empty_title' : 'page_select');
+    }
     if (page.thread.firstElementChild !== shown) {
       page.thread.replaceChildren(shown);
     }
@@ -1006,6 +1119,9 @@ export class ChatDock implements ThreadHost {
     this.sidebar?.markRead(uuid);
     if (summary !== undefined) {
       summary.unread = 0;
+      if (summary.mentions !== undefined) {
+        summary.mentions = 0;
+      }
       this.renderList();
     }
     this.store.broadcast({ type: 'read', uuid, messageId });
@@ -1068,17 +1184,7 @@ export class ChatDock implements ThreadHost {
       this.compose.focus();
     });
     this.filters.querySelectorAll<HTMLButtonElement>('[data-filter]').forEach((chip) => {
-      chip.addEventListener('click', () => {
-        this.setFilter((chip.dataset.filter ?? 'all') as Filter);
-        if (this.filter === 'archived') {
-          void this.loadArchived();
-        }
-        if (this.page !== null) {
-          // Page mode: the address follows the "Closed" filter (`?archived=1`) without a new history entry.
-          this.selectPage(this.page.active, 'replace');
-        }
-        this.renderList();
-      });
+      chip.addEventListener('click', () => this.pickFilter((chip.dataset.filter ?? 'all') as Filter));
     });
     this.panel.querySelector('[data-part="archive-read"]')?.addEventListener('click', () => void this.archiveRead());
     this.bindSidebar(signal);
@@ -1301,6 +1407,8 @@ export class ChatDock implements ThreadHost {
   private setFilter(filter: Filter): void {
     this.filter = filter;
     this.filters.querySelectorAll('[data-filter]').forEach((element) => element.setAttribute('aria-pressed', element.getAttribute('data-filter') === filter ? 'true' : 'false'));
+    // The select filter exists once the constructor is done (setFilter also runs while the page mode attaches).
+    (this.filterSelect as FilterSelect | null | undefined)?.set(filter);
   }
 
   /**
@@ -1374,7 +1482,8 @@ export class ChatDock implements ThreadHost {
    */
   private wireCreateChannel(): void {
     const channels = this.config.channels;
-    if (channels === undefined || !channels.canCreate || this.dock.querySelector('[data-part="create-channel"]') !== null) {
+    // 2.26 (`web_ui.list.header_channel_actions: false`): a sidebar section carries the built-in actions instead.
+    if (channels === undefined || !channels.canCreate || this.config.list?.headerChannelActions === false || this.dock.querySelector('[data-part="create-channel"]') !== null) {
       return;
     }
     const label = t(this.config.i18n, 'channel_create');
@@ -1387,7 +1496,7 @@ export class ChatDock implements ThreadHost {
    * 2.21 (spec 010): the *Explore channels* button next to *New message*, while ChatKit-owned channels are on.
    */
   private wireExploreChannels(): void {
-    if (this.config.channels === undefined || this.dock.querySelector('[data-part="explore-channels"]') !== null) {
+    if (this.config.channels === undefined || this.config.list?.headerChannelActions === false || this.dock.querySelector('[data-part="explore-channels"]') !== null) {
       return;
     }
     const label = t(this.config.i18n, 'channel_explore');
@@ -1401,15 +1510,14 @@ export class ChatDock implements ThreadHost {
    *
    * @param returnTo Element focused again when the dialog closes.
    */
-  private exploreChannels(returnTo: HTMLElement | null): void {
+  private exploreChannels(returnTo: HTMLElement | null, builtIn = false): void {
     const channels = this.config.channels;
     if (channels === undefined) {
       return;
     }
-    openExploreChannels({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n }, returnTo, (conversationUuid) => {
-      void this.api.conversation(conversationUuid).then((summary) => this.open(summary, true, true)).catch(() => undefined);
-      void this.refreshList();
-    });
+    // 2.26 (`web_ui.explore.filter_bar`): the wide dialog with the filter bar.
+    const options = channels.exploreFilterBar === true ? { filterBar: true, filterIcon: this.config.list?.filterIcon, clearIcon: this.config.list?.clearIcon } : {};
+    openExploreChannels({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n, icon: (name, size) => this.templates.icon(name, size) }, returnTo, (conversationUuid) => this.afterChannel(conversationUuid, builtIn), options);
   }
 
   /**
@@ -1417,15 +1525,12 @@ export class ChatDock implements ThreadHost {
    *
    * @param returnTo Element focused again when the dialog closes.
    */
-  private createChannel(returnTo: HTMLElement | null): void {
+  private createChannel(returnTo: HTMLElement | null, options: CreateChannelOptions = {}, builtIn = false): void {
     const channels = this.config.channels;
     if (channels === undefined || !channels.canCreate) {
       return;
     }
-    void openCreateChannelDialog({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n }, returnTo, (channel) => {
-      void this.api.conversation(channel.conversationUuid).then((summary) => this.open(summary, true, true)).catch(() => undefined);
-      void this.refreshList();
-    }).catch(() => undefined);
+    void openCreateChannelDialog({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n }, returnTo, (channel) => this.afterChannel(channel.conversationUuid, builtIn), options).catch(() => undefined);
   }
 
   /** Push notification click: `?chat=<uuid>` opens that conversation, then the parameter is dropped. */
@@ -1559,9 +1664,10 @@ export class ChatDock implements ThreadHost {
         return;
       }
       this.listTyping.delete(event.conversationUuid);
+      const mentioned = !message.mine && (message.mentionAll !== undefined || (message.mentions ?? []).some((mention) => mention.uuid === this.config.userUuid));
       if (!message.mine) {
         // 1.25: the host rows of the sidebar count it too (a window that reads it clears them again).
-        this.sidebar?.received(event.conversationUuid, message.mentionAll !== undefined || (message.mentions ?? []).some((mention) => mention.uuid === this.config.userUuid));
+        this.sidebar?.received(event.conversationUuid, mentioned);
       }
       const view = this.windows.get(event.conversationUuid);
       const summary = this.conversations.get(event.conversationUuid);
@@ -1573,6 +1679,10 @@ export class ChatDock implements ThreadHost {
         summary.lastMessageAt = message.createdAt;
         summary.lastMessage = { preview: plain(message.html, false, t(this.config.i18n, 'card_secret')).slice(0, 90), deleted: false, buzz: message.kind === 'buzz', pin: message.kind === 'pin', mine: message.mine, authorName: message.authorName };
         summary.unread += message.mine ? 0 : 1;
+        if (mentioned && summary.mentions !== undefined) {
+          // 2.26: the Mentions filter and the section counts follow live.
+          summary.mentions += 1;
+        }
         this.renderList();
       }
       // A "pinned a message" line rings nothing.
@@ -1590,6 +1700,9 @@ export class ChatDock implements ThreadHost {
         const summary = this.conversations.get(event.conversationUuid);
         if (summary !== undefined) {
           summary.unread = 0;
+          if (summary.mentions !== undefined) {
+            summary.mentions = 0;
+          }
           this.renderList();
         }
         this.windows.get(event.conversationUuid)?.markReadLocally(event.messageId);
@@ -2073,7 +2186,8 @@ export class ChatDock implements ThreadHost {
    */
   private async refreshList(prune = false, resync = false): Promise<void> {
     // 1.25: the host sections of the sidebar load beside the list (a failed load keeps the last ones).
-    const sections = this.sidebar !== null && (this.config.sidebar?.endpoint ?? null) !== null ? this.api.sidebar().catch(() => null) : Promise.resolve(null);
+    // 2.26: with `state_storage: person` the answer carries the person's stored folds (kept while a write is on its way).
+    const sections = this.sidebar !== null && (this.config.sidebar?.endpoint ?? null) !== null ? this.api.sidebarAnswer().catch(() => null) : Promise.resolve(null);
     try {
       const { conversations } = await this.api.conversations();
       if (prune) {
@@ -2109,7 +2223,10 @@ export class ChatDock implements ThreadHost {
     }
     const loaded = await sections;
     if (loaded !== null) {
-      this.sidebar?.setSections(loaded);
+      this.sidebar?.setSections(loaded.sections);
+      if (loaded.state !== undefined && this.stateWrites === 0) {
+        this.sidebar?.applyState(loaded.state);
+      }
     }
     this.renderList();
     this.applyState();
@@ -2175,7 +2292,7 @@ export class ChatDock implements ThreadHost {
         if (summary.kind === 'direct' && summary.lastMessage === null) {
           return false;
         }
-        if (!archivedFilter && ((this.filter === 'unread' && summary.unread === 0) || (this.filter !== 'all' && this.filter !== 'unread' && summary.kind !== this.filter))) {
+        if (!archivedFilter && ((this.filter === 'unread' && summary.unread === 0) || (this.filter === 'mentions' && (summary.mentions ?? 0) === 0) || (this.filter !== 'all' && this.filter !== 'unread' && this.filter !== 'mentions' && summary.kind !== this.filter))) {
           return false;
         }
         return this.query === '' || summary.title.toLowerCase().includes(this.query) || summary.subtitle.toLowerCase().includes(this.query);
@@ -2203,6 +2320,12 @@ export class ChatDock implements ThreadHost {
     }
     if (rows.length === 0) {
       const empty = this.conversations.size === 0;
+      // 2.26 (`web_ui.page.empty_state`): the configured empty state for a viewer without conversations.
+      const settings = this.config.emptyState;
+      if (empty && settings !== undefined) {
+        this.listEl.replaceChildren(h('li', { class: 'nowo-chat-list__state' }, emptyStateBlock(settings, (kind, opener) => this.runBuiltIn(kind, opener), (name, size) => this.templates.icon(name, size), 'p')));
+        return;
+      }
       this.listEl.replaceChildren(empty ? this.listState(t(i18n, 'empty_title'), t(i18n, 'empty_body'), true) : this.listState(t(i18n, 'no_results')));
       return;
     }
@@ -2538,6 +2661,9 @@ export class ChatDock implements ThreadHost {
     this.sidebar?.markRead(event.uuid);
     if (summary !== undefined) {
       summary.unread = 0;
+      if (summary.mentions !== undefined) {
+        summary.mentions = 0;
+      }
       this.renderList();
     }
     this.windows.get(event.uuid)?.markReadLocally(event.messageId);

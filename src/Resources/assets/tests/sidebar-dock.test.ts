@@ -9,6 +9,8 @@ const api = {
   conversation: vi.fn(),
   contacts: vi.fn(),
   sidebar: vi.fn(),
+  // 2.26: the dock reads the whole answer (sections and, with `state_storage: person`, the state).
+  sidebarAnswer: vi.fn(),
   messages: vi.fn(),
   markRead: vi.fn(),
   presence: vi.fn(),
@@ -139,6 +141,7 @@ describe('ChatDock sidebar', () => {
     api.conversation.mockRejectedValue(new Error('unknown'));
     api.archive.mockResolvedValue(undefined);
     api.sidebar.mockResolvedValue([section()]);
+    api.sidebarAnswer.mockImplementation(async () => ({ sections: (await api.sidebar()) as SidebarSection[] }));
   });
   afterEach(() => {
     mounted.splice(0).forEach((dock) => dock.destroy());

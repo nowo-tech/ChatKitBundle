@@ -6055,3 +6055,225 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   justify-self: start;
   margin-block-start: 0.5rem;
 }
+
+/* --- 2.26 (CK-SLACK-SIDEBAR) --- */
+/* A built-in sidebar action is a button with the look of the link actions. */
+button.nowo-chat-sidebar__action {
+  inline-size: calc(100% - 12px);
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: start;
+}
+.nowo-chat-sidebar__section-mentions {
+  margin-inline-start: auto;
+}
+.nowo-chat-sidebar__section-mentions + .nowo-chat-badge {
+  margin-inline-start: 4px;
+}
+
+/* web_ui.page.empty_state: the thread column and the list without conversations. */
+.nowo-chat-pagemode__empty--state {
+  display: grid;
+  place-items: center;
+  min-block-size: 100%;
+}
+.nowo-chat-empty-state {
+  display: grid;
+  justify-items: center;
+  gap: 0.5rem;
+  max-inline-size: 28rem;
+  padding: 1.5rem 1rem;
+  text-align: center;
+}
+.nowo-chat-empty-state__image {
+  max-inline-size: min(12rem, 60%);
+  block-size: auto;
+}
+.nowo-chat-empty-state__title {
+  margin: 0;
+  font-family: var(--nowo-chat-font-display);
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+.nowo-chat-empty-state__line {
+  margin: 0;
+  color: var(--nowo-chat-muted);
+}
+.nowo-chat-empty-state__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  margin-block-start: 0.5rem;
+}
+.nowo-chat-empty-state__action {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: var(--nowo-ui-control-height, 2.25rem);
+  padding: 0 0.875rem;
+  border: 1px solid var(--nowo-chat-border);
+  border-radius: var(--nowo-chat-radius-control);
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-text);
+  font: inherit;
+  cursor: pointer;
+}
+.nowo-chat-empty-state__action.is-primary {
+  border-color: var(--nowo-chat-accent);
+  background: var(--nowo-chat-accent);
+  color: var(--nowo-chat-on-accent);
+}
+.nowo-chat-empty-state__action:focus-visible {
+  outline: 2px solid var(--nowo-chat-accent);
+  outline-offset: 2px;
+}
+
+/* web_ui.list.filter_control: select — the search's own label, the labelled select, the icon-only clear button. */
+.nowo-chat-search__label,
+.nowo-chat-filters__label {
+  display: block;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--nowo-chat-muted);
+}
+.nowo-chat-search__label {
+  margin: 10px 12px 0;
+}
+.nowo-chat-search__label + .nowo-chat-search-wrap {
+  margin-block-start: 4px;
+}
+.nowo-chat-filters--select {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  overflow: visible;
+}
+.nowo-chat-filters--select .nowo-ui-filter-sheet__fields {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+  margin: 0;
+}
+.nowo-chat-filters__field {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+.nowo-chat-filters__select {
+  block-size: 34px;
+  padding: 0 8px;
+  border: 1px solid var(--nowo-chat-border);
+  border-radius: var(--nowo-chat-radius-control);
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-text);
+  font: inherit;
+  font-size: 0.8125rem;
+}
+.nowo-chat-filters__select:focus-visible {
+  outline: 2px solid var(--nowo-chat-accent);
+  outline-offset: 1px;
+}
+.nowo-chat-filters__actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.nowo-chat-filters__clear[hidden] {
+  display: none;
+}
+/* The phone sheet (UiKit filter-sheet anatomy; these rules also hold where UiKit's stylesheet is not loaded). */
+.nowo-chat-filters__toggle {
+  display: none;
+  align-self: flex-start;
+  align-items: center;
+  gap: 0.375rem;
+  min-block-size: 34px;
+  padding: 0 0.75rem;
+  border: 1px solid var(--nowo-chat-border);
+  border-radius: var(--nowo-chat-radius-control);
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.nowo-chat-filters__toggle .nowo-ui-filter-sheet__count[hidden] {
+  display: none;
+}
+.nowo-chat-filters__sheet {
+  box-sizing: border-box;
+  inline-size: 100%;
+  max-inline-size: 100%;
+  max-block-size: 85dvh;
+  margin: auto 0 0;
+  padding: 0;
+  overflow: auto;
+  border: 0;
+  border-radius: calc(var(--nowo-chat-radius-control) * 2) calc(var(--nowo-chat-radius-control) * 2) 0 0;
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-text);
+}
+/* MWG prevent-page-scroll-under-modal-dialog: no scroll chaining to the page; no overflow lock on html / body. */
+.nowo-chat-filters__sheet:modal {
+  overscroll-behavior: contain;
+}
+.nowo-chat-filters__sheet::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background: color-mix(in srgb, var(--nowo-chat-text) 45%, transparent);
+}
+.nowo-chat-filters__sheet .nowo-ui-filter-sheet__dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  border-block-end: 1px solid var(--nowo-chat-border);
+}
+.nowo-chat-filters__sheet .nowo-ui-filter-sheet__dialog-title {
+  margin: 0;
+  font-size: 1rem;
+}
+.nowo-chat-filters__sheet .nowo-ui-filter-sheet__dialog-body {
+  padding: 1rem;
+}
+@media (max-width: 768px) {
+  .nowo-chat-filters--select[data-nowo-ui-filter-sheet-ready] > .nowo-chat-filters__toggle {
+    display: inline-flex;
+  }
+  .nowo-chat-filters--select[data-nowo-ui-filter-sheet-ready] > .nowo-ui-filter-sheet__panel {
+    display: none;
+  }
+}
+
+/* web_ui.explore.filter_bar: the Explore filter bar. */
+.nowo-chat-channel__filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 0.75rem;
+  margin: 0;
+}
+.nowo-chat-channel__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-inline-size: 10rem;
+}
+.nowo-chat-channel__field[hidden] {
+  display: none;
+}
+.nowo-chat-channel__field--grow {
+  flex: 1 1 14rem;
+}
+.nowo-chat-channel__field .nowo-chat-channel__label {
+  margin: 0;
+}
+.nowo-chat-channel__filter-actions {
+  display: flex;
+  gap: 0.25rem;
+}
