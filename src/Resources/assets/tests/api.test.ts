@@ -435,6 +435,14 @@ describe('chat api client', () => {
     const sided = new ChatApi({ ...config, sidebar: { page: true, dock: false, endpoint: '/chat/api/sidebar', dialogs: { md: 'a', wide: 'b' } } } as unknown as ChatConfig);
     expect(await sided.sidebar()).toEqual([{ key: 'channels' }]);
     expect(vi.mocked(fetch)).toHaveBeenLastCalledWith('/chat/api/sidebar', expect.objectContaining({ credentials: 'same-origin' }));
+    // 2.26: the whole answer, and the person's state written with the CSRF header.
+    vi.stubGlobal('fetch', respond({ sections: [], state: { collapsed: { channels: true }, mode: 'unread' } }));
+    expect(await sided.sidebarAnswer()).toEqual({ sections: [], state: { collapsed: { channels: true }, mode: 'unread' } });
+    expect(await old.sidebarAnswer()).toEqual({ sections: [] });
+    await expect(sided.saveSidebarState({ mode: 'unread' })).rejects.toThrow();
+    const stored = new ChatApi({ ...config, sidebar: { page: true, dock: false, endpoint: '/chat/api/sidebar', stateEndpoint: '/chat/api/sidebar/state', dialogs: { md: 'a', wide: 'b' } } } as unknown as ChatConfig);
+    expect(await stored.saveSidebarState({ collapsed: { channels: true } })).toEqual({ collapsed: { channels: true }, mode: 'unread' });
+    expect(vi.mocked(fetch)).toHaveBeenLastCalledWith('/chat/api/sidebar/state', expect.objectContaining({ method: 'PATCH', body: '{"collapsed":{"channels":true}}' }));
 
     // Closing conversations and pins (1.10).
     const full = new ChatApi({ ...config, endpoints: { ...config.endpoints, archive: '/c/__uuid__/archive', archiveRead: '/c/archive-read', pins: '/c/__uuid__/pins', pin: '/c/__uuid__/m/__message__/pin' } } as unknown as ChatConfig);

@@ -139,7 +139,7 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 
 | Method and path | Answer |
 |---|---|
-| `GET me` | `{apiVersion, user, scopes, context, contexts, features, limits}` |
+| `GET me` | `{apiVersion, user, scopes, context, contexts, features, limits}`; 2.26: `preferences.sidebar` (`{collapsed, mode}`) only with `web_ui.sidebar.state_storage: person` |
 | `GET conversations?archived=&closed=&cursor=&limit=` (`closed` 2.18, same as `archived`) | `{conversations, nextCursor, unreadTotal, unreadTotalCapped}` |
 | `GET conversations/{uuid}` | `{conversation}`, with `membersCount`, `permissions` and (2.6) `composerActions` |
 | `GET conversations/{uuid}/messages?before=&after=&limit=` | `{messages, hasMore, readUpTo}` (oldest first) |

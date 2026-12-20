@@ -18,7 +18,20 @@ export interface ChannelsHost {
   api: Pick<ChatApi, 'channelRead' | 'channelWrite'>;
   endpoints: ChannelEndpoints;
   i18n: Record<string, string>;
+  /** 2.26: the dock's icons (the filter bar's icon-only buttons); absent: a text glyph. */
+  icon?: (name: string, size?: number) => Element;
 }
+
+/** 2.26 (`web_ui.explore.filter_bar`): options of Explore channels. */
+export interface ExploreOptions {
+  /** The filter bar: Account select, Include archived, icon-only filter / clear, pages of 25, a wide dialog. */
+  filterBar?: boolean;
+  filterIcon?: string;
+  clearIcon?: string;
+}
+
+/** 2.26: rows per Explore page with the filter bar. */
+export const EXPLORE_PAGE = 25;
 
 /** A member picked in a dialog (a person or a group). */
 interface Picked {
@@ -408,8 +421,9 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
  * @param open Called with the conversation uuid of a channel to open (after a join, or *Open*).
  * @returns The open dialog.
  */
-export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | null, open: (conversationUuid: string) => void): HTMLDialogElement {
+export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | null, open: (conversationUuid: string) => void, options: ExploreOptions = {}): HTMLDialogElement {
   const id = `nowo-chat-explore-${Date.now()}`;
+  const bar = options.filterBar === true;
   const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_explore') });
   const search = h('input', { type: 'search', class: 'nowo-chat-channel__search', id: `${id}-search`, autocomplete: 'off', 'data-part': 'channel-explore-search', 'aria-controls': `${id}-list` });
   const label = h('label', { class: 'nowo-chat-channel__label', for: search.id, text: t(host.i18n, 'channel_explore_search') });
@@ -418,15 +432,32 @@ export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | 
   const more = h('button', { type: 'button', class: 'nowo-chat-channel__more', 'data-part': 'channel-explore-more', text: t(host.i18n, 'channel_explore_more'), hidden: true });
   const close = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(host.i18n, 'close') });
   const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'channel-close', 'aria-label': t(host.i18n, 'close'), title: t(host.i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
+  // 2.26 (`web_ui.explore.filter_bar`): the Account select (more than one explorable scope), Include archived and the
+  // icon-only filter / clear buttons; the search keeps its own label.
+  const account = h('select', { class: 'nowo-chat-channel__select', id: `${id}-account`, 'data-part': 'channel-explore-account' }, h('option', { value: '', text: t(host.i18n, 'channel_explore_all_accounts') }));
+  const accountField = h('div', { class: 'nowo-chat-channel__field', 'data-part': 'channel-explore-account-field', hidden: true }, h('label', { class: 'nowo-chat-channel__label', for: account.id, text: t(host.i18n, 'channel_explore_account') }), account);
+  const archived = h('input', { type: 'checkbox', id: `${id}-archived`, 'data-part': 'channel-explore-archived' });
+  const glyph = (name: string, fallback: string): Node => (host.icon === undefined ? document.createTextNode(fallback) : host.icon(name, 16));
+  const filter = h('button', { type: 'submit', class: 'nowo-chat-icon-btn nowo-chat-channel__filter', 'data-part': 'channel-explore-filter', 'aria-label': t(host.i18n, 'channel_explore_filter'), title: t(host.i18n, 'channel_explore_filter') }, h('span', { 'aria-hidden': 'true' }, glyph(options.filterIcon ?? 'filter', '⏎')));
+  const clear = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-channel__clear', 'data-part': 'channel-explore-clear', 'aria-label': t(host.i18n, 'channel_explore_clear'), title: t(host.i18n, 'channel_explore_clear') }, h('span', { 'aria-hidden': 'true' }, glyph(options.clearIcon ?? 'close', '×')));
+  const filters = h(
+    'form',
+    { class: 'nowo-chat-channel__filters', role: 'search', 'data-part': 'channel-explore-filters' },
+    h('div', { class: 'nowo-chat-channel__field nowo-chat-channel__field--grow' }, label, search),
+    accountField,
+    h('label', { class: 'nowo-chat-channel__toggle', for: archived.id }, archived, h('span', { text: t(host.i18n, 'channel_explore_archived') })),
+    h('div', { class: 'nowo-chat-channel__filter-actions' }, filter, clear),
+  );
   const dialog = h(
     'dialog',
-    { class: 'nowo-chat-dialog nowo-chat-dialog--md nowo-chat-channel', 'aria-labelledby': title.id, closedby: 'any', 'data-part': 'channel-explore-dialog' },
+    { class: `nowo-chat-dialog ${bar ? 'nowo-chat-dialog--wide' : 'nowo-chat-dialog--md'} nowo-chat-channel`, 'aria-labelledby': title.id, closedby: 'any', 'data-part': 'channel-explore-dialog' },
     h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
-    h('div', { class: 'nowo-chat-dialog__body' }, label, search, list, more, status),
+    bar ? h('div', { class: 'nowo-chat-dialog__body' }, filters, list, more, status) : h('div', { class: 'nowo-chat-dialog__body' }, label, search, list, more, status),
     h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, close),
   );
   let cursor: string | null = null;
   let generation = 0;
+  let facets = bar;
 
   const go = (conversationUuid: string): void => {
     closeDialog(dialog);
@@ -476,9 +507,22 @@ export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | 
     }
     more.disabled = true;
     try {
-      const page = await host.api.channelRead<{ channels: ExploreChannel[]; nextCursor: string | null }>(`${host.endpoints.explore}${query({ q: search.value.trim(), cursor })}`);
+      const values: Record<string, string | null> = { q: search.value.trim(), cursor };
+      if (bar) {
+        values.scope = account.value;
+        values.archived = archived.checked ? '1' : '0';
+        values.limit = String(EXPLORE_PAGE);
+        values.facets = facets && cursor === null ? '1' : null;
+      }
+      const page = await host.api.channelRead<{ channels: ExploreChannel[]; nextCursor: string | null; scopes?: { key: string; label: string }[] }>(`${host.endpoints.explore}${query(values)}`);
       if (mine !== generation) {
         return; // A newer search answered first.
+      }
+      if (page.scopes !== undefined) {
+        // The scopes come once (the first page); the select shows only with more than one.
+        facets = false;
+        account.append(...page.scopes.map((scope) => h('option', { value: scope.key, text: scope.label })));
+        accountField.hidden = page.scopes.length < 2;
       }
       const rows = page.channels.map(row);
       if (reset) {
@@ -501,6 +545,21 @@ export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | 
     timer = window.setTimeout(() => void load(true), SEARCH_DELAY);
   });
   more.addEventListener('click', () => void load(false));
+  filters.addEventListener('submit', (event) => {
+    event.preventDefault();
+    window.clearTimeout(timer);
+    void load(true);
+  });
+  account.addEventListener('change', () => void load(true));
+  archived.addEventListener('change', () => void load(true));
+  clear.addEventListener('click', () => {
+    window.clearTimeout(timer);
+    search.value = '';
+    account.value = '';
+    archived.checked = false;
+    search.focus();
+    void load(true);
+  });
 
   presentDialog(dialog, search, returnTo);
   void load(true);

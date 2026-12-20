@@ -17,6 +17,7 @@ use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageMentionRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
+use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
@@ -33,6 +34,7 @@ use function array_map;
 use function array_slice;
 use function array_unique;
 use function array_values;
+use function assert;
 use function count;
 use function get_debug_type;
 use function in_array;
@@ -56,6 +58,11 @@ use function usort;
  * is a path or an absolute http(s) URL (Configuration::CHANNELS_URL_PATTERN); a dialog URL is same-origin (a path, or
  * an absolute URL on the request's origin, reduced to its path). Texts are trimmed, stripped of control and
  * bidirectional characters and cut; the dock writes them with textContent.
+ *
+ * 2.26 (CK-SLACK-SIDEBAR): built-in actions (ChatSidebarAction::builtIn()) are kept only when ChatSidebarBuiltIns offers
+ * them to the viewer; with `web_ui.sidebar.state_storage: person` the answer carries the viewer's folded sections and
+ * Recent / Unread choice (`state`, one query), and with `web_ui.sidebar.section_counts` each section its `counts` (the
+ * unread conversations among the rows it shows, muted ones left out, and the rows with unread mentions).
  */
 final class ChatSidebar
 {
@@ -76,6 +83,11 @@ final class ChatSidebar
 
     /** Conversation uuids looked up per request at most (MAX_SECTIONS × MAX_ITEMS). */
     public const int MAX_UUIDS = self::MAX_SECTIONS * self::MAX_ITEMS;
+
+    /** 2.26: `web_ui.sidebar.state_storage` values. */
+    public const string STATE_DEVICE = 'device';
+
+    public const string STATE_PERSON = 'person';
 
     /** Uuids per `IN (…)` query. */
     private const int UUID_CHUNK = 1000;
@@ -104,6 +116,10 @@ final class ChatSidebar
      * @param LoggerInterface|null $logger Where a provider that throws is reported (it is skipped)
      * @param ChatOwnedChannels|null $owned 2.23.1: ChatKit-owned channels (the rows' channels read in one query)
      * @param ChatWebContext|null $webContext 2.24: the host's context narrows the conversation rows
+     * @param ChatSidebarBuiltIns|null $builtIns 2.26: which built-in actions the viewer is offered; null: none is
+     * @param ChatUserSettingsRepository|null $settings 2.26: the viewer's stored sidebar state (`state_storage: person`)
+     * @param string $stateStorage 2.26: `device` (the browser keeps the folds) or `person` (stored with the preferences)
+     * @param bool $sectionCounts 2.26: each section answers its `counts`
      */
     public function __construct(
         #[AutowireIterator(ChatSidebarSectionProviderInterface::TAG)]
@@ -119,7 +135,41 @@ final class ChatSidebar
         private readonly ?LoggerInterface $logger = null,
         private readonly ?ChatOwnedChannels $owned = null,
         private readonly ?ChatWebContext $webContext = null,
+        private readonly ?ChatSidebarBuiltIns $builtIns = null,
+        private readonly ?ChatUserSettingsRepository $settings = null,
+        private readonly string $stateStorage = self::STATE_DEVICE,
+        private readonly bool $sectionCounts = false,
     ) {
+    }
+
+    /**
+     * 2.26: whether the folded sections and the Recent / Unread choice are stored with the person's preferences.
+     *
+     * @return bool True with `web_ui.sidebar.state_storage: person`
+     */
+    public function storesStateForPerson(): bool
+    {
+        return $this->stateStorage === self::STATE_PERSON && $this->settings instanceof ChatUserSettingsRepository;
+    }
+
+    /**
+     * 2.26: the keys of the sections the viewer may fold — the bundle's own (`recent`, `conversations`) and the
+     * collapsible host sections the providers give them now (the only keys the state write accepts).
+     *
+     * @param ChatUserInterface $viewer The signed-in chat user
+     *
+     * @return list<string>
+     */
+    public function foldableKeys(ChatUserInterface $viewer): array
+    {
+        $keys = ChatSidebarSection::RESERVED_KEYS;
+        foreach ($this->hostSections($viewer) as $section) {
+            if ($section->collapsible) {
+                $keys[] = $section->key;
+            }
+        }
+
+        return $keys;
     }
 
     /**
@@ -161,9 +211,81 @@ final class ChatSidebar
      * @param ChatUserInterface $viewer The signed-in chat user
      * @param string $origin Scheme, host and port of the request (`https://app.example`), for the dialog URLs
      *
-     * @return array{sections: list<array{key: string, label: string, position: int, collapsible: bool, collapsedByDefault: bool, items: list<array<string, mixed>>, actions: list<array<string, mixed>>}>, hiddenUnread: int|null}
+     * 2.26: `state` (`{collapsed: {key: bool}, mode: recent|unread}`) with `state_storage: person`, and `counts`
+     * (`{unread, mentions}`) on each section with `section_counts`.
+     *
+     * @return array{sections: list<array{key: string, label: string, position: int, collapsible: bool, collapsedByDefault: bool, items: list<array<string, mixed>>, actions: list<array<string, mixed>>, counts?: array{unread: int, mentions: int}}>, hiddenUnread: int|null, state?: array{collapsed: array<string, bool>, mode: string}}
      */
     public function answer(ChatUserInterface $viewer, string $origin): array
+    {
+        $sections = $this->hostSections($viewer);
+        // Only the rows that can be shown (first of each key, at most MAX_ITEMS per section) are looked up.
+        $rows = array_map($this->candidates(...), $sections);
+
+        [$states, $hiddenUnread] = $this->conversationStates($viewer, $rows);
+        // 2.26: the built-in actions offered to the viewer, asked once (only when a section carries one).
+        $offered = null;
+        foreach ($sections as $section) {
+            foreach ($section->actions as $action) {
+                if ($action->builtIn !== null) {
+                    $offered ??= $this->builtIns?->offered($viewer) ?? [];
+                }
+            }
+        }
+        $view = [];
+        foreach ($sections as $index => $section) {
+            $items = $this->items($rows[$index], $states);
+            $row   = [
+                'key'                => $section->key,
+                'label'              => $this->clip($section->label, self::LABEL_MAX_LENGTH) ?? $section->key,
+                'position'           => $section->position,
+                'collapsible'        => $section->collapsible,
+                'collapsedByDefault' => $section->collapsible && $section->collapsedByDefault,
+                'items'              => $items,
+                'actions'            => $this->actions($section, $origin, $offered ?? []),
+            ];
+            if ($this->sectionCounts) {
+                $row['counts'] = self::counts($items);
+            }
+            $view[] = $row;
+        }
+        $answer = ['sections' => $view, 'hiddenUnread' => $hiddenUnread];
+        if ($this->storesStateForPerson()) {
+            assert($this->settings instanceof ChatUserSettingsRepository);
+            $answer['state'] = $this->settings->forUser($viewer)->getSidebarState();
+        }
+
+        return $answer;
+    }
+
+    /**
+     * 2.26: what a section header counts — the unread conversations among the rows it shows (muted ones left out) and
+     * the rows with unread mentions of the viewer. Only shown rows are given, so a row the viewer may not read never
+     * counts.
+     *
+     * @param list<array<string, mixed>> $items The section's rows as answered
+     *
+     * @return array{unread: int, mentions: int}
+     */
+    public static function counts(array $items): array
+    {
+        $unread   = 0;
+        $mentions = 0;
+        foreach ($items as $item) {
+            $unread += ($item['unread'] ?? 0) > 0 && ($item['muted'] ?? false) !== true ? 1 : 0;
+            $mentions += ($item['mentions'] ?? 0) > 0 ? 1 : 0;
+        }
+
+        return ['unread' => $unread, 'mentions' => $mentions];
+    }
+
+    /**
+     * The viewer's host sections: every provider's, without the reserved and repeated keys, ordered by position
+     * (stable), at most MAX_SECTIONS.
+     *
+     * @return list<ChatSidebarSection>
+     */
+    private function hostSections(ChatUserInterface $viewer): array
     {
         $sections = [];
         $seen     = [];
@@ -178,25 +300,8 @@ final class ChatSidebar
         }
         // Stable: sections with the same position keep the providers' order.
         usort($sections, static fn (ChatSidebarSection $a, ChatSidebarSection $b): int => $a->position <=> $b->position);
-        $sections = array_slice($sections, 0, self::MAX_SECTIONS);
-        // Only the rows that can be shown (first of each key, at most MAX_ITEMS per section) are looked up.
-        $rows = array_map($this->candidates(...), $sections);
 
-        [$states, $hiddenUnread] = $this->conversationStates($viewer, $rows);
-        $view                    = [];
-        foreach ($sections as $index => $section) {
-            $view[] = [
-                'key'                => $section->key,
-                'label'              => $this->clip($section->label, self::LABEL_MAX_LENGTH) ?? $section->key,
-                'position'           => $section->position,
-                'collapsible'        => $section->collapsible,
-                'collapsedByDefault' => $section->collapsible && $section->collapsedByDefault,
-                'items'              => $this->items($rows[$index], $states),
-                'actions'            => $this->actions($section, $origin),
-            ];
-        }
-
-        return ['sections' => $view, 'hiddenUnread' => $hiddenUnread];
+        return array_slice($sections, 0, self::MAX_SECTIONS);
     }
 
     /**
@@ -368,9 +473,11 @@ final class ChatSidebar
     }
 
     /**
+     * @param list<string> $offered 2.26: the built-in kinds offered to the viewer
+     *
      * @return list<array<string, mixed>>
      */
-    private function actions(ChatSidebarSection $section, string $origin): array
+    private function actions(ChatSidebarSection $section, string $origin, array $offered): array
     {
         $actions = [];
         $keys    = [];
@@ -380,7 +487,7 @@ final class ChatSidebar
             }
             // The first row of a key decides, even when it is left out (a later one never takes its place).
             $keys[$action->key] = true;
-            $row                = $this->action($action, $origin);
+            $row                = $action->builtIn === null ? $this->action($action, $origin) : $this->builtIn($action, $offered);
             if ($row === null) {
                 continue;
             }
@@ -411,6 +518,23 @@ final class ChatSidebar
             'dialogUrl'  => $dialog,
             'dialogSize' => $action->dialogSize,
         ] + ($action->icon === null ? ['icon' => null] : $this->icon($action->icon, null));
+    }
+
+    /**
+     * 2.26: a built-in action, or null when the bundle would not offer it to the viewer.
+     *
+     * @param list<string> $offered The kinds offered to the viewer
+     *
+     * @return array<string, mixed>|null
+     */
+    private function builtIn(ChatSidebarAction $action, array $offered): ?array
+    {
+        $kind = (string) $action->builtIn;
+        if (!$this->builtIns instanceof ChatSidebarBuiltIns || !in_array($kind, $offered, true)) {
+            return null;
+        }
+
+        return $this->builtIns->row($kind, $action->key, $this->clip($action->label, self::LABEL_MAX_LENGTH), $action->icon === null ? null : $this->icon($action->icon, ChatSidebarBuiltIns::ICONS[$kind]));
     }
 
     /**

@@ -448,11 +448,19 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$searchDockEntry', param('nowo_chat_kit.search.dock_link'))
         ->arg('$searchConversationEntry', param('nowo_chat_kit.search.conversation_link'))
         // 2.20 (CK-MCP-ORIGIN): the "via agent" badge labels.
-        ->arg('$originLabels', param('nowo_chat_kit.origins.labels'));
+        ->arg('$originLabels', param('nowo_chat_kit.origins.labels'))
+        // 2.26 (CK-SLACK-SIDEBAR).
+        ->arg('$listOptions', param('nowo_chat_kit.web_ui.list'))
+        ->arg('$sidebarOptions', param('nowo_chat_kit.web_ui.sidebar'))
+        ->arg('$emptyState', param('nowo_chat_kit.web_ui.page.empty_state'))
+        ->arg('$exploreFilterBar', param('nowo_chat_kit.web_ui.explore.filter_bar'));
     // 1.25: the host sections of the sidebar (UX icon names rendered with the dock's icon set).
     $services->get(ChatSidebar::class)
         ->arg('$iconRenderer', service(IconRendererInterface::class)->nullOnInvalid())
-        ->arg('$iconSet', param('nowo_chat_kit.icon_set'));
+        ->arg('$iconSet', param('nowo_chat_kit.icon_set'))
+        // 2.26: the viewer's stored folds and the section counts.
+        ->arg('$stateStorage', param('nowo_chat_kit.web_ui.sidebar.state_storage'))
+        ->arg('$sectionCounts', param('nowo_chat_kit.web_ui.sidebar.section_counts'));
     // 1.37: message search (`search`); the retention window is the purge's.
     $services->get(ChatMessageSearchSql::class)
         ->arg('$fulltext', param('nowo_chat_kit.search.fulltext'))

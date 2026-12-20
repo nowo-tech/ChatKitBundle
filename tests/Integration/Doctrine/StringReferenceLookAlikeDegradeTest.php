@@ -111,6 +111,8 @@ final class StringReferenceLookAlikeDegradeTest extends TestCase
             'reaction'    => static fn () => $chat->toggleReaction($bigB, $message, '👍'),
             'saved'       => static fn () => $actions->markSaved($bigB, $message, true),
             'settings'    => static fn () => $settings->save($defaults),
+            // 2.26 (audit ZNM-L1): the sidebar state write reads the row itself, locked.
+            'sidebar' => static fn () => $settings->mergeSidebarState($bigB, [], 'unread', []),
         ] as $what => $write) {
             try {
                 $write();

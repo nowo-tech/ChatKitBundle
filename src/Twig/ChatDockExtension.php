@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Controller\ChatApiController;
 use Nowo\ChatKitBundle\DependencyInjection\Configuration;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Form\ChatDockComposerType;
 use Nowo\ChatKitBundle\Form\ChatDockEditType;
 use Nowo\ChatKitBundle\Form\ChatDockSearchType;
@@ -35,6 +36,7 @@ use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
+use Nowo\ChatKitBundle\Sidebar\ChatSidebarBuiltIns;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Symfony\Bundle\SecurityBundle\Security;
 use Symfony\Component\Asset\Exception\InvalidArgumentException;
@@ -57,6 +59,8 @@ use Twig\Markup;
 use Twig\TwigFunction;
 
 use function assert;
+use function is_string;
+use function preg_match;
 use function strlen;
 
 /**
@@ -136,6 +140,11 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * @param bool $searchConversationEntry 1.40: each conversation header opens the search modal (`search.enabled` and `search.conversation_entry`)
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `web_ui.channels_url` asked on every render; null keeps $channelsUrl
      * @param array<string, string> $originLabels 2.20 (CK-MCP-ORIGIN): origin => translation key of its "via agent" badge (`origins.labels`)
+     * @param array<string, mixed> $listOptions 2.26: `web_ui.list` (header channel actions, filter control, label and icons)
+     * @param array<string, mixed> $sidebarOptions 2.26: `web_ui.sidebar` (state storage, section counts, conversations actions)
+     * @param array<string, mixed> $emptyState 2.26: `web_ui.page.empty_state`
+     * @param bool $exploreFilterBar 2.26: `web_ui.explore.filter_bar`
+     * @param ChatSidebarBuiltIns|null $builtIns 2.26: the built-in actions offered to the viewer
      */
     public function __construct(
         private readonly Security $security,
@@ -182,6 +191,11 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         private readonly ?ChatCardActions $cardActions = null,
         private readonly ?ChatChannels $ownedChannels = null,
         private readonly array $originLabels = [],
+        private readonly array $listOptions = [],
+        private readonly array $sidebarOptions = [],
+        private readonly array $emptyState = [],
+        private readonly bool $exploreFilterBar = false,
+        private readonly ?ChatSidebarBuiltIns $builtIns = null,
     ) {
     }
 
@@ -270,6 +284,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             $channel = null;
         }
         $settings = $this->settings->forUser($user);
+        // 2.26: the built-in actions offered to the viewer, asked once per render when an option needs them.
+        $offered = null;
 
         return [
             'userUuid'          => $user->getChatPublicId(),
@@ -368,7 +384,9 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             // 2.20 (CK-MCP-ORIGIN): the badge label of each configured origin, in the reader's locale (others: `origin.agent`).
             'originLabels' => $this->originLabels($locale),
         ] + $this->channelsUrlConfig()
-            + $this->sidebarConfig()
+            + $this->sidebarConfig($user, $settings, $offered)
+            + $this->listConfig($locale)
+            + $this->emptyStateConfig($user, $locale, $offered)
             + $this->contextMenuConfig()
             + $this->slotsConfig()
             + $this->cardActionsConfig()
@@ -527,14 +545,35 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * the full-page chat is then grouped, the dock when the option is on, the endpoint of the host sections (null
      * without a provider) and the ids of the two dialogs.
      *
+     * 2.26: with `web_ui.sidebar.state_storage: person`, `stateStorage`, the person's `state` (the settings this
+     * render read already: no query) and `stateEndpoint`; `sectionCounts` when on; `conversationsActions` (the built-in
+     * actions of "Direct messages and groups" offered to the viewer) when configured. Absent keys keep 2.25.
+     *
+     * @param list<string>|null $offered The built-in kinds offered to the viewer (filled on first use)
+     *
      * @return array<string, mixed>
      */
-    private function sidebarConfig(): array
+    private function sidebarConfig(ChatUserInterface $user, ChatUserSettings $settings, ?array &$offered): array
     {
         $config    = $this->openRecent ? ['openRecent' => true] : [];
         $providers = $this->sidebar?->hasProviders() ?? false;
         if (!$providers && !$this->dockSidebar) {
             return $config;
+        }
+        $extra = [];
+        if (($this->sidebarOptions['state_storage'] ?? ChatSidebar::STATE_DEVICE) === ChatSidebar::STATE_PERSON) {
+            $extra['stateStorage']  = ChatSidebar::STATE_PERSON;
+            $extra['state']         = $settings->getSidebarState();
+            $extra['stateEndpoint'] = $this->urls->generate('nowo_chat_api_sidebar_state');
+        }
+        if (($this->sidebarOptions['section_counts'] ?? false) === true) {
+            $extra['sectionCounts'] = true;
+        }
+        /** @var list<string> $kinds */
+        $kinds = $this->sidebarOptions['conversations_actions'] ?? [];
+        if ($kinds !== [] && $this->builtIns instanceof ChatSidebarBuiltIns) {
+            $offered ??= $this->builtIns->offered($user);
+            $extra['conversationsActions'] = $this->builtIns->rows($user, $kinds, $offered);
         }
 
         return $config + ['sidebar' => [
@@ -543,7 +582,64 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             'dock'     => $this->dockSidebar,
             'endpoint' => $providers ? $this->urls->generate('nowo_chat_api_sidebar') : null,
             'dialogs'  => self::SIDEBAR_DIALOGS,
-        ] + $this->dialogRuntimeConfig()];
+        ] + $this->dialogRuntimeConfig() + $extra];
+    }
+
+    /**
+     * 2.26 (`web_ui.list`): `list` only when an option differs from 2.25 — `headerChannelActions: false`,
+     * `filterControl: select` with the translated `filterLabel` — with the icon names.
+     *
+     * @return array{list?: array<string, mixed>}
+     */
+    private function listConfig(string $locale): array
+    {
+        $list = [];
+        if (($this->listOptions['header_channel_actions'] ?? true) === false) {
+            $list['headerChannelActions'] = false;
+        }
+        if (($this->listOptions['filter_control'] ?? 'chips') === 'select') {
+            $list['filterControl'] = 'select';
+            $list['filterLabel']   = $this->translator->trans((string) ($this->listOptions['filter_label'] ?? 'chat.filter_show'), [], ChatPresenter::DOMAIN, $locale);
+        }
+        if ($list === []) {
+            return [];
+        }
+
+        return ['list' => $list + [
+            'filterIcon' => (string) ($this->listOptions['filter_icon'] ?? 'filter'),
+            'clearIcon'  => (string) ($this->listOptions['clear_icon'] ?? 'close'),
+        ]];
+    }
+
+    /**
+     * 2.26 (`web_ui.page.empty_state`): `emptyState` while enabled — the picture, the translated title and line, and
+     * the built-in actions offered to the viewer.
+     *
+     * @param list<string>|null $offered The built-in kinds offered to the viewer (filled on first use)
+     *
+     * @return array{emptyState?: array{image: string|null, title: string, line: string|null, actions: list<array<string, mixed>>}}
+     */
+    private function emptyStateConfig(ChatUserInterface $user, string $locale, ?array &$offered): array
+    {
+        if (($this->emptyState['enabled'] ?? false) !== true) {
+            return [];
+        }
+        /** @var list<string> $kinds */
+        $kinds   = $this->emptyState['actions'] ?? [];
+        $actions = [];
+        if ($kinds !== [] && $this->builtIns instanceof ChatSidebarBuiltIns) {
+            $offered ??= $this->builtIns->offered($user);
+            $actions = $this->builtIns->rows($user, $kinds, $offered);
+        }
+        $line  = $this->emptyState['line'] ?? null;
+        $image = $this->emptyState['image'] ?? null;
+
+        return ['emptyState' => [
+            'image'   => is_string($image) && preg_match(Configuration::CHANNELS_URL_PATTERN, $image) === 1 ? $image : null,
+            'title'   => $this->translator->trans((string) ($this->emptyState['title'] ?? 'chat.empty_state_title'), [], ChatPresenter::DOMAIN, $locale),
+            'line'    => is_string($line) && $line !== '' ? $this->translator->trans($line, [], ChatPresenter::DOMAIN, $locale) : null,
+            'actions' => $actions,
+        ]];
     }
 
     /**
@@ -628,7 +724,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * 2.19 (spec 010): what the dock needs for ChatKit-owned channels — whether the person may create one (the
      * *Create channel* entry and the `?new=channel` deep link) and the routes (empty while channels are off).
      *
-     * @return array{channels?: array{canCreate: bool, endpoints: array<string, string>}}
+     * @return array{channels?: array{canCreate: bool, exploreFilterBar?: true, endpoints: array<string, string>}} 2.26: `exploreFilterBar` with `web_ui.explore.filter_bar`
      */
     private function channelsConfig(ChatUserInterface $user): array
     {
@@ -642,6 +738,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
 
         return ['channels' => [
             'canCreate' => $canCreate,
+        ] + ($this->exploreFilterBar ? ['exploreFilterBar' => true] : []) + [
             'endpoints' => [
                 'scopes'  => $this->urls->generate('nowo_chat_api_channel_scopes'),
                 'create'  => $this->urls->generate('nowo_chat_api_channel_create'),

@@ -61,6 +61,21 @@ final class ChatSidebarApiTest extends DatabaseTestCase
         $this->client = $client;
     }
 
+    /**
+     * 2.26: with the default `state_storage: device` there is no state to write, and the answer carries neither `state`
+     * nor `counts`.
+     */
+    public function testTheStateRouteIsOffWithDeviceStorage(): void
+    {
+        $this->client->loginUser($this->user('Ana'));
+        $this->client->request(Request::METHOD_PATCH, '/chat/api/sidebar/state', server: ['CONTENT_TYPE' => 'application/json'], content: '{"mode":"unread"}');
+        self::assertSame(404, $this->client->getResponse()->getStatusCode());
+        $this->client->request(Request::METHOD_GET, '/chat/api/sidebar');
+        $body = (string) $this->client->getResponse()->getContent();
+        self::assertStringNotContainsString('"state"', $body);
+        self::assertStringNotContainsString('"counts"', $body);
+    }
+
     public function testConversationRowsGetTheChatsCountsAndAreCheckedForAccess(): void
     {
         $ana      = $this->user('Ana');

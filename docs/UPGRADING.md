@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.26.0](#to-2260)
 - [To 2.25.0](#to-2250)
 - [To 2.24.0](#to-2240)
 - [To 2.23.0](#to-2230)
@@ -138,6 +139,52 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.26.0
+
+From **2.25.x**. A minor release (CK-SLACK-SIDEBAR, grouped sidebar hooks). **Nothing changes until you set the new
+options**; the defaults keep the 2.25 sidebar, list and *Explore channels*. The schema gains **one nullable column**
+(the person's folded sidebar sections, used with `web_ui.sidebar.state_storage: person`). Apply it before deploying
+(Doctrine's schema tool or `doctrine:migrations:diff` produce the same DDL; with a `doctrine.table_name_prefix` the
+name changes like every other ChatKit name):
+
+```sql
+-- MySQL / MariaDB
+ALTER TABLE nowo_chat_user_settings ADD sidebar_state JSON DEFAULT NULL;
+-- PostgreSQL
+ALTER TABLE nowo_chat_user_settings ADD sidebar_state JSON DEFAULT NULL;
+-- SQLite
+ALTER TABLE nowo_chat_user_settings ADD sidebar_state CLOB DEFAULT NULL;
+```
+
+New options (all under `profiles.<name>.web_ui`, see [CONFIGURATION](CONFIGURATION.md)):
+`list.header_channel_actions`, `list.filter_control`, `list.filter_label`, `list.filter_icon`, `list.clear_icon`,
+`sidebar.state_storage`, `sidebar.section_counts`, `sidebar.conversations_actions`, `page.empty_state.*` and
+`explore.filter_bar`.
+
+New route: `PATCH {prefix}/api/sidebar/state` (`nowo_chat_api_sidebar_state`, CSRF, the action rate limiter; a 404
+unless `state_storage: person`). It comes with the routes import you already have.
+
+New public API, all optional and backwards compatible:
+
+- `ChatSidebarAction::builtIn($kind, ?$label, ?$icon, ?$key)` and the last constructor argument `?string $builtIn`;
+- `Nowo\ChatKitBundle\Contract\ChatChannelScopeLabelInterface`, a separate interface your channel policy may
+  implement;
+- `GET …/api/channels` takes `scope`, `archived` and `facets`, and answers `scopes` only with `facets=1`;
+- the sidebar answer has `counts` and `state` only with their options;
+- the client API's `me` has `preferences.sidebar` only with `state_storage: person`;
+- the conversation list rows have `mentions` only with `filter_control: select` or `section_counts`.
+
+New optional constructor arguments (with defaults, the container wires them):
+
+- `ChatSidebar`: `$builtIns`, `$settings`, `$stateStorage`, `$sectionCounts`;
+- `ChatSidebarController`: `$actionLimiter`, `$settings`;
+- `ChatDockExtension`: `$listOptions`, `$sidebarOptions`, `$emptyState`, `$exploreFilterBar`, `$builtIns`;
+- `ChatChannelExplorer`: `$logger`;
+- `ChatClientApiController`: `$sidebar`;
+- `ChatApiController`: `$mentions`, `$listMentions`.
+
+The personal data export lists `settings.sidebar_state`. The erasure already deletes the settings row.
 
 ## To 2.25.0
 

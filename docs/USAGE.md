@@ -29,6 +29,8 @@
 - [Full-page chat](#full-page-chat)
   - [Page mode (1.13)](#page-mode-113)
   - [Sidebar sections (1.25)](#sidebar-sections-125)
+  - [Grouped sidebar hooks (2.26)](#grouped-sidebar-hooks-226)
+    - [How the host application adopts it](#how-the-host-application-adopts-it)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
 - [Importing chat history (2.25)](#importing-chat-history-225)
 - [Client API for native clients (2.4)](#client-api-for-native-clients-24)
@@ -1085,6 +1087,93 @@ history as unread, as the list does.
 `chat-sidebar-dialog-md` / `chat-sidebar-dialog-wide`. Keys may contain `-`, which also joins section and row in the
 test id: keep keys that cannot meet (`a` + `b-c` and `a-b` + `c` give the same test id). The focus keys use `/`, so the
 focus never moves to the wrong row.
+
+### Grouped sidebar hooks (2.26)
+
+Everything here is opt-in: with the defaults the sidebar, the list and *Explore channels* behave as in 2.25.
+
+**Built-in actions.** A section can offer the bundle's own actions without a URL:
+`ChatSidebarAction::builtIn('explore_channels' | 'create_channel' | 'new_message' | 'new_group', ?label, ?icon, ?key)`.
+The bundle opens its own dialog (*Explore channels* wide, the others `md`, loaded when opened), and shows the action
+only to a viewer it would offer it to: *Explore channels* while `channels.enabled`; *Create channel* only when the
+channel policy lets the viewer create a channel in a scope of the current web context; *New message* always. A refused
+action is left out of the answer, never shown disabled. `new_group` is a valid key kept for group conversations, which
+the bundle does not have yet: until then it is never offered (no button, no dialog), and configuring it in
+`conversations_actions` or `page.empty_state.actions` logs "new_group has no effect until group conversations exist"
+at container build. After a join or a
+create from a built-in action, the sidebar reloads and the focus lands on the new channel's row. `?browse=channels`
+and `?new=channel` keep opening the dialogs. `web_ui.sidebar.conversations_actions` puts built-in actions under
+**Direct messages and groups**; `web_ui.list.header_channel_actions: false` removes the list header's # and search
+buttons.
+
+**Folded sections per person.** With `web_ui.sidebar.state_storage: person` the folded sections and the Recent / Unread
+choice are stored with the person's chat preferences (`nowo_chat_user_settings.sidebar_state`). `GET …/api/sidebar`
+answers them as `state` and `PATCH …/api/sidebar/state` (`{collapsed: {<key>: bool}, mode: recent|unread}`, CSRF
+header, the action rate limiter) stores the keys sent over the stored ones. Only keys of sections this viewer may fold
+are accepted (an unknown key is a 422, never stored), at most 20. localStorage stays as the first-paint cache. The client
+API answers the same state in `me.preferences.sidebar`, and the personal data export and erase include it.
+
+**Section counts.** `web_ui.sidebar.section_counts: true` shows on every header, folded or not, the number of unread
+conversations among its rows (muted ones left out) and an @ marker when one has unread mentions. Both are part of the
+header's accessible name and follow live messages and reads. The answer carries `counts: {unread, mentions}` per
+section. A private channel the viewer is not a member of is never listed, counted or named, moderators included.
+
+**Empty state.** `web_ui.page.empty_state` (`enabled`, `image`, `title`, `line`, `actions`) replaces "Pick a
+conversation" in the thread column and the list's "No conversations yet" with a picture, a title, a line and built-in
+actions (each under the same rule as above).
+
+**Select filter.** `web_ui.list.filter_control: select` replaces the chips with one labelled select (All, Unread,
+Mentions, Projects, Support, Closed). It adds an icon-only clear button while a filter is set and gives the search its
+own visible label. On phones (≤ 768px) the select moves into a bottom sheet opened by "Filters (n)". The sheet is a
+native modal dialog with a title and a close button, closed by the backdrop or Escape. **Mentions** lists the
+conversations with unread mentions of the viewer (the list answers `mentions` per row with this option or with
+`section_counts`). The icons come from `filter_icon` / `clear_icon`.
+
+**Explore filter bar.** `web_ui.explore.filter_bar: true` gives *Explore channels* a wide dialog with:
+
+- the search with its own label;
+- an **Account** select when the person may explore more than one scope (the web context still narrows the scopes);
+- **Include archived**;
+- icon-only filter and clear buttons;
+- pages of 25 with **Join** / **Open**.
+
+The API takes `?scope=`, `?archived=0|1` (absent: as 2.25) and `?facets=1` (the first page then lists
+`scopes: [{key, label}]`). Labels come from the optional `ChatChannelScopeLabelInterface::scopeLabel($user, $scopeKey)`
+on your channel policy (null or a failure shows the key).
+
+#### How the host application adopts it
+
+1. Apply the schema change of [UPGRADING "To 2.26.0"](UPGRADING.md#to-2260) (one nullable column).
+2. Return built-in actions from your `ChatSidebarSectionProviderInterface` instead of your own links, for example:
+
+   ```php
+   return [new ChatSidebarSection('channels', 'Channels', items: $rows, actions: [
+       ChatSidebarAction::builtIn('explore_channels'),
+       ChatSidebarAction::builtIn('create_channel'),
+   ])];
+   ```
+
+   Then drop your own permission checks for those buttons: the bundle filters them per viewer.
+3. Configure what you want:
+
+   ```yaml
+   nowo_chat_kit:
+       profiles:
+           default:
+               web_ui:
+                   list: { header_channel_actions: false, filter_control: select }
+                   sidebar: { state_storage: person, section_counts: true, conversations_actions: [new_message, create_channel] }
+                   page: { empty_state: { enabled: true, image: /images/chat-empty.svg, actions: [explore_channels, new_message] } }
+                   explore: { filter_bar: true }
+   ```
+
+4. Optionally implement `ChatChannelScopeLabelInterface` on the service you set as `channels.policy` to name the
+   accounts in the Explore select (return null to show the key; never return a name the viewer may not see).
+5. Remove your own folded-section storage, if you had one: with `state_storage: person` the bundle stores it.
+
+**Testing.** `chat-sidebar-action-<section>-<kind>` (built-in buttons, `data-built-in`), `nowo-chat-empty-state`,
+`data-part="filter-select"`, `filter-clear`, `filter-sheet-toggle`, `filter-sheet`, `channel-explore-account`,
+`channel-explore-archived`, `channel-explore-filter`, `channel-explore-clear`.
 
 ## ChatKit-owned channels (2.19)
 

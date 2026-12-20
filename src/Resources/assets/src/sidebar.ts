@@ -13,13 +13,19 @@
  * Texts always go through textContent. Host icons: a dock icon name, or a server-rendered UX Icons SVG, re-parsed here
  * and reduced to plain SVG shapes. Action dialogs are UiKit remote form dialogs (`data-nowo-ui-dialog-*` openers,
  * same-origin fragments only, checked again here); without UiKit's dialog script the action is a plain link.
+ *
+ * 2.26 (CK-SLACK-SIDEBAR): built-in actions (`builtIn`, no URL) are buttons that open the bundle's own dialog through
+ * the dock; with `state_storage: person` the folds and the Recent / Unread choice come from the person's preferences
+ * (the page's configuration, then each sidebar answer) and every change is written back (localStorage stays the
+ * first-paint cache); with `section_counts` every header shows the unread conversations among its rows (muted ones
+ * left out) and an @ marker for unread mentions, folded or not, as part of the header's accessible name.
  */
 import { h, setBadge } from './dom';
 import { t } from './format';
 import { customStatus, statusLabel } from './status';
 import { part, text, type Templates } from './templates';
 import { isMuted } from './thread';
-import type { ChatConfig, ConversationSummary, SidebarAction, SidebarItem, SidebarSection } from './types';
+import type { BuiltInAction, ChatConfig, ConversationSummary, SidebarAction, SidebarItem, SidebarSection, SidebarState } from './types';
 
 /** Position of the bundle's "Recent" / "Unread" section (ChatSidebarSection::POSITION_RECENT). */
 export const POSITION_RECENT = -1000;
@@ -45,6 +51,10 @@ export interface SidebarHost {
    * preview line without it.
    */
   preview?(summary: ConversationSummary): string;
+  /** 2.26: runs a built-in action (the bundle's own dialog or picker); the opener gets the focus back. */
+  builtIn?(kind: BuiltInAction, opener: HTMLElement): void;
+  /** 2.26 (`state_storage: person`): stores the folds and the Recent / Unread choice with the person's preferences. */
+  persistState?(state: SidebarState, changed: Partial<SidebarState>): void;
 }
 
 /** 1.26: URL of UiKit's dialog runtime the dock loaded itself (one per page, whatever the docks). */
@@ -101,6 +111,8 @@ interface DrawnSection {
   actions: SidebarAction[];
   /** Unread count shown on the folded header (muted rows left out). */
   unread: number;
+  /** 2.26 (`section_counts`): unread conversations (muted left out) and rows with unread mentions. */
+  counts: { unread: number; mentions: number };
   /** Shown when the section has no rows. */
   empty: string | null;
   recent: boolean;
@@ -206,6 +218,27 @@ export class ChatSidebarView {
     this.host = host;
     this.storageKey = `nowo-chat-sidebar:${host.config.userUuid}`;
     this.prefs = this.readPrefs();
+    const stored = host.config.sidebar?.stateStorage === 'person' ? host.config.sidebar.state : undefined;
+    if (stored !== undefined) {
+      this.applyState(stored);
+    }
+  }
+
+  /**
+   * 2.26 (`state_storage: person`): the person's stored folds and Recent / Unread choice (the page's configuration or a
+   * sidebar answer) replace the device's cache.
+   *
+   * @param state The stored state.
+   */
+  applyState(state: SidebarState): void {
+    const collapsed: Record<string, boolean> = {};
+    Object.entries(state.collapsed ?? {}).forEach(([key, value]) => {
+      if (typeof value === 'boolean') {
+        collapsed[key] = value;
+      }
+    });
+    this.prefs = { collapsed, mode: state.mode === 'unread' ? 'unread' : 'recent' };
+    this.cachePrefs();
   }
 
   /**
@@ -248,7 +281,7 @@ export class ChatSidebarView {
    * @returns True with at least one host row or action.
    */
   hasHostContent(): boolean {
-    return this.sections.some((section) => section.items.length > 0 || section.actions.length > 0);
+    return this.sections.some((section) => section.items.length > 0 || section.actions.length > 0) || (this.host.config.sidebar?.conversationsActions ?? []).length > 0;
   }
 
   /**
@@ -279,26 +312,36 @@ export class ChatSidebarView {
     const byUuid = new Map(this.host.listed().map((summary) => [summary.uuid, summary]));
     const covered = new Set(this.sections.flatMap((section) => section.items.map((item) => item.conversationUuid).filter((uuid): uuid is string => uuid !== null)));
     const unreadOf = (rows: ConversationSummary[]): number => rows.reduce((sum, summary) => sum + (isMuted(summary) ? 0 : summary.unread), 0);
+    // 2.26: what a header counts — conversations, not messages; muted ones left out of the unread count.
+    const countsOf = (rows: { unread: number; muted: boolean; mentions: number }[]): { unread: number; mentions: number } => ({
+      unread: rows.filter((row) => row.unread > 0 && !row.muted).length,
+      mentions: rows.filter((row) => row.mentions > 0).length,
+    });
+    const summaryCounts = (rows: ConversationSummary[]): { unread: number; mentions: number } => countsOf(rows.map((summary) => ({ unread: summary.unread, muted: isMuted(summary), mentions: summary.mentions ?? 0 })));
 
     const drawn: DrawnSection[] = [];
     if (listed.length > 0) {
       const unreadOnly = this.prefs.mode === 'unread';
       const rows = unreadOnly ? listed.filter((summary) => summary.unread > 0 && !isMuted(summary)) : listed.slice(0, RECENT_LIMIT);
-      drawn.push({ key: 'recent', label: t(i18n, 'sidebar_recent'), position: POSITION_RECENT, collapsible: true, collapsedByDefault: false, rows: rows.map((summary) => this.conversationRow('recent', summary)), actions: [], unread: unreadOf(rows), empty: unreadOnly ? t(i18n, 'sidebar_no_unread') : null, recent: true });
+      drawn.push({ key: 'recent', label: t(i18n, 'sidebar_recent'), position: POSITION_RECENT, collapsible: true, collapsedByDefault: false, rows: rows.map((summary) => this.conversationRow('recent', summary)), actions: [], unread: unreadOf(rows), counts: summaryCounts(rows), empty: unreadOnly ? t(i18n, 'sidebar_no_unread') : null, recent: true });
     }
     for (const section of this.sections) {
       let unread = 0;
+      const states: { unread: number; muted: boolean; mentions: number }[] = [];
       const rows = section.items.map((item) => {
         const summary = item.conversationUuid === null ? undefined : byUuid.get(item.conversationUuid);
         const muted = summary === undefined ? item.muted : isMuted(summary);
         const count = summary === undefined ? item.unread : summary.unread;
         unread += muted ? 0 : count;
+        states.push({ unread: count, muted, mentions: item.mentions });
         return this.hostRow(section.key, item, count, muted, summary);
       });
-      drawn.push({ key: section.key, label: section.label, position: section.position, collapsible: section.collapsible, collapsedByDefault: section.collapsedByDefault, rows, actions: section.actions, unread, empty: null, recent: false });
+      drawn.push({ key: section.key, label: section.label, position: section.position, collapsible: section.collapsible, collapsedByDefault: section.collapsedByDefault, rows, actions: section.actions, unread, counts: countsOf(states), empty: null, recent: false });
     }
     const others = listed.filter((summary) => !covered.has(summary.uuid));
-    drawn.push({ key: 'conversations', label: t(i18n, 'sidebar_conversations'), position: POSITION_CONVERSATIONS, collapsible: true, collapsedByDefault: false, rows: others.map((summary) => this.conversationRow('conversations', summary)), actions: [], unread: unreadOf(others), empty: t(i18n, 'sidebar_empty'), recent: false });
+    // 2.26: the built-in actions of "Direct messages and groups" (`web_ui.sidebar.conversations_actions`).
+    const own = this.host.config.sidebar?.conversationsActions ?? [];
+    drawn.push({ key: 'conversations', label: t(i18n, 'sidebar_conversations'), position: POSITION_CONVERSATIONS, collapsible: true, collapsedByDefault: false, rows: others.map((summary) => this.conversationRow('conversations', summary)), actions: own, unread: unreadOf(others), counts: summaryCounts(others), empty: t(i18n, 'sidebar_empty'), recent: false });
     // Stable: the host order among equal positions.
     drawn.sort((a, b) => a.position - b.position);
     const runtime = this.host.config.sidebar?.dialogRuntime;
@@ -398,6 +441,23 @@ export class ChatSidebarView {
   }
 
   /**
+   * 2.26: after a join or a create from a built-in action, the focus goes to the conversation's first row (it becomes
+   * the tab stop).
+   *
+   * @param list The list element.
+   * @param uuid Conversation uuid.
+   * @returns Whether a row took the focus.
+   */
+  focusConversation(list: HTMLElement, uuid: string): boolean {
+    const row = this.stops(list).find((stop) => stop.dataset.uuid === uuid);
+    if (row === undefined) {
+      return false;
+    }
+    this.focus(list, row);
+    return true;
+  }
+
+  /**
    * Moves the tab stop (and the focus) to an element of the sidebar.
    *
    * @param list The list element.
@@ -452,7 +512,13 @@ export class ChatSidebarView {
       toggle.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
       toggle.setAttribute('aria-controls', listId);
       toggle.dataset.navKey = `section/${section.key}`;
-      setBadge(part(toggle, 'badge'), collapsed ? section.unread : 0, t(i18n, 'unread', { count: section.unread }));
+      if (this.host.config.sidebar?.sectionCounts === true) {
+        // 2.26: unread conversations and the @ marker, folded or not, read with the header's name.
+        setBadge(part(toggle, 'badge'), section.counts.unread, t(i18n, 'sidebar_section_unread', { count: section.counts.unread }));
+        this.mentionMarker(toggle, section.counts.mentions > 0);
+      } else {
+        setBadge(part(toggle, 'badge'), collapsed ? section.unread : 0, t(i18n, 'unread', { count: section.unread }));
+      }
       toggle.addEventListener('click', () => this.setCollapsed(element, section, !collapsed));
     } else {
       toggle.hidden = true;
@@ -469,7 +535,7 @@ export class ChatSidebarView {
         button.dataset.navKey = `mode/${mode}`;
         button.addEventListener('click', () => {
           this.prefs.mode = mode;
-          this.savePrefs();
+          this.savePrefs({ mode });
           this.rerender(element);
         });
       });
@@ -490,7 +556,7 @@ export class ChatSidebarView {
    */
   private setCollapsed(element: HTMLElement, section: DrawnSection, collapsed: boolean): void {
     this.prefs.collapsed[section.key] = collapsed;
-    this.savePrefs();
+    this.savePrefs({ collapsed: { [section.key]: collapsed } });
     this.focusKey = `section/${section.key}`;
     this.rerender(element);
   }
@@ -686,6 +752,9 @@ export class ChatSidebarView {
    * @returns The link, or null when neither of its URLs can be used.
    */
   private actionElement(section: string, action: SidebarAction): HTMLElement | null {
+    if (action.builtIn !== undefined) {
+      return this.builtInElement(section, action, action.builtIn);
+    }
     const dialog = action.dialogUrl === null ? null : sameOriginPath(action.dialogUrl);
     const href = safeLink(action.url) ?? dialog;
     if (href === null) {
@@ -711,6 +780,43 @@ export class ChatSidebarView {
       link.setAttribute('aria-haspopup', 'dialog');
     }
     return link;
+  }
+
+  /**
+   * 2.26: a built-in action — a button that opens the bundle's own dialog (the server offered it to this viewer). The
+   * same tab stop as any action (after its section's header and rows); without the dock's handler it is left out.
+   *
+   * @param section Section key.
+   * @param action The action.
+   * @param kind The built-in kind.
+   * @returns The button, or null.
+   */
+  private builtInElement(section: string, action: SidebarAction, kind: BuiltInAction): HTMLElement | null {
+    const run = this.host.builtIn;
+    // `new_group` waits for group conversations: never rendered (the server does not offer it either).
+    if (run === undefined || kind === 'new_group') {
+      return null;
+    }
+    const button = h('button', { type: 'button', class: 'nowo-chat-sidebar__action nowo-chat-sidebar__action--built-in', tabindex: '-1', 'data-built-in': kind, 'data-testid': `chat-sidebar-action-${section}-${action.key}`, 'aria-haspopup': kind === 'new_message' ? null : 'dialog' });
+    button.dataset.navKey = `action/${section}/${action.key}`;
+    button.append(h('span', { class: 'nowo-chat-sidebar__icon', 'data-part': 'icon', 'aria-hidden': 'true' }, this.iconOf(action.icon ?? 'plus', action.iconSvg)), h('span', { 'data-part': 'label', text: action.label }));
+    button.addEventListener('click', () => run.call(this.host, kind, button));
+    return button;
+  }
+
+  /**
+   * 2.26: the @ marker of a section header (unread mentions among its rows), part of the header's accessible name.
+   *
+   * @param toggle The header button.
+   * @param shown Whether a row has unread mentions.
+   */
+  private mentionMarker(toggle: HTMLElement, shown: boolean): void {
+    let marker = toggle.querySelector<HTMLElement>('[data-part="section-mentions"]');
+    if (marker === null) {
+      marker = h('span', { class: 'nowo-chat-sidebar__mentions nowo-chat-sidebar__section-mentions', 'data-part': 'section-mentions' }, h('span', { 'aria-hidden': 'true', text: '@' }), h('span', { class: 'nowo-chat-sr-only', text: t(this.host.config.i18n, 'sidebar_section_mentions') }));
+      part(toggle, 'badge').before(marker);
+    }
+    marker.hidden = !shown;
   }
 
   /**
@@ -768,8 +874,21 @@ export class ChatSidebarView {
     return prefs;
   }
 
-  /** Remembers the view (silently skipped when the storage cannot be written). */
-  private savePrefs(): void {
+  /**
+   * Remembers the view: in localStorage (silently skipped when the storage cannot be written) and, 2.26 with
+   * `state_storage: person`, with the person's preferences.
+   *
+   * @param changed What changed (the keys the server is sent).
+   */
+  private savePrefs(changed: Partial<SidebarState>): void {
+    this.cachePrefs();
+    if (this.host.config.sidebar?.stateStorage === 'person') {
+      this.host.persistState?.({ collapsed: { ...this.prefs.collapsed }, mode: this.prefs.mode }, changed);
+    }
+  }
+
+  /** The device's copy of the view (2.26: only the first-paint cache with `state_storage: person`). */
+  private cachePrefs(): void {
     try {
       window.localStorage.setItem(this.storageKey, JSON.stringify(this.prefs));
     } catch {

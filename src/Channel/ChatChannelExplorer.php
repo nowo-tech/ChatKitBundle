@@ -5,11 +5,14 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Channel;
 
 use Nowo\ChatKitBundle\Contract\ChatChannelDiscoveryInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelScopeLabelInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel as ChannelRow;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatDiscoveredChannel;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
+use Psr\Log\LoggerInterface;
+use Throwable;
 
 use function array_fill_keys;
 use function array_filter;
@@ -19,6 +22,7 @@ use function base64_decode;
 use function base64_encode;
 use function count;
 use function explode;
+use function get_debug_type;
 use function is_string;
 use function max;
 use function mb_substr;
@@ -46,6 +50,11 @@ use function usort;
  *   `design` finds `Dеsign` with a Cyrillic `е`);
  * - then, when the host has a ChatChannelDiscoveryInterface, its channels scope by scope (read only).
  *
+ * 2.26 (CK-SLACK-SIDEBAR, item 6): `scope` narrows the page to one of the explorable scopes (another scope lists
+ * nothing of ChatKit's but the person's member channels of that scope), `archived: false` leaves the archived member
+ * channels out (null keeps 2.25: they are listed), and `facets` adds `scopes` (key and label, ChatChannelScopeLabelInterface)
+ * to the first page — never a private channel, never a scope the person may not explore.
+ *
  * A page may hold fewer rows than `limit` (at most {@see self::SCAN_MAX} channels are read per request by default): follow
  * `nextCursor` until it is null. Stateless (worker mode): membership and scopes are asked again on every call.
  */
@@ -60,6 +69,9 @@ final readonly class ChatChannelExplorer
     /** Longest query kept (characters). */
     public const int QUERY_MAX_LENGTH = 100;
 
+    /** 2.26: longest scope label (characters). */
+    public const int LABEL_MAX_LENGTH = 80;
+
     /** Longest cursor accepted (characters). */
     private const int CURSOR_MAX_LENGTH = 2048;
 
@@ -69,6 +81,7 @@ final readonly class ChatChannelExplorer
      * @param ChatChannelDiscoveryInterface|null $discovery The host's channels (`channels.discovery_source`)
      * @param int $batch Rows read per database round trip
      * @param int $scanMax Rows read for one page at most
+     * @param LoggerInterface|null $logger 2.26: where a failing scope label is reported
      */
     public function __construct(
         private ChatOwnedChannels $owned,
@@ -76,6 +89,7 @@ final readonly class ChatChannelExplorer
         private ?ChatChannelDiscoveryInterface $discovery = null,
         private int $batch = 100,
         private int $scanMax = self::SCAN_MAX,
+        private ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -87,12 +101,15 @@ final readonly class ChatChannelExplorer
      * @param string|null $cursor `nextCursor` of the previous page; null for the first
      * @param int $limit Rows per page (1–50)
      * @param string|null $clientContext The client API context of a bound token; null: every scope of the person
+     * @param string|null $scope 2.26: one explorable scope only; null: every one
+     * @param bool|null $archived 2.26: false leaves the archived channels out; null / true list them (2.25)
+     * @param bool $facets 2.26: answer `scopes` (the explorable scopes with their labels) on the first page
      *
      * @throws ChatChannelActionException 404 while channels are off; 400 `invalid_cursor`
      *
-     * @return array{channels: list<array<string, mixed>>, nextCursor: string|null}
+     * @return array{channels: list<array<string, mixed>>, nextCursor: string|null, scopes?: list<array{key: string, label: string}>}
      */
-    public function explore(ChatUserInterface $user, ?string $query = null, ?string $cursor = null, int $limit = self::PAGE_MAX, ?string $clientContext = null): array
+    public function explore(ChatUserInterface $user, ?string $query = null, ?string $cursor = null, int $limit = self::PAGE_MAX, ?string $clientContext = null, ?string $scope = null, ?bool $archived = null, bool $facets = false): array
     {
         if (!$this->owned->enabled()) {
             throw ChatChannelActionException::notFound();
@@ -101,12 +118,45 @@ final readonly class ChatChannelExplorer
         $query    = $query === null ? null : trim(mb_substr(trim($query), 0, self::QUERY_MAX_LENGTH));
         $query    = $query === '' ? null : $query;
         $position = $cursor === null || $cursor === '' ? ['o', '', 0] : $this->read($cursor);
-        $scopes   = $this->scopes($user, $clientContext);
+        $all      = $this->scopes($user, $clientContext);
+        $scopes   = $scope === null ? $all : array_values(array_filter($all, static fn (string $key): bool => $key === $scope));
         if ($position[0] === 'h') {
-            return $this->hostPage($user, $scopes, $query, (int) $position[2], $position[1] === '' ? null : $position[1], $limit);
+            $page = $this->hostPage($user, $scopes, $query, (int) $position[2], $position[1] === '' ? null : $position[1], $limit);
+        } else {
+            $page = $this->ownedPage($user, $scopes, $query, $position[2] === 0 ? null : [$position[1], $position[2]], $limit, $clientContext, $scope, $archived === false);
+        }
+        if ($facets && ($cursor === null || $cursor === '')) {
+            $page['scopes'] = $this->labels($user, $all);
         }
 
-        return $this->ownedPage($user, $scopes, $query, $position[2] === 0 ? null : [$position[1], $position[2]], $limit, $clientContext);
+        return $page;
+    }
+
+    /**
+     * 2.26: the explorable scopes with their labels (ChatChannelScopeLabelInterface on the policy; the key otherwise).
+     *
+     * @param list<string> $scopes
+     *
+     * @return list<array{key: string, label: string}>
+     */
+    private function labels(ChatUserInterface $user, array $scopes): array
+    {
+        $policy = $scopes === [] ? null : $this->owned->policy();
+        $labels = [];
+        foreach ($scopes as $key) {
+            $label = null;
+            if ($policy instanceof ChatChannelScopeLabelInterface) {
+                try {
+                    $label = $policy->scopeLabel($user, $key);
+                } catch (Throwable $failure) {
+                    $this->logger?->warning('ChatKit: the channel scope label failed; the key is shown.', ['policy' => get_debug_type($policy), 'exception' => $failure::class]);
+                }
+            }
+            $label    = $label === null ? '' : trim(mb_substr($label, 0, self::LABEL_MAX_LENGTH));
+            $labels[] = ['key' => $key, 'label' => $label === '' ? $key : $label];
+        }
+
+        return $labels;
     }
 
     /**
@@ -130,10 +180,11 @@ final readonly class ChatChannelExplorer
      *
      * @return array{channels: list<array<string, mixed>>, nextCursor: string|null}
      */
-    private function ownedPage(ChatUserInterface $user, array $scopes, ?string $query, ?array $after, int $limit, ?string $clientContext): array
+    private function ownedPage(ChatUserInterface $user, array $scopes, ?string $query, ?array $after, int $limit, ?string $clientContext, ?string $scope = null, bool $withoutArchived = false): array
     {
         $needle  = $query === null ? null : ChatChannelName::skeleton($query);
-        $members = array_values(array_filter($this->owned->rowsFor($user), fn (ChannelRow $row): bool => $clientContext === null || $this->owned->policy()->contextOf($row->getScopeKey()) === $clientContext));
+        $members = array_values(array_filter($this->owned->rowsFor($user), fn (ChannelRow $row): bool => ($clientContext === null || $this->owned->policy()->contextOf($row->getScopeKey()) === $clientContext)
+            && ($scope === null || $row->getScopeKey() === $scope) && (!$withoutArchived || !$row->isArchived())));
         usort($members, $this->compare(...));
         $found   = [];
         $scanned = 0;

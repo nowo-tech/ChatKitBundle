@@ -42,6 +42,8 @@ export interface ConversationSummary {
   mutedUntil?: string | null;
   /** 2.19 (spec 010): a ChatKit-owned channel (the detail answers it; null or absent otherwise). */
   channel?: ChannelBlock | null;
+  /** 2.26: unread mentions of the viewer (with the Mentions filter or the section counts; absent otherwise). */
+  mentions?: number;
 }
 
 /** 1.29: how an author badge looks (ChatAuthorBadgeVariant). */
@@ -572,7 +574,11 @@ export interface ExploreChannel {
 
 export interface ChatConfig {
   /** 2.19 (spec 010): ChatKit-owned channels (absent while `channels.enabled` is false). */
-  channels?: { canCreate: boolean; endpoints: ChannelEndpoints };
+  channels?: { canCreate: boolean; endpoints: ChannelEndpoints; exploreFilterBar?: boolean };
+  /** 2.26 (`web_ui.list`): absent keeps the 2.25 header and chips. */
+  list?: ListSettings;
+  /** 2.26 (`web_ui.page.empty_state`): the empty state of the thread column and of the list (absent: off). */
+  emptyState?: EmptyStateSettings;
   userUuid: string;
   csrf: string;
   locale: string;
@@ -751,9 +757,49 @@ export interface SidebarSettings {
    * not loaded it (absent: the host loads it).
    */
   dialogRuntime?: string;
+  /** 2.26: `person` — the folds live with the person's preferences (`state`, written to `stateEndpoint`). */
+  stateStorage?: 'person';
+  /** 2.26: the person's stored state at page render. */
+  state?: SidebarState;
+  /** 2.26: `PATCH` the state. */
+  stateEndpoint?: string;
+  /** 2.26 (`web_ui.sidebar.section_counts`): every header shows its counts. */
+  sectionCounts?: boolean;
+  /** 2.26: built-in actions of "Direct messages and groups" offered to the viewer. */
+  conversationsActions?: SidebarAction[];
 }
 
 export type SidebarDialogSize = 'md' | 'wide';
+
+/** 2.26: the bundle's built-in actions. */
+export type BuiltInAction = 'explore_channels' | 'create_channel' | 'new_message' | 'new_group';
+
+/** 2.26: the folded sections (key => folded) and the Recent / Unread choice. */
+export interface SidebarState {
+  collapsed: Record<string, boolean>;
+  mode: 'recent' | 'unread';
+}
+
+/** 2.26 (`web_ui.list`). */
+export interface ListSettings {
+  /** false: the list header leaves out Explore / Create channel. */
+  headerChannelActions?: boolean;
+  /** `select`: one labelled select instead of the chips. */
+  filterControl?: 'select';
+  /** The select's label (translated). */
+  filterLabel?: string;
+  /** Dock icon names. */
+  filterIcon: string;
+  clearIcon: string;
+}
+
+/** 2.26 (`web_ui.page.empty_state`). */
+export interface EmptyStateSettings {
+  image: string | null;
+  title: string;
+  line: string | null;
+  actions: SidebarAction[];
+}
 
 /** 1.25: a host section of the sidebar (ChatSidebarSectionProviderInterface). */
 export interface SidebarSection {
@@ -764,6 +810,8 @@ export interface SidebarSection {
   collapsedByDefault: boolean;
   items: SidebarItem[];
   actions: SidebarAction[];
+  /** 2.26 (`section_counts`): unread conversations (muted left out) and rows with unread mentions. */
+  counts?: { unread: number; mentions: number };
 }
 
 /** 1.25: a row of a host section: a conversation (counts from the chat) or a link. */
@@ -791,6 +839,8 @@ export interface SidebarAction {
   url: string | null;
   dialogUrl: string | null;
   dialogSize: SidebarDialogSize;
+  /** 2.26: a built-in action (no URL: the bundle opens its own dialog). */
+  builtIn?: BuiltInAction;
 }
 
 /** A link provider of the configuration (Teams, Meet, Zoom …): the hosts it matches (and their subdomains). */
