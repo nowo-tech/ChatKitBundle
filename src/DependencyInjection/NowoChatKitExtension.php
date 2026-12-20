@@ -403,6 +403,15 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setParameter(Configuration::ALIAS . '.web_ui.page.open_recent', $profile['web_ui']['page']['open_recent']);
         $container->setParameter(Configuration::ALIAS . '.web_ui.dock.sidebar_sections', $profile['web_ui']['dock']['sidebar_sections']);
         $container->setParameter(Configuration::ALIAS . '.web_ui.dock.dialog_runtime', $profile['web_ui']['dock']['dialog_runtime']);
+        // 2.26 (CK-SLACK-SIDEBAR): list header and filter, sidebar state and counts, empty state, Explore filter bar.
+        $container->setParameter(Configuration::ALIAS . '.web_ui.list', $profile['web_ui']['list']);
+        $container->setParameter(Configuration::ALIAS . '.web_ui.sidebar', $profile['web_ui']['sidebar']);
+        $container->setParameter(Configuration::ALIAS . '.web_ui.sidebar.state_storage', $profile['web_ui']['sidebar']['state_storage']);
+        $container->setParameter(Configuration::ALIAS . '.web_ui.sidebar.section_counts', $profile['web_ui']['sidebar']['section_counts']);
+        $container->setParameter(Configuration::ALIAS . '.web_ui.page.empty_state', $profile['web_ui']['page']['empty_state']);
+        $container->setParameter(Configuration::ALIAS . '.web_ui.explore.filter_bar', $profile['web_ui']['explore']['filter_bar']);
+        // 2.26: the conversation list answers each row's unread mentions (the Mentions filter, the section counts).
+        $container->setParameter(Configuration::ALIAS . '.web_ui.list_mentions', $profile['web_ui']['list']['filter_control'] === 'select' || $profile['web_ui']['sidebar']['section_counts']);
         // 1.33: the message context menu (null = UiKit's theme flag).
         $container->setParameter(Configuration::ALIAS . '.web_ui.message_context_menu', $profile['web_ui']['message_context_menu']);
         $this->registerClientApi($container, $profile['client_api'], $profile['realtime_events']);

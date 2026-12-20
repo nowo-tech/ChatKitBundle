@@ -84,6 +84,7 @@ final class TranslationCatalogueTest extends TestCase
             'instance_settings.label',
         ],
         'fr' => [
+            'chat.filter_mentions',
             'chat.auto_reply_text',
             'chat.bot_badge',
             'chat.emoji',
@@ -117,6 +118,7 @@ final class TranslationCatalogueTest extends TestCase
             'support.topic.incident',
         ],
         'it' => [
+            'chat.channel_explore_account',
             'chat.bot_badge',
             'chat.emoji',
             'chat.files_kind.audio',
@@ -137,6 +139,9 @@ final class TranslationCatalogueTest extends TestCase
             'instance_settings.label',
         ],
         'nl' => [
+            'chat.channel_explore_account',
+            'chat.filters_open',
+            'chat.filters_title',
             'chat.bot_badge',
             'chat.buzz',
             'chat.emoji',
@@ -201,6 +206,7 @@ final class TranslationCatalogueTest extends TestCase
      */
     private const ALLOWED_SAME_AS_SPANISH = [
         'pt' => [
+            'chat.filters_open',
             'chat.channel_private',
             'chat.edit_hint',
             'chat.info_show_history',

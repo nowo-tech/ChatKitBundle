@@ -59,6 +59,7 @@ use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
+use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Nowo\ChatKitBundle\WebUrl\ChatWebUrls;
 use Psr\Clock\ClockInterface;
@@ -212,6 +213,7 @@ final readonly class ChatClientApiController
      * @param ChatWebUrls|null $webUrls 2.18: `webUrl` of conversations, messages and threads (null without it)
      * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
      * @param ChatChannels|null $ownedChannels 2.19: ChatKit-owned channels (`me.features.channelManagement`, the `channel` block)
+     * @param ChatSidebar|null $sidebar 2.26: `me.preferences.sidebar` with `web_ui.sidebar.state_storage: person`
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -258,6 +260,7 @@ final readonly class ChatClientApiController
         private ?ChatWebUrls $webUrls = null,
         private ?ChatChannelConversations $channelConversations = null,
         private ?ChatChannels $ownedChannels = null,
+        private ?ChatSidebar $sidebar = null,
     ) {
     }
 
@@ -267,7 +270,7 @@ final readonly class ChatClientApiController
      *
      * @param Request $request The request
      *
-     * @return JsonResponse `{apiVersion, user, scopes, context, contexts, features, limits}`
+     * @return JsonResponse `{apiVersion, user, scopes, context, contexts, features, limits, preferences?}` (2.26: `preferences.sidebar` with person storage)
      */
     #[Route('/me', name: 'me', methods: ['GET'])]
     public function me(Request $request): JsonResponse
@@ -358,7 +361,10 @@ final readonly class ChatClientApiController
             ]] : []),
             // 2.5: the reactions a client may set: the quick row and every accepted emoji.
             'reactions' => ['quick' => $this->quickReactions, 'accepted' => $this->acceptedReactions],
-        ]);
+        ] + ($this->sidebar?->storesStateForPerson() === true ? [
+            // 2.26 (CK-SLACK-SIDEBAR): the person's folded sidebar sections and Recent / Unread choice (state_storage: person).
+            'preferences' => ['sidebar' => $this->settings->forUser($user)->getSidebarState()],
+        ] : []));
     }
 
     /**

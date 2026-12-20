@@ -264,10 +264,16 @@ final readonly class ChatChannels implements ChatChannelsInterface
 
     /**
      * {@inheritDoc}
+     *
+     * 2.26: `$scope`, `$archived` and `$facets` narrow the page and add the scope labels (ChatChannelExplorer::explore()).
+     *
+     * @param string|null $scope 2.26: one explorable scope only; null: every one
+     * @param bool|null $archived 2.26: false leaves the archived channels out; null / true list them
+     * @param bool $facets 2.26: answer `scopes` on the first page
      */
-    public function explore(ChatUserInterface $actor, ?string $query = null, ?string $cursor = null, int $limit = 50, ?string $clientContext = null): array
+    public function explore(ChatUserInterface $actor, ?string $query = null, ?string $cursor = null, int $limit = 50, ?string $clientContext = null, ?string $scope = null, ?bool $archived = null, bool $facets = false): array
     {
-        return $this->explorer->explore($actor, $query, $cursor, $limit, $clientContext);
+        return $this->explorer->explore($actor, $query, $cursor, $limit, $clientContext, $scope, $archived, $facets);
     }
 
     /**

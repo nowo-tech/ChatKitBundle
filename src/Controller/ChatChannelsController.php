@@ -29,6 +29,7 @@ use Symfony\Component\Routing\Attribute\Route;
 use function array_key_exists;
 use function assert;
 use function is_array;
+use function is_string;
 use function json_decode;
 
 use const JSON_THROW_ON_ERROR;
@@ -92,10 +93,11 @@ final class ChatChannelsController extends AbstractController
 
     /**
      * 2.21 (*Explore channels*): public channels of the person's scopes and their own channels (`?q=&cursor=&limit=`).
-     * 2.24: with a ChatWebContextResolverInterface context, only the scopes and channels of that context.
+     * 2.24: with a ChatWebContextResolverInterface context, only the scopes and channels of that context. 2.26: `scope`
+     * (one explorable scope), `archived=0` (without the archived channels) and `facets=1` (`scopes` on the first page).
      *
      * @return JsonResponse `{channels: [{key, name, description, membersCount, joined, canJoin, uuid, conversationUuid,
-     *                      visibility, archived}], nextCursor}`
+     *                      visibility, archived}], nextCursor, scopes?: [{key, label}]}`
      */
     #[Route('/channels', name: 'channel_explore', methods: ['GET'])]
     public function explore(Request $request): JsonResponse
@@ -104,7 +106,20 @@ final class ChatChannelsController extends AbstractController
         $cursor = $request->query->get('cursor');
 
         // 2.24: the host's context (ChatWebContextResolverInterface) narrows Explore like a client API context does.
-        return $this->run(fn (): JsonResponse => $this->json($this->channels->explore($user, $this->query($request), $cursor === null ? null : (string) $cursor, $request->query->getInt('limit', ChatChannelExplorer::PAGE_MAX), $this->webContext?->keyFor($user))));
+        // 2.26: `scope`, `archived=0|1` and `facets=1` (the filter bar of web_ui.explore.filter_bar).
+        $scope    = $request->query->get('scope');
+        $archived = $request->query->get('archived');
+
+        return $this->run(fn (): JsonResponse => $this->json($this->channels->explore(
+            $user,
+            $this->query($request),
+            $cursor === null ? null : (string) $cursor,
+            $request->query->getInt('limit', ChatChannelExplorer::PAGE_MAX),
+            $this->webContext?->keyFor($user),
+            is_string($scope) && $scope !== '' ? $scope : null,
+            $archived === null || $archived === '' ? null : $request->query->getBoolean('archived'),
+            $request->query->getBoolean('facets'),
+        )));
     }
 
     /**

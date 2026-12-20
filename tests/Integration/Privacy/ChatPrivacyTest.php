@@ -128,6 +128,7 @@ final class ChatPrivacyTest extends DatabaseTestCase
             'status_emoji'          => null,
             'status_expires_at'     => null,
             'auto_reply'            => ['enabled' => false, 'text' => '', 'when' => 'status', 'from' => null, 'until' => null, 'mentions' => false],
+            'sidebar_state'         => ['collapsed' => [], 'mode' => 'recent'],
         ], $export['settings']);
         self::assertSame(['my words', 'help'], array_column($export['messages'], 'text'), 'only own messages');
         self::assertSame('direct', $export['messages'][0]['conversation_kind']);

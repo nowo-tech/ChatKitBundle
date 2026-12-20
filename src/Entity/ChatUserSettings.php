@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 
+use function count;
 use function in_array;
 use function is_bool;
 use function is_int;
@@ -39,6 +40,15 @@ use const DATE_ATOM;
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_user_settings_user', columns: ['user_id'])]
 class ChatUserSettings
 {
+    /** 2.26: sections remembered in the sidebar state at most. */
+    public const int SIDEBAR_STATE_MAX_KEYS = 20;
+
+    /** 2.26: a section key (ChatSidebarSection::KEY_PATTERN). */
+    private const string SIDEBAR_KEY_PATTERN = '/^[a-z0-9][a-z0-9_.:-]{0,63}$/';
+
+    /** 2.26: the two views of the sidebar's "Recent" section. */
+    public const array SIDEBAR_MODES = ['recent', 'unread'];
+
     /** Synthesised sounds (Web Audio), `none` for silence. */
     public const array SOUNDS = ['none', 'pop', 'chime', 'ding', 'bell', 'blip', 'knock', 'buzz'];
 
@@ -190,6 +200,15 @@ class ChatUserSettings
     /** When off, a buzz is only a line in the thread (no opening, shake or sound). */
     #[ORM\Column(name: 'buzz_enabled', options: ['default' => true])]
     private bool $buzzEnabled = true;
+
+    /**
+     * 2.26 (`web_ui.sidebar.state_storage: person`): the sidebar sections the person folded or opened (key => folded)
+     * and the Recent / Unread choice (`mode`); null: never changed (every section as its default, Recent).
+     *
+     * @var array{collapsed?: array<string, bool>, mode?: string}|null
+     */
+    #[ORM\Column(name: 'sidebar_state', type: Types::JSON, nullable: true)]
+    private ?array $sidebarState = null;
 
     /** 1.24: `user` as a reference (`doctrine.user_reference: id` maps this instead of the relation). */
     private ?string $userRef;
@@ -642,6 +661,53 @@ class ChatUserSettings
             'emailDigest'    => $this->emailDigest,
             'shareReadTimes' => $this->shareReadTimes,
         ];
+    }
+
+    /**
+     * 2.26: the sidebar state — the sections folded (true) or opened (false) against their default, and the Recent /
+     * Unread choice. A damaged stored value reads as the defaults.
+     *
+     * @return array{collapsed: array<string, bool>, mode: string}
+     */
+    public function getSidebarState(): array
+    {
+        $state     = $this->sidebarState ?? [];
+        $collapsed = [];
+        foreach ((array) ($state['collapsed'] ?? []) as $key => $folded) {
+            // A key of digits only comes back from PHP as an int.
+            $key = (string) $key;
+            if (is_bool($folded) && preg_match(self::SIDEBAR_KEY_PATTERN, $key) === 1 && count($collapsed) < self::SIDEBAR_STATE_MAX_KEYS) {
+                $collapsed[$key] = $folded;
+            }
+        }
+        $mode = $state['mode'] ?? 'recent';
+
+        return ['collapsed' => $collapsed, 'mode' => in_array($mode, self::SIDEBAR_MODES, true) ? $mode : 'recent'];
+    }
+
+    /**
+     * 2.26: replaces the sidebar state (the caller checked the keys against the viewer's sections).
+     *
+     * @param array<string, bool> $collapsed Section key => folded (at most SIDEBAR_STATE_MAX_KEYS)
+     * @param string $mode One of SIDEBAR_MODES
+     *
+     * @throws InvalidArgumentException When there are too many keys, a key or value is invalid or the mode is unknown
+     */
+    public function setSidebarState(array $collapsed, string $mode): void
+    {
+        if (count($collapsed) > self::SIDEBAR_STATE_MAX_KEYS) {
+            throw new InvalidArgumentException(sprintf('The sidebar state keeps %d sections at most.', self::SIDEBAR_STATE_MAX_KEYS));
+        }
+        foreach ($collapsed as $key => $folded) {
+            // @phpstan-ignore function.alreadyNarrowedType (JSON input)
+            if (!is_bool($folded) || preg_match(self::SIDEBAR_KEY_PATTERN, (string) $key) !== 1) {
+                throw new InvalidArgumentException('Invalid sidebar section key or folded flag.');
+            }
+        }
+        if (!in_array($mode, self::SIDEBAR_MODES, true)) {
+            throw new InvalidArgumentException(sprintf('Unknown sidebar mode "%s".', $mode));
+        }
+        $this->sidebarState = $collapsed === [] && $mode === 'recent' ? null : ['collapsed' => $collapsed, 'mode' => $mode];
     }
 
     /**

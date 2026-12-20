@@ -40,6 +40,7 @@ use Nowo\ChatKitBundle\Realtime\ChatPresence;
 use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Realtime\ChatTopics;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
+use Nowo\ChatKitBundle\Repository\ChatMessageMentionRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatQuickReplyRepository;
@@ -128,6 +129,8 @@ final class ChatApiController extends AbstractController
      * @param ChatAttachmentViews|null $attachmentViews 2.7: the files of presented messages; null while attachments are off
      * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
      * @param ChatWebContext|null $webContext 2.24: the host's context narrows the conversation list
+     * @param ChatMessageMentionRepository|null $mentions 2.26: unread mentions of the list rows (`mentions`)
+     * @param bool $listMentions 2.26: the list answers `mentions` per row (`web_ui.list.filter_control: select` or `web_ui.sidebar.section_counts`)
      */
     public function __construct(
         private readonly ChatServiceInterface $chat,
@@ -176,6 +179,9 @@ final class ChatApiController extends AbstractController
         private readonly ?ChatChannelConversations $channelConversations = null,
         private readonly ?ChatChannels $ownedChannels = null,
         private readonly ?ChatWebContext $webContext = null,
+        private readonly ?ChatMessageMentionRepository $mentions = null,
+        #[Autowire(param: 'nowo_chat_kit.web_ui.list_mentions')]
+        private readonly bool $listMentions = false,
     ) {
     }
 
@@ -189,6 +195,9 @@ final class ChatApiController extends AbstractController
      * 2.24: with a ChatWebContextResolverInterface context, only the conversations of that context are listed and
      * counted in `unreadTotal`; `hiddenUnread` counts the conversations with unread messages (not muted) it hides (null
      * without a context).
+     *
+     * 2.26: each row's `mentions` (unread mentions of the caller) with `web_ui.list.filter_control: select` or
+     * `web_ui.sidebar.section_counts` (one query for the whole list).
      *
      * @return JsonResponse `{conversations, unreadTotal, hiddenUnread}`
      */
@@ -222,6 +231,8 @@ final class ChatApiController extends AbstractController
         $list             = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => isset($closed[(int) $conversation->getId()]) === $archived));
         $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
         $latest           = $this->messages->findLatestByConversationIds($ids);
+        // 2.26: the unread mentions of every row in one query (the Mentions filter and the section counts).
+        $mentions = $this->listMentions && $this->mentions instanceof ChatMessageMentionRepository && $ids !== [] ? $this->mentions->countUnreadByConversation($user, $ids) : null;
         // Peers of direct threads in one query (memoized in ChatAccess, so the per-row SEND vote reuses them) and
         // their presence and status in one cache round trip (the custom text shows even to viewers who hide presence).
         $peerIds = [];
@@ -244,7 +255,8 @@ final class ChatApiController extends AbstractController
             $id     = (int) $conversation->getId();
             $peerId = $conversation->peerKeyOf($user);
             $rows[] = ['archived' => $archived] + $this->present($conversation, $user, $peerId === null ? null : ($peers[$peerId] ?? null), $unread[$id] ?? 0, $latest[$id] ?? null, $presence)
-                + ['mutedUntil' => isset($muted[$id]) ? $muted[$id]->format(DATE_ATOM) : null];
+                + ['mutedUntil' => isset($muted[$id]) ? $muted[$id]->format(DATE_ATOM) : null]
+                + ($this->listMentions ? ['mentions' => $mentions[$id] ?? 0] : []);
         }
 
         // 1.24: a muted conversation keeps its own unread count but leaves the total badge.

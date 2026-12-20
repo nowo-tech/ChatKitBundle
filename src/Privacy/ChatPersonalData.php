@@ -273,6 +273,8 @@ final readonly class ChatPersonalData
                 'status_expires_at' => $settings->getStatusExpiresAt($now)?->format(DATE_ATOM),
                 // 1.11
                 'auto_reply' => $settings->autoReplyView(),
+                // 2.26: the folded sidebar sections and the Recent / Unread choice (`state_storage: person`).
+                'sidebar_state' => $settings->getSidebarState(),
             ],
             'quick_replies' => $quickReplies,
             'messages'      => $messages,

@@ -42,7 +42,7 @@ final class ConfigurationTest extends TestCase
             'presence_cache_pool'          => null,
             'doctrine'                     => ['table_name_prefix' => 'nowo_chat_', 'table_prefix' => '', 'user_reference' => 'relation', 'entity_manager' => 'default', 'private_entity_manager' => null],
             'digest'                       => ['enabled' => false, 'delay_minutes' => 15, 'interval_minutes' => 60],
-            'web_ui'                       => ['layout_template' => null, 'assets' => true, 'channels_url' => null, 'message_context_menu' => null, 'page' => ['full_height' => false, 'open_recent' => false], 'dock' => ['sidebar_sections' => false, 'dialog_runtime' => false], 'templates' => ['page' => '@NowoChatKitBundle/page.html.twig']],
+            'web_ui'                       => ['layout_template' => null, 'assets' => true, 'channels_url' => null, 'message_context_menu' => null, 'page' => ['full_height' => false, 'open_recent' => false, 'empty_state' => ['enabled' => false, 'image' => null, 'title' => 'chat.empty_state_title', 'line' => 'chat.empty_state_line', 'actions' => []]], 'list' => ['header_channel_actions' => true, 'filter_control' => 'chips', 'filter_label' => 'chat.filter_show', 'filter_icon' => 'filter', 'clear_icon' => 'close'], 'sidebar' => ['state_storage' => 'device', 'section_counts' => false, 'conversations_actions' => []], 'explore' => ['filter_bar' => false], 'dock' => ['sidebar_sections' => false, 'dialog_runtime' => false], 'templates' => ['page' => '@NowoChatKitBundle/page.html.twig']],
             'cache_pool'                   => 'cache.app',
             'reactions'                    => ['👍', '❤️', '😂', '😮', '😢', '🎉'],
             'icon_set'                     => 'ux_icon',

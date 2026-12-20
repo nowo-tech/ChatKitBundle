@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Support\Chat;
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelExplorePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelScopeLabelInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelVisibilityPolicyInterface;
 use Nowo\ChatKitBundle\Model\ChatChannelDecision;
 use Nowo\ChatKitBundle\Model\ChatRequestContext;
@@ -31,7 +32,7 @@ use function strtolower;
  * where only "Admin …" people may make a channel public (the import, with no actor, never may);
  * `$visibilityCalls` records each allowsPublic() question.
  */
-final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannelExplorePolicyInterface, ChatChannelVisibilityPolicyInterface
+final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannelExplorePolicyInterface, ChatChannelVisibilityPolicyInterface, ChatChannelScopeLabelInterface
 {
     /** @var array<string, list<mixed>> */
     public array $explorable = [];
@@ -60,6 +61,12 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannel
 
     /** @var array<string, string> Client contexts of further scopes (`org:acme` maps to the `org:acme` context) */
     public array $contexts = [];
+
+    /** @var array<string, string> 2.26: scope => label of the Explore Account select (unset: null, the key) */
+    public array $labels = [];
+
+    /** 2.26: scopeLabel() throws. */
+    public bool $labelFails = false;
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -131,5 +138,14 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannel
         );
 
         return array_slice(array_values($people), 0, $limit);
+    }
+
+    public function scopeLabel(ChatUserInterface $user, string $scopeKey): ?string
+    {
+        if ($this->labelFails) {
+            throw new RuntimeException('label policy down');
+        }
+
+        return $this->labels[$scopeKey] ?? null;
     }
 }
