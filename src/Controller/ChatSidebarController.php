@@ -129,9 +129,9 @@ final class ChatSidebarController extends AbstractController
                 throw $invalid;
             }
         }
-        $settings = $this->settings->forUser($user);
-        $stored   = $settings->getSidebarState();
-        $merged   = [];
+        $preferences = $this->settings->forUser($user);
+        $stored      = $preferences->getSidebarState();
+        $merged      = [];
         foreach ($sent as $key => $folded) {
             $merged[(string) $key] = $folded;
         }
@@ -147,9 +147,10 @@ final class ChatSidebarController extends AbstractController
         // Every key was checked against the viewer's sections and every value is a boolean: the entity accepts them.
         /** @var array<string, bool> $kept */
         $kept = array_slice($merged, 0, ChatUserSettings::SIDEBAR_STATE_MAX_KEYS, true);
-        $settings->setSidebarState($kept, is_string($mode) ? $mode : $stored['mode']);
-        $this->settings->save($settings);
-        $response = new JsonResponse(['state' => $settings->getSidebarState()]);
+        // @igor-ignore - the caller's own settings row (a Doctrine entity), not a shared worker service.
+        $preferences->setSidebarState($kept, is_string($mode) ? $mode : $stored['mode']);
+        $this->settings->save($preferences);
+        $response = new JsonResponse(['state' => $preferences->getSidebarState()]);
         $response->headers->set('Cache-Control', 'no-store, private');
 
         return $response;

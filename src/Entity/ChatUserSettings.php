@@ -707,6 +707,7 @@ class ChatUserSettings
         if (!in_array($mode, self::SIDEBAR_MODES, true)) {
             throw new InvalidArgumentException(sprintf('Unknown sidebar mode "%s".', $mode));
         }
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->sidebarState = $collapsed === [] && $mode === 'recent' ? null : ['collapsed' => $collapsed, 'mode' => $mode];
     }
 
