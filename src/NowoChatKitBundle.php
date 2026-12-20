@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\DependencyInjection\Compiler\RemovedPortsPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\RuntimeRetentionPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\SearchKitRecentsPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\TwigPathsPass;
+use Nowo\ChatKitBundle\DependencyInjection\Compiler\UnavailableBuiltInActionsPass;
 use Nowo\ChatKitBundle\DependencyInjection\NowoChatKitExtension;
 use Symfony\Component\DependencyInjection\Compiler\PassConfig;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
@@ -65,6 +66,8 @@ final class NowoChatKitBundle extends Bundle
         $container->addCompilerPass(new SearchKitRecentsPass());
         // 2.11: `presence_cache_pool` must be a PSR-6 pool.
         $container->addCompilerPass(new PresenceCachePoolPass());
+        // 2.26: a configured `new_group` (no group conversations yet) is logged as having no effect.
+        $container->addCompilerPass(new UnavailableBuiltInActionsPass());
     }
 
     /**

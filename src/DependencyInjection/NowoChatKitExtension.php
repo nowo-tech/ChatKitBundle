@@ -44,6 +44,7 @@ use Nowo\ChatKitBundle\DependencyInjection\Compiler\AfterCommitEventsPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PresenceCachePoolPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerPass;
 use Nowo\ChatKitBundle\DependencyInjection\Compiler\PrivateEntityManagerReferencesPass;
+use Nowo\ChatKitBundle\DependencyInjection\Compiler\UnavailableBuiltInActionsPass;
 use Nowo\ChatKitBundle\Doctrine\ChatKitEntityManager;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -409,6 +410,14 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setParameter(Configuration::ALIAS . '.web_ui.sidebar.state_storage', $profile['web_ui']['sidebar']['state_storage']);
         $container->setParameter(Configuration::ALIAS . '.web_ui.sidebar.section_counts', $profile['web_ui']['sidebar']['section_counts']);
         $container->setParameter(Configuration::ALIAS . '.web_ui.page.empty_state', $profile['web_ui']['page']['empty_state']);
+        // 2.26: `new_group` waits for group conversations: never offered, logged at build (UnavailableBuiltInActionsPass).
+        $unavailable = [];
+        foreach (['web_ui.sidebar.conversations_actions' => $profile['web_ui']['sidebar']['conversations_actions'], 'web_ui.page.empty_state.actions' => $profile['web_ui']['page']['empty_state']['actions']] as $path => $kinds) {
+            if (in_array('new_group', $kinds, true)) {
+                $unavailable[] = $path;
+            }
+        }
+        $container->setParameter(UnavailableBuiltInActionsPass::PARAMETER, $unavailable);
         $container->setParameter(Configuration::ALIAS . '.web_ui.explore.filter_bar', $profile['web_ui']['explore']['filter_bar']);
         // 2.26: the conversation list answers each row's unread mentions (the Mentions filter, the section counts).
         $container->setParameter(Configuration::ALIAS . '.web_ui.list_mentions', $profile['web_ui']['list']['filter_control'] === 'select' || $profile['web_ui']['sidebar']['section_counts']);

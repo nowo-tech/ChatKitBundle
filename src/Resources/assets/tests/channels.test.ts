@@ -133,12 +133,6 @@ describe('2.26 Explore filter bar and New group', () => {
     expect(part(dialog, 'channel-explore-clear').textContent).toBe('×');
   });
 
-  it('New group starts private with its own title', async () => {
-    const { host } = fakeHost();
-    const dialog = await openCreateChannelDialog(host, null, vi.fn(), { group: true });
-    expect(dialog.querySelector('h2')?.textContent).toBe('channel_new_group');
-    expect((part(dialog, 'channel-private') as HTMLInputElement).checked).toBe(true);
-  });
 });
 
 describe('ChatKit-owned channels (2.19)', () => {

@@ -51,7 +51,7 @@ const i18n: Record<string, string> = {
   unread: '%count% unread', sidebar_recent: 'Recent', sidebar_conversations: 'Direct messages and groups', sidebar_empty: 'No conversations yet.',
   sidebar_section_unread: '%count% unread conversations', sidebar_section_mentions: 'unread mentions', filter_all: 'All', filter_unread: 'Unread', filter_mentions: 'Mentions',
   filter_channels: 'Projects', filter_support: 'Support', filter_archived: 'Closed', filter_clear: 'Clear filter', filters_title: 'Filters', filters_open: 'Filters (%count%)',
-  search_label: 'Search conversations', close: 'Close', channel_create: 'Create channel', channel_new_group: 'New group', channel_explore: 'Explore channels',
+  search_label: 'Search conversations', close: 'Close', channel_create: 'Create channel', channel_explore: 'Explore channels',
 };
 
 const endpoints = { scopes: '/api/channels/scopes', create: '/api/channels', explore: '/api/channels', join: '/api/channels/__uuid__/join', people: '/p', groups: '/g' } as ChannelEndpoints;
@@ -171,12 +171,8 @@ describe('2.26 sidebar hooks in the dock', () => {
     expect(exploreDialog.classList.contains('nowo-chat-dialog--md')).toBe(true);
     exploreDialog.remove();
 
-    q('chat-sidebar-action-channels-new_group').click();
-    await flush();
-    const group = document.querySelector<HTMLDialogElement>('[data-part="channel-create-dialog"]') as HTMLDialogElement;
-    expect(group.querySelector('h2')?.textContent).toBe('New group');
-    expect(group.querySelector<HTMLInputElement>('[data-part="channel-private"]')?.checked).toBe(true);
-    group.remove();
+    // new_group waits for group conversations: never rendered, even if an answer carried it.
+    expect(q('chat-sidebar-action-channels-new_group')).toBeNull();
 
     q('chat-sidebar-action-channels-create_channel').click();
     await flush();
@@ -285,7 +281,7 @@ describe('2.26 sidebar hooks in the dock', () => {
 
   it('shows the empty state in the thread column and the list, with its actions', async () => {
     api.sidebarAnswer.mockResolvedValue({ sections: [] });
-    const emptyState = { image: '/img/empty.svg', title: 'Start a conversation', line: 'Pick one.', actions: [built('new_message', 'New message'), built('explore_channels', 'Explore channels'), { key: 'x', label: 'Plain', icon: null, url: '/x', dialogUrl: null, dialogSize: 'md' as const }] };
+    const emptyState = { image: '/img/empty.svg', title: 'Start a conversation', line: 'Pick one.', actions: [built('new_message', 'New message'), built('new_group', 'New group'), built('explore_channels', 'Explore channels'), { key: 'x', label: 'Plain', icon: null, url: '/x', dialogUrl: null, dialogSize: 'md' as const }] };
     const { dock, page } = mountPage([], { emptyState, sidebar: undefined });
     await dock.start();
     const blocks = page.querySelectorAll('[data-testid="nowo-chat-empty-state"]');

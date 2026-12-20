@@ -122,7 +122,6 @@ final class Configuration implements ConfigurationInterface
         'key' => 'tabler:key',
         // 2.26 (CK-SLACK-SIDEBAR): the filter buttons and the "New group" action.
         'filter' => 'tabler:filter',
-        'users'  => 'tabler:users',
     ];
 
     /**
@@ -516,7 +515,7 @@ final class Configuration implements ConfigurationInterface
                                                         ->defaultValue('chat.empty_state_line')
                                                     ->end()
                                                     ->arrayNode('actions')
-                                                        ->info('Built-in actions offered under the line (' . implode(', ', ChatSidebarAction::BUILT_IN_KINDS) . '), each only to a viewer the bundle would offer it to.')
+                                                        ->info('Built-in actions offered under the line (' . implode(', ', ChatSidebarAction::BUILT_IN_KINDS) . '), each only to a viewer the bundle would offer it to. new_group has no effect until group conversations exist (logged at container build).')
                                                         ->enumPrototype()->values(ChatSidebarAction::BUILT_IN_KINDS)->end()
                                                         ->defaultValue([])
                                                     ->end()
@@ -568,7 +567,7 @@ final class Configuration implements ConfigurationInterface
                                                 ->defaultFalse()
                                             ->end()
                                             ->arrayNode('conversations_actions')
-                                                ->info('2.26: built-in actions of the bundle\'s "Direct messages and groups" section (' . implode(', ', ChatSidebarAction::BUILT_IN_KINDS) . '), e.g. [new_message, new_group]; [] (default) = none.')
+                                                ->info('2.26: built-in actions of the bundle\'s "Direct messages and groups" section (' . implode(', ', ChatSidebarAction::BUILT_IN_KINDS) . '), e.g. [new_message, create_channel]; [] (default) = none. new_group has no effect until group conversations exist (logged at container build).')
                                                 ->enumPrototype()->values(ChatSidebarAction::BUILT_IN_KINDS)->end()
                                                 ->defaultValue([])
                                             ->end()

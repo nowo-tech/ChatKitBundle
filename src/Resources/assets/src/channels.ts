@@ -22,12 +22,6 @@ export interface ChannelsHost {
   icon?: (name: string, size?: number) => Element;
 }
 
-/** 2.26: options of the Create channel dialog. */
-export interface CreateChannelOptions {
-  /** `new_group`: titled "New group", private preset. */
-  group?: boolean;
-}
-
 /** 2.26 (`web_ui.explore.filter_bar`): options of Explore channels. */
 export interface ExploreOptions {
   /** The filter bar: Account select, Include archived, icon-only filter / clear, pages of 25, a wide dialog. */
@@ -208,7 +202,7 @@ export function membersBody(picked: Picked[]): { people: { uuid: string }[]; gro
  * @param done Called with the new channel.
  * @returns The open dialog.
  */
-export async function openCreateChannelDialog(host: ChannelsHost, returnTo: HTMLElement | null, done: (channel: ChannelView) => void, options: CreateChannelOptions = {}): Promise<HTMLDialogElement> {
+export async function openCreateChannelDialog(host: ChannelsHost, returnTo: HTMLElement | null, done: (channel: ChannelView) => void): Promise<HTMLDialogElement> {
   const id = `nowo-chat-channel-new-${Date.now()}`;
   const key = newIdempotencyKey();
   const scopes = (await host.api.channelRead<{ scopes: { key: string; default: boolean; canCreate: boolean; canCreatePublic?: boolean }[] }>(host.endpoints.scopes)).scopes.filter((scope) => scope.canCreate);
@@ -216,12 +210,11 @@ export async function openCreateChannelDialog(host: ChannelsHost, returnTo: HTML
   const scope = chosen?.key ?? '';
   // 2.22: the host may allow only private channels in this scope.
   const privateOnly = chosen?.canCreatePublic === false;
-  const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, options.group === true ? 'channel_new_group' : 'channel_create') });
+  const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_create') });
   const name = h('input', { type: 'text', class: 'nowo-chat-channel__name', id: `${id}-name`, required: true, maxlength: 60, autocomplete: 'off', 'data-part': 'channel-name' });
   const description = h('textarea', { class: 'nowo-chat-channel__description', id: `${id}-description`, rows: 2, maxlength: 250, 'data-part': 'channel-description' });
   const isPrivate = h('input', { type: 'checkbox', id: `${id}-private`, 'data-part': 'channel-private' });
-  // 2.26: New group starts private (the person may still make it public where the host allows it).
-  isPrivate.checked = privateOnly || options.group === true;
+  isPrivate.checked = privateOnly;
   isPrivate.disabled = privateOnly;
   const picker = memberPicker(host, { scope }, id);
   const status = h('p', { class: 'nowo-chat-channel__status', role: 'status', 'data-part': 'channel-status' });

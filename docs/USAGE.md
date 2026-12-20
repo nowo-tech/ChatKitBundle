@@ -1095,10 +1095,12 @@ Everything here is opt-in: with the defaults the sidebar, the list and *Explore 
 **Built-in actions.** A section can offer the bundle's own actions without a URL:
 `ChatSidebarAction::builtIn('explore_channels' | 'create_channel' | 'new_message' | 'new_group', ?label, ?icon, ?key)`.
 The bundle opens its own dialog (*Explore channels* wide, the others `md`, loaded when opened), and shows the action
-only to a viewer it would offer it to: *Explore channels* while `channels.enabled`; *Create channel* and *New group*
-only when the channel policy lets the viewer create a channel in a scope of the current web context; *New message*
-always. A refused action is left out of the answer, never shown disabled. *New group* is the *Create channel* dialog
-titled "New group" with **Private** preselected (the bundle has no separate group conversation kind). After a join or a
+only to a viewer it would offer it to: *Explore channels* while `channels.enabled`; *Create channel* only when the
+channel policy lets the viewer create a channel in a scope of the current web context; *New message* always. A refused
+action is left out of the answer, never shown disabled. `new_group` is a valid key kept for group conversations, which
+the bundle does not have yet: until then it is never offered (no button, no dialog), and configuring it in
+`conversations_actions` or `page.empty_state.actions` logs "new_group has no effect until group conversations exist"
+at container build. After a join or a
 create from a built-in action, the sidebar reloads and the focus lands on the new channel's row. `?browse=channels`
 and `?new=channel` keep opening the dialogs. `web_ui.sidebar.conversations_actions` puts built-in actions under
 **Direct messages and groups**; `web_ui.list.header_channel_actions: false` removes the list header's # and search
@@ -1160,7 +1162,7 @@ on your channel policy (null or a failure shows the key).
            default:
                web_ui:
                    list: { header_channel_actions: false, filter_control: select }
-                   sidebar: { state_storage: person, section_counts: true, conversations_actions: [new_message, new_group] }
+                   sidebar: { state_storage: person, section_counts: true, conversations_actions: [new_message, create_channel] }
                    page: { empty_state: { enabled: true, image: /images/chat-empty.svg, actions: [explore_channels, new_message] } }
                    explore: { filter_bar: true }
    ```

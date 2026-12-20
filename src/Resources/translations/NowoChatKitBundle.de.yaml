@@ -343,7 +343,6 @@ chat:
   sidebar_action_explore_channels: 'Kanäle entdecken'
   sidebar_action_create_channel: 'Kanal erstellen'
   sidebar_action_new_message: 'Neue Nachricht'
-  sidebar_action_new_group: 'Neue Gruppe'
   sidebar_section_unread: '%count% ungelesene Unterhaltungen'
   sidebar_section_mentions: 'Ungelesene Erwähnungen'
   filter_show: 'Anzeigen'
@@ -359,7 +358,6 @@ chat:
   channel_explore_archived: 'Archivierte einbeziehen'
   channel_explore_filter: 'Filtern'
   channel_explore_clear: 'Filter entfernen'
-  channel_new_group: 'Neue Gruppe'
   # 2.19 (spec 010): lines of ChatKit-owned channels (%actor% is never a moderator).
   channel_line:
     created: '%actor% hat den Kanal erstellt'

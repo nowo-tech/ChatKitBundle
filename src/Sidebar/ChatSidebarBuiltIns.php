@@ -21,9 +21,10 @@ use function in_array;
  *
  * - `new_message`: always (the people picker of the dock);
  * - `explore_channels`: ChatKit-owned channels on (`channels.enabled`);
- * - `create_channel` and `new_group` (a private channel with the members picked): channels on and
- *   ChatChannelPolicyInterface::canCreate() allowed in at least one of the person's scopes of the current web context
- *   (2.24, ChatWebContext; every scope without one).
+ * - `create_channel`: channels on and ChatChannelPolicyInterface::canCreate() allowed in at least one of the person's
+ *   scopes of the current web context (2.24, ChatWebContext; every scope without one);
+ * - `new_group`: never, until the bundle has group conversations (a valid key, kept for them; a configured one is
+ *   logged at container build, UnavailableBuiltInActionsPass).
  *
  * An action the bundle would refuse is never offered (deny by default). Stateless (worker mode): asked again on every
  * call; the policy's answers are the host's.
@@ -31,10 +32,10 @@ use function in_array;
 final readonly class ChatSidebarBuiltIns
 {
     /** The dock icon of each kind. */
-    public const array ICONS = ['explore_channels' => 'search', 'create_channel' => 'plus', 'new_message' => 'compose', 'new_group' => 'users'];
+    public const array ICONS = ['explore_channels' => 'search', 'create_channel' => 'plus', 'new_message' => 'compose'];
 
     /** The dialog size of each kind (forms `md`, the Explore list `wide`). */
-    public const array SIZES = ['explore_channels' => 'wide', 'create_channel' => 'md', 'new_message' => 'md', 'new_group' => 'md'];
+    public const array SIZES = ['explore_channels' => 'wide', 'create_channel' => 'md', 'new_message' => 'md'];
 
     /**
      * @param ChatChannels|null $channels ChatKit-owned channels (creatable scopes); null: no channel action
@@ -62,7 +63,6 @@ final readonly class ChatSidebarBuiltIns
             $kinds[] = 'explore_channels';
             if ($this->canCreate($this->channels, $viewer)) {
                 $kinds[] = 'create_channel';
-                $kinds[] = 'new_group';
             }
         }
 

@@ -793,7 +793,8 @@ export class ChatSidebarView {
    */
   private builtInElement(section: string, action: SidebarAction, kind: BuiltInAction): HTMLElement | null {
     const run = this.host.builtIn;
-    if (run === undefined) {
+    // `new_group` waits for group conversations: never rendered (the server does not offer it either).
+    if (run === undefined || kind === 'new_group') {
       return null;
     }
     const button = h('button', { type: 'button', class: 'nowo-chat-sidebar__action nowo-chat-sidebar__action--built-in', tabindex: '-1', 'data-built-in': kind, 'data-testid': `chat-sidebar-action-${section}-${action.key}`, 'aria-haspopup': kind === 'new_message' ? null : 'dialog' });

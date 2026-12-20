@@ -6,7 +6,7 @@
  */
 import { closeWithEffect, finishClosing } from './motion';
 import { ChatApi, channelDeniedReason } from './api';
-import { type CreateChannelOptions, openCreateChannelDialog, openExploreChannels } from './channels';
+import { openCreateChannelDialog, openExploreChannels } from './channels';
 import { emptyStateBlock } from './empty-state';
 import { FilterSelect, type ListFilter } from './list-filter';
 import { h, setBadge } from './dom';
@@ -327,7 +327,8 @@ export class ChatDock implements ThreadHost {
     } else if (kind === 'explore_channels') {
       this.exploreChannels(opener, true);
     } else {
-      this.createChannel(opener, { group: kind === 'new_group' }, true);
+      // `create_channel` (`new_group` is never rendered until the bundle has group conversations).
+      this.createChannel(opener, true);
     }
   }
 
@@ -1525,12 +1526,12 @@ export class ChatDock implements ThreadHost {
    *
    * @param returnTo Element focused again when the dialog closes.
    */
-  private createChannel(returnTo: HTMLElement | null, options: CreateChannelOptions = {}, builtIn = false): void {
+  private createChannel(returnTo: HTMLElement | null, builtIn = false): void {
     const channels = this.config.channels;
     if (channels === undefined || !channels.canCreate) {
       return;
     }
-    void openCreateChannelDialog({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n }, returnTo, (channel) => this.afterChannel(channel.conversationUuid, builtIn), options).catch(() => undefined);
+    void openCreateChannelDialog({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n }, returnTo, (channel) => this.afterChannel(channel.conversationUuid, builtIn)).catch(() => undefined);
   }
 
   /** Push notification click: `?chat=<uuid>` opens that conversation, then the parameter is dropped. */

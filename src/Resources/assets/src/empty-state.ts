@@ -24,7 +24,8 @@ export function emptyStateBlock(settings: EmptyStateSettings, run: (kind: BuiltI
   if (settings.line !== null && settings.line !== '') {
     block.append(h('p', { class: 'nowo-chat-empty-state__line', text: settings.line }));
   }
-  const actions = settings.actions.filter((action) => action.builtIn !== undefined);
+  // `new_group` waits for group conversations: never rendered (the server does not offer it either).
+  const actions = settings.actions.filter((action) => action.builtIn !== undefined && action.builtIn !== 'new_group');
   if (actions.length > 0) {
     block.append(
       h(

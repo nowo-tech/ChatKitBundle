@@ -373,8 +373,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Built-in sidebar actions (CK-SLACK-SIDEBAR).** `ChatSidebarAction::builtIn()` with the kinds
   `explore_channels`, `create_channel`, `new_message` and `new_group`. The action has no URL: the bundle opens its own
   dialog and offers it only where it would allow it (channels on; the channel policy lets the viewer create in a scope
-  of the web context). After a join or a create the sidebar reloads and the focus lands on the new row. New options
-  `web_ui.list.header_channel_actions` and `web_ui.sidebar.conversations_actions`.
+  of the web context). After a join or a create the sidebar reloads and the focus lands on the new row. `new_group` is
+  a valid key kept for group conversations, which the bundle does not have yet: it is never offered (no button, no
+  dialog), and configuring it logs "new_group has no effect until group conversations exist" at container build. New
+  options `web_ui.list.header_channel_actions` and `web_ui.sidebar.conversations_actions`.
 - **Folded sections per person.** `web_ui.sidebar.state_storage: person` stores the folded sections and the Recent /
   Unread choice with the person's preferences. The state is returned by `GET …/api/sidebar` (`state`) and written by the
   new `PATCH …/api/sidebar/state` (CSRF, rate-limited, known section keys only, at most 20). It also appears in the

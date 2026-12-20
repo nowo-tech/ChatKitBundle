@@ -116,13 +116,14 @@ final class ChatSlackSidebarTest extends ChannelTestCase
 
         $this->client->loginUser($ana);
         $actions = $this->answer()['sections'][0]['actions'];
-        self::assertSame(['explore_channels', 'create_channel', 'new_group', 'new_message', 'browse'], array_column($actions, 'key'));
+        // new_group is never offered while the bundle has no group conversations (no button, no dialog).
+        self::assertSame(['explore_channels', 'create_channel', 'new_message', 'browse'], array_column($actions, 'key'));
         self::assertSame(['key' => 'explore_channels', 'label' => 'Explore channels', 'url' => null, 'dialogUrl' => null, 'dialogSize' => 'wide', 'icon' => 'search', 'builtIn' => 'explore_channels'], $actions[0]);
         self::assertSame(['Create a room', 'md', 'plus', 'create_channel'], [$actions[1]['label'], $actions[1]['dialogSize'], $actions[1]['icon'], $actions[1]['builtIn']]);
         self::assertStringStartsWith('<svg', $actions[1]['iconSvg'], 'the host\'s UX icon');
-        self::assertSame(['New group', 'users'], [$actions[2]['label'], $actions[2]['icon']]);
-        self::assertSame('compose', $actions[3]['icon'], 'an invalid icon name falls back to the kind\'s');
-        self::assertArrayNotHasKey('builtIn', $actions[4]);
+        self::assertSame('compose', $actions[2]['icon'], 'an invalid icon name falls back to the kind\'s');
+        self::assertArrayNotHasKey('builtIn', $actions[3]);
+        self::assertStringNotContainsString('new_group', (string) $this->client->getResponse()->getContent());
 
         // A person the policy refuses to let create a channel is never offered Create channel / New group.
         $this->client->loginUser($viewer);
@@ -133,7 +134,7 @@ final class ChatSlackSidebarTest extends ChannelTestCase
         $this->client->loginUser($ana);
         self::assertSame(['explore_channels', 'new_message', 'browse'], array_column($this->answer()['sections'][0]['actions'], 'key'));
         $this->get(TestWebContextResolver::class)->key = 'org:acme';
-        self::assertSame(['explore_channels', 'create_channel', 'new_group', 'new_message', 'browse'], array_column($this->answer()['sections'][0]['actions'], 'key'));
+        self::assertSame(['explore_channels', 'create_channel', 'new_message', 'browse'], array_column($this->answer()['sections'][0]['actions'], 'key'));
 
         // Without the service (a hand-built sidebar) no built-in action is shown.
         $plain = new ChatSidebar([$this->provider()], ...$this->deps());
@@ -268,7 +269,7 @@ final class ChatSlackSidebarTest extends ChannelTestCase
         $ana    = $this->user('Ana');
         $config = $this->login($ana);
         self::assertSame(['headerChannelActions' => false, 'filterControl' => 'select', 'filterLabel' => 'Show', 'filterIcon' => 'filter', 'clearIcon' => 'close'], $config['list']);
-        self::assertSame(['new_message', 'new_group', 'create_channel'], array_column($config['sidebar']['conversationsActions'], 'builtIn'));
+        self::assertSame(['new_message', 'create_channel'], array_column($config['sidebar']['conversationsActions'], 'builtIn'), 'new_group is configured but never offered');
         self::assertSame(['image' => '/img/empty.svg', 'title' => 'Start a conversation', 'line' => 'Pick a conversation in the list, or start a new one.'], array_intersect_key($config['emptyState'], array_fill_keys(['image', 'title', 'line'], true)));
         self::assertSame(['explore_channels', 'create_channel', 'new_message'], array_column($config['emptyState']['actions'], 'builtIn'));
         self::assertTrue($config['channels']['exploreFilterBar']);
