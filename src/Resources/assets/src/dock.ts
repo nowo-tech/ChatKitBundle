@@ -20,7 +20,8 @@ import { ChatSidebarView } from './sidebar';
 import { loadContextMenuRuntime, takeMessageFromUrl } from './message-menu';
 import { part, Templates, text } from './templates';
 import { isMuted, plain, ThreadView, type ThreadHost } from './thread';
-import type { BuiltInAction, ChatConfig, ChatMessage, ChatPrefs, Contact, ConversationSummary, LinkPreview, MessageIdsEvent, PeerStatus, RealtimeEvent, SidebarState, SoundName, SupportContext } from './types';
+import { hiddenUnreadLine } from './web-context';
+import type { BuiltInAction, ChatConfig, ChatMessage, ChatPrefs, Contact, ConversationSummary, HiddenUnreadContext, LinkPreview, MessageIdsEvent, PeerStatus, RealtimeEvent, SidebarState, SoundName, SupportContext } from './types';
 
 /**
  * 2.4: whether a realtime event names a message by its ids only (`realtime_events: ids`).
@@ -117,6 +118,13 @@ export class ChatDock implements ThreadHost {
   private mode: 'list' | 'picker' = 'list';
   private contactsQuery: string | null = null;
   private listLoaded = false;
+  /**
+   * 2.27 (spec 305): with a host web context, the unread messages the context hides (`hiddenUnreadMessages`) and their
+   * contexts; null without one (the server sends neither field).
+   */
+  private hiddenElsewhere: { messages: number; contexts: HiddenUnreadContext[] } | null = null;
+  /** 2.27: the "Unread in other accounts" line shown above the list (null: none). */
+  private hiddenLine: HTMLElement | null = null;
   private pollTimer: number | null = null;
   private tick = 0;
   private mobileActive: string | null = null;
@@ -1734,6 +1742,9 @@ export class ChatDock implements ThreadHost {
             summary.mentions = 0;
           }
           this.renderList();
+        } else if ((this.hiddenElsewhere?.messages ?? 0) > 0) {
+          // 2.27 (spec 305): read in another context: the hidden count follows.
+          void this.refreshList();
         }
         this.windows.get(event.conversationUuid)?.markReadLocally(event.messageId);
       } else {
@@ -2219,7 +2230,10 @@ export class ChatDock implements ThreadHost {
     // 2.26: with `state_storage: person` the answer carries the person's stored folds (kept while a write is on its way).
     const sections = this.sidebar !== null && (this.config.sidebar?.endpoint ?? null) !== null ? this.api.sidebarAnswer().catch(() => null) : Promise.resolve(null);
     try {
-      const { conversations } = await this.api.conversations();
+      const answer = await this.api.conversations();
+      const { conversations } = answer;
+      // 2.27 (spec 305): what the host's web context hides (absent without one).
+      this.hiddenElsewhere = typeof answer.hiddenUnreadMessages === 'number' ? { messages: answer.hiddenUnreadMessages, contexts: answer.hiddenUnreadContexts ?? [] } : null;
       if (prune) {
         // Closed elsewhere: out of the list (a window still open keeps its summary).
         const listed = new Set(conversations.map((summary) => summary.uuid));
@@ -2315,6 +2329,7 @@ export class ChatDock implements ThreadHost {
   /** Renders the conversation list (filter, search, newest first) and the launcher badge. */
   private renderList(): void {
     const i18n = this.config.i18n;
+    this.renderHiddenUnread();
     const archivedFilter = this.filter === 'archived';
     const rows = [...(archivedFilter ? this.archived : this.conversations).values()]
       .filter((summary) => {
@@ -2519,10 +2534,38 @@ export class ChatDock implements ThreadHost {
     title.after(...extras);
   }
 
+  /**
+   * 2.27 (spec 305): the "Unread in other accounts: N" line above the list (dock and full page), while the host's web
+   * context hides unread messages; its button asks the host to switch (`nowo-chat:web-context-switch`).
+   */
+  private renderHiddenUnread(): void {
+    const hidden = this.hiddenElsewhere;
+    const next = hidden === null ? null : hiddenUnreadLine(this.config.i18n, hidden.messages, hidden.contexts);
+    const shown = this.hiddenLine;
+    if (next === null) {
+      shown?.remove();
+      this.hiddenLine = null;
+      return;
+    }
+    // Rebuilt only when it changes, so a focused button keeps its focus while the list repaints.
+    if (shown !== null && shown.isConnected && shown.textContent === next.textContent && shown.dataset.context === next.dataset.context) {
+      return;
+    }
+    if (shown?.isConnected === true) {
+      shown.replaceWith(next);
+    } else {
+      this.listEl.before(next);
+    }
+    this.hiddenLine = next;
+  }
+
   /** Total unread count on the launcher badge (and the `has-unread` root class). */
   private renderBadge(): void {
     // 1.24: muted conversations keep their own count but leave the total.
-    const total = [...this.conversations.values()].reduce((sum, summary) => sum + (isMuted(summary) ? 0 : summary.unread), 0);
+    // 2.27 (spec 305): plus the unread messages the host's web context hides; a conversation opened from another
+    // context (`outsideContext`) is already counted there.
+    const total =
+      [...this.conversations.values()].reduce((sum, summary) => sum + (isMuted(summary) || (summary.outsideContext ?? null) !== null ? 0 : summary.unread), 0) + (this.hiddenElsewhere?.messages ?? 0);
     setBadge(this.launcherBadge, total, t(this.config.i18n, 'unread', { count: total }));
     setBadge(this.edgeBadge, total, t(this.config.i18n, 'unread', { count: total }));
     this.root.classList.toggle('has-unread', total > 0);

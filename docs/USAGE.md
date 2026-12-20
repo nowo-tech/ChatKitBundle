@@ -331,6 +331,71 @@ nowo_chat_kit:
 
 Without the port (the default) or with `null`, every list is exactly what it was before 2.24.
 
+#### Unread in other contexts and the switch offer (2.27)
+
+With a context (the resolver answered a key), the session API also tells the person what the context hides, and the
+dock offers the switch. **The bundle never switches the context**: it asks your page to, with a DOM event.
+
+- **`GET …/api/conversations`** adds two fields next to `hiddenUnread`:
+  - `hiddenUnreadMessages` (`int`): the unread messages (muted conversations left out) of the hidden conversations
+    that belong to one of the person's **other** contexts.
+  - `hiddenUnreadContexts` (`list<{key, name, unread}>`): the same per context, in the order of your
+    `ChatClientContextPolicyInterface::contextsFor()`; `name` is the context's label from there.
+
+  A hidden conversation goes to the first of the person's other contexts whose `includes()` (or, for a ChatKit-owned
+  channel, `contextOf()`) takes it. A hidden conversation in none of the contexts `contextsFor()` returns for the
+  person now is **not counted** (it still counts in `hiddenUnread`), so nothing is ever said about a context the person
+  is not in. Only counts and labels are returned: never a title, preview or message of a hidden conversation. The
+  numbers come from the same single unread query as the list (no query per conversation or per context);
+  `contextsFor()` is asked once per request.
+- **`GET …/api/conversations/{uuid}`** adds `outsideContext`: `{key, name}` of the person's other context the
+  conversation is in, or `null` (in the current context, or in none of the person's contexts). It is computed only
+  after the usual access check (an unreadable conversation still answers 404) and never changes access. The full page
+  `/chat/{uuid}` shows the same notice in its server-rendered header.
+- **Without a context** (no resolver, or it answered `null`) none of these fields is sent: both answers are exactly
+  those of 2.26.
+
+In the browser:
+
+- The **launcher and edge badges** add `hiddenUnreadMessages` to the unread count of the listed rows. A new message in
+  a hidden conversation reloads the list (its event names a conversation the dock does not list), and so does a read
+  on another device while hidden messages are unread, so the badge follows live.
+- Above the list (dock and full page) one line shows while `hiddenUnreadMessages > 0`: `chat.web_context_hidden_unread`
+  ("Unread in other accounts: %count%"), or `chat.web_context_hidden_unread_named` ("Unread in %name%: %count%") when
+  one context holds them all, with a **Show** button (`chat.web_context_switch`).
+- A conversation opened outside the context shows, under its window header, `chat.web_context_outside` ("This
+  conversation is in %name%.") with the same button.
+- The button dispatches **`nowo-chat:web-context-switch`** from itself (it bubbles up to your wrapper of the dock and
+  to `document`; cancelable; `composed`) with `detail: {context}`: the key to switch to, or `null` when the hidden
+  unread messages are in several contexts (offer your own picker). The bundle has no default action: switch the
+  context the way your header does (for example, submit its switch form for that key and come back to the current
+  URL), and call `preventDefault()` if you want to tell other listeners you handled it.
+- **Treat `detail.context` as untrusted input.** It comes from the page: any script on it can dispatch the event with
+  any key. Before switching, check on your server that the viewer belongs to that context (the same check your header's
+  switch does). Never switch on the key alone.
+- **Keep `includes()` cheap.** With a context, the conversation list calls `ChatClientContextPolicyInterface::includes()`
+  up to (unread hidden rows × the person's other contexts) times per request, to place the hidden unread messages.
+  Answer from memory or from one batched lookup per request (kept on the request, never in a service), not with a query
+  per call.
+
+```js
+document.addEventListener('nowo-chat:web-context-switch', (event) => {
+    event.preventDefault();
+    switchContext(event.detail.context ?? null); // your header's own switch
+});
+```
+
+Override the four `chat.web_context_*` keys in your `translations/NowoChatKitBundle.<locale>.yaml` to change the
+wording (for example "organisations" instead of "accounts").
+
+The dock receives its strings untranslated and fills `%count%` itself. Since 2.27 it also reads Symfony choice strings
+for every key it shows with a count (the `chat.web_context_hidden_unread*` keys, `chat.unread` …):
+`"%count% unread in another account|%count% unread in other accounts"` shows the first form for 1 and the second one
+otherwise; explicit forms `{0}`, `{1,2}`, `[2,4]`, `]4,Inf[`, `[-Inf,0[` are tried first, in order, and `||` is a
+literal pipe. The browser does not apply the locale's plural rules: two standard forms always mean "1" and "not 1"
+(so French `0` takes the second form; add an explicit `{0}` form for it). Strings rendered on the server use Symfony's
+own translator as usual.
+
 ### `ChatDigestSenderInterface` (optional)
 
 ```php
@@ -1420,6 +1485,12 @@ the same service as the dock. See [API.md, "Writes"](API.md#writes-25).
 | `ChatLinkUpdatedEvent` | 1.19: a pinned link changed (`link`, `by`, `previousUrl`, `previousTitle`) | audit |
 | `ChatLinkRemovedEvent` | 1.19: a pinned link was removed (`conversation`, `uuid`, `url`, `title`, `by`) | audit |
 | `ChatConversationDeletedEvent` | 2.0: a conversation was deleted for good by `deleteConversation()` / `purgeChannel()` (ids only: `conversationId`, `conversationUuid`, `kind`, `channelKey`, `messageIds`), once, after ChatKit's unit of work (durable only when an outer transaction of yours commits) | drop your references (search index, projections) |
+
+Browser (DOM) events of the dock are described with their feature: `nowo-chat:before-send`, `nowo-chat:insert-card`,
+`nowo-chat:slot-payload`, `nowo-chat:secret-handoff` and, since 2.27, `nowo-chat:web-context-switch`
+([Unread in other contexts and the switch offer](#unread-in-other-contexts-and-the-switch-offer-227)). The
+`detail.context` of `nowo-chat:web-context-switch` comes from the page: any script can dispatch it with any key, so
+check on your server that the viewer belongs to that context before switching.
 
 ### Event id getters (2.0)
 

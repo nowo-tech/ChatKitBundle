@@ -2503,4 +2503,68 @@ describe('ChatDock', () => {
       });
     });
   });
+
+  describe('2.27 unread in other web contexts', () => {
+    const badge = (q: <T extends Element = HTMLElement>(selector: string) => T) => q('.nowo-chat-launcher .nowo-chat-badge .nowo-chat-sr-only').textContent;
+    const strings = { web_context_hidden_unread: 'Elsewhere: %count%', web_context_hidden_unread_named: 'In %name%: %count%', web_context_switch: 'Show', web_context_outside: 'In %name%.' };
+
+    it('draws nothing without a web context', async () => {
+      const { dock, q } = mount([summary('a', { unread: 2 })], { i18n: { ...i18n, ...strings } });
+      await dock.start();
+      expect(q('[data-testid="nowo-chat-hidden-unread"]')).toBeNull();
+      expect(badge(q)).toBe('2 unread');
+    });
+
+    it('adds the hidden unread messages to the badges, draws the line and asks the host to switch', async () => {
+      const { dock, q, root } = mount([summary('a', { unread: 2 })], { i18n: { ...i18n, ...strings } });
+      api.conversations.mockResolvedValue({ conversations: [summary('a', { unread: 2 })], unreadTotal: 2, hiddenUnread: 1, hiddenUnreadMessages: 3, hiddenUnreadContexts: [{ key: 'org:acme', name: 'Acme', unread: 3 }] });
+      await dock.start();
+      expect(badge(q)).toBe('5 unread');
+      expect(q('.nowo-chat-edge .nowo-chat-badge .nowo-chat-sr-only').textContent).toBe('5 unread');
+      const line = q('[data-testid="nowo-chat-hidden-unread"]');
+      expect(line.textContent).toContain('In Acme: 3');
+      expect(line.nextElementSibling).toBe(q('.nowo-chat-list'));
+
+      const asked: (string | null)[] = [];
+      root.addEventListener('nowo-chat:web-context-switch', (event) => asked.push((event as CustomEvent<{ context: string | null }>).detail.context));
+      (line.querySelector('button') as HTMLButtonElement).click();
+      expect(asked).toEqual(['org:acme']);
+
+      // A repaint keeps the same line; a changed count replaces it; none left removes it.
+      realtimeHandlers?.onEvent({ type: 'typing', conversationUuid: 'a', userUuid: 'peer', userName: 'Peer' });
+      expect(q('[data-testid="nowo-chat-hidden-unread"]')).toBe(line);
+      api.conversations.mockResolvedValue({ conversations: [summary('a')], unreadTotal: 0, hiddenUnread: 2, hiddenUnreadMessages: 4, hiddenUnreadContexts: [{ key: 'a', name: 'A', unread: 1 }, { key: 'b', name: 'B', unread: 3 }] });
+      realtimeHandlers?.onEvent({ type: 'list' });
+      await flush();
+      const replaced = q('[data-testid="nowo-chat-hidden-unread"]');
+      expect(replaced).not.toBe(line);
+      expect(replaced.textContent).toContain('Elsewhere: 4');
+      expect(badge(q)).toBe('4 unread');
+
+      // Read in another context: the counts are fetched again.
+      api.conversations.mockResolvedValue({ conversations: [summary('a')], unreadTotal: 0, hiddenUnread: 0, hiddenUnreadMessages: 0, hiddenUnreadContexts: [] });
+      const calls = api.conversations.mock.calls.length;
+      realtimeHandlers?.onEvent({ type: 'read', conversationUuid: 'elsewhere', userUuid: 'me', userName: 'Me', messageId: 1 });
+      await flush();
+      expect(api.conversations.mock.calls.length).toBe(calls + 1);
+      expect(q('[data-testid="nowo-chat-hidden-unread"]')).toBeNull();
+      expect(root.classList.contains('has-unread')).toBe(false);
+
+      // Nothing hidden is unread any more: a read elsewhere fetches nothing.
+      realtimeHandlers?.onEvent({ type: 'read', conversationUuid: 'elsewhere', userUuid: 'me', userName: 'Me', messageId: 2 });
+      await flush();
+      expect(api.conversations.mock.calls.length).toBe(calls + 1);
+    });
+
+    it('rebuilds a line the list lost and leaves a conversation opened from another context out of the badge', async () => {
+      const { dock, q } = mount([], { i18n: { ...i18n, ...strings } });
+      api.conversations.mockResolvedValue({ conversations: [summary('a', { unread: 1 })], unreadTotal: 1, hiddenUnread: 1, hiddenUnreadMessages: 2, hiddenUnreadContexts: [{ key: 'org:acme', name: 'Acme', unread: 2 }] });
+      await dock.start();
+      q('[data-testid="nowo-chat-hidden-unread"]').remove();
+      await dock.open(summary('x', { unread: 2, outsideContext: { key: 'org:acme', name: 'Acme' } }));
+      realtimeHandlers?.onEvent({ type: 'typing', conversationUuid: 'a', userUuid: 'peer', userName: 'Peer' });
+      expect(q('[data-testid="nowo-chat-hidden-unread"]')).not.toBeNull();
+      expect(badge(q)).toBe('3 unread');
+    });
+  });
 });

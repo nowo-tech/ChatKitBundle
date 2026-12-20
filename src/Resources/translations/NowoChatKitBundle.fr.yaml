@@ -553,6 +553,11 @@ chat:
     send_anyway: 'Envoyer quand même'
     warning: 'Cela ressemble à un secret.'
     label: 'Alerte de secret'
+  # 2.27 (spec 305): unread messages in the host's other web contexts and a conversation opened outside the current one.
+  web_context_hidden_unread: 'Non lus dans d’autres comptes : %count%'
+  web_context_hidden_unread_named: 'Non lus dans %name% : %count%'
+  web_context_switch: 'Afficher'
+  web_context_outside: 'Cette conversation se trouve dans %name%.'
 support:
   topic:
     incident: 'Incident / bug'

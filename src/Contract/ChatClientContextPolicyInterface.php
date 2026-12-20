@@ -45,6 +45,8 @@ interface ChatClientContextPolicyInterface
      * Whether a conversation the person may read belongs to the context: lists leave the others out and a direct
      * request for one answers 404. Return true for conversations that belong to every context (direct messages, the
      * support inbox) when that is the host's rule.
+     * 2.27: with a web context, one list request calls it up to (unread hidden rows × the person's other contexts)
+     * times: answer from memory or from one batched lookup per request, not with a query per call.
      *
      * @param ChatClientPrincipal $principal The caller
      * @param string $contextKey The context of the request

@@ -374,6 +374,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Unread in other web contexts (spec 305, CK-WEB-CONTEXT-ELSEWHERE).** With a `client_api.web_context_resolver`
+  context, `GET …/api/conversations` adds `hiddenUnreadMessages` (the unread messages, muted conversations left out,
+  of the hidden conversations in the person's other contexts) and `hiddenUnreadContexts` (`[{key, name, unread}]`, in
+  the order of `ChatClientContextPolicyInterface::contextsFor()`). Only the contexts `contextsFor()` returns for the
+  person count; a hidden conversation in none of them is left out. Counts and context labels only, from the list's
+  single unread query (no query per conversation or context). The launcher and edge badges add them, and the dock
+  reloads the list when a message or a read concerns a conversation it does not list.
+- **"Unread in other accounts" line.** Above the conversation list (dock and full page) while hidden messages are
+  unread, with a **Show** button. New keys in every shipped locale: `chat.web_context_hidden_unread`,
+  `chat.web_context_hidden_unread_named`, `chat.web_context_switch`, `chat.web_context_outside`.
+- **`nowo-chat:web-context-switch`.** The Show buttons dispatch this bubbling, cancelable DOM event with
+  `detail: {context}` (the key, or `null` when several contexts hold the unread messages). The bundle never switches
+  the context: the host application does.
+- **`outsideContext`.** `GET …/api/conversations/{uuid}` adds `{key, name}` of the person's other context a
+  conversation opened by link belongs to (`null` inside the current context or in none of the person's contexts),
+  computed after the usual access check. The window header shows "This conversation is in <name>." with the same
+  button; the full page `/chat/{uuid}` shows the notice in its server-rendered header.
+- **Choice strings in the dock.** The dock reads Symfony choice strings (`one|many`, plus `{0}`, `{1,2}`, `[a,b]`,
+  `]a,Inf[` forms) for the keys it shows with a count, so a host can override `chat.web_context_hidden_unread*` or
+  `chat.unread` with a pipe form. Standard forms mean "1" and "not 1" in the browser (no locale plural rules).
+- Without a web context (no resolver, or it answers `null`) the answers, the dock and the page are unchanged.
+
 ## [2.26.1] - 2026-12-20
 
 ### Fixed

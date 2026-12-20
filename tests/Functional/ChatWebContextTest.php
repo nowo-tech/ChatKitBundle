@@ -29,6 +29,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
 use function array_column;
+use function array_keys;
 use function array_map;
 use function array_replace_recursive;
 use function assert;
@@ -36,6 +37,7 @@ use function count;
 use function is_array;
 use function json_decode;
 use function sort;
+use function trim;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -281,6 +283,78 @@ final class ChatWebContextTest extends ChannelTestCase
         self::assertSame(0, $this->resolver()->calls);
     }
 
+    public function testWithoutAContextTheAnswersHaveNoElsewhereFields(): void
+    {
+        $list = $this->getJson('/chat/api/conversations');
+        self::assertSame(['conversations', 'unreadTotal', 'hiddenUnread'], array_keys($list), '2.26.1 shape');
+        self::assertArrayNotHasKey('outsideContext', $this->conversationJson($this->owned));
+        $this->client->request(Request::METHOD_GET, '/chat/' . $this->owned->getUuid());
+        self::assertCount(0, $this->client->getCrawler()->filter('[data-testid="chat-page-outside-context"]'));
+    }
+
+    public function testHiddenUnreadMessagesCountOnlyTheViewersOtherContexts(): void
+    {
+        $this->get(ChatService::class)->send($this->bea, $this->hosted, 'Otra');
+        $this->resolver()->key = 'personal';
+
+        // Not a member of org:acme: the two channels stay hidden but nothing is said about that context.
+        $list = $this->getJson('/chat/api/conversations');
+        self::assertSame(2, $list['hiddenUnread']);
+        self::assertSame(0, $list['hiddenUnreadMessages']);
+        self::assertSame([], $list['hiddenUnreadContexts']);
+        self::assertNull($this->conversationJson($this->owned)['outsideContext'], 'no context of the viewer holds it');
+
+        $this->contexts()->acmeMembers = [$this->ana->getChatPublicId() => true];
+        $list                          = $this->getJson('/chat/api/conversations');
+        self::assertSame(3, $list['hiddenUnreadMessages'], 'one in the owned channel, two in the host channel');
+        self::assertSame([['key' => 'org:acme', 'name' => 'Acme', 'unread' => 3]], $list['hiddenUnreadContexts']);
+        self::assertSame(1, $list['unreadTotal'], 'the kept rows only');
+        $body = (string) $this->client->getResponse()->getContent();
+        self::assertStringNotContainsString('Zebra room', $body, 'no title of a hidden conversation');
+        self::assertStringNotContainsString('Otra', $body, 'no message of a hidden conversation');
+
+        $this->get(ChatService::class)->mute($this->ana, $this->hosted, new DateTimeImmutable('+1 day'));
+        self::assertSame([['key' => 'org:acme', 'name' => 'Acme', 'unread' => 1]], $this->getJson('/chat/api/conversations')['hiddenUnreadContexts'], 'muted rows leave the count');
+    }
+
+    public function testInTheirOwnContextNothingIsHiddenElsewhere(): void
+    {
+        $this->contexts()->acmeMembers = [$this->ana->getChatPublicId() => true];
+        $this->resolver()->key         = 'org:acme';
+
+        $list = $this->getJson('/chat/api/conversations');
+        self::assertSame(0, $list['hiddenUnreadMessages']);
+        self::assertSame([], $list['hiddenUnreadContexts']);
+        self::assertNull($this->conversationJson($this->owned)['outsideContext']);
+    }
+
+    public function testAConversationOpenedOutsideTheContextNamesItsContext(): void
+    {
+        $this->contexts()->acmeMembers = [$this->ana->getChatPublicId() => true];
+        $this->resolver()->key         = 'personal';
+
+        self::assertSame(['key' => 'org:acme', 'name' => 'Acme'], $this->conversationJson($this->owned)['outsideContext']);
+        self::assertSame(['key' => 'org:acme', 'name' => 'Acme'], $this->conversationJson($this->hosted)['outsideContext']);
+        self::assertNull($this->conversationJson($this->direct)['outsideContext'], 'in the current context');
+
+        $crawler = $this->client->request(Request::METHOD_GET, '/chat/' . $this->owned->getUuid());
+        self::assertSame('This conversation is in Acme.', trim($crawler->filter('[data-testid="chat-page-outside-context"]')->text()));
+        $crawler = $this->client->request(Request::METHOD_GET, '/chat/' . $this->direct->getUuid());
+        self::assertCount(0, $crawler->filter('[data-testid="chat-page-outside-context"]'));
+    }
+
+    public function testOutsideContextNeverOpensAConversationTheViewerMayNotRead(): void
+    {
+        $this->contexts()->acmeMembers = [$this->ana->getChatPublicId() => true];
+        $this->resolver()->key         = 'personal';
+        $cid                           = $this->user('Cid');
+        $this->client->loginUser($cid);
+
+        $this->client->request(Request::METHOD_GET, '/chat/api/conversations/' . $this->direct->getUuid());
+        self::assertSame(404, $this->client->getResponse()->getStatusCode());
+        self::assertStringNotContainsString('outsideContext', (string) $this->client->getResponse()->getContent());
+    }
+
     private function resolver(): TestWebContextResolver
     {
         return $this->get(TestWebContextResolver::class);
@@ -298,6 +372,18 @@ final class ChatWebContextTest extends ChannelTestCase
 
         /* @var array<string, mixed> $data */
         return $data;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function conversationJson(ChatConversation $conversation): array
+    {
+        $conversation = $this->getJson('/chat/api/conversations/' . $conversation->getUuid())['conversation'];
+        assert(is_array($conversation));
+
+        /* @var array<string, mixed> $conversation */
+        return $conversation;
     }
 
     /**

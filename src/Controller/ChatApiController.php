@@ -199,7 +199,11 @@ final class ChatApiController extends AbstractController
      * 2.26: each row's `mentions` (unread mentions of the caller) with `web_ui.list.filter_control: select` or
      * `web_ui.sidebar.section_counts` (one query for the whole list).
      *
-     * @return JsonResponse `{conversations, unreadTotal, hiddenUnread}`
+     * 2.27 (spec 305): with a context, `hiddenUnreadMessages` (the unread messages, not muted, of the hidden
+     * conversations in the person's other contexts) and `hiddenUnreadContexts` (`[{key, name, unread}]`, in the host's
+     * display order); both absent without a context.
+     *
+     * @return JsonResponse `{conversations, unreadTotal, hiddenUnread, hiddenUnreadMessages?, hiddenUnreadContexts?}`
      */
     #[Route('/conversations', name: 'conversations', methods: ['GET'])]
     public function conversations(Request $request): JsonResponse
@@ -227,10 +231,12 @@ final class ChatApiController extends AbstractController
         $unread           = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), [...$ids, ...$hiddenIds]);
         [$closed, $muted] = $this->participantStates($user, [...$ids, ...$hiddenIds]);
         $hiddenUnread     = $context === null ? null : count(array_filter($hiddenIds, static fn (int $id): bool => ($unread[$id] ?? 0) > 0 && !isset($muted[$id])));
-        $unread           = array_diff_key($unread, array_flip($hiddenIds));
-        $list             = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => isset($closed[(int) $conversation->getId()]) === $archived));
-        $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
-        $latest           = $this->messages->findLatestByConversationIds($ids);
+        // 2.27 (spec 305): the unread messages of the hidden rows, per other context of the person (no extra query).
+        $elsewhere = $context === null ? [] : $this->unreadElsewhere($user, $context, $hidden, $unread, $muted);
+        $unread    = array_diff_key($unread, array_flip($hiddenIds));
+        $list      = array_values(array_filter($list, static fn (ChatConversation $conversation): bool => isset($closed[(int) $conversation->getId()]) === $archived));
+        $ids       = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
+        $latest    = $this->messages->findLatestByConversationIds($ids);
         // 2.26: the unread mentions of every row in one query (the Mentions filter and the section counts).
         $mentions = $this->listMentions && $this->mentions instanceof ChatMessageMentionRepository && $ids !== [] ? $this->mentions->countUnreadByConversation($user, $ids) : null;
         // Peers of direct threads in one query (memoized in ChatAccess, so the per-row SEND vote reuses them) and
@@ -261,7 +267,38 @@ final class ChatApiController extends AbstractController
 
         // 1.24: a muted conversation keeps its own unread count but leaves the total badge.
         // 2.24: `hiddenUnread`: conversations with unread messages (not muted) the host's context hides; null without one.
-        return $this->json(['conversations' => $rows, 'unreadTotal' => array_sum(array_diff_key($unread, $muted)), 'hiddenUnread' => $hiddenUnread]);
+        // 2.27: `hiddenUnreadMessages` / `hiddenUnreadContexts` with a context only (without one the answer is unchanged).
+        return $this->json(['conversations' => $rows, 'unreadTotal' => array_sum(array_diff_key($unread, $muted)), 'hiddenUnread' => $hiddenUnread] + $elsewhere);
+    }
+
+    /**
+     * 2.27 (spec 305, CK-WEB-CONTEXT-ELSEWHERE): the unread messages (not muted) of the conversations the host's web
+     * context hides, counted only in the person's other contexts (ChatWebContext::elsewhere(): the contexts the host's
+     * policy says the person may use now; a hidden conversation in none of them is not counted). Counts and context
+     * labels only: no title, preview or message of a hidden conversation.
+     *
+     * @param string $context The current context
+     * @param list<ChatConversation> $hidden The conversations the context hides (the person may read them)
+     * @param array<int, int> $unread Conversation id => unread messages (hidden ones included)
+     * @param array<int, DateTimeImmutable> $muted Conversation id => mute end
+     *
+     * @return array{hiddenUnreadMessages: int, hiddenUnreadContexts: list<array{key: string, name: string, unread: int}>}
+     */
+    private function unreadElsewhere(ChatUserInterface $user, string $context, array $hidden, array $unread, array $muted): array
+    {
+        $pending  = array_values(array_filter($hidden, static fn (ChatConversation $conversation): bool => ($unread[(int) $conversation->getId()] ?? 0) > 0 && !isset($muted[(int) $conversation->getId()])));
+        $total    = 0;
+        $contexts = [];
+        foreach ($this->webContext?->elsewhere($user, $context, $pending) ?? [] as $group) {
+            $count = 0;
+            foreach ($group['conversations'] as $conversation) {
+                $count += $unread[(int) $conversation->getId()];
+            }
+            $total += $count;
+            $contexts[] = ['key' => $group['context']->key, 'name' => $group['context']->label, 'unread' => $count];
+        }
+
+        return ['hiddenUnreadMessages' => $total, 'hiddenUnreadContexts' => $contexts];
     }
 
     /**
@@ -675,6 +712,9 @@ final class ChatApiController extends AbstractController
     /**
      * One conversation summary as the caller sees it (404 when not visible).
      *
+     * 2.27 (spec 305): with a host web context the summary carries `outsideContext`: `{key, name}` of the person's
+     * other context it belongs to, or null (inside the current context, or in none of the person's contexts).
+     *
      * @param string $uuid Conversation uuid
      *
      * @return JsonResponse `{conversation}`
@@ -687,6 +727,10 @@ final class ChatApiController extends AbstractController
         $id           = (int) $conversation->getId();
 
         $mutedUntil = ($this->participants->findForUser($user, [$id])[$id] ?? null)?->getMutedUntil();
+        // 2.27 (spec 305): with a host web context, `outsideContext` names the person's other context it belongs to
+        // (null inside the current one); access is already checked above and never changes.
+        $context = $this->webContext?->keyFor($user);
+        $outside = $context === null ? [] : ['outsideContext' => $this->webContext?->outsideContext($user, $context, $conversation)];
 
         return $this->json(['conversation' => $this->present(
             $conversation,
@@ -694,7 +738,7 @@ final class ChatApiController extends AbstractController
             $this->access->directPeer($conversation, $user),
             $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), [$id])[$id] ?? 0,
             $this->messages->findLatest($conversation),
-        ) + ['mutedUntil' => $mutedUntil instanceof DateTimeImmutable && $mutedUntil > $this->clock->now() ? $mutedUntil->format(DATE_ATOM) : null]]);
+        ) + ['mutedUntil' => $mutedUntil instanceof DateTimeImmutable && $mutedUntil > $this->clock->now() ? $mutedUntil->format(DATE_ATOM) : null] + $outside]);
     }
 
     /**
