@@ -18,7 +18,7 @@ async function signIn(page: Page, username: string): Promise<void> {
 async function openConversation(page: Page, user: string, with_: string): Promise<Locator> {
   await signIn(page, user);
   await page.locator('.nowo-chat-launcher').click();
-  await page.locator('.nowo-chat-list .nowo-chat-row', { hasText: with_ }).click();
+  await page.locator('.nowo-chat-list .nowo-chat-row', { hasText: with_, hasNotText: 'General' }).click();
   const window = page.locator('.nowo-chat-window', { hasText: with_ });
   await expect(window).toBeVisible();
   return window;

@@ -57,7 +57,9 @@ final class DemoControllerTest extends WebTestCase
         $client->submit($form);
         self::assertResponseRedirects();
         $client->followRedirect();
-        self::assertSelectorTextContains('nav', 'alice');
+        // The UiKit demo platform shell names the signed-in user in its user menu. Its first <nav> is the language
+        // switcher now, so the old `nav` selector no longer reached the name.
+        self::assertSelectorTextContains('[data-nowo-ui-user-menu]', 'alice');
         self::assertSelectorExists('[data-nowo-chat-config]');
         self::assertSelectorExists('template[data-nowo-chat-template]');
     }

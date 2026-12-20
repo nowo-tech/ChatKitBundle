@@ -38,7 +38,7 @@ use const JSON_THROW_ON_ERROR;
  * 2.19 (spec 010): the dock's routes for ChatKit-owned channels (session; `X-CSRF-TOKEN` on every change; 404 while
  * `channels.enabled` is false). The same ChatChannels facade as the client API v1 and MCP, origin `web`:
  *
- * - `GET /api/channels/scopes`: where the person may create channels (the Create dialog).
+ * - `GET /api/channels/scopes`: where the person may create channels (the Create dialog; 2.26.1: in the web context).
  * - 2.21 `GET /api/channels?q=&cursor=&limit=`: *Explore channels*; `POST /api/channels/{uuid|key}/join`: join one.
  * - `POST /api/channels`: create (`{name, description?, visibility?, scope?, members?: {people: [{uuid, role?}], groups:
  *   [{type, id}]}}`, optional `Idempotency-Key`) → 201 `{channel}` (200 on a replay).
@@ -79,16 +79,17 @@ final class ChatChannelsController extends AbstractController
     }
 
     /**
-     * Where the person may create channels.
+     * Where the person may create channels. 2.26.1 (ZNM-I2): with a ChatWebContextResolverInterface context, only the
+     * scopes of that context (like Explore).
      *
-     * @return JsonResponse `{scopes: [{key, default, canCreate}]}`
+     * @return JsonResponse `{scopes: [{key, default, canCreate, canCreatePublic}]}`
      */
     #[Route('/channels/scopes', name: 'channel_scopes', methods: ['GET'])]
     public function scopes(): JsonResponse
     {
         $user = $this->reader();
 
-        return $this->json($this->channels->scopes($user));
+        return $this->json($this->channels->scopesIn($user, $this->webContext?->keyFor($user)));
     }
 
     /**

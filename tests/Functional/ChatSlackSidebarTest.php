@@ -279,6 +279,34 @@ final class ChatSlackSidebarTest extends ChannelTestCase
         self::assertSame(['explore_channels', 'new_message'], array_column($viewer['emptyState']['actions'], 'builtIn'));
     }
 
+    /**
+     * 2.26.1 (ZNM-I2): the dock's Create channel entry and the Create dialog's scopes follow the web context like the
+     * built-in actions, so a dialog opened in one context never preselects a scope of another.
+     */
+    public function testTheCreatableScopesFollowTheWebContext(): void
+    {
+        $ana                                = $this->user('Ana');
+        $this->policy()->extraScopes['Ana'] = ['org:beta'];
+        $this->policy()->contexts           = ['org:beta' => 'org:beta'];
+        $scopes                             = function (): array {
+            $this->client->request(Request::METHOD_GET, '/chat/api/channels/scopes');
+            self::assertSame(200, $this->client->getResponse()->getStatusCode());
+
+            return array_column(json_decode((string) $this->client->getResponse()->getContent(), true, 512, JSON_THROW_ON_ERROR)['scopes'], 'key');
+        };
+
+        self::assertTrue($this->login($ana)['channels']['canCreate']);
+        self::assertSame(['org:acme', 'org:beta'], $scopes(), 'without a context every scope');
+
+        $this->get(TestWebContextResolver::class)->key = 'org:beta';
+        self::assertTrue($this->login($ana)['channels']['canCreate']);
+        self::assertSame(['org:beta'], $scopes());
+
+        $this->get(TestWebContextResolver::class)->key = 'personal';
+        self::assertFalse($this->login($ana)['channels']['canCreate'], 'no creatable scope in this context');
+        self::assertSame([], $scopes());
+    }
+
     public function testTheExploreFilters(): void
     {
         $ana                                = $this->user('Ana');

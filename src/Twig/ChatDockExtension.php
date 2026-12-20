@@ -11,6 +11,7 @@ use Nowo\ChatKitBundle\Badge\ChatAuthorBadges;
 use Nowo\ChatKitBundle\Card\ChatCardActions;
 use Nowo\ChatKitBundle\Card\ChatCards;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
+use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Controller\ChatApiController;
 use Nowo\ChatKitBundle\DependencyInjection\Configuration;
@@ -145,6 +146,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * @param array<string, mixed> $emptyState 2.26: `web_ui.page.empty_state`
      * @param bool $exploreFilterBar 2.26: `web_ui.explore.filter_bar`
      * @param ChatSidebarBuiltIns|null $builtIns 2.26: the built-in actions offered to the viewer
+     * @param ChatWebContext|null $webContext 2.26.1: the host's web context narrows the creatable scopes (ZNM-I2)
      */
     public function __construct(
         private readonly Security $security,
@@ -196,6 +198,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         private readonly array $emptyState = [],
         private readonly bool $exploreFilterBar = false,
         private readonly ?ChatSidebarBuiltIns $builtIns = null,
+        private readonly ?ChatWebContext $webContext = null,
     ) {
     }
 
@@ -731,8 +734,9 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
         if ($this->ownedChannels?->enabled() !== true) {
             return [];
         }
+        // 2.26.1 (ZNM-I2): the scopes of the web context only, like the built-in actions and the Create dialog.
         $canCreate = false;
-        foreach ($this->ownedChannels->scopes($user)['scopes'] as $scope) {
+        foreach ($this->ownedChannels->scopesIn($user, $this->webContext?->keyFor($user))['scopes'] as $scope) {
             $canCreate = $canCreate || $scope['canCreate'];
         }
 

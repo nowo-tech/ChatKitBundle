@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.26.1](#to-2261)
 - [To 2.26.0](#to-2260)
 - [To 2.25.0](#to-2250)
 - [To 2.24.0](#to-2240)
@@ -139,6 +140,14 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.26.1
+
+From **2.26.0**. A patch release: no schema change and no action is needed. With a `client_api.web_context_resolver`,
+the dock's *Create channel* entry and `GET …/api/channels/scopes` now list only the scopes of the current web context
+(creating still asks your channel policy per scope). `ChatDockExtension` takes a new optional last constructor
+argument, `$webContext` (the container wires it). The Explore checkbox label `chat.channel_explore_archived` reads
+"Include my archived channels": override the key if you need the old wording.
 
 ## To 2.26.0
 
