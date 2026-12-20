@@ -48,6 +48,9 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
     /** 2.24: the web context of the measured request (null: no filter). */
     private ?string $context = null;
 
+    /** 2.27: whether the viewer is a member of `org:acme` (the hidden channels are then counted as unread elsewhere). */
+    private bool $acme = false;
+
     /** 2.24: Bea also has a direct conversation with Ana, older than every channel. */
     private bool $direct = false;
 
@@ -168,6 +171,31 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
     }
 
     /**
+     * 2.27 (spec 305): `hiddenUnreadMessages` and `hiddenUnreadContexts` of the person's other context add no query and
+     * do not scale with the hidden channels (one aggregate unread count for every row; contextsFor() asked once).
+     */
+    public function testUnreadElsewhereDoesNotScaleWithChannels(): void
+    {
+        $this->context = 'personal';
+        $this->acme    = true;
+        $counts        = [];
+        foreach ([1, 5, 25] as $channels) {
+            [$queries, $seen] = $this->measure($channels, '/chat/api/conversations', static function (array $body): int {
+                self::assertIsInt($body['hiddenUnreadMessages']);
+                self::assertSame([['key' => 'org:acme', 'name' => 'Acme', 'unread' => $body['hiddenUnreadMessages']]], $body['hiddenUnreadContexts']);
+
+                return $body['hiddenUnreadMessages'];
+            });
+            self::assertSame($channels, $seen, 'one unread message per hidden channel');
+            $counts[$channels] = $queries;
+        }
+
+        self::assertSame($counts[1], $counts[5], self::describe($counts));
+        self::assertSame($counts[1], $counts[25], self::describe($counts));
+        $this->acme = false;
+    }
+
+    /**
      * 2.24 (audit ZMM-L1): with a context, the list reads past the 50 it shows. Bea's direct conversation is older than
      * every channel; with 60 channels the first 50 rows are all hidden, and the direct conversation is still listed —
      * with the same SQL as for one channel.
@@ -239,6 +267,9 @@ final class ChatChannelQueryCountTest extends ChannelTestCase
         $this->em->clear();
         $this->sidebarLikeBeacon($bea);
         $this->get(TestWebContextResolver::class)->key = $this->context;
+        if ($this->acme) {
+            $this->contexts()->acmeMembers = [$bea->getChatPublicId() => true];
+        }
 
         $this->client->loginUser($bea);
         $this->client->request(Request::METHOD_GET, '/page');

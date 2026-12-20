@@ -553,6 +553,11 @@ chat:
     send_anyway: 'Toch verzenden'
     warning: 'Dit lijkt op een geheim.'
     label: 'Geheimwaarschuwing'
+  # 2.27 (spec 305): unread messages in the host's other web contexts and a conversation opened outside the current one.
+  web_context_hidden_unread: 'Ongelezen in andere accounts: %count%'
+  web_context_hidden_unread_named: 'Ongelezen in %name%: %count%'
+  web_context_switch: 'Tonen'
+  web_context_outside: 'Dit gesprek hoort bij %name%.'
 support:
   topic:
     incident: 'Storing / bug'

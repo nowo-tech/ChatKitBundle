@@ -314,9 +314,11 @@ final class ChatPageController extends AbstractController
             'bundle'        => ChatPage::BUNDLE,
             'conversations' => $rows,
             'current'       => $summary,
-            'messages'      => [],
-            'read'          => null,
-            'can_send'      => false,
+            // 2.27 (spec 305): the open conversation's other context (`{key, name}`), null inside the current one or without one.
+            'outside_context' => $current instanceof ChatConversation && $context !== null ? $this->webContext?->outsideContext($user, $context, $current) : null,
+            'messages'        => [],
+            'read'            => null,
+            'can_send'        => false,
             // 1.10: the viewer's own status (the status button opens the dock's status menu).
             'my_status' => $this->settings?->forUser($user)->statusView($this->clock->now()),
             'archived'  => $archived,

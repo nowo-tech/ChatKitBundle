@@ -5,6 +5,38 @@ export type ConversationKind = 'direct' | 'channel' | 'support';
 /** Emoji → public ids of the people who reacted with it. */
 export type Reactions = Record<string, string[]>;
 
+/** 2.27 (spec 305): one of the person's other web contexts (the host's `contextsFor()` key and label). */
+export interface WebContextRef {
+  key: string;
+  name: string;
+}
+
+/** 2.27 (spec 305): unread messages the host's web context hides, in one of the person's other contexts. */
+export interface HiddenUnreadContext extends WebContextRef {
+  unread: number;
+}
+
+/** 2.27 (spec 305): `GET conversations` — the list, its unread total and, with a host web context, what it hides. */
+export interface ConversationList {
+  conversations: ConversationSummary[];
+  unreadTotal: number;
+  /** 2.24: conversations with unread messages the host's web context hides (null without one). */
+  hiddenUnread?: number | null;
+  /** 2.27: their unread messages (not muted), in the person's other contexts; absent without a web context. */
+  hiddenUnreadMessages?: number;
+  /** 2.27: the same per context, in the host's display order; absent without a web context. */
+  hiddenUnreadContexts?: HiddenUnreadContext[];
+}
+
+/**
+ * 2.27 (spec 305): the detail of the bubbling, cancelable `nowo-chat:web-context-switch` DOM event the "Show" buttons
+ * dispatch. The bundle never switches the context itself: the host does (its own header switch). `context` is the key
+ * to switch to, or null when the hidden unread messages are in several contexts.
+ */
+export interface WebContextSwitchDetail {
+  context: string | null;
+}
+
 export interface ConversationSummary {
   uuid: string;
   kind: ConversationKind;
@@ -40,6 +72,8 @@ export interface ConversationSummary {
   canPin?: boolean;
   /** 1.24: muted for the viewer until then (ISO 8601); null or absent: not muted. */
   mutedUntil?: string | null;
+  /** 2.27 (spec 305): with a host web context, the person's other context this conversation is in (null: the current one). */
+  outsideContext?: WebContextRef | null;
   /** 2.19 (spec 010): a ChatKit-owned channel (the detail answers it; null or absent otherwise). */
   channel?: ChannelBlock | null;
   /** 2.26: unread mentions of the viewer (with the Mentions filter or the section counts; absent otherwise). */

@@ -30,6 +30,7 @@ import { handOffSecret, secretHandoffAvailable, showSecretWarning } from './secr
 import { beforeSend, type BeforeSendExtras, CardTray, type CardRef, type SendKind, dialogUrl, openSlotDialog, selectionIn, sendSlotPayload, setCardTarget, slashAction, slotFor, withCards } from './slots';
 import { customStatus, statusLabel } from './status';
 import { part, text, type Templates } from './templates';
+import { outsideContextNotice } from './web-context';
 import type { AttachmentState, AttachmentStub, CardActionTarget, ChatConfig, ChatMessage, ComposerAction, ConversationSlots, ConversationSummary, MenuSlot, LinkPreview, PendingMessage, Reader, ThreadSummary } from './types';
 
 /** What a conversation window needs from the dock that hosts it (ChatDock). */
@@ -725,6 +726,7 @@ export class ThreadView {
     part(this.element, 'avatar').replaceChildren(this.host.templates.avatar(summary.initials, summary.kind, 'md', summary.peerOnline, summary.kind === 'direct' ? status : undefined, summary.avatarUrl));
     this.applySendKey();
     this.applyContext(summary);
+    this.applyOutsideContext(summary);
     // A buzz is a person-to-person nudge: direct conversations only.
     this.buzzBtn.hidden = !summary.canSend || summary.kind !== 'direct';
     this.resolveBtn.hidden = !(this.host.config.isAgent && summary.kind === 'support' && (summary.supportStatus === 'open' || summary.supportStatus === 'waiting'));
@@ -815,6 +817,31 @@ export class ThreadView {
     } finally {
       button.disabled = false;
     }
+  }
+
+  /**
+   * 2.27 (spec 305): a conversation opened outside the host's web context says which of the person's contexts it is in,
+   * under the header, with the "Show" button (`nowo-chat:web-context-switch`); gone once it is in the current one.
+   *
+   * @param summary Current summary.
+   */
+  private applyOutsideContext(summary: ConversationSummary): void {
+    const shown = this.element.querySelector<HTMLElement>('[data-part="outside-context"]');
+    const context = summary.outsideContext ?? null;
+    if (context === null) {
+      shown?.remove();
+      return;
+    }
+    const notice = outsideContextNotice(this.host.config.i18n, context);
+    if (shown !== null) {
+      // Kept as it is when nothing changed (a focused button keeps its focus).
+      if (shown.textContent !== notice.textContent || shown.dataset.context !== notice.dataset.context) {
+        shown.replaceWith(notice);
+      }
+      return;
+    }
+    // Under the header, after the support chip (a part every window template has).
+    part(this.element, 'context').after(notice);
   }
 
   /**

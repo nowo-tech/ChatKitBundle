@@ -115,6 +115,10 @@ final class ChatWebContextTest extends ChannelTestCase
 
         self::assertNull($bare->keyFor($ana), 'no policy: no context');
         self::assertSame([[$conversation], []], $bare->split($ana, 'personal', [$conversation]));
+        // 2.27: no policy, nothing is placed elsewhere.
+        self::assertSame([], $bare->elsewhere($ana, 'personal', [$conversation]));
+        self::assertNull($bare->outsideContext($ana, 'personal', $conversation));
+        self::assertSame([], $this->context()->elsewhere($ana, 'personal', []), 'nothing hidden: the policy is not asked');
         self::assertSame(0, $this->resolver()->calls);
         self::assertNull((new ChatWebContext($this->get(ChatAccess::class), $requests))->keyFor($ana));
         // reset() without a request stack is a no-op.

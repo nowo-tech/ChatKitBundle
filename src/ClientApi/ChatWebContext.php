@@ -8,6 +8,7 @@ use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatWebContextResolverInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Model\ChatClientContext;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Security\ChatAccess;
@@ -16,6 +17,7 @@ use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\Service\ResetInterface;
 use UnexpectedValueException;
 
+use function array_filter;
 use function array_key_exists;
 use function array_unique;
 use function array_values;
@@ -154,5 +156,66 @@ final readonly class ChatWebContext implements ResetInterface
         }
 
         return [$shown, $hidden];
+    }
+
+    /**
+     * 2.27 (spec 305, CK-WEB-CONTEXT-ELSEWHERE): the person's other contexts the given conversations belong to, in the
+     * display order of ChatClientContextPolicyInterface::contextsFor() — only the contexts the host says the person
+     * may use now, the current one left out. Each conversation goes to the first context that includes it (the client
+     * API's rule, ChatClientVisibility::inContext()); one in none of them is left out, so nothing is ever said about a
+     * context the person is not in. Reads nothing itself: call split() first (it primes the channel rows and peers);
+     * the policy's contextsFor() is asked once.
+     *
+     * @param ChatUserInterface $user The person (they may read every conversation given)
+     * @param string $contextKey The current context (keyFor())
+     * @param list<ChatConversation> $conversations Conversations split() hid
+     *
+     * @return list<array{context: ChatClientContext, conversations: list<ChatConversation>}> The contexts holding at least one of them
+     */
+    public function elsewhere(ChatUserInterface $user, string $contextKey, array $conversations): array
+    {
+        $policy = $this->policy;
+        if (!$policy instanceof ChatClientContextPolicyInterface || $conversations === []) {
+            return [];
+        }
+        $principal = new ChatClientPrincipal($user, [ChatClientPrincipal::SCOPE_READ], self::TOKEN_ID);
+        $contexts  = array_values(array_filter($policy->contextsFor($principal), static fn (ChatClientContext $context): bool => $context->key !== $contextKey));
+        $placed    = [];
+        foreach ($conversations as $conversation) {
+            foreach ($contexts as $index => $context) {
+                if (ChatClientVisibility::inContext($policy, $this->access, $this->owned, $principal, $context->key, $conversation)) {
+                    $placed[$index][] = $conversation;
+
+                    break;
+                }
+            }
+        }
+        $groups = [];
+        foreach ($contexts as $index => $context) {
+            if (isset($placed[$index])) {
+                $groups[] = ['context' => $context, 'conversations' => $placed[$index]];
+            }
+        }
+
+        return $groups;
+    }
+
+    /**
+     * 2.27 (spec 305): the context a conversation opened outside the current one belongs to, for its header notice.
+     * Call it only for a conversation the person may already open (the caller checked ChatVoter::VIEW): it never
+     * changes access. Null when the conversation is in the current context, or in none of the person's other contexts.
+     *
+     * @param ChatUserInterface $user The person (they may read the conversation)
+     * @param string $contextKey The current context (keyFor())
+     * @param ChatConversation $conversation The conversation
+     *
+     * @return array{key: string, name: string}|null The context's key and label
+     */
+    public function outsideContext(ChatUserInterface $user, string $contextKey, ChatConversation $conversation): ?array
+    {
+        [, $hidden] = $this->split($user, $contextKey, [$conversation]);
+        $context    = $this->elsewhere($user, $contextKey, $hidden)[0]['context'] ?? null;
+
+        return $context instanceof ChatClientContext ? ['key' => $context->key, 'name' => $context->label] : null;
     }
 }

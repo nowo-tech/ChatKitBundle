@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.27.0](#to-2270)
 - [To 2.26.1](#to-2261)
 - [To 2.26.0](#to-2260)
 - [To 2.25.0](#to-2250)
@@ -140,6 +141,28 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.27.0
+
+From **2.26.x**. A minor release: no schema change and no configuration change. **Without a
+`client_api.web_context_resolver`** (or when it answers `null`) nothing changes: the session API answers, the dock and
+the page are those of 2.26.
+
+With a web context:
+
+- `GET …/api/conversations` adds `hiddenUnreadMessages` (`int`) and `hiddenUnreadContexts`
+  (`list<{key, name, unread}>`); `GET …/api/conversations/{uuid}` adds `outsideContext` (`{key, name}` or `null`).
+  Clients that read these answers with a strict schema must accept the new fields. Only the contexts your
+  `ChatClientContextPolicyInterface::contextsFor()` returns for the person are counted or named, so check that it
+  returns only the contexts the person may use now.
+- The launcher and edge badges now include the unread messages of the person's other contexts, and the list and the
+  window header show a line with a **Show** button. To make the button switch the context, listen to the bubbling DOM
+  event `nowo-chat:web-context-switch` (`detail: {context}`, the key or `null`) and run your header's own switch. Without
+  a listener the button does nothing.
+- New translation keys `chat.web_context_hidden_unread`, `chat.web_context_hidden_unread_named`,
+  `chat.web_context_switch` and `chat.web_context_outside`: override them to change the wording. A host that overrides
+  the `window` template keeps working (the notice is inserted after the `context` part every window has).
+- `ChatWebContext` gains `elsewhere()` and `outsideContext()` (internal).
 
 ## To 2.26.1
 
