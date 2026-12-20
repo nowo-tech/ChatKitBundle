@@ -142,7 +142,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## To 2.26.0
 
-From **2.25.x**. A minor release (CK-SLACK-SIDEBAR, Slack-like sidebar hooks). **Nothing changes until you set the new
+From **2.25.x**. A minor release (CK-SLACK-SIDEBAR, grouped sidebar hooks). **Nothing changes until you set the new
 options**; the defaults keep the 2.25 sidebar, list and *Explore channels*. The schema gains **one nullable column**
 (the person's folded sidebar sections, used with `web_ui.sidebar.state_storage: person`). Apply it before deploying
 (Doctrine's schema tool or `doctrine:migrations:diff` produce the same DDL; with a `doctrine.table_name_prefix` the

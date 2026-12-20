@@ -5,7 +5,12 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Repository;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\LockMode;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
+use LogicException;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserLookAlikeException;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatUserSettings;
@@ -14,6 +19,8 @@ use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
 use Symfony\Contracts\Service\ResetInterface;
+
+use function array_slice;
 
 /**
  * Loads per-user chat settings, falling back to unsaved defaults. `forUser()` is memoized per user id until
@@ -141,6 +148,92 @@ class ChatUserSettingsRepository extends ServiceEntityRepository implements Rese
         ChatKitWrites::runRecovering($this->transactions ?? new ChatKitTransactionRunner($manager), $manager, static function () use ($manager, $settings): void {
             $manager->persist($settings);
         });
+    }
+
+    /**
+     * 2.26 (audit ZNM-L1): writes the person's sidebar state over the latest stored one, in one unit of work. The row
+     * is read with a write lock (the latest committed row), and the folds sent are merged into its folds, so two tabs
+     * keep each other's keys. A person without a row yet gets one through a savepoint insert: when another request
+     * wrote it first, that row is read (locked) and merged instead, once — the entity manager is never closed and the
+     * caller never sees the unique key. Normal path: the locked read and the update.
+     *
+     * @param ChatUserInterface $user The person
+     * @param array<string, bool> $sent The folds sent (keys already checked against the person's sections)
+     * @param string|null $mode The Recent / Unread choice sent, or null to keep the stored one
+     * @param list<string> $known The person's foldable section keys: a stored key outside them is dropped once a fold is sent
+     *
+     * @throws ChatUserLookAlikeException When the row found belongs to a look-alike of the person (REQ-SEC-006 item 2)
+     * @throws UniqueConstraintViolationException When the row that took the key cannot be read (a caller's older snapshot)
+     *
+     * @return ChatUserSettings The stored row
+     */
+    public function mergeSidebarState(ChatUserInterface $user, array $sent, ?string $mode, array $known): ChatUserSettings
+    {
+        $manager = $this->getEntityManager();
+        $known   = array_flip($known);
+        $apply   = static function (ChatUserSettings $settings) use ($sent, $mode, $known): ChatUserSettings {
+            $stored = $settings->getSidebarState();
+            $merged = $sent;
+            foreach ($stored['collapsed'] as $key => $folded) {
+                if (($sent === [] || isset($known[$key])) && !isset($merged[$key])) {
+                    $merged[$key] = $folded;
+                }
+            }
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $settings->setSidebarState(array_slice($merged, 0, ChatUserSettings::SIDEBAR_STATE_MAX_KEYS, true), $mode ?? $stored['mode']);
+
+            return $settings;
+        };
+
+        /** @var ChatUserSettings $row */
+        $row = ChatKitWrites::runRecovering($this->transactions ?? new ChatKitTransactionRunner($manager), $manager, function () use ($user, $apply): ChatUserSettings {
+            $row = $this->lockedRow($user);
+            if ($row instanceof ChatUserSettings) {
+                return $apply($row);
+            }
+            $this->refs->assertNoLookAlike($this->userColumn(), $user);
+            $lost = $this->insertRow($apply(new ChatUserSettings($user)));
+            $row  = $this->lockedRow($user) ?? throw $lost ?? new LogicException('The settings row was written but cannot be read.'); // @codeCoverageIgnore
+
+            // Written by this call: already the merged state. Written first by another request: merged over its keys.
+            return $lost instanceof UniqueConstraintViolationException ? $apply($row) : $row;
+        });
+        $id = ChatUserReferences::key($user);
+        if ($id !== null) {
+            // @igor-ignore - the per-request memo of this repository, cleared by reset() (ResetInterface).
+            $this->memo[$id] = $row;
+        }
+
+        return $row;
+    }
+
+    /**
+     * The savepoint insert of a person's first row (ChatKitRows::insert()).
+     *
+     * @param ChatUserSettings $settings The new row (not persisted)
+     *
+     * @return UniqueConstraintViolationException|null What refused the row (another request wrote it first)
+     */
+    protected function insertRow(ChatUserSettings $settings): ?UniqueConstraintViolationException
+    {
+        return ChatKitRows::insert($this->getEntityManager(), $settings);
+    }
+
+    /**
+     * The person's row, read again with a write lock (refreshing a managed one). A look-alike's row (a folding column)
+     * is reported and not returned: the insert that follows is then refused before it clashes.
+     */
+    private function lockedRow(ChatUserInterface $user): ?ChatUserSettings
+    {
+        $row = $this->getEntityManager()->getUnitOfWork()->getEntityPersister(ChatUserSettings::class)
+            ->load($this->refs->criteria('user', $user), null, null, [Query::HINT_REFRESH => true], LockMode::PESSIMISTIC_WRITE, 1);
+        if ($row instanceof ChatUserSettings && !ChatUserReferences::same($row->getUser(), $user)) {
+            $this->refs->reportLookAlike($this->userColumn(), $user);
+
+            return null;
+        }
+
+        return $row instanceof ChatUserSettings ? $row : null;
     }
 
     /**

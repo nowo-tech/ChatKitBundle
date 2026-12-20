@@ -381,7 +381,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   Unread choice with the person's preferences. The state is returned by `GET …/api/sidebar` (`state`) and written by the
   new `PATCH …/api/sidebar/state` (CSRF, rate-limited, known section keys only, at most 20). It also appears in the
   client API `me.preferences.sidebar` and in the personal data export. localStorage becomes the first-paint cache.
-  Schema: `nowo_chat_user_settings.sidebar_state` (nullable).
+  The posted keys are merged into the latest stored state under a row lock, so two tabs keep each other's folds; a
+  first write racing another request merges over that request's row instead of failing; the dock sends one write at
+  a time and coalesces quick toggles. Schema: `nowo_chat_user_settings.sidebar_state` (nullable).
 - **Section counts.** `web_ui.sidebar.section_counts: true`: unread conversations (muted left out) and a mention
   marker on every header, folded or not, live, in the header's accessible name.
 - **Empty state.** `web_ui.page.empty_state` (picture, title, line, built-in actions) for the thread column and the

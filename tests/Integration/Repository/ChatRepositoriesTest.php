@@ -6,7 +6,10 @@ namespace Nowo\ChatKitBundle\Tests\Integration\Repository;
 
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\ClientApi\ChatClientCursor;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
@@ -24,6 +27,7 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Contracts\Service\ResetInterface;
 
 use function assert;
+use function json_encode;
 
 /**
  * Repositories on SQLite: unique cardinalities, list scope, cursor pages, unread counts in one query, open
@@ -263,5 +267,52 @@ final class ChatRepositoriesTest extends DatabaseTestCase
         $resetter->reset();
         $this->get(ChatUserSettingsRepository::class)->forUser($ana);
         self::assertSame($before + 1, $counter->count(), 'services_resetter clears the memo');
+    }
+
+    /**
+     * 2.26 (audit ZNM-L1): the sidebar state is merged into the latest stored row, and a first write that loses the
+     * unique key to another request merges over that request's row instead of failing.
+     */
+    public function testTheSidebarStateMergesIntoTheStoredRowAndSurvivesAFirstWriteRace(): void
+    {
+        $ana      = $this->user('Ana');
+        $registry = $this->get(ManagerRegistry::class);
+        $refs     = $this->get(ChatUserReferences::class);
+        assert($registry instanceof ManagerRegistry);
+        assert($refs instanceof ChatUserReferences);
+        // Another request writes Ana's first row while this one is about to insert it.
+        $racing = new class($registry, $refs) extends ChatUserSettingsRepository {
+            public int $lost = 0;
+
+            protected function insertRow(ChatUserSettings $settings): ?UniqueConstraintViolationException
+            {
+                $other = new ChatUserSettings($settings->getUser());
+                $other->setSidebarState(['channels' => true, 'dm' => true], 'recent');
+                ChatKitRows::insert($this->getEntityManager(), $other);
+                $lost = parent::insertRow($settings);
+                $this->lost += $lost instanceof UniqueConstraintViolationException ? 1 : 0;
+
+                return $lost;
+            }
+        };
+        $row = $racing->mergeSidebarState($ana, ['conversations' => true, 'dm' => false], 'unread', ['channels', 'conversations', 'dm']);
+        self::assertSame(1, $racing->lost);
+        self::assertSame(['collapsed' => ['conversations' => true, 'dm' => false, 'channels' => true], 'mode' => 'unread'], $row->getSidebarState(), 'merged over the row that won');
+        self::assertTrue($this->em->isOpen());
+        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_user_settings'));
+
+        // Another tab's write since this request read the row is kept: the merge starts from the latest stored state.
+        $repository = $this->get(ChatUserSettingsRepository::class);
+        self::assertSame('unread', $repository->forUser($ana)->getSidebarState()['mode']);
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_user_settings SET sidebar_state = ? WHERE id = ?', [json_encode(['collapsed' => ['channels' => false, 'gone' => true], 'mode' => 'recent']), $row->getId()]);
+        $again = $repository->mergeSidebarState($ana, ['dm' => true], null, ['channels', 'conversations', 'dm']);
+        self::assertSame(['collapsed' => ['dm' => true, 'channels' => false], 'mode' => 'recent'], $again->getSidebarState(), 'a section the viewer no longer has is dropped');
+        self::assertSame($again, $repository->forUser($ana), 'the memo holds the stored row');
+        // Only the mode: every stored fold is kept.
+        self::assertSame(['dm' => true, 'channels' => false], $repository->mergeSidebarState($ana, [], 'unread', [])->getSidebarState()['collapsed']);
+
+        // A new person: the plain first write.
+        $luis = $this->user('Luis');
+        self::assertSame(['collapsed' => ['conversations' => true], 'mode' => 'recent'], $repository->mergeSidebarState($luis, ['conversations' => true], null, ['conversations'])->getSidebarState());
     }
 }

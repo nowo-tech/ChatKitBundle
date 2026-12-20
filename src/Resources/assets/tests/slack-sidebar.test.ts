@@ -221,8 +221,11 @@ describe('2.26 sidebar hooks in the dock', () => {
     header(page, 'channels').click();
     expect(api.saveSidebarState).toHaveBeenCalledWith({ collapsed: { channels: false } });
     page.querySelector<HTMLButtonElement>('[data-mode="unread"]')?.click();
-    expect(api.saveSidebarState).toHaveBeenLastCalledWith({ mode: 'unread' });
+    // One write at a time: the mode waits for the fold's write to settle.
+    expect(api.saveSidebarState).toHaveBeenCalledTimes(1);
     await flush();
+    expect(api.saveSidebarState).toHaveBeenLastCalledWith({ mode: 'unread' });
+    expect(api.saveSidebarState).toHaveBeenCalledTimes(2);
 
     // A reload applies the person's state from another device…
     answerState = { collapsed: { conversations: true, channels: 'x' as unknown as boolean }, mode: 'recent' };
@@ -246,6 +249,30 @@ describe('2.26 sidebar hooks in the dock', () => {
     api.saveSidebarState.mockRejectedValueOnce(new Error('429'));
     header(page, 'channels').click();
     await flush();
+  });
+
+  it('serializes the state writes and coalesces quick toggles into the latest merged state (audit ZNM-L1)', async () => {
+    const { dock, page } = mountPage([summary('a')], { sidebar: sidebarSettings({ stateStorage: 'person', state: { collapsed: {}, mode: 'recent' }, stateEndpoint: '/chat/api/sidebar/state' }) });
+    await dock.start();
+    api.saveSidebarState.mockClear();
+    let release: (value: SidebarState) => void = () => undefined;
+    api.saveSidebarState.mockImplementationOnce(() => new Promise<SidebarState>((resolve) => (release = resolve)));
+
+    header(page, 'channels').click();
+    header(page, 'conversations').click();
+    header(page, 'channels').click();
+    page.querySelector<HTMLButtonElement>('[data-mode="unread"]')?.click();
+    page.querySelector<HTMLButtonElement>('[data-mode="recent"]')?.click();
+    await flush();
+    expect(api.saveSidebarState).toHaveBeenCalledTimes(1);
+    expect(api.saveSidebarState).toHaveBeenCalledWith({ collapsed: { channels: true } });
+
+    release({ collapsed: { channels: true }, mode: 'recent' });
+    await flush();
+    expect(api.saveSidebarState).toHaveBeenCalledTimes(2);
+    expect(api.saveSidebarState).toHaveBeenLastCalledWith({ collapsed: { conversations: true, channels: false }, mode: 'recent' });
+    await flush();
+    expect(api.saveSidebarState).toHaveBeenCalledTimes(2);
   });
 
   it('device storage never writes to the server', async () => {

@@ -21,7 +21,6 @@ use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use Symfony\Component\Routing\Attribute\Route;
 
 use function array_flip;
-use function array_slice;
 use function count;
 use function in_array;
 use function is_array;
@@ -123,34 +122,19 @@ final class ChatSidebarController extends AbstractController
         if (!is_array($sent) || count($sent) > ChatUserSettings::SIDEBAR_STATE_MAX_KEYS || ($mode !== null && (!is_string($mode) || !in_array($mode, ChatUserSettings::SIDEBAR_MODES, true)))) {
             throw $invalid;
         }
-        $known = $sent === [] ? [] : array_flip($this->sidebar->foldableKeys($user));
+        $keys  = $sent === [] ? [] : $this->sidebar->foldableKeys($user);
+        $known = array_flip($keys);
         foreach ($sent as $key => $folded) {
             if (!isset($known[(string) $key]) || !is_bool($folded)) {
                 throw $invalid;
             }
         }
-        $preferences = $this->settings->forUser($user);
-        $stored      = $preferences->getSidebarState();
-        $merged      = [];
-        foreach ($sent as $key => $folded) {
-            $merged[(string) $key] = $folded;
-        }
-        if ($sent !== []) {
-            foreach ($stored['collapsed'] as $key => $folded) {
-                if (isset($known[$key]) && !isset($merged[$key])) {
-                    $merged[$key] = $folded;
-                }
-            }
-        } else {
-            $merged = $stored['collapsed'];
-        }
-        // Every key was checked against the viewer's sections and every value is a boolean: the entity accepts them.
-        /** @var array<string, bool> $kept */
-        $kept = array_slice($merged, 0, ChatUserSettings::SIDEBAR_STATE_MAX_KEYS, true);
-        // @igor-ignore - the caller's own settings row (a Doctrine entity), not a shared worker service.
-        $preferences->setSidebarState($kept, is_string($mode) ? $mode : $stored['mode']);
-        $this->settings->save($preferences);
-        $response = new JsonResponse(['state' => $preferences->getSidebarState()]);
+        // 2.26 (audit ZNM-L1): merged into the latest stored state under a row lock (two tabs keep each other's keys);
+        // a first write racing another one reads that row and merges again, never a 500. Every key was checked
+        // against the viewer's sections and every value is a boolean: the entity accepts them.
+        /** @var array<string, bool> $sent */
+        $preferences = $this->settings->mergeSidebarState($user, $sent, is_string($mode) ? $mode : null, $keys);
+        $response    = new JsonResponse(['state' => $preferences->getSidebarState()]);
         $response->headers->set('Cache-Control', 'no-store, private');
 
         return $response;

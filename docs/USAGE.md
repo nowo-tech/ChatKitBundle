@@ -29,7 +29,7 @@
 - [Full-page chat](#full-page-chat)
   - [Page mode (1.13)](#page-mode-113)
   - [Sidebar sections (1.25)](#sidebar-sections-125)
-  - [Slack-like sidebar hooks (2.26)](#slack-like-sidebar-hooks-226)
+  - [Grouped sidebar hooks (2.26)](#grouped-sidebar-hooks-226)
     - [How the host application adopts it](#how-the-host-application-adopts-it)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
 - [Importing chat history (2.25)](#importing-chat-history-225)
@@ -1088,7 +1088,7 @@ history as unread, as the list does.
 test id: keep keys that cannot meet (`a` + `b-c` and `a-b` + `c` give the same test id). The focus keys use `/`, so the
 focus never moves to the wrong row.
 
-### Slack-like sidebar hooks (2.26)
+### Grouped sidebar hooks (2.26)
 
 Everything here is opt-in: with the defaults the sidebar, the list and *Explore channels* behave as in 2.25.
 

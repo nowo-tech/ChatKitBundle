@@ -20,7 +20,7 @@ import { ChatSidebarView } from './sidebar';
 import { loadContextMenuRuntime, takeMessageFromUrl } from './message-menu';
 import { part, Templates, text } from './templates';
 import { isMuted, plain, ThreadView, type ThreadHost } from './thread';
-import type { BuiltInAction, ChatConfig, ChatMessage, ChatPrefs, Contact, ConversationSummary, LinkPreview, MessageIdsEvent, PeerStatus, RealtimeEvent, SoundName, SupportContext } from './types';
+import type { BuiltInAction, ChatConfig, ChatMessage, ChatPrefs, Contact, ConversationSummary, LinkPreview, MessageIdsEvent, PeerStatus, RealtimeEvent, SidebarState, SoundName, SupportContext } from './types';
 
 /**
  * 2.4: whether a realtime event names a message by its ids only (`realtime_events: ids`).
@@ -175,8 +175,10 @@ export class ChatDock implements ThreadHost {
   private sidebarOpener: string | null = null;
   /** 2.26 (`web_ui.list.filter_control: select`): the select filter and its phone sheet, or null for the chips. */
   private readonly filterSelect: FilterSelect | null;
-  /** 2.26 (`state_storage: person`): sidebar state writes on their way (a reload keeps the local view meanwhile). */
-  private stateWrites = 0;
+  /** 2.26 (`state_storage: person`): a sidebar state write on its way (a reload keeps the local view meanwhile). */
+  private stateInFlight = false;
+  /** 2.26 (audit ZNM-L1): the changes made while a write is on its way, merged; sent once it settles. */
+  private statePending: Partial<SidebarState> | null = null;
 
   /**
    * Builds the dock markup from the templates and binds its events (call start() to load and connect).
@@ -278,14 +280,41 @@ export class ChatDock implements ThreadHost {
       preview: (summary) => this.previewOf(summary),
       // 2.26: built-in actions and the person's stored folds.
       builtIn: (kind, opener) => this.runBuiltIn(kind, opener),
-      persistState: (_state, changed) => {
-        this.stateWrites += 1;
-        void this.api
-          .saveSidebarState(changed)
-          .catch(() => undefined)
-          .finally(() => (this.stateWrites -= 1));
-      },
+      persistState: (_state, changed) => this.queueStateWrite(changed),
     });
+  }
+
+  /**
+   * 2.26 (audit ZNM-L1): one sidebar state write at a time. Changes made meanwhile are merged (the latest fold of
+   * each section, the latest mode) and sent as one write once the one on its way settles, so quick toggles never
+   * race each other on the server.
+   *
+   * @param changed The keys that changed, and the mode when it changed.
+   */
+  private queueStateWrite(changed: Partial<SidebarState>): void {
+    const pending = this.statePending ?? {};
+    const merged: Partial<SidebarState> = { ...pending, ...changed };
+    if (pending.collapsed !== undefined || changed.collapsed !== undefined) {
+      merged.collapsed = { ...pending.collapsed, ...changed.collapsed };
+    }
+    this.statePending = merged;
+    if (!this.stateInFlight) {
+      this.sendStateWrite();
+    }
+  }
+
+  /** Sends the merged pending changes, then the next ones once this write settles (a refused write is silent). */
+  private sendStateWrite(): void {
+    const next = this.statePending;
+    this.statePending = null;
+    this.stateInFlight = next !== null;
+    if (next === null) {
+      return;
+    }
+    void this.api
+      .saveSidebarState(next)
+      .catch(() => undefined)
+      .finally(() => this.sendStateWrite());
   }
 
   /**
@@ -2225,7 +2254,7 @@ export class ChatDock implements ThreadHost {
     const loaded = await sections;
     if (loaded !== null) {
       this.sidebar?.setSections(loaded.sections);
-      if (loaded.state !== undefined && this.stateWrites === 0) {
+      if (loaded.state !== undefined && !this.stateInFlight && this.statePending === null) {
         this.sidebar?.applyState(loaded.state);
       }
     }
