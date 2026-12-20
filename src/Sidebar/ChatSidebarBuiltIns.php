@@ -134,9 +134,8 @@ final readonly class ChatSidebarBuiltIns
      */
     private function canCreate(ChatChannels $channels, ChatUserInterface $viewer): bool
     {
-        $context = $this->webContext?->keyFor($viewer);
-        foreach ($channels->scopes($viewer)['scopes'] as $scope) {
-            if ($scope['canCreate'] && ($context === null || $channels->contextOf($scope['key']) === $context)) {
+        foreach ($channels->scopesIn($viewer, $this->webContext?->keyFor($viewer))['scopes'] as $scope) {
+            if ($scope['canCreate']) {
                 return true;
             }
         }

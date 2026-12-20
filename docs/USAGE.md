@@ -1102,7 +1102,9 @@ the bundle does not have yet: until then it is never offered (no button, no dial
 `conversations_actions` or `page.empty_state.actions` logs "new_group has no effect until group conversations exist"
 at container build. After a join or a
 create from a built-in action, the sidebar reloads and the focus lands on the new channel's row. `?browse=channels`
-and `?new=channel` keep opening the dialogs. `web_ui.sidebar.conversations_actions` puts built-in actions under
+and `?new=channel` keep opening the dialogs. Since 2.26.1 the dock's own *Create channel* entry and the scope list of the
+Create dialog (`GET …/api/channels/scopes`) follow the web context too, so a dialog opened in one context never
+preselects a scope of another (creating still asks your policy per scope). `web_ui.sidebar.conversations_actions` puts built-in actions under
 **Direct messages and groups**; `web_ui.list.header_channel_actions: false` removes the list header's # and search
 buttons.
 
@@ -1110,12 +1112,17 @@ buttons.
 choice are stored with the person's chat preferences (`nowo_chat_user_settings.sidebar_state`). `GET …/api/sidebar`
 answers them as `state` and `PATCH …/api/sidebar/state` (`{collapsed: {<key>: bool}, mode: recent|unread}`, CSRF
 header, the action rate limiter) stores the keys sent over the stored ones. Only keys of sections this viewer may fold
-are accepted (an unknown key is a 422, never stored), at most 20. localStorage stays as the first-paint cache. The client
+are accepted (an unknown key is a 422, never stored), at most 20. To know those keys, every write asks your
+`ChatSidebarSectionProviderInterface` for the viewer's sections: the write costs at most 3 statements of its own plus
+whatever your providers run, so keep them cheap. Writes share the action rate limiter (240 per minute by default). localStorage stays as the first-paint cache. The client
 API answers the same state in `me.preferences.sidebar`, and the personal data export and erase include it.
 
 **Section counts.** `web_ui.sidebar.section_counts: true` shows on every header, folded or not, the number of unread
 conversations among its rows (muted ones left out) and an @ marker when one has unread mentions. Both are part of the
-header's accessible name and follow live messages and reads. The answer carries `counts: {unread, mentions}` per
+header's accessible name and follow live messages and reads. The mention marker of a row from your provider comes from
+its `mentions` in the sidebar answer and follows the live messages and reads of this person (a read in another window
+clears it through the read broadcast); a mention cleared on the server by other means shows from the next sidebar load,
+like the unread counts. The answer carries `counts: {unread, mentions}` per
 section. A private channel the viewer is not a member of is never listed, counted or named, moderators included.
 
 **Empty state.** `web_ui.page.empty_state` (`enabled`, `image`, `title`, `line`, `actions`) replaces "Pick a
@@ -1133,7 +1140,8 @@ conversations with unread mentions of the viewer (the list answers `mentions` pe
 
 - the search with its own label;
 - an **Account** select when the person may explore more than one scope (the web context still narrows the scopes);
-- **Include archived**;
+- **Include my archived channels** (2.26.1 label): the archived channels the person is a member of. An archived
+  public channel they never joined is never listed (deny by default);
 - icon-only filter and clear buttons;
 - pages of 25 with **Join** / **Open**.
 

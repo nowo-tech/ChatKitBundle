@@ -369,6 +369,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Create channel follows the web context (ZNM-I2).** With a `client_api.web_context_resolver`, the dock's *Create
+  channel* entry (`channels.canCreate`, `?new=channel`) and the Create dialog's scope list (`GET …/api/channels/scopes`)
+  now offer only the scopes of the current context, like the built-in actions and *Explore channels*. A dialog opened
+  in one context no longer preselects a scope of another. Creating still asks the channel policy per scope; nothing
+  changes without a resolver. New `ChatChannels::scopesIn()`.
+- **The highlight of a jumped-to message survives a repaint.** A message shown from a pin, a reference or a
+  `?message=` link lost its two-second highlight when the line was repainted meanwhile (a cache catch-up, an edit, a
+  new message that needs a full render).
+- **Demo.** The sign-in test reads the user's name from the shell's user menu: the first `<nav>` of the UiKit demo
+  shell is the language switcher. The message menu e2e picks the direct conversation, not a channel whose preview
+  names the same person.
+
+### Changed
+
+- **Explore label (ZNM-I3).** *Include archived* reads **Include my archived channels** in every language. Explore
+  lists only the archived channels the person is a member of; an archived public channel they never joined is never
+  shown (deny by default, unchanged).
+
+### Documentation
+
+- USAGE: a sidebar state write asks the host's section providers for the foldable keys, so their own queries come on
+  top of the write's at most three statements, and writes share the action rate limiter (ZNM-I4). The mention marker of
+  a provider row follows this person's live messages and reads; one cleared on the server by other means shows from
+  the next sidebar load (ZNM-I5).
+
+### Tests
+
+- The creatable scopes per web context (dock configuration and `GET …/api/channels/scopes`), and the highlight kept
+  across repaints.
+
 ## [2.26.0] - 2026-12-20
 
 ### Added

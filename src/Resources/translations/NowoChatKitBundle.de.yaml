@@ -355,7 +355,7 @@ chat:
   empty_state_line: 'Wähle eine Unterhaltung in der Liste oder beginne eine neue.'
   channel_explore_account: 'Konto'
   channel_explore_all_accounts: 'Alle Konten'
-  channel_explore_archived: 'Archivierte einbeziehen'
+  channel_explore_archived: 'Meine archivierten Kanäle einbeziehen'
   channel_explore_filter: 'Filtern'
   channel_explore_clear: 'Filter entfernen'
   # 2.19 (spec 010): lines of ChatKit-owned channels (%actor% is never a moderator).

@@ -1565,6 +1565,30 @@ describe('ThreadView', () => {
         ctx.view.jumpWhenLoaded('missing');
         await vi.waitFor(() => expect(ctx.q('[data-part="notice"]').textContent).toBe('pinned_gone'));
       });
+
+      it('2.26.1: a line repainted while it is highlighted keeps the highlight until it ends', async () => {
+        Element.prototype.scrollIntoView = vi.fn();
+        vi.setSystemTime(now);
+        const target = msg({ uuid: 'target', html: '<p>before</p>' });
+        const other = msg({ uuid: 'other' });
+        const ctx = await loaded([target, other]);
+        await ctx.view.jumpTo(target);
+        ctx.view.update({ ...target, html: '<p>after</p>' });
+        expect(ctx.article(target.id).classList.contains('is-highlighted')).toBe(true);
+        // A newer highlight replaces it; the first one's timer leaves the newer one alone.
+        vi.advanceTimersByTime(500);
+        await ctx.view.jumpTo(other);
+        ctx.view.update({ ...target, html: '<p>again</p>' });
+        ctx.view.update({ ...other, html: '<p>edited</p>' });
+        expect(ctx.article(target.id).classList.contains('is-highlighted')).toBe(false);
+        expect(ctx.article(other.id).classList.contains('is-highlighted')).toBe(true);
+        vi.advanceTimersByTime(1_600);
+        expect(ctx.article(other.id).classList.contains('is-highlighted')).toBe(true);
+        vi.advanceTimersByTime(500);
+        expect(ctx.article(other.id).classList.contains('is-highlighted')).toBe(false);
+        ctx.view.update({ ...other, html: '<p>later</p>' });
+        expect(ctx.article(other.id).classList.contains('is-highlighted')).toBe(false);
+      });
     });
 
     it('reacts from the quick bar and toggles existing chips', async () => {

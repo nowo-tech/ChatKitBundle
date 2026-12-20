@@ -331,6 +331,28 @@ final readonly class ChatChannels implements ChatChannelsInterface
     }
 
     /**
+     * 2.26.1 (ZNM-I2): scopes() of the web, narrowed to the context the person chose in the host's header (2.24,
+     * ChatWebContext::keyFor()): only the scopes whose ChatChannelPolicyInterface::contextOf() is that context, like
+     * *Explore channels*. The dock's *Create channel* entry, the Create dialog's scope list and the built-in actions
+     * use it, so a dialog opened in one context never offers a scope of another. Creating still asks the policy per
+     * scope.
+     *
+     * @param ChatUserInterface $actor The person
+     * @param string|null $context The web context; null: every scope (no resolver, no context)
+     *
+     * @return array{scopes: list<array{key: string, default: bool, canCreate: bool, canCreatePublic: bool}>}
+     */
+    public function scopesIn(ChatUserInterface $actor, ?string $context): array
+    {
+        $scopes = $this->scopes($actor)['scopes'];
+        if ($context === null) {
+            return ['scopes' => $scopes];
+        }
+
+        return ['scopes' => array_values(array_filter($scopes, fn (array $scope): bool => $this->contextOf($scope['key']) === $context))];
+    }
+
+    /**
      * People the actor may add in a scope (the host's ChatChannelPolicyInterface::peopleFor(), checked again: in the
      * scope, reachable; without the people who already have a person rule in `$channelUuid`).
      *

@@ -143,6 +143,9 @@ function sameMessage(a: ChatMessage, b: ChatMessage): boolean {
   return canonical(a) === canonical(b);
 }
 
+/** How long jumpTo() highlights the message it shows (ms). */
+const HIGHLIGHT_MS = 2_000;
+
 /** One conversation window: header, thread (messages, receipts, reactions, previews) and composer. */
 export class ThreadView {
   readonly element: HTMLElement;
@@ -168,6 +171,11 @@ export class ThreadView {
   private loaded = false;
   /** 1.33: a message to show once the first page is in (`?message=<uuid>`, a copied message link). */
   private pendingJump: string | null = null;
+  /**
+   * 2.26.1: the message jumpTo() highlights and until when (ms since the epoch). A line repainted meanwhile (a cache
+   * catch-up, an edit, a new message that needs a full render) keeps the highlight until it ends.
+   */
+  private highlight: { id: number; until: number } | null = null;
   /** 1.26.1: the first load (or a reload) is on its way; a resync waits for it instead of sending another. */
   private loading = false;
   /** 1.26.1: the catch-up on its way (one request chain per window) and whether another one was asked for meanwhile. */
@@ -598,8 +606,16 @@ export class ThreadView {
       return;
     }
     target.scrollIntoView({ block: 'center' });
+    const highlight = { id: message.id, until: Date.now() + HIGHLIGHT_MS };
+    this.highlight = highlight;
     target.classList.add('is-highlighted');
-    window.setTimeout(() => target.classList.remove('is-highlighted'), 2_000);
+    window.setTimeout(() => {
+      if (this.highlight === highlight) {
+        this.highlight = null;
+      }
+      // The line shown now (it may have been repainted since).
+      find()?.classList.remove('is-highlighted');
+    }, HIGHLIGHT_MS);
   }
 
   /**
@@ -2149,6 +2165,7 @@ export class ThreadView {
     article.classList.toggle('nowo-chat-msg--mine', message.mine);
     article.classList.toggle('nowo-chat-msg--group-start', groupStart);
     article.classList.toggle('nowo-chat-msg--mentioned', !message.mine && !message.deleted && mentionsViewer(message, this.host.config.userUuid));
+    article.classList.toggle('is-highlighted', this.highlight !== null && this.highlight.id === message.id && Date.now() < this.highlight.until);
 
     const avatarSlot = part(article, 'avatar');
     if (message.mine) {
