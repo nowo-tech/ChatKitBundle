@@ -370,6 +370,13 @@ In the browser:
   unread messages are in several contexts (offer your own picker). The bundle has no default action: switch the
   context the way your header does (for example, submit its switch form for that key and come back to the current
   URL), and call `preventDefault()` if you want to tell other listeners you handled it.
+- **Treat `detail.context` as untrusted input.** It comes from the page: any script on it can dispatch the event with
+  any key. Before switching, check on your server that the viewer belongs to that context (the same check your header's
+  switch does). Never switch on the key alone.
+- **Keep `includes()` cheap.** With a context, the conversation list calls `ChatClientContextPolicyInterface::includes()`
+  up to (unread hidden rows × the person's other contexts) times per request, to place the hidden unread messages.
+  Answer from memory or from one batched lookup per request (kept on the request, never in a service), not with a query
+  per call.
 
 ```js
 document.addEventListener('nowo-chat:web-context-switch', (event) => {
@@ -1473,7 +1480,9 @@ the same service as the dock. See [API.md, "Writes"](API.md#writes-25).
 
 Browser (DOM) events of the dock are described with their feature: `nowo-chat:before-send`, `nowo-chat:insert-card`,
 `nowo-chat:slot-payload`, `nowo-chat:secret-handoff` and, since 2.27, `nowo-chat:web-context-switch`
-([Unread in other contexts and the switch offer](#unread-in-other-contexts-and-the-switch-offer-227)).
+([Unread in other contexts and the switch offer](#unread-in-other-contexts-and-the-switch-offer-227)). The
+`detail.context` of `nowo-chat:web-context-switch` comes from the page: any script can dispatch it with any key, so
+check on your server that the viewer belongs to that context before switching.
 
 ### Event id getters (2.0)
 
