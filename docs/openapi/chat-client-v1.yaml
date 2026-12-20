@@ -1635,6 +1635,16 @@ components:
           properties:
             quick: { type: array, items: { type: string } }
             accepted: { type: array, items: { type: string } }
+        preferences:
+          type: object
+          description: '2.26: present only with web_ui.sidebar.state_storage person — the person''s folded sidebar sections (key => folded) and the Recent / Unread choice, as the web sidebar stores them.'
+          properties:
+            sidebar:
+              type: object
+              required: [collapsed, mode]
+              properties:
+                collapsed: { type: object, additionalProperties: { type: boolean }, maxProperties: 20 }
+                mode: { type: string, enum: [recent, unread] }
     WriteBody:
       type: object
       description: >-
