@@ -120,7 +120,7 @@ final class Configuration implements ConfigurationInterface
         'plus' => 'tabler:plus',
         // 2.6 (spec 259): typed cards (vault items, one-time secrets).
         'key' => 'tabler:key',
-        // 2.26 (CK-SLACK-SIDEBAR): the filter buttons and the "New group" action.
+        // 2.26 (CK-SLACK-SIDEBAR): the filter buttons.
         'filter' => 'tabler:filter',
     ];
 

@@ -72,7 +72,7 @@ const part = (root: ParentNode, name: string): HTMLElement => {
   return element;
 };
 
-describe('2.26 Explore filter bar and New group', () => {
+describe('2.26 Explore filter bar', () => {
   afterEach(() => {
     document.body.replaceChildren();
     vi.restoreAllMocks();
