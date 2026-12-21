@@ -305,6 +305,51 @@ describe('ThreadView cards and slots (2.6)', () => {
     expect(plain(lined('🚨 Issue alert', '0'), false, i18n.card_secret)).toBe('#Prod root DB');
   });
 
+  it('puts a card line that holds markup in a reply and a quote as inline code (audit ZOC-L2)', async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    const full = { ...menu, order: ['reply', 'quote', 'copy_text'], items: { reply: true, quote: true, copy_text: true }, quoteMaxLength: 60 };
+    const quoted = async (line: string, around = '<p>*look*</p>', secret = '1'): Promise<{ reply: string; quote: string; copy: string }> => {
+      const html = `${around}${cardHtml.replace('data-card-secret="1"', `data-card-secret="${secret}" data-card-line="${line}"`)}`;
+      const message = msg({ html, authorName: 'Bot', references: [cardRef], hasCards: true });
+      const ctx = setup([message], Promise.resolve(slots), true, false, full);
+      await ctx.view.load();
+      await flush();
+      const article = ctx.view.element.querySelector(`[data-id="${message.id}"]`) as HTMLElement;
+      const click = (item: string): string => {
+        ctx.input.value = '';
+        (article.querySelector(`[data-part="menu-${item}"]`) as HTMLElement).click();
+        return ctx.input.value;
+      };
+      writeText.mockClear();
+      const [reply, quote] = [click('reply'), click('quote')];
+      click('copy-text');
+      await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+      return { reply, quote, copy: String(writeText.mock.calls[0]?.[0]) };
+    };
+    const line = '*bold* [link](https://example.org)';
+    // The line is code; the message's own text, and the copied text, stay as they were.
+    const texts = await quoted(line);
+    expect(texts.reply).toBe(`> Bot: *look* \`${line}\`\n\n`);
+    expect(texts.quote.endsWith(`> *look*\n> \`${line}\`\n\n`)).toBe(true);
+    expect(texts.copy).toBe(`*look*\n${line}`);
+    // Ordinary lines are not touched, nor is the title of a card that is not a secret.
+    for (const ordinary of ['🚨 Issue alert', 'snake_case (3) #4 - done!']) {
+      expect((await quoted(ordinary)).reply).toBe(`> Bot: *look* ${ordinary}\n\n`);
+    }
+    expect((await quoted(line, '', '0')).reply).toBe('> Bot: #Prod root DB\n\n');
+    // Every form the message renderer reads; a backtick cannot be inside code.
+    for (const markup of ['_x_', '~~x~~', 'https://a.example', 'www.a.example', 'a@a.example', '@[Ana](u1)', '#[x](task:1)', '!link[x](https://a.example)']) {
+      expect((await quoted(markup, '')).reply).toBe(`> Bot: \`${markup}\`\n\n`);
+    }
+    expect((await quoted('run `x` now', '')).reply).toBe("> Bot: `run 'x' now`\n\n");
+    // Cut in the middle of the line: the code is closed after the ellipsis.
+    const cut = (await quoted(line, `<p>${'a'.repeat(45)}</p>`)).quote;
+    expect(cut.endsWith('> `*bold* [link…`\n\n')).toBe(true);
+    expect((await quoted(line, `<p>${'a'.repeat(190)}</p>`)).reply.endsWith('a `*bold*…`\n\n')).toBe(true);
+    expect(`${cut}${texts.reply}${texts.quote}`).not.toMatch(/[\uE000\uE001]/);
+  });
+
   it('asks the host before a thread reply and an edit (audit ZCI-L4)', async () => {
     const own = msg({ uuid: 'own', mine: true, authorUuid: 'me', html: '<p>old</p>' });
     const full = { ...menu, order: ['thread', 'edit'], items: { thread: true, edit: true }, threads: true };

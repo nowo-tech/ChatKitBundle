@@ -40,9 +40,11 @@ alert showed twice, and the conversation list said "🔑 Shared a secret", as if
 - **FR-CPV-004**: push, digest and notification previews ask for the line in the recipient's locale; the others in the
   request's.
 - **FR-CPV-005**: the line is plain text. It is never read as Markdown or HTML, whitespace collapses to one line, control and
-  bidirectional characters are removed, and at most 80 characters are kept. HTML output escapes it.
-- **FR-CPV-006**: an empty or invisible line, or an exception, falls back to `chat.card_secret`. The log holds the provider's
-  and the exception's class names only. A card's title is never a fallback.
+  bidirectional characters are removed, and at most 80 characters are kept. HTML output escapes it. *Reply* and *Quote* write
+  a line that holds Markdown or an address as inline code (its backticks as `'`); the rest of the quoted text is unchanged.
+  Nothing typed in a message can remove, replace or repeat a line in the server's texts.
+- **FR-CPV-006**: an empty or invisible line (blank characters such as U+3164 and U+2800 included), or an exception, falls
+  back to `chat.card_secret`. The log holds the provider's and the exception's class names only. A card's title is never a fallback.
 - **FR-CPV-007**: a reader who may not see the card reads "Content not visible", never the line.
 - **FR-CPV-008**: with the select filter, "Close all read" is at the end of the select's row, or of the *Filters* button's row on
   phones, as tall as that control and at least 44 px on touch screens. Long labels shrink the select or are cut with an

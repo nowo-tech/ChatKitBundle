@@ -395,7 +395,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   ("🚨 Issue alert") replaces "🔑 Shared a secret" in the conversation lists, push, digest, search, notification previews, the
   edit history and the dock's reply, quote and copy, in each recipient's language. The method gets no card data; the line is
   cleaned plain text of at most 80 characters, and an empty line or an exception falls back to `chat.card_secret`. Rendered
-  cards of such a type carry it in `data-card-line`. Without the contract the texts are unchanged.
+  cards of such a type carry it in `data-card-line`; *Reply* and *Quote* write a line that holds Markdown or an address as
+  inline code, so it reads as written. Without the contract the texts are unchanged.
 
 ### Changed
 

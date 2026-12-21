@@ -27,6 +27,9 @@ final class TestReferenceProvider implements ChatReferenceProviderInterface
         4 => ['Odd link', 'acme', null, 'javascript:alert(1)', 'pink'],
     ];
 
+    /** @var array<int, string> id => another title (2.29) */
+    public array $titles = [];
+
     public function key(): string
     {
         return 'task';
@@ -69,7 +72,8 @@ final class TestReferenceProvider implements ChatReferenceProviderInterface
     {
         $found = [];
         foreach (self::ITEMS as $id => [$title, $project, $onlyFor, $url, $tone]) {
-            $id = (string) $id;
+            $title = $this->titles[$id] ?? $title;
+            $id    = (string) $id;
             if (($ids !== null && !in_array($id, $ids, true)) || ($query !== '' && stripos($title, $query) === false)) {
                 continue;
             }

@@ -275,9 +275,10 @@ final class ChatCardsTest extends TestCase
         self::assertSame('<b>Issue</b> & *alert*', $line('<b>Issue</b> & *alert*'), 'plain text: the caller escapes it');
         self::assertSame('Issue alert', $line("Issue\u{202E}alert\u{200B}"), 'no bidirectional or invisible character');
         self::assertSame(ChatCards::PREVIEW_LINE_MAX, mb_strlen((string) $line(str_repeat('é', 500))));
-        foreach (['', " \n ", "\u{200D}\u{FE0F}", "\xC3\x28"] as $nothing) {
+        foreach (['', " \n ", "\u{200D}\u{FE0F}", "\xC3\x28", "\u{2800}", "\u{3164}", "\u{115F}\u{1160} \u{FFA0}\u{034F}"] as $nothing) {
             self::assertNull($line($nothing));
         }
+        self::assertSame("\u{2800}Issue alert", $line("\u{2800}Issue alert"), 'only a line of blanks is nothing');
         self::assertNull($line('Issue alert', false), 'only a secret type has a generic line');
         self::assertSame([], $logger->lines);
 

@@ -31,6 +31,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingLogger;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingPushSender;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestDirectory;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestReferenceProvider;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
@@ -48,6 +49,7 @@ use function str_repeat;
 
 use const JSON_THROW_ON_ERROR;
 use const JSON_UNESCAPED_UNICODE;
+use const PHP_INT_MAX;
 
 /**
  * 2.29 (CK-CARD-PREVIEWS): the generic line of a secret card type (ChatCardPreviewLineInterface) in every place that shows
@@ -179,8 +181,38 @@ final class ChatCardPreviewLineTest extends DatabaseTestCase
         self::assertSame(str_repeat('a', 80) . ' after', $this->webPreview($this->ana));
         $references = $this->get(ChatReferences::class);
         self::assertSame('🚨 Al…', $references->plainText(new ChatMarkdownRenderer(), '#[…](alert:a1)', $this->ana, 5, 'es', $this->channel));
-        // Several cards keep their own lines; the placeholder typed by a person shows nothing but such a line.
-        self::assertSame('🚨 Alerta de incidencia, 🔑 Ha compartido un secreto, 🚨 Alerta de incidencia', $references->plainText(new ChatMarkdownRenderer(), "#[…](alert:a1), #[…](vault_item:v1), \u{FDD0}0\u{FDD0}\u{FDD0}7\u{FDD0}", $this->ana, 200, 'es', $this->channel));
+        // Several cards keep their own lines.
+        self::assertSame('🚨 Alerta de incidencia, 🔑 Ha compartido un secreto, 🚨 Alerta de incidencia', $references->plainText(new ChatMarkdownRenderer(), '#[…](alert:a1), #[…](vault_item:v1), #[…](alert:a1)', $this->ana, 200, 'es', $this->channel));
+    }
+
+    public function testATypedPlaceholderNeverRemovesRepeatsOrForgesALine(): void
+    {
+        $mark  = "\u{FDD0}";
+        $texts = $this->get(ChatReferences::class);
+        $plain = fn (string $body): string => $texts->plainText(new ChatMarkdownRenderer(), $body, $this->ana, PHP_INT_MAX, 'en', $this->channel);
+
+        // Audit ZOC-L1: a forged mark right before a card must not swallow the card's own one.
+        self::assertSame('5🚨 Issue alert', $plain($mark . '5#[…](alert:a1)'));
+        self::assertSame('🚨 Issue alert5', $plain('#[…](alert:a1)5' . $mark));
+        self::assertSame('0🚨 Issue alert', $plain($mark . '0' . $mark . '#[…](alert:a1)'));
+        self::assertSame('🚨 Issue alert a 9 b', $plain('#[…](alert:a1) a ' . $mark . '9' . $mark . ' b'), 'a forged index stays as typed');
+        self::assertSame('a 0 b', $plain('a ' . $mark . '0' . $mark . ' b'), 'without a card too');
+        self::assertSame('🚨 Issue alert #…', $plain('#[…](alert:a1) #[…](ale' . $mark . 'rt:a1)'), 'taking the mark out makes no card');
+
+        // A repeated valid placeholder shows the line once, and the text never grows.
+        $forged = '#[…](alert:a1)' . str_repeat($mark . '0' . $mark, 1300);
+        $text   = $plain($forged);
+        self::assertSame('🚨 Issue alert' . str_repeat('0', 1300), $text);
+        self::assertLessThan(mb_strlen($forged), mb_strlen($text));
+
+        // Nor does one in the title of another item.
+        $this->get(TestReferenceProvider::class)->titles[1] = 'Deploy ' . $mark . '0' . $mark;
+        self::assertSame('🚨 Issue alert #Deploy 0', $plain('#[…](alert:a1) #[x](task:1)'));
+
+        // The same in what other people read.
+        $this->send($mark . '5#[…](alert:a1)');
+        self::assertSame('5🚨 Issue alert', $this->push($this->eva));
+        self::assertSame('5🚨 Issue alert', $this->webPreview($this->eva));
     }
 
     public function testAnEmptyOrFailingLineFallsBackToTheSecretLine(): void

@@ -81,9 +81,13 @@ final class ChatReferences implements ResetInterface
 
     /**
      * 2.29: placeholder (`mark index mark`) of a provider's generic card line while the Markdown markers are removed, so
-     * the line itself is never read as Markdown. A noncharacter: one typed in a message can only show that same line.
+     * the line itself is never read as Markdown. A noncharacter; plainText() first takes out the ones typed in a message or
+     * held by a title, so every placeholder is its own (audit ZOC-L1).
      */
     private const string LINE_MARK = "\u{FDD0}";
+
+    /** 2.29 (audit ZOC-L1): what a typed LINE_MARK becomes: a private-use character, which the plain text leaves out. */
+    private const string LINE_MARK_TYPED = "\u{E000}";
 
     /** 1.10.1: a slot alone in its paragraph (only cards, spaces and line breaks) becomes a full-width card. */
     private const string BLOCK_SLOT = '<span class="nowo-chat-ref-slot" data-block></span>';
@@ -526,7 +530,9 @@ final class ChatReferences implements ResetInterface
      */
     public function plainText(ChatMarkdownRenderer $markdown, string $body, ChatUserInterface $viewer, int $maxLength, ?string $locale = null, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = false, ?string $botKey = null): string
     {
-        $body  = self::safeTitles($body);
+        // Audit ZOC-L1: a typed mark could remove a card's line or repeat it. Replaced, not deleted: taking it out of
+        // `#[…](ale⟨mark⟩rt:a1)` here would make a card the message does not hold.
+        $body  = str_replace(self::LINE_MARK, self::LINE_MARK_TYPED, self::safeTitles($body));
         $lines = [];
         if (preg_match(self::TOKEN, $body) === 1) {
             $cards = $this->honoured($this->resolveFor($viewer, self::parse($body), $this->cardScope($viewer, $conversation, $contextKey, $api)), $botKey);
@@ -550,7 +556,7 @@ final class ChatReferences implements ResetInterface
                     return $this->translator->trans('chat.card_secret', [], self::DOMAIN, $locale);
                 }
 
-                return $reference instanceof ChatReference ? '#' . $reference->title : '[' . $this->restricted($locale) . ']';
+                return $reference instanceof ChatReference ? '#' . str_replace(self::LINE_MARK, '', $reference->title) : '[' . $this->restricted($locale) . ']';
             }, $body);
         }
         if ($lines === []) {

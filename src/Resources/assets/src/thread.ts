@@ -2619,7 +2619,7 @@ export class ThreadView {
    */
   private quote(message: ChatMessage, article: HTMLElement): void {
     const config = this.host.config;
-    const block = quoteBlock(message.authorName, plainText(part(article, 'bubble'), t(config.i18n, 'card_secret')), t(config.i18n, 'quote_wrote'), config.menu?.quoteMaxLength ?? 1000);
+    const block = quoteBlock(message.authorName, plainText(part(article, 'bubble'), t(config.i18n, 'card_secret'), true), t(config.i18n, 'quote_wrote'), config.menu?.quoteMaxLength ?? 1000);
     if (block === '' || this.input.disabled) {
       return;
     }
@@ -2881,7 +2881,7 @@ export class ThreadView {
    */
   private replyTo(message: ChatMessage, article: HTMLElement): void {
     // Audit ZCI-M2: the same walker as Quote and Copy text (a card is its generic line or `#Title`, never its facts).
-    const quote = quoteOf(message.authorName, plainText(part(article, 'bubble'), t(this.host.config.i18n, 'card_secret')));
+    const quote = quoteOf(message.authorName, plainText(part(article, 'bubble'), t(this.host.config.i18n, 'card_secret'), true));
     if (quote === '' || this.input.disabled) {
       return;
     }

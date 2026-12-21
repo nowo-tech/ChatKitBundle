@@ -72,6 +72,12 @@ final class ChatCards
     /** 2.29: characters kept of a provider's generic line. */
     public const int PREVIEW_LINE_MAX = 80;
 
+    /**
+     * 2.29: a character that shows something. Unicode counts some blank ones as letters or symbols (audit ZOC-I1): the
+     * Hangul fillers and the empty Braille pattern.
+     */
+    private const string VISIBLE = '/(?![\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}])[\p{L}\p{N}\p{P}\p{S}]/u';
+
     /** @var array<string, ChatCardProviderInterface>|null */
     private ?array $byKey = null;
 
@@ -177,7 +183,7 @@ final class ChatCards
             return null;
         }
 
-        return preg_match('/[\p{L}\p{N}\p{P}\p{S}]/u', $line) === 1 ? $line : null;
+        return preg_match(self::VISIBLE, $line) === 1 ? $line : null;
     }
 
     /**

@@ -17,6 +17,9 @@
   registration is needed.
 - The line is put in after the Markdown markers are removed. Before, a line such as `snake_case` would lose characters on the
   server and keep them in the dock.
+- A placeholder character typed in a message, or held by a title, is taken out before the lines are put in (audit ZOC-L1).
+- Messages have no backslash escape, and adding one would change how existing texts read. *Reply* and *Quote* therefore use
+  inline code, the one form every reader already shows literally, and only for a line that needs it (audit ZOC-L2).
 - The dock reads the line from the rendered card, already in the reader's language, and needs no new configuration.
 - References are left out of the dock's previews as well: the client API never previewed them, and a chip already shows its
   item.
