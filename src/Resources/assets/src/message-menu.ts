@@ -82,7 +82,8 @@ export const SECRET_CARD_FALLBACK = '🔑';
 /**
  * 2.6 (audit ZCI-M2): the only text a rendered typed card gives to Reply, Quote, Copy text and the previews: the generic
  * secret line for a secret card (`data-card-secret="1"`, or any card that does not say it is not one), `#Title` for
- * another card. Never its facts, badge or action labels.
+ * another card. Never its facts, badge or action labels. 2.29: a secret type may bring its own generic line
+ * (`data-card-line`, written by the server in the reader's language); the title is never a fallback for it.
  *
  * @param card The rendered card (`.nowo-chat-card`).
  * @param secretLine The translated generic line (`card_secret`).
@@ -90,7 +91,8 @@ export const SECRET_CARD_FALLBACK = '🔑';
  */
 export function cardText(card: Element, secretLine: string = SECRET_CARD_FALLBACK): string {
   if (card.getAttribute('data-card-secret') !== '0') {
-    return secretLine;
+    const own = (card.getAttribute('data-card-line') ?? '').replace(/\s+/g, ' ').trim();
+    return own !== '' ? own : secretLine;
   }
   return `#${card.querySelector('.nowo-chat-ref__title')?.textContent ?? ''}`;
 }

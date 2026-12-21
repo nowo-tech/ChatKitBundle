@@ -53,7 +53,8 @@
 | Files, previews and link unfurls (2.12) | 28 |
 | Sources added 2.16–2.20 (audit remediation 2026-12-17) | 75 |
 | Contacts and direct conversations (2.28) | 4 |
-| **Total** | **507** |
+| Generic card lines (2.29) | 1 |
+| **Total** | **508** |
 
 ## Bundle, configuration & DI
 
@@ -727,3 +728,9 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/ClientApi/ChatClientPeople.php` | 2.28: whom the caller may find and write to in the request's context | FR-DIR-001..004 (013-client-api-direct) |
 | `src/ClientApi/ChatClientDirectOpener.php` | 2.28: opens a direct conversation under an `Idempotency-Key` | FR-DIR-005 (013-client-api-direct) |
 | `src/Contract/ChatContextDirectoryInterface.php` | 2.28: optional host port of the people of a context | FR-DIR-002 (013-client-api-direct) |
+
+## Generic card lines (2.29)
+
+| Source path | Spec section | Requirement ID(s) |
+| --- | --- | --- |
+| `src/Contract/ChatCardPreviewLineInterface.php` | 2.29: optional generic line of a secret card type | FR-CPV-002..006 (014-card-previews) |

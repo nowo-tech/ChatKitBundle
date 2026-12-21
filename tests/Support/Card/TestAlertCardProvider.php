@@ -4,20 +4,22 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Support\Card;
 
-use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
+use Nowo\ChatKitBundle\Contract\ChatCardPreviewLineInterface;
 use Nowo\ChatKitBundle\Enum\ChatCardActionKind;
 use Nowo\ChatKitBundle\Enum\ChatCardState;
 use Nowo\ChatKitBundle\Model\ChatCard;
 use Nowo\ChatKitBundle\Model\ChatCardAction;
 use Nowo\ChatKitBundle\Model\ChatCardFact;
 use Nowo\ChatKitBundle\Model\ChatCardScope;
+use RuntimeException;
 
 /**
  * 2.16 (Beacon spec 275): `alert` (bot-only in the tests' `bots` config). canShare() says yes to anyone, so a refused
  * human send proves the bot-only rule. A viewer with the `triage` role sees *Resolve* (post) and *Assign* (select); one
- * with `view` sees the card without actions; anyone else gets nothing (the neutral chip).
+ * with `view` sees the card without actions; anyone else gets nothing (the neutral chip). 2.29: its generic line is the
+ * store's (none by default: `chat.card_secret`).
  */
-final class TestAlertCardProvider implements ChatCardProviderInterface
+final class TestAlertCardProvider implements ChatCardPreviewLineInterface
 {
     /** The title of every alert (never in push, previews or search: the type is a secret). */
     public const string TITLE = 'NullPointer in checkout';
@@ -44,6 +46,15 @@ final class TestAlertCardProvider implements ChatCardProviderInterface
     public function isSecret(): bool
     {
         return true;
+    }
+
+    public function previewLine(?string $locale = null): string
+    {
+        if ($this->store->failLine) {
+            throw new RuntimeException('no line for ' . self::TITLE);
+        }
+
+        return $this->store->lines[$locale ?? ''] ?? '';
     }
 
     public function canShare(ChatCardScope $authorScope, string $id): bool

@@ -248,3 +248,13 @@ Re-run this audit (and update the table) whenever services are added under `src/
 
 `ChatClientApiDirectTest::testNothingIsKeptBetweenRequestsOnOneKernel` runs 200 rounds on one kernel with no resetter while
 the people of a context change between requests: every answer follows its own request, and memory stays flat.
+
+## 2.29.0 additions: generic card lines (2026-12-21)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatCards::previewLine()` | nothing kept: the provider is asked each time with the reader's locale, the line is a local | Safe |
+| `ChatReferences::plainText()` | the lines of a message are a local list passed to the replacement closure | Safe |
+
+`ChatCardPreviewLineTest` reads the same message in two languages and changes the provider's line between requests on one kernel:
+every answer follows its own request.

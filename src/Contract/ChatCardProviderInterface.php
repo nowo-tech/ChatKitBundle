@@ -16,7 +16,8 @@ use Nowo\ChatKitBundle\Model\ChatCardScope;
  * - On send, canShare() is asked once per card (outside any lock); `false` refuses the whole send (`card_not_allowed`).
  * - At read time render() is asked per viewer, batched (at most 50 ids). An id left out of the answer is hidden: the
  *   neutral "Content not visible" chip. render() must have no side effect (it never burns a one-time secret).
- * - isSecret(): push, digest, list previews and search show a generic "🔑 Shared a secret" instead of the title.
+ * - isSecret(): push, digest, list previews and search show a generic "🔑 Shared a secret" instead of the title
+ *   (2.29: or the type's own generic line, with the optional ChatCardPreviewLineInterface).
  *
  * Both methods run in FrankenPHP worker mode: keep no per-request state between calls.
  */

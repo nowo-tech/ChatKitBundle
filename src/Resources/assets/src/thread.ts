@@ -2294,7 +2294,7 @@ export class ThreadView {
    * Cards for the links of a message (the application decides what the viewer may see).
    *
    * @param article Rendered line of the message.
-   * @param message The message (deleted ones get none; at most three distinct links).
+   * @param message The message (deleted ones get none; at most three distinct typed links, {@link typedLinks}).
    */
   private loadPreviews(article: HTMLElement, message: ChatMessage): void {
     const holder = part(article, 'previews');
@@ -2302,7 +2302,7 @@ export class ThreadView {
     if (!this.host.config.linkPreviews || message.deleted) {
       return;
     }
-    const urls = [...new Set([...part(article, 'bubble').querySelectorAll<HTMLAnchorElement>('a[href]:not(.nowo-chat-linkcard)')].map((link) => link.getAttribute('href') ?? ''))].filter((url) => url !== '').slice(0, 3);
+    const urls = typedLinks(part(article, 'bubble')).slice(0, 3);
     for (const url of urls) {
       void this.host.linkPreview(url).then((preview) => {
         if (preview !== null) {
@@ -3319,6 +3319,21 @@ export function isMuted(summary: ConversationSummary): boolean {
  */
 export function isLine(message: ChatMessage): boolean {
   return message.kind === 'buzz' || message.kind === 'pin' || message.kind === 'system';
+}
+
+/**
+ * 2.29 (CK-CARD-PREVIEWS): the web links the author typed in a rendered message, in order, each once: what the client API
+ * previews too (ChatMessageTokens::previewUrls()). Links ChatKit or the host drew are left out: the actions of a typed
+ * card, a #reference chip and a link card, which already show their item; so are mailto: links.
+ *
+ * @param bubble The rendered bubble.
+ * @returns The addresses.
+ */
+export function typedLinks(bubble: Element): string[] {
+  const urls = [...bubble.querySelectorAll<HTMLAnchorElement>('a[href]')]
+    .filter((link) => link.closest('.nowo-chat-card, .nowo-chat-ref, .nowo-chat-linkcard') === null)
+    .map((link) => link.getAttribute('href') ?? '');
+  return [...new Set(urls)].filter((url) => url !== '' && !/^mailto:/i.test(url));
 }
 
 /**

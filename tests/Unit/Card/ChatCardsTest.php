@@ -9,6 +9,7 @@ use LogicException;
 use Nowo\ChatKitBundle\Card\ChatCards;
 use Nowo\ChatKitBundle\Contract\ChatCardActionBatchHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
+use Nowo\ChatKitBundle\Contract\ChatCardPreviewLineInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
@@ -32,7 +33,10 @@ use function array_column;
 use function array_map;
 use function array_slice;
 use function json_encode;
+use function mb_strlen;
 use function range;
+use function str_repeat;
+use function str_replace;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -261,6 +265,31 @@ final class ChatCardsTest extends TestCase
         }
     }
 
+    public function testAPreviewLineIsOneShortPlainLineOrNothing(): void
+    {
+        $logger = new RecordingLogger();
+        $line   = static fn (string $text, bool $secret = true, ?RuntimeException $failure = null): ?string => (new ChatCards([self::lined($text, $secret, $failure)], [], [], $logger))->previewLine('issue', 'es');
+
+        self::assertSame('🚨 Issue alert (es)', $line('🚨 Issue alert (%s)'), 'asked in the reader\'s language');
+        self::assertSame('Issue alert, second line', $line("  Issue\r\n\talert,\n\n second\u{2028}line "));
+        self::assertSame('<b>Issue</b> & *alert*', $line('<b>Issue</b> & *alert*'), 'plain text: the caller escapes it');
+        self::assertSame('Issue alert', $line("Issue\u{202E}alert\u{200B}"), 'no bidirectional or invisible character');
+        self::assertSame(ChatCards::PREVIEW_LINE_MAX, mb_strlen((string) $line(str_repeat('é', 500))));
+        foreach (['', " \n ", "\u{200D}\u{FE0F}", "\xC3\x28"] as $nothing) {
+            self::assertNull($line($nothing));
+        }
+        self::assertNull($line('Issue alert', false), 'only a secret type has a generic line');
+        self::assertSame([], $logger->lines);
+
+        self::assertNull($line('x', true, new RuntimeException('Checkout is down')));
+        self::assertCount(1, $logger->lines);
+        self::assertStringNotContainsString('Checkout', $logger->lines[0], 'class names only');
+
+        $cards = new ChatCards([self::provider('vault_item')]);
+        self::assertNull($cards->previewLine('vault_item'), 'no contract');
+        self::assertNull($cards->previewLine('unknown'));
+    }
+
     public function testScopes(): void
     {
         $scope = new ChatCardScope('u1', 'c1', 'channel', 'acme', 'ctx', true);
@@ -271,6 +300,57 @@ final class ChatCardsTest extends TestCase
     private static function scope(): ChatCardScope
     {
         return new ChatCardScope('u1', 'c1', 'direct');
+    }
+
+    /**
+     * A provider with a generic line (`%s` is the locale asked), or one that throws.
+     */
+    private static function lined(string $line, bool $secret, ?RuntimeException $failure): ChatCardPreviewLineInterface
+    {
+        return new class($line, $secret, $failure) implements ChatCardPreviewLineInterface {
+            public function __construct(private readonly string $line, private readonly bool $secret, private readonly ?RuntimeException $failure)
+            {
+            }
+
+            public function key(): string
+            {
+                return 'issue';
+            }
+
+            public function label(): string
+            {
+                return 'Issue';
+            }
+
+            public function icon(): string
+            {
+                return 'bell';
+            }
+
+            public function isSecret(): bool
+            {
+                return $this->secret;
+            }
+
+            public function canShare(ChatCardScope $authorScope, string $id): bool
+            {
+                return true;
+            }
+
+            public function render(ChatCardScope $readerScope, array $ids): array
+            {
+                return [];
+            }
+
+            public function previewLine(?string $locale = null): string
+            {
+                if ($this->failure instanceof RuntimeException) {
+                    throw $this->failure;
+                }
+
+                return str_replace('%s', $locale ?? '', $this->line);
+            }
+        };
     }
 
     /**

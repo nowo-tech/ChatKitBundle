@@ -282,8 +282,20 @@ final class ChatMarkdownRenderer
     public static function plain(string $markdown, int $maxLength = 120): string
     {
         $text = (string) preg_replace([ChatMentions::TOKEN, ChatReferences::TOKEN, ChatLinkUrls::CARD_TOKEN, '~\[([^\]\n]{1,200})\]\(((?:https?://|mailto:)[^\s)]+)\)~i', '/```[a-z0-9_-]*\n?/', '/[*_~`]+/', '/^[ \t]*([-*+]|\d+[.)]|>)[ \t]*/m', '/\s+/'], ['@$1', '#…', '$1', '$1', '', '', '', ' '], self::clean($markdown));
-        $text = trim($text);
 
+        return self::cut(trim($text), $maxLength);
+    }
+
+    /**
+     * 2.29: a plain text cut at a length, ending with an ellipsis when it was longer.
+     *
+     * @param string $text The plain text
+     * @param int $maxLength Maximum length in characters
+     *
+     * @return string The text
+     */
+    public static function cut(string $text, int $maxLength): string
+    {
         return mb_strlen($text) > $maxLength ? rtrim(mb_substr($text, 0, $maxLength - 1)) . '…' : $text;
     }
 

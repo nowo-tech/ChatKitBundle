@@ -6186,11 +6186,43 @@ button.nowo-chat-sidebar__action {
 .nowo-chat-search__label + .nowo-chat-search-wrap {
   margin-block-start: 4px;
 }
+/* 2.29: one row: the select (on phones the Filters button), then "Close all read" at its end. The select gives way first. */
 .nowo-chat-filters--select {
   display: flex;
-  flex-direction: column;
+  flex-flow: row wrap;
+  align-items: flex-end;
   gap: 0.5rem;
   overflow: visible;
+}
+.nowo-chat-filters--select > .nowo-ui-filter-sheet__panel {
+  flex: 1 1 0;
+  min-inline-size: min(6rem, 50%);
+}
+/* The clear button stays next to a select with long options, and leaves no gap while it is hidden. */
+.nowo-chat-filters--select > .nowo-ui-filter-sheet__panel > .nowo-ui-filter-sheet__fields {
+  flex-wrap: nowrap;
+}
+.nowo-chat-filters__actions:has(> .nowo-chat-filters__clear[hidden]:only-child) {
+  display: none;
+}
+/* As tall as the select, with its border; a host template may give it a text label (cut at half of the row). */
+.nowo-chat-filters--select > .nowo-chat-filters__archive-read {
+  flex: 0 1 auto;
+  min-inline-size: 34px;
+  max-inline-size: calc(50% - 0.75rem);
+  block-size: 34px;
+  overflow: hidden;
+  border: 1px solid var(--nowo-chat-border);
+  border-radius: var(--nowo-chat-radius-control);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nowo-chat-filters--select > .nowo-chat-filters__archive-read:focus-visible {
+  outline: 2px solid var(--nowo-chat-accent);
+  outline-offset: 1px;
+}
+.nowo-chat-filters--select > .nowo-chat-filters__archive-read[hidden] {
+  display: none;
 }
 .nowo-chat-filters--select .nowo-ui-filter-sheet__fields {
   display: flex;
@@ -6230,9 +6262,12 @@ button.nowo-chat-sidebar__action {
 /* The phone sheet (UiKit filter-sheet anatomy; these rules also hold where UiKit's stylesheet is not loaded). */
 .nowo-chat-filters__toggle {
   display: none;
-  align-self: flex-start;
+  flex: 1 1 0;
+  align-self: flex-end;
   align-items: center;
   gap: 0.375rem;
+  min-inline-size: min(4rem, 50%);
+  max-inline-size: max-content;
   min-block-size: 34px;
   padding: 0 0.75rem;
   border: 1px solid var(--nowo-chat-border);
@@ -6242,6 +6277,16 @@ button.nowo-chat-sidebar__action {
   font: inherit;
   font-size: 0.8125rem;
   cursor: pointer;
+}
+.nowo-chat-filters__toggle > span {
+  flex: none;
+}
+.nowo-chat-filters__toggle > span:nth-child(2) {
+  flex: 0 1 auto;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .nowo-chat-filters__toggle .nowo-ui-filter-sheet__count[hidden] {
   display: none;
@@ -6289,6 +6334,17 @@ button.nowo-chat-sidebar__action {
   }
   .nowo-chat-filters--select[data-nowo-ui-filter-sheet-ready] > .nowo-ui-filter-sheet__panel {
     display: none;
+  }
+}
+
+@media (pointer: coarse) {
+  .nowo-chat-filters__select,
+  .nowo-chat-filters__toggle {
+    min-block-size: 44px;
+  }
+  .nowo-chat-filters--select > .nowo-chat-filters__archive-read {
+    min-inline-size: 44px;
+    min-block-size: 44px;
   }
 }
 

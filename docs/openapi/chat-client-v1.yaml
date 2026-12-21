@@ -1610,7 +1610,7 @@ components:
           properties:
             type: { type: string, enum: [channel, direct, support] }
             name: { type: string, description: The channel's name (channel only) }
-        text: { type: [string, 'null'], maxLength: 100, description: The text as the caller may read it (text; null for files only) }
+        text: { type: [string, 'null'], maxLength: 100, description: "The text as the caller may read it (text; null for files only). A card of a secret type reads a generic line, never its title" }
         attachments: { type: integer, minimum: 0, description: How many files (text; 0 otherwise) }
     Error:
       type: object
@@ -1926,7 +1926,7 @@ components:
         lastMessageId: { type: [integer, 'null'] }
         lastMessage:
           type: [object, 'null']
-          description: The preview is plain text for this reader (references it may not open read "Content not visible").
+          description: The preview is plain text for this reader (references it may not open read "Content not visible"; a card of a secret type reads a generic line, 2.29 the one of its type when the host has one, never its title).
           properties:
             preview: { type: string }
             buzz: { type: boolean }
@@ -2029,7 +2029,7 @@ components:
           items: { $ref: '#/components/schemas/Attachment' }
         previews:
           type: array
-          description: Link previews of this reader (the host's provider decides what the reader may see).
+          description: Link previews of this reader (the host's provider decides what the reader may see). Only links typed by the author, at most 3; never a card's actions.
           items:
             type: object
             required: [url, title, subtitle, badge]

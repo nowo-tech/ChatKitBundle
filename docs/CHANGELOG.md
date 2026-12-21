@@ -390,9 +390,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`ChatContextDirectoryInterface`** (optional host port): the people of a client API context. In a request with a context
   it is the only source of people; without it both routes answer `404` there (fail closed).
 - `me.features.contacts`, `me.features.openDirect` and `me.limits.contactsMax` (30).
+- **Generic line per secret card type (spec 014, CK-CARD-PREVIEWS).** A card provider may implement the optional
+  `ChatCardPreviewLineInterface::previewLine(?string $locale = null)`. For a type with `isSecret(): true` its line
+  ("🚨 Issue alert") replaces "🔑 Shared a secret" in the conversation lists, push, digest, search, notification previews, the
+  edit history and the dock's reply, quote and copy, in each recipient's language. The method gets no card data; the line is
+  cleaned plain text of at most 80 characters, and an empty line or an exception falls back to `chat.card_secret`. Rendered
+  cards of such a type carry it in `data-card-line`. Without the contract the texts are unchanged.
 
 ### Changed
 
+- **Link previews of the dock count typed links only (spec 014, CK-CARD-PREVIEWS).** The actions of a typed card were
+  previewed under the card, so its item showed twice. Card actions, `#reference` chips and `mailto:` links are no longer
+  previewed and no longer use up one of the three previews, as in the client API.
+- **"Close all read" shares the row of the list's filter select (spec 014).** The button sat alone on a line under the
+  *Show* select. It is now at the end of the select's row (on phones, of the *Filters* button's row), as tall as the select
+  and with its border; on touch screens the select, the *Filters* button and it are 44 px tall. Long labels shrink the select
+  and never push a button to another line. The filter chips keep their layout.
 - **Client API `GET conversations`** leaves out direct conversations without a message, for both people, until the first
   message (the web dock already hides them). Pages, cursors and `unreadTotal` count without them. The web API and
   `ChatQueryInterface` answers are unchanged.

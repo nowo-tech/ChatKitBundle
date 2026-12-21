@@ -42,6 +42,7 @@
 - [References](#references)
 - [Typed cards and host slots (2.6)](#typed-cards-and-host-slots-26)
   - [Typed cards (`ChatCardProviderInterface`)](#typed-cards-chatcardproviderinterface)
+  - [The generic line of a secret card type (`ChatCardPreviewLineInterface`, 2.29)](#the-generic-line-of-a-secret-card-type-chatcardpreviewlineinterface-229)
   - [Composer actions (`ChatComposerActionProviderInterface`)](#composer-actions-chatcomposeractionproviderinterface)
   - [Message menu slots (`ChatMessageMenuSlotProviderInterface`)](#message-menu-slots-chatmessagemenuslotproviderinterface)
   - [Before send](#before-send)
@@ -1744,12 +1745,46 @@ final class VaultItemCards implements ChatCardProviderInterface
 - **Text.** Every string is plain text (control and bidi characters removed, clipped); facts at most 4, actions at most
   5 (2.17; 3 before, see *Card action limits and the "More" menu*); action URLs are same-origin paths (`/…`); an action with `dialog: true` opens in the dock's dialog.
 - **Secrets.** With `isSecret(): true` the title never leaves the reader's own card: push, digest, previews and search
-  read "🔑 Shared a secret" (`chat.card_secret`), even with `push_preview: true`; a reader who may not see the card reads
+  read "🔑 Shared a secret" (`chat.card_secret`, or 2.29: the type's own generic line, below), even with
+  `push_preview: true`; a reader who may not see the card reads
   "Content not visible".
 - **Edits** change the text only: the message keeps its cards as sent. **Forward** is refused for a message with cards.
 - **Events.** `ChatCardSharedEvent` after the commit, once per card (ids only).
 - The client API shows a card as a `reference` token with a `card` object (see [API.md](API.md#message-bodies)), and
   takes `cards: [{type, id}]` next to `text` on send and thread reply.
+
+### The generic line of a secret card type (`ChatCardPreviewLineInterface`, 2.29)
+
+"🔑 Shared a secret" is wrong for a type that is a secret only to keep its titles out of push and e-mail, such as an alert.
+Implement this optional contract on the same provider to say what the type is:
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatCardPreviewLineInterface;
+
+final class IssueAlertCards implements ChatCardPreviewLineInterface   // extends ChatCardProviderInterface
+{
+    public function isSecret(): bool { return true; }
+
+    public function previewLine(?string $locale = null): string
+    {
+        return $this->translator->trans('chat.issue_alert_line', locale: $locale);   // "🚨 Issue alert"
+    }
+
+    // key(), label(), icon(), canShare(), render() as above
+}
+```
+
+- **Where.** The conversation lists (web and client API), push, digest, message search, notification previews, the edit
+  history, and in the dock *Reply*, *Quote*, *Copy text*, the live list preview, the pins bar and the screen-reader
+  announcement (from the card's `data-card-line` attribute).
+- **Keep it generic.** It reaches lock screens and e-mails. The method gets no card id, reader or conversation: never answer
+  a title or anything remembered from `render()`.
+- **Use `$locale`.** Push, digest and notification previews are written in the recipient's language; `null` means the
+  current one, as in Symfony's translator.
+- **Plain text.** Never read as Markdown or HTML; one line, at most 80 characters. An empty line or an exception (logged by
+  class name) falls back to "🔑 Shared a secret".
+- A type with `isSecret(): false` keeps `#Title`, and its line is not asked. A reader who may not see the card still reads
+  "Content not visible".
 
 ### Composer actions (`ChatComposerActionProviderInterface`)
 
@@ -1806,7 +1841,7 @@ confirms. The text never leaves the browser before that.
 - `canShare()` and `render()` get the scope the person writes or reads from: `api: true` and the token's `contextKey`
   through the client API, `api: false` and no context in the dock.
 - *Reply*, *Quote*, *Copy text*, the list preview, the pins bar and the screen-reader announcement read a secret card
-  as the generic "🔑 Shared a secret" line, and another card as `#Title`: never facts, badges or actions.
+  as the generic "🔑 Shared a secret" line (2.29: or its type's own line), and another card as `#Title`: never facts, badges or actions.
 - An inserted card goes to the composer only while the dialog its action opened is open.
 
 ### Card updates (2.8)
@@ -2370,6 +2405,9 @@ Messages that contain links to your application (absolute or root-relative URLs)
 `GET /api/link-previews?url[]=…` (at most 10 URLs per request, batched and cached per page) and your
 `ChatLinkPreviewProviderInterface` answers **for the viewer**: leave out any URL the viewer may not see, so a preview
 never leaks a title. The default provider returns nothing (no cards).
+
+The first three distinct web links **typed by the author** count (2.29). The actions of a typed card, `#reference` chips,
+link cards and `mailto:` links are not previewed and do not count; the client API's `previews` follow the same rule.
 
 ## Profile pictures
 

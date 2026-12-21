@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ChatApiError, type ChatApi } from '../src/api';
-import { plainText } from '../src/message-menu';
+import { cardText, plainText } from '../src/message-menu';
 import { BEFORE_SEND, bindInsertCard, INSERT_CARD, SLOT_PAYLOAD } from '../src/slots';
-import { plain, ThreadView, type ThreadHost } from '../src/thread';
+import { plain, ThreadView, typedLinks, type ThreadHost } from '../src/thread';
 import type { ChatConfig, ChatMessage, ConversationSlots, ConversationSummary } from '../src/types';
 import { Templates } from '../src/templates';
 import { templates, templatesRoot } from './support';
@@ -31,7 +31,7 @@ const slots: ConversationSlots = {
 };
 const menu = { order: ['reply', 'forward', 'delete'], items: { reply: true, forward: true, delete: true }, quick: [], picker: false, quoteMaxLength: 40, saveDockEntry: false };
 
-function setup(messages: ChatMessage[] = [], slotsAnswer: Promise<ConversationSlots> = Promise.resolve(slots), withSlots = true, bare = false, menuConfig: Record<string, unknown> = menu) {
+function setup(messages: ChatMessage[] = [], slotsAnswer: Promise<ConversationSlots> = Promise.resolve(slots), withSlots = true, bare = false, menuConfig: Record<string, unknown> = menu, linkPreviews = false) {
   const api = {
     messages: vi.fn().mockResolvedValue({ messages, hasMore: false, readUpTo: null, readers: [] }),
     send: vi.fn().mockImplementation(async (_uuid: string, body: string) => msg({ mine: true, html: `<p>${body}</p>` })),
@@ -47,9 +47,10 @@ function setup(messages: ChatMessage[] = [], slotsAnswer: Promise<ConversationSl
   const dialog = document.createElement('dialog');
   dialog.id = 'slot-dialog';
   root.append(dialog);
+  const linkPreview = vi.fn().mockResolvedValue(null);
   const host: ThreadHost = {
     config: {
-      i18n, endpoints: { page: '/chat/__uuid__', forward: '/f/__uuid__/__message__', thread: '/t/__uuid__/__message__' }, userUuid: 'me', locale: 'en', maxLength: 200, editWindowSeconds: 900, reactions: [], isAgent: false,
+      linkPreviews, i18n, endpoints: { page: '/chat/__uuid__', forward: '/f/__uuid__/__message__', thread: '/t/__uuid__/__message__' }, userUuid: 'me', locale: 'en', maxLength: 200, editWindowSeconds: 900, reactions: [], isAgent: false,
       prefs: { sound: 'pop', buzz: true, presence: true }, menu: menuConfig,
       ...(withSlots ? { slots: { endpoint: '/s/__uuid__', card: '/c/__uuid__/__type__/__id__', dialog: 'slot-dialog', dialogRuntime: '/ui/js/nowo-ui-dialog.js' } } : {}),
     } as unknown as ChatConfig,
@@ -57,7 +58,7 @@ function setup(messages: ChatMessage[] = [], slotsAnswer: Promise<ConversationSl
     templates: bare ? bareTemplates() : templates(),
     minimise: vi.fn(), close: vi.fn(), saveDraft: vi.fn(), draft: vi.fn().mockReturnValue(''),
     messagesChanged: vi.fn(), read: vi.fn(), isMobile: vi.fn().mockReturnValue(false), conversationChanged: vi.fn(),
-    replaceWith: vi.fn(), linkPreview: vi.fn().mockResolvedValue(null),
+    replaceWith: vi.fn(), linkPreview,
   };
   const view = new ThreadView(host, summary());
   root.append(view.element);
@@ -71,7 +72,7 @@ function setup(messages: ChatMessage[] = [], slotsAnswer: Promise<ConversationSl
   });
   const input = view.element.querySelector('[data-part="input"]') as HTMLTextAreaElement;
   const submit = () => (view.element.querySelector('[data-part="composer"]') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
-  return { view, api, root, dialog, input, submit, opened, stop };
+  return { view, api, root, dialog, input, submit, opened, stop, linkPreview };
 }
 
 /** A host override of the window and message templates without the composer tools, field and slot model item. */
@@ -263,6 +264,45 @@ describe('ThreadView cards and slots (2.6)', () => {
     clean(copied);
     // Previews, the pins bar and the live region read the generic line too.
     expect(plain(carded.html, false, i18n.card_secret)).toBe('look 🔑 Shared a secret see #Release notes');
+  });
+
+  it('asks for previews of typed links only, not of card actions, references or link cards (CK-CARD-PREVIEWS)', async () => {
+    const only = msg({ html: cardHtml, references: [cardRef], hasCards: true });
+    const typed = msg({
+      html: `${cardHtml}<p><a class="nowo-chat-ref" href="/t/1"><span class="nowo-chat-ref__title">Deploy</span></a> <a href="mailto:a@example.test">a@example.test</a> <a class="nowo-chat-linkcard" href="https://card.example/">x</a>`
+        + ' <a href="https://a.example/1">1</a> <a href="https://a.example/2">2</a> <a href="https://a.example/1">1</a> <a href="https://a.example/3">3</a> <a href="https://a.example/4">4</a></p>',
+      references: [cardRef], hasCards: true,
+    });
+    const ctx = setup([only, typed], undefined, undefined, undefined, undefined, true);
+    ctx.linkPreview.mockResolvedValue({ title: 'Shown', subtitle: '', badge: '' });
+    await ctx.view.load();
+    await flush();
+    expect(ctx.linkPreview.mock.calls.map((call) => call[0])).toEqual(['https://a.example/1', 'https://a.example/2', 'https://a.example/3']);
+    const holder = (id: number) => ctx.view.element.querySelector(`[data-id="${id}"] [data-part="previews"]`) as HTMLElement;
+    expect(holder(only.id).hidden).toBe(true);
+    expect(holder(only.id).childElementCount).toBe(0);
+    expect(holder(typed.id).querySelectorAll('.nowo-chat-preview')).toHaveLength(3);
+    const empty = document.createElement('div');
+    empty.innerHTML = '<a href="">x</a><a>y</a>';
+    expect(typedLinks(empty)).toEqual([]);
+  });
+
+  it('reads the generic line of a secret card type, as text and never its title (CK-CARD-PREVIEWS)', () => {
+    const lined = (line: string, secret = '1'): string => cardHtml.replace('data-card-secret="1"', `data-card-secret="${secret}" data-card-line="${line}"`);
+    const bubble = (html: string): HTMLElement => {
+      const element = document.createElement('div');
+      element.innerHTML = html;
+      return element;
+    };
+    const both = `<p>look</p>${lined('🚨 Issue alert')}`;
+    expect(plain(both, false, i18n.card_secret)).toBe('look 🚨 Issue alert');
+    expect(plainText(bubble(both), i18n.card_secret)).toBe('look\n🚨 Issue alert');
+    expect(plain(both, true)).toBe('look');
+    // Markup stays text, line breaks collapse, and an empty line falls back to the secret line.
+    expect(plain(lined('&lt;b&gt;Issue&lt;/b&gt;\n alert'), false, i18n.card_secret)).toBe('<b>Issue</b> alert');
+    expect(cardText(bubble(lined(' \n ')).querySelector('.nowo-chat-card') as Element, i18n.card_secret)).toBe('🔑 Shared a secret');
+    // A card that is not a secret keeps its title.
+    expect(plain(lined('🚨 Issue alert', '0'), false, i18n.card_secret)).toBe('#Prod root DB');
   });
 
   it('asks the host before a thread reply and an edit (audit ZCI-L4)', async () => {

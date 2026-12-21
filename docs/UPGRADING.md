@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.29.0](#to-2290)
 - [To 2.28.0](#to-2280)
 - [To 2.27.0](#to-2270)
 - [To 2.26.1](#to-2261)
@@ -142,6 +143,23 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.29.0
+
+From **2.28.x**. A minor release: no schema change, no configuration change and nothing required.
+
+- **Link previews in the dock.** Only links typed by the author are previewed. The actions of typed cards, `#reference` chips
+  and `mailto:` links no longer are. Remove any CSS you added to hide the second preview under a card. If you relied on a
+  preview under a `#reference` chip, put that information in the chip (`ChatReference` title, subtitle and badge).
+- **Optional: a generic line per secret card type.** Implement `ChatCardPreviewLineInterface` on the card provider
+  ([USAGE.md](USAGE.md#the-generic-line-of-a-secret-card-type-chatcardpreviewlineinterface-229)) to replace "🔑 Shared a
+  secret" in lists, push, digest, search and previews. Pass `$locale` to your translator, and never answer a card's title or
+  data. A decorator of a card provider must implement the interface too, or the line is not found.
+- **"Close all read" next to the filter select.** With `web_ui.list.filter_control: select`, the button is now in the select's row,
+  sized and bordered like the select. Rules of your own that place it there (on `.nowo-chat-filters--select` and
+  `.nowo-chat-filters__archive-read`) keep working and can be deleted. The container is now a wrapping flex row, not a column:
+  check any control of your own you added to it.
+- Publish the assets again (`assets:install`): the dock's script and stylesheet changed.
 
 ## To 2.28.0
 
