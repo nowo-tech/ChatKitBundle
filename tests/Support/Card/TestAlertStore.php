@@ -43,6 +43,16 @@ final class TestAlertStore
     /** options() throws. */
     public bool $failOptions = false;
 
+    /**
+     * 2.29: the generic line per locale (`''` for the request's own); a locale left out answers an empty line.
+     *
+     * @var array<string, string>
+     */
+    public array $lines = [];
+
+    /** 2.29: previewLine() throws. */
+    public bool $failLine = false;
+
     /** The per-conversation bot name the identity provider answers (null: none). */
     public ?string $tenantName = null;
 }

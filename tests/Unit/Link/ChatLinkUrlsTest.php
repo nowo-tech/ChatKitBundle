@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Model\ChatLinkProvider;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+use function array_column;
 use function function_exists;
 use function str_repeat;
 
@@ -190,5 +191,7 @@ final class ChatLinkUrlsTest extends TestCase
         }
         self::assertCount(ChatLinkUrls::MAX_PER_MESSAGE, $urls->extract($many));
         self::assertSame([], $urls->extract('no links here'));
+        // 2.29 (CK-CARD-PREVIEWS): a typed card or a reference is a token, never a link: no unfurl and no place in the limit.
+        self::assertSame(['https://typed.example/'], array_column($urls->extract("#[…](alert:a1) #[Deploy](task:42)\n\nhttps://typed.example/"), 'url'));
     }
 }

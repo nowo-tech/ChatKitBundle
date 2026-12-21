@@ -235,8 +235,11 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
   `readUpTo` is never below the imported history (all of it is read).
 - `previews` lists the reader's link previews: at most 3 per message and 30 per response. The host's
   `ChatLinkPreviewProviderInterface` is asked 10 URLs at a time, and anything it answers that was not asked is dropped.
+  Only links typed by the author count, in messages and thread replies: never the actions of a typed card, a reference or a
+  link card (2.29: the dock does the same).
 - `lastMessage.preview` in the conversation list is plain text for the reader. A reference the reader may not open reads
-  "Content not visible".
+  "Content not visible". A typed card of a secret type reads "🔑 Shared a secret" or, since 2.29, the generic line of its type
+  ("🚨 Issue alert"), never its title; notification previews do the same, in the reader's own language.
 
 ## Writes (2.5)
 

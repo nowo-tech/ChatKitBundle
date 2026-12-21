@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Card;
 use LogicException;
 use Nowo\ChatKitBundle\Contract\ChatCardActionBatchHandlerInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardActionHandlerInterface;
+use Nowo\ChatKitBundle\Contract\ChatCardPreviewLineInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
@@ -34,6 +35,7 @@ use function in_array;
 use function is_array;
 use function is_countable;
 use function preg_match;
+use function preg_replace;
 use function sprintf;
 use function usort;
 
@@ -66,6 +68,15 @@ final class ChatCards
 
     /** Message menu slots offered at most. */
     public const int MAX_SLOTS = 8;
+
+    /** 2.29: characters kept of a provider's generic line. */
+    public const int PREVIEW_LINE_MAX = 80;
+
+    /**
+     * 2.29: a character that shows something. Unicode counts some blank ones as letters or symbols (audit ZOC-I1): the
+     * Hangul fillers and the empty Braille pattern.
+     */
+    private const string VISIBLE = '/(?![\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}])[\p{L}\p{N}\p{P}\p{S}]/u';
 
     /** @var array<string, ChatCardProviderInterface>|null */
     private ?array $byKey = null;
@@ -146,6 +157,33 @@ final class ChatCards
 
             return true;
         }
+    }
+
+    /**
+     * 2.29: the generic line the provider of a secret card type gives instead of `chat.card_secret`, as one line of plain
+     * text (the caller escapes it for HTML). Asked with the locale only, never a card.
+     *
+     * @param string $type The type key
+     * @param string|null $locale The reader's locale; null for the current one
+     *
+     * @return string|null The line; null to use `chat.card_secret` (no ChatCardPreviewLineInterface, a type that is not a
+     *                     secret, nothing visible, or an exception)
+     */
+    public function previewLine(string $type, ?string $locale = null): ?string
+    {
+        $provider = $this->providers()[$type] ?? null;
+        if (!$provider instanceof ChatCardPreviewLineInterface || !$this->isSecret($type)) {
+            return null;
+        }
+        try {
+            $line = ChatCardText::clip((string) preg_replace('/\s+/u', ' ', $provider->previewLine($locale)), self::PREVIEW_LINE_MAX);
+        } catch (Throwable $exception) {
+            $this->failed($provider, $exception);
+
+            return null;
+        }
+
+        return preg_match(self::VISIBLE, $line) === 1 ? $line : null;
     }
 
     /**

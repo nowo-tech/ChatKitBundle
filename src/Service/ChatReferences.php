@@ -50,6 +50,7 @@ use function trim;
 use const ENT_HTML5;
 use const ENT_QUOTES;
 use const ENT_SUBSTITUTE;
+use const PHP_INT_MAX;
 use const PREG_SET_ORDER;
 
 /**
@@ -77,6 +78,16 @@ final class ChatReferences implements ResetInterface
 
     /** 1.37: placeholder of a fenced block while validate() reads the tokens around it (a private-use character). */
     private const string FENCE_MARK = "\u{F8FF}";
+
+    /**
+     * 2.29: placeholder (mark, index, space, mark) of a provider's generic card line while the Markdown markers are removed, so
+     * the line itself is never read as Markdown. A noncharacter; plainText() first takes out the ones typed in a message or
+     * held by a title, so every placeholder is its own (audit ZOC-L1).
+     */
+    private const string LINE_MARK = "\u{FDD0}";
+
+    /** 2.29 (audit ZOC-L1): what a typed LINE_MARK becomes: a private-use character, which the plain text leaves out. */
+    private const string LINE_MARK_TYPED = "\u{E000}";
 
     /** 1.10.1: a slot alone in its paragraph (only cards, spaces and line breaks) becomes a full-width card. */
     private const string BLOCK_SLOT = '<span class="nowo-chat-ref-slot" data-block></span>';
@@ -507,7 +518,8 @@ final class ChatReferences implements ResetInterface
      * @param int $maxLength Maximum length in characters
      * @param string|null $locale Locale of the placeholder; null for the current one
      * @param ChatConversation|null $conversation 2.6: the message's conversation (typed cards: a secret card the reader
-     *                                            may see reads "🔑 Shared a secret", never its title; without it every
+     *                                            may see reads "🔑 Shared a secret" (2.29: or its type's own
+     *                                            generic line, ChatCardPreviewLineInterface), never its title; without it every
      *                                            card reads "Content not visible")
      * @param string|null $contextKey 2.6 (audit ZCI-L3): the client API context of the request
      * @param bool $api 2.6 (audit ZCI-L3): rendered for the client API
@@ -518,26 +530,42 @@ final class ChatReferences implements ResetInterface
      */
     public function plainText(ChatMarkdownRenderer $markdown, string $body, ChatUserInterface $viewer, int $maxLength, ?string $locale = null, ?ChatConversation $conversation = null, ?string $contextKey = null, bool $api = false, ?string $botKey = null): string
     {
-        $body = self::safeTitles($body);
+        // Audit ZOC-L1: a typed mark could remove a card's line or repeat it. Replaced, not deleted: taking it out of
+        // `#[…](ale⟨mark⟩rt:a1)` here would make a card the message does not hold.
+        $body  = str_replace(self::LINE_MARK, self::LINE_MARK_TYPED, self::safeTitles($body));
+        $lines = [];
         if (preg_match(self::TOKEN, $body) === 1) {
             $cards = $this->honoured($this->resolveFor($viewer, self::parse($body), $this->cardScope($viewer, $conversation, $contextKey, $api)), $botKey);
             // 1.37 (audit VA2-2): a token inside a code span or block is text as written, never resolved (as validate() and
             // neutralizeFor() treat it).
-            $body = (string) preg_replace_callback(self::CODE_OR_TOKEN, function (array $match) use ($cards, $locale): string {
+            $body = (string) preg_replace_callback(self::CODE_OR_TOKEN, function (array $match) use ($cards, $locale, &$lines): string {
                 if ($match[1] !== '') {
                     return $match[1];
                 }
                 $reference = $cards[$match[3] . ':' . $match[4]] ?? null;
                 if ($reference instanceof ChatReference && $reference->card instanceof ChatCard && $this->cards?->isSecret($reference->type) !== false) {
-                    // 2.6 (Q-259-9): a secret card's title never leaves the reader's own card.
+                    // 2.6 (Q-259-9): a secret card's title never leaves the reader's own card. 2.29: its type's own generic
+                    // line when the provider gives one.
+                    $line = $this->cards?->previewLine($reference->type, $locale);
+                    if ($line !== null) {
+                        $lines[] = $line;
+
+                        // The space keeps the placeholder out of a link address, which the plain text drops (audit ZOC-v-L1).
+                        return self::LINE_MARK . (count($lines) - 1) . ' ' . self::LINE_MARK;
+                    }
+
                     return $this->translator->trans('chat.card_secret', [], self::DOMAIN, $locale);
                 }
 
-                return $reference instanceof ChatReference ? '#' . $reference->title : '[' . $this->restricted($locale) . ']';
+                return $reference instanceof ChatReference ? '#' . str_replace(self::LINE_MARK, '', $reference->title) : '[' . $this->restricted($locale) . ']';
             }, $body);
         }
+        if ($lines === []) {
+            return $markdown->plainText($body, $maxLength);
+        }
+        $text = (string) preg_replace_callback('/' . self::LINE_MARK . '(\d{1,4}) ' . self::LINE_MARK . '/u', static fn (array $match): string => $lines[(int) $match[1]] ?? '', $markdown->plainText($body, PHP_INT_MAX));
 
-        return $markdown->plainText($body, $maxLength);
+        return ChatMarkdownRenderer::cut($text, $maxLength);
     }
 
     /**
@@ -912,7 +940,8 @@ final class ChatReferences implements ResetInterface
 
     /**
      * 2.6 (spec 259): a typed card as the reader sees it: type, title, subtitle, badge, facts and actions (same-origin
-     * links; `data-card-dialog` ones open in the dock's dialog). Every text escaped; the card itself is no link.
+     * links; `data-card-dialog` ones open in the dock's dialog). Every text escaped; the card itself is no link. 2.29:
+     * `data-card-line` is the generic line of a secret type whose provider gives one (the dock's own previews and copies).
      */
     private function cardHtml(ChatReference $reference, ChatCard $card, bool $block): string
     {
@@ -942,7 +971,9 @@ final class ChatReferences implements ResetInterface
                 . '<span class="nowo-chat-card__menu" popover="auto" data-card-menu><span class="nowo-chat-card__menu-list" focusgroup="menu nomemory" aria-label="' . $this->escape($this->translator->trans('chat.card_more_actions', [], self::DOMAIN)) . '">' . $menu . '</span></span>';
         }
 
-        return '<span class="nowo-chat-ref nowo-chat-card nowo-chat-card--' . $card->state->value . ($block ? ' nowo-chat-ref--block' : '') . '" data-ref-type="' . $this->escape($reference->type) . '" data-card-type="' . $this->escape($reference->type) . '" data-card-id="' . $this->escape($reference->id) . '" data-card-secret="' . ($type['secret'] ? '1' : '0') . '">'
+        $line = $this->cards?->previewLine($reference->type);
+
+        return '<span class="nowo-chat-ref nowo-chat-card nowo-chat-card--' . $card->state->value . ($block ? ' nowo-chat-ref--block' : '') . '" data-ref-type="' . $this->escape($reference->type) . '" data-card-type="' . $this->escape($reference->type) . '" data-card-id="' . $this->escape($reference->id) . '" data-card-secret="' . ($type['secret'] ? '1' : '0') . '"' . ($line === null ? '' : ' data-card-line="' . $this->escape($line) . '"') . '>'
             . '<span class="nowo-chat-card__head">' . $head . '</span>'
             . ($facts === '' ? '' : '<span class="nowo-chat-card__facts" role="list">' . $facts . '</span>')
             . ($actions === '' ? '' : '<span class="nowo-chat-card__actions" data-card-actions="' . count($card->actions) . '">' . $actions . '</span>')

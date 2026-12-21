@@ -82,7 +82,8 @@ export const SECRET_CARD_FALLBACK = '🔑';
 /**
  * 2.6 (audit ZCI-M2): the only text a rendered typed card gives to Reply, Quote, Copy text and the previews: the generic
  * secret line for a secret card (`data-card-secret="1"`, or any card that does not say it is not one), `#Title` for
- * another card. Never its facts, badge or action labels.
+ * another card. Never its facts, badge or action labels. 2.29: a secret type may bring its own generic line
+ * (`data-card-line`, written by the server in the reader's language); the title is never a fallback for it.
  *
  * @param card The rendered card (`.nowo-chat-card`).
  * @param secretLine The translated generic line (`card_secret`).
@@ -90,9 +91,29 @@ export const SECRET_CARD_FALLBACK = '🔑';
  */
 export function cardText(card: Element, secretLine: string = SECRET_CARD_FALLBACK): string {
   if (card.getAttribute('data-card-secret') !== '0') {
-    return secretLine;
+    const own = (card.getAttribute('data-card-line') ?? '').replace(/\s+/g, ' ').trim();
+    return own !== '' ? own : secretLine;
   }
   return `#${card.querySelector('.nowo-chat-ref__title')?.textContent ?? ''}`;
+}
+
+/** 2.29 (audit ZOC-L2): start and end of a card line in a text to quote: private-use characters; plainText() removes any other. */
+const LINE_START = '\uE000';
+const LINE_END = '\uE001';
+
+/** What a message would read as Markdown or as a link: markers (not the `_` of `snake_case`), link tokens, bare addresses. */
+const MARKUP = /[*~`]|(?<!\w)_|_(?!\w)|\]\(|https?:\/\/|\bwww\.|[\w.+-]@[\w-]/i;
+
+/**
+ * 2.29 (audit ZOC-L2): the marked card lines of a quoted text as message text that reads literally. Messages have no
+ * backslash escape, so a line with markup becomes inline code (its own backticks, which would end it, as `'`); any other
+ * line stays as it is. Done after the text is cut, so a line cut in the middle (no end mark) is closed too.
+ *
+ * @param text Text to quote ({@link plainText} with `marked`), already cut.
+ * @returns The Markdown.
+ */
+function literalLines(text: string): string {
+  return text.replace(/\uE000([^\uE001]*)\uE001?/g, (_, line: string) => (MARKUP.test(line) ? `\`${line.replace(/`/g, "'")}\`` : line));
 }
 
 /** 1.35: blocks whose text starts a new line in the copied text. */
@@ -105,18 +126,21 @@ const BLOCKS = new Set(['P', 'DIV', 'LI', 'BLOCKQUOTE', 'PRE', 'UL', 'OL', 'H1',
  *
  * @param root The rendered bubble.
  * @param secretLine 2.6: the translated generic line of a secret card (audit ZCI-M2).
+ * @param marked 2.29: mark the lines of secret cards for {@link quoteOf} and {@link quoteBlock}, which keep them literal.
  * @returns The text.
  */
-export function plainText(root: Element, secretLine: string = SECRET_CARD_FALLBACK): string {
+export function plainText(root: Element, secretLine: string = SECRET_CARD_FALLBACK, marked = false): string {
   const lines: string[] = [];
   let line = '';
   const flush = (): void => {
     lines.push(line.replace(/[ \t]+/g, ' ').trim());
     line = '';
   };
+  // Audit ZOC-v-I1: a reference title or the host's line may hold the mark characters (an icon font).
+  const unmarked = (text: string | null): string => (marked ? (text ?? '').replace(/[\uE000\uE001]/g, '') : text ?? '');
   const walk = (node: Node, quote: number): void => {
     if (node.nodeType === Node.TEXT_NODE) {
-      line += node.textContent ?? '';
+      line += unmarked(node.textContent);
       return;
     }
     if (!(node instanceof Element) || node.matches('[hidden], [aria-hidden="true"], script, style, template')) {
@@ -128,12 +152,13 @@ export function plainText(root: Element, secretLine: string = SECRET_CARD_FALLBA
       return;
     }
     if (node.tagName === 'IMG') {
-      line += node.getAttribute('alt') ?? '';
+      line += unmarked(node.getAttribute('alt'));
       return;
     }
     // 2.6 (audit ZCI-M2): a typed card reads as the generic secret line, or `#Title` (never its facts or actions).
     if (node.classList.contains('nowo-chat-card')) {
-      line += cardText(node, secretLine);
+      const text = unmarked(cardText(node, secretLine));
+      line += marked && node.getAttribute('data-card-secret') !== '0' ? `${LINE_START}${text}${LINE_END}` : text;
       return;
     }
     const block = BLOCKS.has(node.tagName);
@@ -147,7 +172,7 @@ export function plainText(root: Element, secretLine: string = SECRET_CARD_FALLBA
     const before = line.length;
     node.childNodes.forEach((child) => walk(child, depth));
     if (node.tagName === 'A') {
-      const href = node.getAttribute('href') ?? '';
+      const href = unmarked(node.getAttribute('href'));
       const shown = line.slice(before).trim();
       if (/^(?:https?:|mailto:)/i.test(href) && shown !== href && shown !== href.replace(/^mailto:/i, '')) {
         line += ` (${href})`;
@@ -183,7 +208,7 @@ export function quoteBlock(author: string, text: string, wrote: string, max: num
   const cut = trimmed.length > max ? `${trimmed.slice(0, max - 1).trimEnd()}…` : trimmed;
   const name = author.replace(/\s+/g, ' ').trim().replace(/[*_`\\]/g, '\\$&');
   const head = name === '' ? '' : `> ${wrote.replace('%name%', `**${name}**`)}\n`;
-  return `${head}${cut.split('\n').map((row) => `> ${row}`.trimEnd()).join('\n')}\n\n`;
+  return `${head}${literalLines(cut).split('\n').map((row) => `> ${row}`.trimEnd()).join('\n')}\n\n`;
 }
 
 /**
@@ -243,7 +268,7 @@ export function quoteOf(author: string, text: string): string {
   }
   const excerpt = flat.length > QUOTE_MAX ? `${flat.slice(0, QUOTE_MAX - 1).trimEnd()}…` : flat;
   const name = author.replace(/\s+/g, ' ').trim();
-  return `> ${name === '' ? '' : `${name}: `}${excerpt}\n\n`;
+  return `> ${name === '' ? '' : `${name}: `}${literalLines(excerpt)}\n\n`;
 }
 
 /**
