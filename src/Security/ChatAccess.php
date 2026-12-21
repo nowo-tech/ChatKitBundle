@@ -191,8 +191,23 @@ final class ChatAccess implements ResetInterface
      */
     public function canOpenDirect(ChatUserInterface $actor, ChatUserInterface $other): bool
     {
-        return $this->isReachable($actor) && $this->isReachable($other) && !ChatUserReferences::same($actor, $other)
-            && $this->policy->canMessage($actor, $other);
+        return $this->isReachable($actor) && $this->canOpenDirectFrom($actor, $other);
+    }
+
+    /**
+     * 2.28: {@see self::canOpenDirect()} for an actor whose isReachable() the caller already asked (a list of candidates
+     * asks it once, not once per person).
+     *
+     * @param ChatUserInterface $actor The user who opens the conversation, reachable
+     * @param ChatUserInterface $other The other person
+     *
+     * @return bool True when the conversation may be opened
+     *
+     * @internal
+     */
+    public function canOpenDirectFrom(ChatUserInterface $actor, ChatUserInterface $other): bool
+    {
+        return $this->isReachable($other) && !ChatUserReferences::same($actor, $other) && $this->policy->canMessage($actor, $other);
     }
 
     /**

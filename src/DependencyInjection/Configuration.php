@@ -927,6 +927,11 @@ final class Configuration implements ConfigurationInterface
                     ->info('2.5: the write routes (send, thread reply, reactions, edit and delete of one\'s own message) for tokens holding chat:write. false: they answer 404 and me.features.send is false, whatever scopes a token holds.')
                     ->defaultFalse()
                 ->end()
+                ->enumNode('contacts')
+                    ->info('2.28: GET contacts (search people) and POST direct (open a direct conversation; also needs writes). null: on with a context_policy, off without one. In a context both also need a service aliased to Nowo\\ChatKitBundle\\Contract\\ChatContextDirectoryInterface. Off: they answer 404, me.features.contacts and openDirect are false.')
+                    ->values([null, true, false])
+                    ->defaultNull()
+                ->end()
                 ->scalarNode('prefix')
                     ->info('Path the API is mounted under (the API answers at <prefix>/chat/v1). Exposed as %nowo_chat_kit.client_api.v1_path_prefix% for security.yaml.')
                     ->defaultValue('/api')
@@ -952,6 +957,7 @@ final class Configuration implements ConfigurationInterface
                         ->integerNode('writes_per_token_per_minute')->defaultValue(30)->min(1)->info('2.5: write requests per token and minute (on top of per_token_per_minute and the person\'s send and action budgets).')->end()
                         ->integerNode('previews_per_person_per_minute')->defaultValue(60)->min(1)->info('2.11: notification previews per person and minute (instead of the person\'s read budget).')->end()
                         ->integerNode('presence_per_token_per_minute')->defaultValue(5)->min(1)->info('2.11: desktop heartbeats with notifications true per token and minute (one a minute is expected; false is never counted).')->end()
+                        ->integerNode('contacts_per_person_per_minute')->defaultValue(60)->min(1)->info('2.28: searches of people (GET contacts) per person and minute, instead of the person\'s read budget: each one may ask the access policy about 101 people.')->end()
                     ->end()
                 ->end()
             ->end()
@@ -970,6 +976,10 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['writes'] === true && $config['principal_resolver'] === null)
                 ->thenInvalid('client_api.writes needs client_api.principal_resolver (the API is off without it).')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['contacts'] === true && $config['principal_resolver'] === null)
+                ->thenInvalid('client_api.contacts needs client_api.principal_resolver (the API is off without it).')
             ->end();
 
         return $node;

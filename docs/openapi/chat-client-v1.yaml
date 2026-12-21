@@ -1309,9 +1309,10 @@ paths:
       operationId: contacts
       summary: The people the caller may write to in the request's context (2.28, chat:read; me.features.contacts)
       description: >-
-        In the host's order, without the caller. In a context the people come from the host's context directory only;
-        while the host has none, the route answers the audited 404 and me.features.contacts is false. No cursor: narrow
-        the search when `truncated` is true.
+        In the host's order, without the caller. In a context the people come from the host's context directory only.
+        While the host does not offer people (client_api.contacts off, or no context directory) the route answers the
+        audited 404 and me.features.contacts is false. No cursor: narrow the search when `truncated` is true. A budget of
+        its own per person (contacts_per_person_per_minute) instead of the read budget.
       parameters:
         - $ref: '#/components/parameters/Context'
         - { name: q, in: query, required: false, description: 'Search text, trimmed and cut at 80 characters. Empty: the default list of the host.', schema: { type: string } }
@@ -1340,8 +1341,9 @@ paths:
         One conversation per pair. 201 when this request created it, 200 when it existed (also for the loser of a race).
         A replay of the key answers with the status of the first time, after checking access again. A malformed or unknown
         userUuid, the caller's own, a person the caller may not write to and a person outside the context answer the same
-        audited 404 not_found, and nothing is written. No message is sent and nobody is notified; the conversation is in
-        nobody's GET /conversations until its first message.
+        audited 404 not_found, and nothing is written; 404 too while me.features.openDirect is false. No message is sent
+        and nobody is notified. Until its first message the conversation is in nobody's GET /conversations, no GET /contacts
+        row names it and its subtitle is empty: post again to get back to it (200).
       parameters:
         - $ref: '#/components/parameters/Context'
         - { $ref: '#/components/parameters/IdempotencyKey' }
@@ -1886,7 +1888,7 @@ components:
         source: { type: string, description: 'Why the host offers the person (free text key: group, project, search …).' }
         via: { type: [string, 'null'], description: 'Name of the group or project of the source; null when there is none.' }
         email: { type: [string, 'null'], description: 'Only when another row of this answer has the same or a look-alike name; null otherwise.' }
-        conversationUuid: { type: [string, 'null'], description: 'The existing direct conversation, when the caller may see it in the context of the request.' }
+        conversationUuid: { type: [string, 'null'], description: 'The direct conversation, once it holds a message, when the caller may see it in the context of the request. null does not mean that none exists.' }
     Person:
       type: object
       required: [uuid, name, initials, avatarUrl]
@@ -1902,7 +1904,7 @@ components:
         uuid: { type: string, format: uuid }
         kind: { type: string, enum: [direct, channel, support] }
         title: { type: string }
-        subtitle: { type: string }
+        subtitle: { type: string, description: 'direct: the e-mail of the other person, when the host gives one; 2.28: empty until the first message of the conversation. channel: its topic. support: the ticket label or status line.' }
         initials: { type: string }
         avatarUrl: { type: [string, 'null'] }
         peerUuid: { type: [string, 'null'] }

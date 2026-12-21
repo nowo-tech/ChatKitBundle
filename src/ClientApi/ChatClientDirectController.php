@@ -29,7 +29,8 @@ use const JSON_THROW_ON_ERROR;
 /**
  * 2.28 (client API v1): search people and open a direct conversation, under `<prefix>/chat/v1` like
  * ChatClientApiController (same guard, budgets, audited 404s, `Cache-Control: no-store, private`). In a request with a
- * context the host's ChatContextDirectoryInterface decides who is offered; without that port both routes answer 404.
+ * context the host's ChatContextDirectoryInterface decides who is offered; without that port, and while
+ * `client_api.contacts` is off, both routes answer 404.
  * Stateless (FrankenPHP worker mode, kernel reset false).
  */
 #[Route('/chat/v1', name: 'nowo_chat_api_v1_')]
@@ -68,7 +69,7 @@ final readonly class ChatClientDirectController
     #[Route('/contacts', name: 'contacts', methods: ['GET'])]
     public function contacts(Request $request): JsonResponse
     {
-        $call = $this->guard->authenticate($request);
+        $call = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_READ, ChatClientApiGuard::BUDGET_CONTACTS);
         if (!$this->people->offered($call->contextKey)) {
             $this->guard->notFound($request, $call);
         }

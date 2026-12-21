@@ -193,7 +193,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      */
     public function prepend(ContainerBuilder $container): void
     {
-        /** @var array{default_profile: string, profiles: array<string, array{user_class: ?string, limits: array<string, int>, doctrine: array{user_reference: string}, client_api: array{limits: array{per_ip_per_minute: int, per_token_per_minute: int, writes_per_token_per_minute: int, previews_per_person_per_minute: int, presence_per_token_per_minute: int}}, attachments: array{limits: array{uploads_per_minute: int, upload_bytes_per_hour: int, downloads_per_minute: int}}}>} $config */
+        /** @var array{default_profile: string, profiles: array<string, array{user_class: ?string, limits: array<string, int>, doctrine: array{user_reference: string}, client_api: array{limits: array{per_ip_per_minute: int, per_token_per_minute: int, writes_per_token_per_minute: int, previews_per_person_per_minute: int, presence_per_token_per_minute: int, contacts_per_person_per_minute: int}}, attachments: array{limits: array{uploads_per_minute: int, upload_bytes_per_hour: int, downloads_per_minute: int}}}>} $config */
         $config  = (new Processor())->processConfiguration(new Configuration(), $this->prependableConfigs($container));
         $profile = $config['profiles'][$config['default_profile']];
         $this->prependDoctrine($container, $config['default_profile'], $profile['user_class'], $profile['doctrine']['user_reference']);
@@ -225,6 +225,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
                 // 2.11: notification previews per person, desktop heartbeats per token.
                 'nowo_chat_client_preview'  => $limiter($profile['client_api']['limits']['previews_per_person_per_minute'], '1 minute'),
                 'nowo_chat_client_presence' => $limiter($profile['client_api']['limits']['presence_per_token_per_minute'], '1 minute'),
+                // 2.28: people searches per person.
+                'nowo_chat_client_contacts' => $limiter($profile['client_api']['limits']['contacts_per_person_per_minute'], '1 minute'),
                 // 2.7 (spec 259): uploads per person (count and KiB, StorageKit does not limit its generic ports) and downloads.
                 'nowo_chat_attachment_upload'   => $limiter($profile['attachments']['limits']['uploads_per_minute'], '1 minute'),
                 'nowo_chat_attachment_bytes'    => $limiter(max(1, intdiv($profile['attachments']['limits']['upload_bytes_per_hour'], 1024)), '1 hour'),
@@ -655,9 +657,12 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      * 2.4.1: the host's token revoker (`client_api.token_revoker`) goes on the guard too (`POST logout`).
      * 2.5: `client_api.writes` turns the write routes on (guard), exposed as `nowo_chat_kit.client_api.writes`.
      *
+     * 2.28: `client_api.contacts` offers people and new direct conversations, exposed as `nowo_chat_kit.client_api.contacts`;
+     * unset, only a host with a context policy does (there the ChatContextDirectoryInterface alias is the opt-in).
+     *
      * 2.24: the host's web context resolver (`client_api.web_context_resolver`) and the context policy go on ChatWebContext.
      *
-     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
+     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, prefix: string, context_header: string} $clientApi The processed `client_api` options
      * @param string $realtimeEvents The profile's `realtime_events`
      *
      * @throws InvalidConfigurationException When a context policy is configured with `realtime_events: full`
@@ -682,6 +687,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         // 2.5: the write routes (deny by default: client_api.writes).
         $guard->setArgument('$writes', $clientApi['principal_resolver'] !== null && $clientApi['writes']);
         $container->setParameter(Configuration::ALIAS . '.client_api.writes', $clientApi['principal_resolver'] !== null && $clientApi['writes']);
+        // 2.28: an upgrade gives no existing token the power to search people: off without a context policy.
+        $container->setParameter(Configuration::ALIAS . '.client_api.contacts', $clientApi['principal_resolver'] !== null && ($clientApi['contacts'] ?? $clientApi['context_policy'] !== null));
     }
 
     /**

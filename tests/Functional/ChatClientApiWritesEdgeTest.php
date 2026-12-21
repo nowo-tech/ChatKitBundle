@@ -6,6 +6,10 @@ namespace Nowo\ChatKitBundle\Tests\Functional;
 
 use InvalidArgumentException;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
+use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
+use Nowo\ChatKitBundle\ClientApi\ChatClientDirectController;
+use Nowo\ChatKitBundle\ClientApi\ChatClientDirectOpener;
+use Nowo\ChatKitBundle\ClientApi\ChatClientPeople;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
@@ -67,6 +71,9 @@ final class ChatClientApiWritesEdgeTest extends DatabaseTestCase
 
         $dm = $this->dm();
         $this->refused(404, 'not_found', fn () => $controller->send($dm->getUuid(), $this->request('POST', '/x', ['text' => 'hi'])));
+        // 2.28: nor POST direct.
+        $direct = new ChatClientDirectController($this->get(ChatClientApiGuard::class), $this->get(ChatClientPeople::class), $this->get(ChatClientDirectOpener::class), $controller);
+        $this->refused(404, 'not_found', fn () => $direct->openDirect($this->request('POST', '/direct', ['userUuid' => $this->luis->getChatPublicId()])));
     }
 
     public function testRawBytesAsAnEmojiAreAnInvalidReaction(): void

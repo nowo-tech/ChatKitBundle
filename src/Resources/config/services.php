@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientChannelsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientDirectController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
+use Nowo\ChatKitBundle\ClientApi\ChatClientPeople;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
@@ -223,7 +224,7 @@ return static function (ContainerConfigurator $container): void {
         ->tag('controller.service_arguments')
         ->arg('$maxRules', param('nowo_chat_kit.channels.max_rules_per_request'));
     // 2.28: people and direct conversations (same rule: routes only through the client API import). In a context they need
-    // the application's ChatContextDirectoryInterface alias (none by default: 404).
+    // the application's ChatContextDirectoryInterface alias (none by default: 404), without one client_api.contacts.
     $services->set(ChatClientDirectController::class)
         ->autoconfigure(false)
         ->tag('controller.service_arguments');
@@ -245,7 +246,11 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$sendLimiter', service('limiter.nowo_chat_send'))
         // 2.11: budgets of their own for notification previews (per person) and desktop heartbeats (per token).
         ->arg('$previewLimiter', service('limiter.nowo_chat_client_preview'))
-        ->arg('$presenceLimiter', service('limiter.nowo_chat_client_presence'));
+        ->arg('$presenceLimiter', service('limiter.nowo_chat_client_presence'))
+        // 2.28: people searches (per person).
+        ->arg('$contactsLimiter', service('limiter.nowo_chat_client_contacts'));
+    $services->get(ChatClientPeople::class)
+        ->arg('$enabled', param('nowo_chat_kit.client_api.contacts'));
     $services->load('Nowo\\ChatKitBundle\\Repository\\', '../../Repository/')
         ->tag('doctrine.repository_service');
 

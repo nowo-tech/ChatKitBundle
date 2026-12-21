@@ -8,3 +8,4 @@
 - [x] T006 REQ-RUNTIME-003 race modes (`capidirect`, `capidirectkey`) on MySQL, MariaDB and PostgreSQL
 - [x] T007 Docs: API.md, OpenAPI 1.8.0, USAGE, INSTALLATION, SECURITY, CONCURRENCY, worker audit, UPGRADING, CHANGELOG,
       code inventory
+- [x] T008 Audit ZOA: empty `subtitle` and `conversationUuid` until the first message, `client_api.contacts`, the search budget

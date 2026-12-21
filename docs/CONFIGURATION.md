@@ -103,6 +103,7 @@ nowo_chat_kit:
 | `profiles.<name>.client_api.web_context_resolver` | ?string | `null` | 2.24: service id of your `ChatWebContextResolverInterface`: the context the person chose in your header narrows the web chat lists (sidebar rows, conversation list, Explore, `channelRefsFor()`), placed by `context_policy`. Needs `context_policy`. See [USAGE.md](USAGE.md#chatwebcontextresolverinterface-optional-224). |
 | `profiles.<name>.client_api.token_revoker` | ?string | `null` | 2.4.1: service id of your `ChatClientTokenRevokerInterface`: `POST <prefix>/chat/v1/logout` revokes the presented token (only it). `null`: logout still answers 204 but only the client forgets the token (`me.features.serverLogout: false`). Needs `principal_resolver`. |
 | `profiles.<name>.client_api.writes` | bool | `false` | 2.5: the write routes (send, thread reply, reactions, edit and delete of one's own message) for tokens holding `chat:read` and `chat:write`. `false`: they answer 404 and `me.features.send` is `false`. Needs `principal_resolver`. |
+| `profiles.<name>.client_api.contacts` | bool \| null | `null` | 2.28: `GET contacts` (search people) and `POST direct` (open a direct conversation, which also needs `writes`). `null`: off without a `context_policy`, on with one. In a context both also need `ChatContextDirectoryInterface` aliased to your service, whatever this option says. `false`: off everywhere. Off: they answer 404, and `me.features.contacts` and `me.features.openDirect` are `false`. `true` needs `principal_resolver`. |
 | `profiles.<name>.channels.enabled` | bool | `false` | 2.19 (spec 010): ChatKit-owned channels (create, settings, archive for everyone, leave, members). Needs `channels.policy` (the build fails otherwise). Off: the routes answer 404 and the two channel tables stay empty. |
 | `profiles.<name>.channels.key_prefix` | string | `chatkit:` | 2.19: conversation keys starting with it belong to ChatKit, never to your `ChatChannelSourceInterface`. 1 to 32 characters of `[a-z0-9_.-]` followed by `:` (Beacon: `channel:`, which keeps its keys on import). |
 | `profiles.<name>.channels.policy` | ?string | `null` | 2.19: service id of your `ChatChannelPolicyInterface` (scopes, scope → client context, who may create, moderators, the people picker). 2.22: the same service may also implement `ChatChannelExplorePolicyInterface` (explorable scopes) and `ChatChannelVisibilityPolicyInterface` (where channels may be public); no new key. |
@@ -117,6 +118,7 @@ nowo_chat_kit:
 | `profiles.<name>.client_api.limits.writes_per_token_per_minute` | int ≥ 1 | `30` | 2.5: client API writes per token (on top of `per_token_per_minute` and the person's action and send budgets). |
 | `profiles.<name>.client_api.limits.previews_per_person_per_minute` | int ≥ 1 | `60` | 2.11: notification previews per person (instead of the person's read budget). |
 | `profiles.<name>.client_api.limits.presence_per_token_per_minute` | int ≥ 1 | `5` | 2.11: desktop heartbeats with `notifications: true` per token; a `false` is never counted. |
+| `profiles.<name>.client_api.limits.contacts_per_person_per_minute` | int ≥ 1 | `60` | 2.28: searches of people (`GET contacts`) per person, instead of the person's read budget. |
 | `profiles.<name>.push` | bool | `false` | Queue Web Push for new messages (needs a `ChatPushSenderInterface`). |
 | `profiles.<name>.push_url` | string | `/?chat={uuid}` | URL a notification opens; `{uuid}` is the conversation. The dock opens `?chat=<uuid>` itself. |
 | `profiles.<name>.push_icon` | ?string | `null` | Notification icon URL. |
@@ -489,6 +491,7 @@ default profile.
 | `client_api.web_context_resolver` | string | `null` | no | yes | `profiles.*.client_api.web_context_resolver` | wiring or display switch, read when the container is built |
 | `client_api.token_revoker` | string | `null` | no | yes | `profiles.*.client_api.token_revoker` | security control |
 | `client_api.writes` | bool | `false` | no | yes | `profiles.*.client_api.writes` | security control |
+| `client_api.contacts` | bool | `null` | no | yes | `profiles.*.client_api.contacts` | security control |
 | `client_api.prefix` | string | `"/api"` | no | yes | `profiles.*.client_api.prefix` | wiring or display switch, read when the container is built |
 | `client_api.context_header` | string | `"X-Chat-Context"` | no | yes | `profiles.*.client_api.context_header` | wiring or display switch, read when the container is built |
 | `client_api.limits.per_ip_per_minute` | int | `300` | no | yes | `profiles.*.client_api.limits.per_ip_per_minute` | rate limiter, built with the container: a change needs a rebuild |
@@ -496,6 +499,7 @@ default profile.
 | `client_api.limits.writes_per_token_per_minute` | int | `30` | no | yes | `profiles.*.client_api.limits.writes_per_token_per_minute` | rate limiter, built with the container: a change needs a rebuild |
 | `client_api.limits.previews_per_person_per_minute` | int | `60` | no | yes | `profiles.*.client_api.limits.previews_per_person_per_minute` | rate limiter, built with the container: a change needs a rebuild |
 | `client_api.limits.presence_per_token_per_minute` | int | `5` | no | yes | `profiles.*.client_api.limits.presence_per_token_per_minute` | rate limiter, built with the container: a change needs a rebuild |
+| `client_api.limits.contacts_per_person_per_minute` | int | `60` | no | yes | `profiles.*.client_api.limits.contacts_per_person_per_minute` | rate limiter, built with the container: a change needs a rebuild |
 | `search.enabled` | bool | `false` | no | yes | `profiles.*.search.enabled` | wiring or display switch, read when the container is built |
 | `search.dock_entry` | bool | `true` | no | yes | `profiles.*.search.dock_entry` | wiring or display switch, read when the container is built |
 | `search.conversation_entry` | bool | `true` | no | yes | `profiles.*.search.conversation_entry` | wiring or display switch, read when the container is built |
@@ -688,6 +692,7 @@ nowo_chat_kit:
                 context_policy: App\Chat\ClientContexts
                 token_revoker: App\Chat\ClientTokenRevoker   # 2.4.1: POST logout revokes the token
                 writes: true                         # 2.5: send, thread reply, reactions, edit/delete own (chat:write)
+                contacts: ~                          # 2.28: search people, open direct conversations (true without context_policy)
                 prefix: /api                         # → /api/chat/v1
                 context_header: X-Beacon-Context
                 limits: { per_ip_per_minute: 300, per_token_per_minute: 60, writes_per_token_per_minute: 30 }
@@ -696,6 +701,7 @@ nowo_chat_kit:
 It adds three limiters, `nowo_chat_client_ip`, `nowo_chat_client_token` and (2.5) `nowo_chat_client_write`. The client
 API also uses the person's own `nowo_chat_read` (reads), `nowo_chat_action` (read marks and every write) and (2.5)
 `nowo_chat_send` (messages and thread replies) budgets, shared with the web UI.
+2.28 adds `nowo_chat_client_contacts` (searches of people, per person).
 
 ## Table names
 
@@ -836,7 +842,7 @@ is gone with the mode it reported on; its entries on 1.x are your migration list
 `nowo_chat_kit.default_profile`, `nowo_chat_kit.profiles` and, for the default profile, `nowo_chat_kit.<key>` for each
 key above (`user_class`, `retention_days`, `realtime`, `push`, `push_url`, `push_icon`, `push_preview`, `cache_pool`, `web_ui`, `web_ui.layout_template`, `web_ui.templates.page`, `web_ui.assets`, `web_ui.page.full_height`, `web_ui.page.open_recent` and `web_ui.dock.sidebar_sections` (1.25), `web_ui.dock.dialog_runtime` (1.26), `web_ui.message_context_menu` (1.33), `web_ui.list.*`, `web_ui.sidebar.*`, `web_ui.page.empty_state.*` and `web_ui.explore.filter_bar` (2.26), `doctrine.table_prefix`, `doctrine.table_name_prefix`, `doctrine.tables`, `doctrine.table.<key>`,
 `reactions`, `icon_set`, `icons`, `presence_ttl`, `auto_away_minutes`, `status_presets`, `max_pins`, `auto_reply_interval_hours`, `limits`, `digest`, `support`, `dock`, and `support.<key>` for each support key).
-Since 2.4: `nowo_chat_kit.realtime_events`, `nowo_chat_kit.client_api.enabled` (a principal resolver is configured), `nowo_chat_kit.client_api.prefix`, `nowo_chat_kit.client_api.v1_path_prefix` (`<prefix>/chat/v1`, for `security.yaml` patterns) and `nowo_chat_kit.client_api.context_header`. Since 2.5: `nowo_chat_kit.client_api.writes` (writes on, with the API on).
+Since 2.4: `nowo_chat_kit.realtime_events`, `nowo_chat_kit.client_api.enabled` (a principal resolver is configured), `nowo_chat_kit.client_api.prefix`, `nowo_chat_kit.client_api.v1_path_prefix` (`<prefix>/chat/v1`, for `security.yaml` patterns) and `nowo_chat_kit.client_api.context_header`. Since 2.5: `nowo_chat_kit.client_api.writes` (writes on, with the API on). Since 2.28: `nowo_chat_kit.client_api.contacts` (`client_api.contacts` resolved: people are offered, in a context still only with the port).
 Since 1.32, `nowo_chat_kit.runtime.retention_days` holds the `runtime.retention_days` setting id (null when not set).
 Since 2.18.1: `nowo_chat_kit.channels.create_on_list`.
 Since 2.25: `nowo_chat_kit.import.enabled`, `nowo_chat_kit.import.policy`, `nowo_chat_kit.import.chunk_size`, `nowo_chat_kit.import.chunk_bytes`, `nowo_chat_kit.import.max_guests` and `nowo_chat_kit.import.lease_seconds`.

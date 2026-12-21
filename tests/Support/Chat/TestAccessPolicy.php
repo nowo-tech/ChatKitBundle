@@ -15,8 +15,15 @@ final class TestAccessPolicy implements ChatAccessPolicyInterface
     /** @var array<string, true> 1.38: public ids a test turned unreachable (SearchKit contract kit: the feature off) */
     public array $unreachable = [];
 
+    /** @var list<string>|null 2.28: the public ids isReachable() was asked about; null: not recorded */
+    public ?array $asked = null;
+
     public function isReachable(ChatUserInterface $user): bool
     {
+        if ($this->asked !== null) {
+            $this->asked[] = $user->getChatPublicId();
+        }
+
         return !str_starts_with($user->getChatDisplayName(), 'Disabled') && !isset($this->unreachable[$user->getChatPublicId()]);
     }
 

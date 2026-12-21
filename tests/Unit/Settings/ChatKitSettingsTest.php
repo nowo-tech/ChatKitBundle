@@ -133,7 +133,7 @@ final class ChatKitSettingsTest extends TestCase
         }
         // Rule 6: the rate limiters and the security switches stay env-only.
         $envOnly = array_keys(array_filter(ChatKitSettings::settings(), static fn (array $s): bool => $s['env_only']));
-        foreach (['limits.send_per_minute', 'client_api.limits.per_token_per_minute', 'attachments.limits.uploads_per_minute', 'attachments.scan.unscannable', 'attachments.download.bind_session', 'links.allow_http', 'client_api.writes', 'runtime_settings.allowed_hosts'] as $key) {
+        foreach (['limits.send_per_minute', 'client_api.limits.per_token_per_minute', 'attachments.limits.uploads_per_minute', 'attachments.scan.unscannable', 'attachments.download.bind_session', 'links.allow_http', 'client_api.writes', 'client_api.contacts', 'runtime_settings.allowed_hosts'] as $key) {
             self::assertContains($key, $envOnly);
         }
     }
