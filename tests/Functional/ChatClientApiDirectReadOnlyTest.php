@@ -24,7 +24,7 @@ final class ChatClientApiDirectReadOnlyTest extends DatabaseTestCase
 
     protected function chatKitConfig(): array
     {
-        return ['profiles' => ['default' => ['realtime_events' => 'ids', 'client_api' => ['principal_resolver' => TestClientPrincipalResolver::class]]]];
+        return ['profiles' => ['default' => ['realtime_events' => 'ids', 'client_api' => ['principal_resolver' => TestClientPrincipalResolver::class, 'contacts' => true]]]];
     }
 
     public function testWithoutTheWritesOnlyTheListIsOffered(): void

@@ -725,7 +725,7 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | Source path | Spec section | Requirement ID(s) |
 | --- | --- | --- |
 | `src/ClientApi/ChatClientDirectController.php` | 2.28: `GET contacts` and `POST direct` of the client API v1 | FR-DIR-001..006 (013-client-api-direct) |
-| `src/ClientApi/ChatClientPeople.php` | 2.28: whom the caller may find and write to in the request's context | FR-DIR-001..004 (013-client-api-direct) |
+| `src/ClientApi/ChatClientPeople.php` | 2.28: whom the caller may find and write to in the request's context | FR-DIR-001..004, FR-DIR-009 (013-client-api-direct) |
 | `src/ClientApi/ChatClientDirectOpener.php` | 2.28: opens a direct conversation under an `Idempotency-Key` | FR-DIR-005 (013-client-api-direct) |
 | `src/Contract/ChatContextDirectoryInterface.php` | 2.28: optional host port of the people of a context | FR-DIR-002 (013-client-api-direct) |
 

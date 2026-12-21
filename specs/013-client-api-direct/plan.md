@@ -9,7 +9,10 @@
 - `ChatService::openDirectWith()`: claim, find or create, and completion in one unit of work, run once more after a lost
   unique race. `openDirect()` is unchanged.
 - `ChatConversationRepository`: `findDirectsWith()` (one query) and the `$emptyDirects` argument of `findListForUser()`.
-- `ChatClientApiController`: `me`, and the list without empty direct conversations.
+- `ChatClientApiController`: `me`, the list without empty direct conversations, and their empty `subtitle`.
+- `ChatAccess::canOpenDirectFrom()`: the rule for a caller already known to be reachable.
+- Configuration: `client_api.contacts`, `client_api.limits.contacts_per_person_per_minute`; limiter
+  `nowo_chat_client_contacts`; parameter `nowo_chat_kit.client_api.contacts`.
 
 ## Decisions
 
@@ -20,3 +23,5 @@
 - Without the host port the routes are closed in a context. Falling back to the whole directory would list people of other
   contexts.
 - Empty direct conversations are left out in SQL. Leaving them out of the page would shorten it and still count them.
+- Deny by default: an upgrade must not let existing tokens search the directory. With contexts the port alias already is an
+  explicit decision, so the option stays unset there.

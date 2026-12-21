@@ -129,13 +129,13 @@ class ChatConversationRepository extends ServiceEntityRepository
     }
 
     /**
-     * 2.28: the direct conversations between a person and each of the others, in one query.
+     * 2.28: the direct conversations between a person and each of the others that hold a message, in one query.
      *
      * @param ChatUserInterface $user The person
      * @param iterable<ChatUserInterface> $others The others (persisted, none of them the person)
      *
      * @return array<array-key, ChatConversation> The other person's key (ChatUserReferences::key()) => their conversation;
-     *                                            pairs without one are left out
+     *                                            pairs without one, or with an empty one, are left out
      */
     public function findDirectsWith(ChatUserInterface $user, iterable $others): array
     {
@@ -143,8 +143,13 @@ class ChatConversationRepository extends ServiceEntityRepository
         foreach ($others as $other) {
             $keys[] = ChatConversation::directKeyFor($user, $other);
         }
+        if ($keys === []) {
+            return [];
+        }
+        /** @var list<ChatConversation> $rows */
+        $rows    = $this->createQueryBuilder('c')->where('c.directKey IN (:keys)')->andWhere(self::HAS_MESSAGES)->setParameter('keys', $keys)->getQuery()->getResult();
         $directs = [];
-        foreach ($keys === [] ? [] : $this->findBy(['directKey' => $keys]) as $conversation) {
+        foreach ($rows as $conversation) {
             $peer = $conversation->peerKeyOf($user);
             if ($peer !== null) {
                 $directs[$peer] = $conversation;

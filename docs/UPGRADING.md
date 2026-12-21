@@ -163,20 +163,25 @@ From **2.28.x**. A minor release: no schema change, no configuration change and 
 
 ## To 2.28.0
 
-From **2.27.x**. A minor release: no schema change and no required configuration.
+From **2.27.x**. A minor release: no schema change and no required configuration. The client API gains `GET contacts` (search
+people) and `POST direct` (open a direct conversation), see
+[API.md](API.md#contacts-and-direct-conversations-228). **Both are off after the upgrade**: no existing token can search people
+until you decide so.
 
-- The client API gains `GET contacts` and `POST direct` ([API.md](API.md#contacts-and-direct-conversations-228)). **A host
-  without a `client_api.context_policy` offers them at once**: `contacts` to tokens with `chat:read` (the people of the web
-  picker, `ChatDirectoryInterface::contactsFor()`), `direct` with `client_api.writes: true` and `chat:write`.
-- **With a context policy both answer `404`** until you alias `ChatContextDirectoryInterface`
-  ([USAGE.md](USAGE.md#chatcontextdirectoryinterface-optional-228)). Your `includes()` must accept, in the same context, the
-  direct conversations that port lets people open.
-- `contactsFor()` may now be asked for up to 101 contacts (the web picker asks for less). Honour `$limit`.
-- `GET <prefix>/chat/v1/conversations` no longer lists direct conversations without a message. A client that opened one keeps
-  the uuid of the answer, or reads it from `GET contacts` (`conversationUuid`).
-- `me` adds `features.contacts`, `features.openDirect` and `limits.contactsMax`: clients that read it with a strict schema
-  must accept them. An exhaustive `match` on `ChatClientApiWriteEvent::$action` needs `open_direct`.
-- `ChatClientApiController` takes a new optional last constructor argument, `$people` (the container wires it).
+- **Without a `client_api.context_policy`**, set `client_api.contacts: true` to offer them. `contacts` then answers tokens with
+  `chat:read` the people of the web picker (`ChatDirectoryInterface::contactsFor()`); `direct` also needs
+  `client_api.writes: true` and `chat:write`.
+- **With a context policy**, alias `ChatContextDirectoryInterface` ([USAGE.md](USAGE.md#chatcontextdirectoryinterface-optional-228));
+  there is nothing else to set. Your `includes()` must accept, in the same context, the direct conversations of the people that
+  port offers.
+- `contactsFor()` may now be asked for up to 101 contacts (the web picker asks for less). Honour `$limit`. A search has its own
+  budget per person, `client_api.limits.contacts_per_person_per_minute` (60).
+- `GET <prefix>/chat/v1/conversations` no longer lists direct conversations without a message, and `subtitle` of such a
+  conversation is `""` on every client API route (it was the other person's e-mail). From the first message on nothing changes.
+- `me` adds `features.contacts`, `features.openDirect` and `limits.contactsMax`: clients that read it with a strict schema must
+  accept them. An exhaustive `match` on `ChatClientApiWriteEvent::$action` needs `open_direct`.
+- `ChatClientApiController` and `ChatClientApiGuard` take a new optional last constructor argument, `$people` and
+  `$contactsLimiter` (the container wires them).
 
 ## To 2.27.0
 

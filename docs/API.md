@@ -54,6 +54,7 @@ nowo_chat_kit:
                 context_policy: App\Chat\ClientContexts             # optional, ChatClientContextPolicyInterface
                 token_revoker: App\Chat\ClientTokenRevoker          # optional (2.4.1), ChatClientTokenRevokerInterface
                 writes: true                                        # optional (2.5): the write routes, for chat:write tokens
+                contacts: true                                      # 2.28: search people; a host with a context_policy needs its port instead
                 prefix: /api                                        # the API answers at /api/chat/v1
                 context_header: X-Beacon-Context
 ```
@@ -404,6 +405,7 @@ These budgets come on top of the person's own budgets, which are shared with the
 | per token, writes only (2.5) | 30/min | `client_api.limits.writes_per_token_per_minute` |
 | the person's sends (2.5: messages and thread replies, shared with the dock) | 30/min | `limits.send_per_minute` |
 | the person's notification previews (2.11; instead of the read budget) | 60/min | `client_api.limits.previews_per_person_per_minute` |
+| the person's searches of people (2.28 `GET contacts`; instead of the read budget) | 60/min | `client_api.limits.contacts_per_person_per_minute` |
 | per token, the desktop heartbeat (2.11; instead of the read budget) | 5/min | `client_api.limits.presence_per_token_per_minute` |
 
 When a budget is spent, the API answers `429 rate_limited` with `Retry-After`. Limiters live in the framework's
@@ -802,7 +804,8 @@ the host's code, and the client API's own writes (`POST .../messages`, thread re
 
 Find a person and open a direct conversation. Show the entry while `me.features.contacts` is `true`, and the action to
 write to somebody new while `me.features.openDirect` is `true` (it also needs the writes on and `chat:write`). Both
-depend on the context of the request: ask `me` again after switching.
+depend on the context of the request: ask `me` again after switching. While a feature is `false` its route answers the
+audited `404 not_found`; when that is depends on the host ([below](#in-the-host-application)).
 
 ### `GET contacts?q=&limit=`
 
@@ -826,15 +829,22 @@ depend on the context of the request: ask `me` again after switching.
   `ChatDirectoryInterface::contactsFor()`, as in the web picker.
 - `email` is `null` unless another row of the same answer has the same name or a look-alike one (case, accents, spacing,
   homoglyphs and invisible characters are ignored).
-- `conversationUuid` is the existing direct conversation when the caller may see it in this context.
+- `conversationUuid` is the direct conversation with that person **once it holds a message**, when the caller may see it in
+  this context. It is `null` for both people while the conversation is empty, the one who opened it included: `null` does not
+  mean that none exists.
 - `truncated` is `true` when more people match than were returned. The server reads at most 100 candidates of the host's
   directory per request, so it is also `true` when there are more candidates than that: ask for a longer search text.
+- Each search spends the person's own budget for it (`client_api.limits.contacts_per_person_per_minute`, 60) instead of the
+  read budget; over it, `429 rate_limited` with `Retry-After`. Wait until the person stops typing before searching.
 
 ### `POST direct` `{"userUuid": "…"}`
 
 - Answers `{"conversation": {…}}`, the object of `GET conversations/{uuid}`: **201** when this request created the
   conversation, **200** when it existed. There is one conversation per pair: of two requests racing each other one answers
-  `201` and the other `200`, with the same uuid.
+  `201` and the other `200`, with the same uuid. A `200` therefore tells the caller that somebody of the pair had opened it,
+  also when it is empty.
+- `conversation.subtitle` is `""` until the first message. After it, it is the other person's e-mail (when the host gives one),
+  as on every route that answers a direct conversation.
 - `Idempotency-Key` is required. A replay answers as the first time (same status) after checking access again; the same
   key for another person answers `422 idempotency_mismatch`. Replaying after the conversation was deleted answers `404`.
 - **One `404 not_found`**, audited with `ChatClientApiDeniedEvent`, for a missing, malformed or unknown `userUuid`, the
@@ -844,15 +854,19 @@ depend on the context of the request: ask `me` again after switching.
 - A pair that already has a conversation follows the rule of `GET conversations/{uuid}`: it opens wherever the caller
   may see it, also where a new one could not be opened.
 - **Nobody is told.** No message is sent, nothing is published and no push goes out. The empty conversation is in nobody's
-  `GET conversations` until its first message; keep the uuid of the answer (`GET contacts` answers it again as
-  `conversationUuid`, to both people).
+  `GET conversations` until its first message, and `GET contacts` does not name it: keep the uuid of the answer. To get back
+  to it, send `POST direct` again (with a new key): it answers the same conversation with `200`.
 - Dispatches `ChatClientApiWriteEvent` (`open_direct`).
 
 ### In the host application
 
-A host with a `context_policy` turns the two routes on by aliasing `Nowo\ChatKitBundle\Contract\ChatContextDirectoryInterface`
-to its service. Without it they answer `404` in every context (fail closed). See
-[USAGE.md](USAGE.md#chatcontextdirectoryinterface-optional-228).
+| Host | `GET contacts` and `POST direct` are offered |
+|---|---|
+| without a `context_policy` | with `client_api.contacts: true` (off by default) |
+| with a `context_policy` | once `Nowo\ChatKitBundle\Contract\ChatContextDirectoryInterface` is aliased to its service ([USAGE.md](USAGE.md#chatcontextdirectoryinterface-optional-228)); nothing else to set |
+| any, with `client_api.contacts: false` | never |
+
+`POST direct` also needs `client_api.writes: true`.
 
 ## Implementing the ports (Beacon)
 

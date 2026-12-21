@@ -344,8 +344,8 @@ final readonly class ChatClientApiController
                 'channelCreate'     => $this->channelManagement() && $this->canCreateChannel($call),
                 // 2.21: GET channels (Explore) and POST channels/{key}/join — offered with the other channel routes.
                 'channelExplore' => $this->channelManagement(),
-                // 2.28: GET contacts and POST direct in this request's context (in a context: only with the host's
-                // ChatContextDirectoryInterface; openDirect also needs the writes on and chat:write).
+                // 2.28: GET contacts and POST direct in this request's context (without one: `client_api.contacts`; in one: only
+                // with the host's ChatContextDirectoryInterface; openDirect also needs the writes on and chat:write).
                 'contacts'   => $contacts,
                 'openDirect' => $contacts && $writes && $call->principal->hasScope(ChatClientPrincipal::SCOPE_WRITE),
             ],
@@ -1557,10 +1557,12 @@ final readonly class ChatClientApiController
                 $last['deletedReason'] = $this->deletedReason($last['deleted'] === true, $last['moderated'] === true);
             }
             $out[] = [
-                'uuid'            => $view['uuid'],
-                'kind'            => $view['kind'],
-                'title'           => $view['title'],
-                'subtitle'        => $view['subtitle'],
+                'uuid'  => $view['uuid'],
+                'kind'  => $view['kind'],
+                'title' => $view['title'],
+                // 2.28 (audit ZOA-M1): the other person's e-mail, only once the conversation holds a message: opening an empty
+                // one (POST direct) tells no address.
+                'subtitle'        => $conversation->isDirect() && $last === null ? '' : $view['subtitle'],
                 'initials'        => $view['initials'],
                 'avatarUrl'       => $view['avatarUrl'],
                 'peerUuid'        => $view['peerUuid'],

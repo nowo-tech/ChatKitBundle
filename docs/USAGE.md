@@ -286,8 +286,8 @@ public function canOpenDirectInContext(ChatUserInterface $actor, ChatUserInterfa
 
 The people of one context of the client API (an organization, for example), for `GET contacts` and `POST direct`
 ([API.md](API.md#contacts-and-direct-conversations-228)). In a request with a context it is the only source of people.
-Without it both routes answer `404` there and `me.features.contacts` / `openDirect` are `false`; requests without a context
-use `ChatDirectoryInterface::contactsFor()`.
+Without it both routes answer `404` there and `me.features.contacts` / `openDirect` are `false`; the alias is the only thing to
+set. A host without a context policy uses `ChatDirectoryInterface::contactsFor()` instead, once `client_api.contacts` is `true`.
 
 ```yaml
 services:
@@ -302,7 +302,8 @@ services:
   people belong to the context now. It is not asked for a pair that already has a conversation: there
   `ChatClientContextPolicyInterface::includes()` decides, as for every other route.
 - `includes()` must accept, in the same context, the conversations this port lets people open. Otherwise the conversation is
-  created and the answer is `404`.
+  created and the answer is `404`. That covers a conversation the pair opened in another context too: refused here, the two
+  cannot write to each other in this context.
 - Answer from current data on every call, and keep nothing between requests (FrankenPHP worker mode).
 
 ### `ChatWebContextResolverInterface` (optional, 2.24)
@@ -1498,8 +1499,8 @@ Since 2.5 the API also writes (send, thread replies, reactions, edit and delete 
 the same service as the dock. See [API.md, "Writes"](API.md#writes-25).
 
 Since 2.28 clients can search the people one may write to (`GET contacts`) and open a direct conversation
-(`POST direct`). With a context policy, alias
-[`ChatContextDirectoryInterface`](#chatcontextdirectoryinterface-optional-228) first.
+(`POST direct`). Both are off until you set `client_api.contacts: true` or, with a context policy, alias
+[`ChatContextDirectoryInterface`](#chatcontextdirectoryinterface-optional-228).
 
 ## Events
 
