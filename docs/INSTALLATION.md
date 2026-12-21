@@ -106,6 +106,7 @@ php bin/console doctrine:migrations:migrate
 | --- | --- | --- | --- |
 | `ChatDirectoryInterface` | yes | — | Find users by public id / ids, the people picker contacts, the support agents |
 | `ChatAccessPolicyInterface` | yes | — | Reachable accounts, support agents, who may message whom |
+| `ChatContextDirectoryInterface` | no | none (client API `contacts` / `direct` answer 404 in a context) | 2.28: people of a client API context |
 | `ChatChannelSourceInterface` | no | no channels | Group conversations of your application (e.g. one per project) |
 | `ChatRealtimeTransportInterface` | no | Mercure when a hub is configured, else polling only | Realtime transport |
 | `ChatParticipantResolverInterface` | no | the security user when it implements `ChatUserInterface` | Maps the signed-in user to the chat participant |

@@ -156,8 +156,10 @@ final class ChatClientApiConversationToolsTest extends DatabaseTestCase
         // 2.18 (Beacon Desktop): the web UI's per-viewer archive, through the same service.
         self::assertTrue($this->ok('GET', self::API . '/me', 'ana-rw')['features']['close']);
         $direct = $this->get(ChatService::class)->openDirect($this->ana, $this->luis);
-        $url    = self::API . '/conversations/' . $direct->getUuid() . '/close';
-        $uuids  = fn (string $query): array => array_column($this->ok('GET', self::API . '/conversations' . $query, 'ana-rw')['conversations'], 'uuid');
+        // 2.28: an empty direct conversation is in no list.
+        $this->get(ChatService::class)->send($this->ana, $direct, 'Hi');
+        $url   = self::API . '/conversations/' . $direct->getUuid() . '/close';
+        $uuids = fn (string $query): array => array_column($this->ok('GET', self::API . '/conversations' . $query, 'ana-rw')['conversations'], 'uuid');
 
         self::assertSame(['ok' => true, 'closed' => true], $this->ok('POST', $url, 'ana-rw'));
         self::assertSame(['ok' => true, 'closed' => true], $this->ok('POST', $url, 'ana-rw'));

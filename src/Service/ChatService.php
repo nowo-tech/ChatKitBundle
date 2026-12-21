@@ -158,6 +158,44 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     }
 
     /**
+     * 2.28 (client API): openDirect() inside one unit of work with an idempotency claim, telling whether this call created
+     * the conversation. Two calls for one pair create it once: the loser's unit is rolled back whole (its claim too) and
+     * runs again on the winner's row. Access is the caller's job. Publishes nothing.
+     *
+     * @param ChatUserInterface $actor The user who opens the conversation
+     * @param ChatUserInterface $other The other person
+     * @param Closure(): bool $before First statement of the unit; false aborts it
+     * @param Closure(ChatConversation, bool): void $after Last statement of the unit (the conversation, whether it is new)
+     * @param ChatConversation|null $existing The pair's conversation when the caller already found it: none is created
+     *
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
+     *
+     * @return array{ChatConversation, bool} The conversation, and whether this call created it
+     *
+     * @internal
+     */
+    public function openDirectWith(ChatUserInterface $actor, ChatUserInterface $other, Closure $before, Closure $after, ?ChatConversation $existing = null): array
+    {
+        $open = function () use ($actor, $other, $before, $after, $existing): array {
+            if (!$before()) {
+                throw new ChatIdempotencyConflict();
+            }
+            $found        = $existing ?? $this->conversations->findDirect($actor, $other);
+            $conversation = $found ?? $this->create(fn (ChatUserInterface ...$users): ChatConversation => ChatConversation::direct($users[0], $users[1], $this->clock->now()), [$actor, $other]);
+            $after($conversation, !$found instanceof ChatConversation);
+
+            return [$conversation, !$found instanceof ChatConversation];
+        };
+        try {
+            return $this->write($open);
+        } catch (UniqueConstraintViolationException) {
+            // Another request opened the pair's conversation at the same moment: it is read in a new unit (a repeatable
+            // read never shows it in the first one).
+            return $this->write($open);
+        }
+    }
+
+    /**
      * Returns the channel's conversation (created on first use) and makes sure the actor has a participant row. Channel
      * conversations are created only here and in channelConversation() (2.18.1, the lists): ChatChannelOpeningEvent
      * (1.21) runs before it, in the same transaction, once per attempt, and a channel already in use always opens.

@@ -261,6 +261,31 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.28 (REQ-RUNTIME-003): two devices of one person open the same direct conversations at the same moment, each with its
+     * own keys: one conversation (and two participants) per pair, every call answers, and exactly one 201 per pair.
+     */
+    public function testClientApiConcurrentOpensOfOnePair(): void
+    {
+        $this->seedPeople();
+        [$a, $b] = $this->race('capidirect', 'capidirect');
+        $this->assertOpenedOnce($a, $b);
+        self::assertSame(self::CALLS, ($a['created'] ?? 0) + ($b['created'] ?? 0));
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_idempotency WHERE idempotency_key LIKE 'client:%'"));
+    }
+
+    /**
+     * 2.28: the same opens under the same keys (a retry racing its first attempt): both attempts answer 201.
+     */
+    public function testClientApiConcurrentOpensUnderOneKey(): void
+    {
+        $this->seedPeople();
+        [$a, $b] = $this->race('capidirectkey', 'capidirectkey');
+        $this->assertOpenedOnce($a, $b);
+        self::assertSame([self::CALLS, self::CALLS], [$a['created'] ?? 0, $b['created'] ?? 0]);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_idempotency WHERE idempotency_key LIKE 'client:%'"));
+    }
+
+    /**
      * 2.6 (spec 259): messages with typed cards sent while another worker deletes them: every call answers, a deleted
      * message keeps no card token (its tombstone holds no body), and every live card message is whole.
      */
@@ -292,7 +317,7 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
-     * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int} ...$writers
+     * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} ...$writers
      */
     private function assertClean(array ...$writers): void
     {
@@ -355,8 +380,27 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         $chat->send($ana, $chat->openDirect($ana, $luis), 'seed');
     }
 
+    private function seedPeople(): void
+    {
+        $this->seed();
+        for ($i = 0; $i < self::CALLS; ++$i) {
+            $this->user('person' . $i);
+        }
+    }
+
     /**
-     * @return array{array{ok: int, failures: array<string, int>, poisoned: int, closed: int}, array{ok: int, failures: array<string, int>, poisoned: int, closed: int}}
+     * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} ...$writers
+     */
+    private function assertOpenedOnce(array ...$writers): void
+    {
+        $this->assertClean(...$writers);
+        // The seeded conversation of Ana and Luis, and one per person.
+        self::assertSame(1 + self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation'));
+        self::assertSame(2 * (1 + self::CALLS), (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_participant'));
+    }
+
+    /**
+     * @return array{array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int}, array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int}}
      */
     private function race(string $modeA, string $modeB = 'send'): array
     {
@@ -393,13 +437,13 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     /**
      * @param array{handle: resource, stdout: resource} $process
      *
-     * @return array{ok: int, failures: array<string, int>, poisoned: int, closed: int}
+     * @return array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int}
      */
     private function finish(array $process): array
     {
         $output = (string) stream_get_contents($process['stdout']);
         proc_close($process['handle']);
-        /** @var array{ok: int, failures: array<string, int>, poisoned: int, closed: int} $result */
+        /** @var array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} $result */
         $result = json_decode($output, true, 8, JSON_THROW_ON_ERROR);
 
         return $result;

@@ -28,6 +28,10 @@ declare(strict_types=1);
  * `capichat` sends as Ana (worker a) or as Luis (worker b), each with its own keys (the unread counters and read
  * cursors of two senders).
  *
+ * 2.28: `capidirect` opens Ana's direct conversation with `person<n>` through the client API, each worker with its own keys
+ * (one conversation per pair, one 201); `capidirectkey` does it with the key `open-<n>` in both workers (a retry racing
+ * its first attempt: both answer 201). `created` counts the 201 answers.
+ *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
  * `cardread` reads the newest messages as Luis with their cards rendered (a reader against the deletions).
@@ -64,7 +68,7 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
@@ -97,14 +101,16 @@ $http = $container->get('http_kernel');
 assert($http instanceof HttpKernelInterface && $http instanceof TerminableInterface);
 $testServices = $container->get('test.service_container');
 assert($testServices instanceof ContainerInterface);
+$created = 0;
 // 2.5: one client API request of this worker (Bearer token, JSON body, Idempotency-Key); a 2xx is a success.
-$api = static function (string $method, string $uri, string $token, ?string $body, string $key) use ($http): void {
+$api = static function (string $method, string $uri, string $token, ?string $body, string $key) use ($http, &$created): void {
     $request  = Request::create('/api/chat/v1' . $uri, $method, [], [], [], ['REMOTE_ADDR' => '203.0.113.9', 'HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'HTTP_IDEMPOTENCY_KEY' => $key, 'CONTENT_TYPE' => 'application/json'], $body);
     $response = $http->handle($request);
     $http->terminate($request, $response);
     if ($response->getStatusCode() >= 300) {
         throw new RuntimeException('HTTP ' . $response->getStatusCode() . ' ' . $response->getContent());
     }
+    $created += $response->getStatusCode() === 201 ? 1 : 0;
 };
 $em = static function () use ($registry): EntityManagerInterface {
     $manager = $registry->getManager();
@@ -160,6 +166,8 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'capisend'  => 'capisend',
         'capireact' => $tag === 'a' || $i % 2 === 0 ? 'capiput' : 'capidelete',
         'capichat'  => 'capichat',
+        // 2.28
+        'capidirect', 'capidirectkey' => 'capidirect',
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -194,6 +202,7 @@ for ($i = 0; $i < (int) $calls; ++$i) {
             'capiput'    => $api('PUT', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/reactions/' . rawurlencode('👍'), 'luis', null, $tag . '-' . $i),
             'capidelete' => $api('DELETE', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/reactions/' . rawurlencode('👍'), 'luis', null, $tag . '-' . $i),
             'capichat'   => $api('POST', '/conversations/' . $dm->getUuid() . '/messages', $tag === 'a' ? 'ana' : 'luis', '{"text":"' . $tag . ' ' . $i . '"}', $tag . '-' . $i),
+            'capidirect' => $api('POST', '/direct', 'ana', json_encode(['userUuid' => $em()->getRepository(TestUser::class)->findOneBy(['name' => 'person' . $i])?->getChatPublicId()], \JSON_THROW_ON_ERROR), ($mode === 'capidirectkey' ? 'open' : $tag) . '-' . $i),
             'cardsend'   => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
             'carddel'    => (static function () use ($em, $chat, $ana, $dm): void {
                 $carded = $em()->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')
@@ -240,4 +249,4 @@ for ($i = 0; $i < (int) $calls; ++$i) {
     $em()->clear();
 }
 
-echo json_encode(['ok' => $ok, 'failures' => $failures, 'poisoned' => $poisoned, 'closed' => $closed], \JSON_THROW_ON_ERROR), "\n";
+echo json_encode(['ok' => $ok, 'failures' => $failures, 'poisoned' => $poisoned, 'closed' => $closed, 'created' => $created], \JSON_THROW_ON_ERROR), "\n";

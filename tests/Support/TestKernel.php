@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelSourceInterface;
+use Nowo\ChatKitBundle\Contract\ChatContextDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
@@ -48,6 +49,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientContextPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientPrincipalResolver;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientTokenRevoker;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestContextDirectory;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestConversationContext;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestDirectory;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestGrantReferenceProvider;
@@ -152,6 +154,7 @@ final class TestKernel extends Kernel
         private readonly bool $settingsProvider = false,
         private readonly bool $botCards = false,
         private readonly bool $webUrls = false,
+        private readonly bool $contextDirectory = false,
     ) {
         // Own environment for the routing.controllers-only host: its container class must not collide with the
         // default one (PHP keeps the first declared class, whose lazy ghosts live in another cache dir). 2.0: likewise
@@ -235,7 +238,7 @@ final class TestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments, $this->settingsProvider, $this->botCards, $this->webUrls])) . '/cache';
+        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments, $this->settingsProvider, $this->botCards, $this->webUrls, $this->contextDirectory])) . '/cache';
     }
 
     public function getLogDir(): string
@@ -328,6 +331,11 @@ final class TestKernel extends Kernel
             // when no `logger` service exists).
             $services->set('logger', RecordingLogger::class);
             $services->alias(LoggerInterface::class, 'logger');
+        }
+        // 2.28: the people of a client API context, only for the tests that ask for them.
+        if ($this->contextDirectory) {
+            $services->set(TestContextDirectory::class);
+            $services->alias(ChatContextDirectoryInterface::class, TestContextDirectory::class);
         }
         // 2.18: the client API's `webUrl` through a test resolver, only for the tests that ask for it.
         if ($this->webUrls) {

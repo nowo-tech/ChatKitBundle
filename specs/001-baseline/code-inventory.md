@@ -52,7 +52,8 @@
 | Notification previews, desktop heartbeat, request ids (2.11) | 15 |
 | Files, previews and link unfurls (2.12) | 28 |
 | Sources added 2.16–2.20 (audit remediation 2026-12-17) | 75 |
-| **Total** | **503** |
+| Contacts and direct conversations (2.28) | 4 |
+| **Total** | **507** |
 
 ## Bundle, configuration & DI
 
@@ -717,3 +718,12 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/Transaction/ChatAfterCommitEventDispatcher.php` | 2.16-2.20: dispatches ChatKit events through ChatAfterCommit | FR-CONC-002 (001-baseline) |
 | `src/WebUrl/ChatWebUrls.php` | 2.16-2.20: `webUrl` building with reader access checks | FR-CAPI-014 (003-client-api-v1) |
 | `src/WebUrl/NullChatWebUrlResolver.php` | 2.16-2.20: default resolver: `webUrl: null` | FR-CAPI-014 (003-client-api-v1) |
+
+## Contacts and direct conversations (2.28)
+
+| Source path | Spec section | Requirement ID(s) |
+| --- | --- | --- |
+| `src/ClientApi/ChatClientDirectController.php` | 2.28: `GET contacts` and `POST direct` of the client API v1 | FR-DIR-001..006 (013-client-api-direct) |
+| `src/ClientApi/ChatClientPeople.php` | 2.28: whom the caller may find and write to in the request's context | FR-DIR-001..004 (013-client-api-direct) |
+| `src/ClientApi/ChatClientDirectOpener.php` | 2.28: opens a direct conversation under an `Idempotency-Key` | FR-DIR-005 (013-client-api-direct) |
+| `src/Contract/ChatContextDirectoryInterface.php` | 2.28: optional host port of the people of a context | FR-DIR-002 (013-client-api-direct) |

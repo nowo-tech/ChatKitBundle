@@ -33,6 +33,9 @@ final class ChatClientApiWriteEvent extends Event
     /** 2.21: `POST channels/{key}/join` (`conversationUuid` is the channel's conversation; `messageUuid` is null). */
     public const string CHANNEL_JOIN = 'channel_join';
 
+    /** 2.28: `POST direct` (`conversationUuid` is the pair's conversation, new or not; `messageUuid` is null). */
+    public const string OPEN_DIRECT = 'open_direct';
+
     /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)

@@ -36,6 +36,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Web links and deleted messages (2.18)](#web-links-and-deleted-messages-218)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
 - [Message origin (2.20)](#message-origin-220)
+- [Contacts and direct conversations (2.28)](#contacts-and-direct-conversations-228)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -167,6 +168,8 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `POST` / `DELETE conversations/{uuid}/close` (2.18, `chat:write`) | `{ok, closed}`. See [Close and reopen](#close-and-reopen-218) |
 | `GET conversations/{uuid}/references?type=&q=` (2.13) | `{ok, types, references}` |
 | `GET mentions?unread=&cursor=&limit=` (2.13) | `{ok, mentions, nextCursor}` (newest first) |
+| `GET contacts?q=&limit=` (2.28) | `{contacts, truncated}`. See [Contacts and direct conversations](#contacts-and-direct-conversations-228) |
+| `POST direct` `{userUuid}` (2.28, `chat:write`) | `201 {conversation}` when created, `200` when it existed |
 
 How the routes behave:
 
@@ -175,7 +178,7 @@ How the routes behave:
   were not visible. `unreadTotal` comes on the first page only and leaves out muted conversations. It is counted over the
   200 most recent conversations. `unreadTotalCapped: true` means more than 200 exist, so show it as "200+" (exactly 200
   answer `false`, 2.4.1). Later pages answer
-  `null` for both.
+  `null` for both. 2.28: a direct conversation without a message is in nobody's list, until its first message.
 - **Message pages.** Without a cursor you get the newest page. `before=<id>` returns older messages and `after=<id>` is a
   catch-up page. Never send both. `limit` is 1–100, 30 by default.
 - **Read marks.** The read cursor is capped at the conversation's newest message and never moves back. Two devices never
@@ -299,6 +302,8 @@ characters of `[A-Za-z0-9_.:-]`). Missing: `400 idempotency_key_required`; malfo
 - **Deduplicated per token and conversation** (the stored key is `client:` + a hash of the token id, the conversation uuid
   and the key; the dock refuses keys starting with `client:`, so its own keys never meet these, audit ZCG-I5), for 24 hours (`nowo:chat:purge` removes older keys). Another device of the same person, or another conversation,
   never collides.
+- **2.28 `POST direct`** has no conversation yet: its key is scoped to the token alone, and a replay repeats the first
+  status (`201` or `200`) without a `replayed` field.
 - **The same key and the same request** (route, message, text or emoji) answer what the first one wrote, with
   `replayed: true` (send and thread reply: `200` instead of `201`) and **nothing written again**. Two attempts racing each
   other write once: the key is claimed in the write's own transaction; the second waits and replays.
@@ -392,7 +397,7 @@ These budgets come on top of the person's own budgets, which are shared with the
 | per IP (IPv6 per /64), checked before the token | 300/min | `client_api.limits.per_ip_per_minute` |
 | per token (by the principal's token id) | 60/min | `client_api.limits.per_token_per_minute` |
 | the person's reads | 600/min | `limits.reads_per_minute` |
-| the person's actions (read marks; 2.5: every write) | 240/min | `limits.actions_per_minute` |
+| the person's actions (read marks; 2.5: every write; 2.28: `POST direct`) | 240/min | `limits.actions_per_minute` |
 | per token, writes only (2.5) | 30/min | `client_api.limits.writes_per_token_per_minute` |
 | the person's sends (2.5: messages and thread replies, shared with the dock) | 30/min | `limits.send_per_minute` |
 | the person's notification previews (2.11; instead of the read budget) | 60/min | `client_api.limits.previews_per_person_per_minute` |
@@ -789,6 +794,62 @@ A message written through an agent carries `origin` (e.g. `"mcp"`, set once when
 through an agent, `editedOrigin`. Both are absent otherwise, so a 2.19 client sees no change. Both follow
 `^[a-z][a-z0-9_-]{0,31}$`. Show them as a label ("via agent"); never base a decision on them: the server sets them from
 the host's code, and the client API's own writes (`POST .../messages`, thread replies, `PATCH`) never set an origin.
+
+## Contacts and direct conversations (2.28)
+
+Find a person and open a direct conversation. Show the entry while `me.features.contacts` is `true`, and the action to
+write to somebody new while `me.features.openDirect` is `true` (it also needs the writes on and `chat:write`). Both
+depend on the context of the request: ask `me` again after switching.
+
+### `GET contacts?q=&limit=`
+
+```json
+{
+  "contacts": [
+    {
+      "uuid": "0198…", "name": "Luis", "initials": "L", "avatarUrl": null,
+      "source": "group", "via": "Design", "email": null, "conversationUuid": null
+    }
+  ],
+  "truncated": false
+}
+```
+
+- Only people the caller may write to now, never the caller, in the host's order. `q` is trimmed and cut at 80 characters
+  (empty: the host's default list). `limit` is 1–30 (`me.limits.contactsMax`), 20 by default; anything else is
+  `400 invalid_limit`. There is no cursor.
+- **In a context** the people, their `source` and their `via` come from the host's `ChatContextDirectoryInterface` only.
+  An existing conversation never adds a person to the answer. Without a context they come from
+  `ChatDirectoryInterface::contactsFor()`, as in the web picker.
+- `email` is `null` unless another row of the same answer has the same name or a look-alike one (case, accents, spacing,
+  homoglyphs and invisible characters are ignored).
+- `conversationUuid` is the existing direct conversation when the caller may see it in this context.
+- `truncated` is `true` when more people match than were returned. The server reads at most 100 candidates of the host's
+  directory per request, so it is also `true` when there are more candidates than that: ask for a longer search text.
+
+### `POST direct` `{"userUuid": "…"}`
+
+- Answers `{"conversation": {…}}`, the object of `GET conversations/{uuid}`: **201** when this request created the
+  conversation, **200** when it existed. There is one conversation per pair: of two requests racing each other one answers
+  `201` and the other `200`, with the same uuid.
+- `Idempotency-Key` is required. A replay answers as the first time (same status) after checking access again; the same
+  key for another person answers `422 idempotency_mismatch`. Replaying after the conversation was deleted answers `404`.
+- **One `404 not_found`**, audited with `ChatClientApiDeniedEvent`, for a missing, malformed or unknown `userUuid`, the
+  caller's own, a person the caller may not write to and a person outside the context. Nothing is written, and the key
+  stays unused. With `client_api.writes` off the route is `404` too.
+- Another field in the body answers `422 unsupported_field`; a body that is no JSON object `400 invalid_json`.
+- A pair that already has a conversation follows the rule of `GET conversations/{uuid}`: it opens wherever the caller
+  may see it, also where a new one could not be opened.
+- **Nobody is told.** No message is sent, nothing is published and no push goes out. The empty conversation is in nobody's
+  `GET conversations` until its first message; keep the uuid of the answer (`GET contacts` answers it again as
+  `conversationUuid`, to both people).
+- Dispatches `ChatClientApiWriteEvent` (`open_direct`).
+
+### In the host application
+
+A host with a `context_policy` turns the two routes on by aliasing `Nowo\ChatKitBundle\Contract\ChatContextDirectoryInterface`
+to its service. Without it they answer `404` in every context (fail closed). See
+[USAGE.md](USAGE.md#chatcontextdirectoryinterface-optional-228).
 
 ## Implementing the ports (Beacon)
 

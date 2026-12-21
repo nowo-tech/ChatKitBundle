@@ -214,6 +214,7 @@ final readonly class ChatClientApiController
      * @param ChatChannelConversations|null $channelConversations 2.18.1: creates the missing rows of the user's channels before the list
      * @param ChatChannels|null $ownedChannels 2.19: ChatKit-owned channels (`me.features.channelManagement`, the `channel` block)
      * @param ChatSidebar|null $sidebar 2.26: `me.preferences.sidebar` with `web_ui.sidebar.state_storage: person`
+     * @param ChatClientPeople|null $people 2.28: `me.features.contacts` / `openDirect` (false without it)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -261,6 +262,7 @@ final readonly class ChatClientApiController
         private ?ChatChannelConversations $channelConversations = null,
         private ?ChatChannels $ownedChannels = null,
         private ?ChatSidebar $sidebar = null,
+        private ?ChatClientPeople $people = null,
     ) {
     }
 
@@ -281,8 +283,9 @@ final readonly class ChatClientApiController
         $contexts = $policy instanceof ChatClientContextPolicyInterface ? $policy->contextsFor($call->principal) : [];
         $this->presenter->primeAvatars([$user]);
 
-        $writes  = $this->writable();
-        $threads = $this->threads instanceof ChatThreads && $this->threads->enabled();
+        $writes   = $this->writable();
+        $threads  = $this->threads instanceof ChatThreads && $this->threads->enabled();
+        $contacts = $this->people?->offered($call->contextKey) === true;
 
         return $this->json([
             'apiVersion' => self::VERSION,
@@ -341,6 +344,10 @@ final readonly class ChatClientApiController
                 'channelCreate'     => $this->channelManagement() && $this->canCreateChannel($call),
                 // 2.21: GET channels (Explore) and POST channels/{key}/join — offered with the other channel routes.
                 'channelExplore' => $this->channelManagement(),
+                // 2.28: GET contacts and POST direct in this request's context (in a context: only with the host's
+                // ChatContextDirectoryInterface; openDirect also needs the writes on and chat:write).
+                'contacts'   => $contacts,
+                'openDirect' => $contacts && $writes && $call->principal->hasScope(ChatClientPrincipal::SCOPE_WRITE),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -353,6 +360,8 @@ final readonly class ChatClientApiController
                 'muteMaxMinutes'  => ChatApiController::MAX_MUTE_MINUTES,
                 'membersMax'      => ChatApiController::MEMBERS_LIMIT,
                 'mentionsPageMax' => self::MENTIONS_PAGE_MAX,
+                // 2.28: the most people GET contacts answers.
+                'contactsMax' => ChatClientPeople::CONTACTS_MAX,
             ] + ($this->attachmentOptions instanceof ChatAttachmentOptions && $this->attachments instanceof ChatAttachments ? ['attachments' => [
                 'maxBytes'      => $this->attachmentOptions->now()->effectiveMaxBytes(),
                 'maxPerMessage' => $this->attachmentOptions->now()->maxPerMessage,
@@ -401,8 +410,10 @@ final readonly class ChatClientApiController
             $this->channelConversations?->ensure($user, $channels);
         }
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $channels);
+        // 2.28: an empty direct conversation is in nobody's list until its first message, on the server (the other person
+        // is not told that somebody opened it); left out in SQL, so pages, cursors and the scan stay exact.
         // Audit ZBWv-I2: the first page reads one row more than it counts, so `unreadTotalCapped` is true only when more exist.
-        $scan   = $this->conversations->findListForUser($user, $channelKeys, $isAgent, $position === null ? self::UNREAD_SCAN + 1 : $limit + 1, $position[0] ?? null, $position[1] ?? null);
+        $scan   = $this->conversations->findListForUser($user, $channelKeys, $isAgent, $position === null ? self::UNREAD_SCAN + 1 : $limit + 1, $position[0] ?? null, $position[1] ?? null, false);
         $capped = $position === null ? count($scan) > self::UNREAD_SCAN : null;
         if ($capped === true) {
             $scan = array_slice($scan, 0, self::UNREAD_SCAN);
@@ -1305,6 +1316,18 @@ final readonly class ChatClientApiController
         }
 
         return [$chat, $idempotency];
+    }
+
+    /**
+     * 2.28: whether this server offers the write routes (ChatClientDirectController follows the same rule).
+     *
+     * @return bool True when offered
+     *
+     * @internal
+     */
+    public function offersWrites(): bool
+    {
+        return $this->writable();
     }
 
     /** 2.5: whether this server offers the write routes. */
