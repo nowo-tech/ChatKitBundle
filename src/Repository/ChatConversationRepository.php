@@ -129,6 +129,32 @@ class ChatConversationRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.28: the direct conversations between a person and each of the others, in one query.
+     *
+     * @param ChatUserInterface $user The person
+     * @param iterable<ChatUserInterface> $others The others (persisted, none of them the person)
+     *
+     * @return array<array-key, ChatConversation> The other person's key (ChatUserReferences::key()) => their conversation;
+     *                                            pairs without one are left out
+     */
+    public function findDirectsWith(ChatUserInterface $user, iterable $others): array
+    {
+        $keys = [];
+        foreach ($others as $other) {
+            $keys[] = ChatConversation::directKeyFor($user, $other);
+        }
+        $directs = [];
+        foreach ($keys === [] ? [] : $this->findBy(['directKey' => $keys]) as $conversation) {
+            $peer = $conversation->peerKeyOf($user);
+            if ($peer !== null) {
+                $directs[$peer] = $conversation;
+            }
+        }
+
+        return $directs;
+    }
+
+    /**
      * Finds the conversation of an application channel. The key is compared byte for byte: the SQL lookup runs on the
      * column collation (case-, accent- and trailing-space-insensitive on a MySQL / MariaDB table created before
      * the binary collation of ChannelKeyCollationListener), so the row is matched again in PHP and a look-alike key (`project:Acme` for `project:acme`) never opens
@@ -221,10 +247,12 @@ class ChatConversationRepository extends ServiceEntityRepository
      * @param DateTimeImmutable|null $before Only conversations with older activity (pagination); null for the first page
      * @param int|null $beforeId 2.4 (client API cursor): with `$before`, also the conversations of the same activity time
      *                           with a smaller id (keyset, no row skipped or repeated); null: strictly older activity only
+     * @param bool $emptyDirects 2.28: false leaves out the direct conversations without a message (the client API list; the
+     *                           web dock hides them in the browser)
      *
      * @return list<ChatConversation> The conversations, newest activity first
      */
-    public function findListForUser(ChatUserInterface $user, array $channelKeys, bool $isSupportAgent, int $limit, ?DateTimeImmutable $before = null, ?int $beforeId = null): array
+    public function findListForUser(ChatUserInterface $user, array $channelKeys, bool $isSupportAgent, int $limit, ?DateTimeImmutable $before = null, ?int $beforeId = null, bool $emptyDirects = true): array
     {
         $branch = function (callable $shape) use ($limit, $before, $beforeId): array {
             $qb = $this->createQueryBuilder('c');
@@ -245,11 +273,14 @@ class ChatConversationRepository extends ServiceEntityRepository
         };
 
         $refs = $this->refs;
-        $rows = $branch(static function ($qb) use ($user, $refs): void {
+        $rows = $branch(static function ($qb) use ($user, $refs, $emptyDirects): void {
             $qb->innerJoin(ChatParticipant::class, 'p', 'WITH', 'p.conversation = c AND ' . $refs->field('p', 'user') . ' = :user')
                 ->andWhere('c.kind IN (:kinds)')
                 ->setParameter('user', $refs->value($user))
                 ->setParameter('kinds', [ConversationKind::Direct, ConversationKind::Support]);
+            if (!$emptyDirects) {
+                $qb->andWhere('(c.kind <> :direct OR ' . self::HAS_MESSAGES . ')')->setParameter('direct', ConversationKind::Direct);
+            }
         });
         if ($channelKeys !== []) {
             // The SQL IN runs on the column collation: keep only the exact keys (look-alikes, house rule LQ).

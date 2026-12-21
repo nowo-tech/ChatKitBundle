@@ -95,6 +95,12 @@ set each other's cursor back and unread counters stay exact (`testClientApiUnrea
 with two worker processes on MySQL 8.4, MariaDB 11.4 and PostgreSQL 16 in CI. A lock conflict answers `409`
 `CONFLICT_001`: nothing was written, retry with the same key.
 
+2.28 client API `POST direct`: the `Idempotency-Key` is claimed and the conversation found or created in one unit of work.
+The unique `direct_key` lets one of two racing requests create the pair's conversation (`201`); the other's unit is rolled
+back whole, its claim too, and runs again on the winner's row (`200`). A retry racing its first attempt waits on the key and
+answers its status. `ConcurrentWritersTest::testClientApiConcurrentOpensOfOnePair` and
+`testClientApiConcurrentOpensUnderOneKey` run both with two worker processes on the three databases.
+
 2.4 client API: its only write is the read mark (`POST <prefix>/chat/v1/conversations/{uuid}/read`). It goes through
 `ChatService::markRead()`, the same unit as the web UI. The participant row is locked (`PESSIMISTIC_WRITE`) and the
 cursor only moves forward, so two devices never lose an update or move it back. A lock conflict answers `409` with

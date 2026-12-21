@@ -14,6 +14,7 @@
   - [`ChatAuthorBadgeProviderInterface` (optional, 1.29)](#chatauthorbadgeproviderinterface-optional-129)
   - [`ChatReferenceProviderInterface` (optional, one per kind of item)](#chatreferenceproviderinterface-optional-one-per-kind-of-item)
   - [`ChatSidebarSectionProviderInterface` (optional, 1.25)](#chatsidebarsectionproviderinterface-optional-125)
+  - [`ChatContextDirectoryInterface` (optional, 2.28)](#chatcontextdirectoryinterface-optional-228)
   - [`ChatWebContextResolverInterface` (optional, 2.24)](#chatwebcontextresolverinterface-optional-224)
   - [`ChatDigestSenderInterface` (optional)](#chatdigestsenderinterface-optional)
   - [`RetentionPolicyProviderInterface` (optional)](#retentionpolicyproviderinterface-optional)
@@ -274,6 +275,34 @@ See [References](#references).
 Your own sections in the chat sidebar (e.g. **Channels** with the rooms of the viewer and the actions **Browse
 channels** / **Create channel**). Autoconfigured (tag `nowo_chat_kit.sidebar_section_provider`); see
 [Sidebar sections](#sidebar-sections-125).
+
+### `ChatContextDirectoryInterface` (optional, 2.28)
+
+```php
+public function contactsForContext(ChatUserInterface $actor, string $contextKey, ?string $query, int $limit): array; // list<ChatContact>
+public function canOpenDirectInContext(ChatUserInterface $actor, ChatUserInterface $other, string $contextKey): bool;
+```
+
+The people of one context of the client API (an organization, for example), for `GET contacts` and `POST direct`
+([API.md](API.md#contacts-and-direct-conversations-228)). In a request with a context it is the only source of people.
+Without it both routes answer `404` there and `me.features.contacts` / `openDirect` are `false`; requests without a context
+use `ChatDirectoryInterface::contactsFor()`.
+
+```yaml
+services:
+    Nowo\ChatKitBundle\Contract\ChatContextDirectoryInterface: '@App\Chat\MyContextDirectory'
+```
+
+- `contactsForContext()` lists the people the actor may start a conversation with in that context, best matches first.
+  `source` and `via` are shown to the actor: name nothing of another context. ChatKit filters the answer with
+  `ChatAccessPolicyInterface` and asks for up to 101 contacts, to know whether more people match. Honour `$limit`: with a
+  lower cap of your own, `truncated` may be `false` although more people match.
+- `canOpenDirectInContext()` is asked before a **new** conversation is created, after `canMessage()`: `true` only when both
+  people belong to the context now. It is not asked for a pair that already has a conversation: there
+  `ChatClientContextPolicyInterface::includes()` decides, as for every other route.
+- `includes()` must accept, in the same context, the conversations this port lets people open. Otherwise the conversation is
+  created and the answer is `404`.
+- Answer from current data on every call, and keep nothing between requests (FrankenPHP worker mode).
 
 ### `ChatWebContextResolverInterface` (optional, 2.24)
 
@@ -1466,6 +1495,10 @@ messages"](API.md#web-links-and-deleted-messages-218).
 Since 2.5 the API also writes (send, thread replies, reactions, edit and delete of one's own message) once you set
 `client_api.writes: true` and your resolver grants `chat:write`. Every write needs an `Idempotency-Key` and goes through
 the same service as the dock. See [API.md, "Writes"](API.md#writes-25).
+
+Since 2.28 clients can search the people one may write to (`GET contacts`) and open a direct conversation
+(`POST direct`). With a context policy, alias
+[`ChatContextDirectoryInterface`](#chatcontextdirectoryinterface-optional-228) first.
 
 ## Events
 

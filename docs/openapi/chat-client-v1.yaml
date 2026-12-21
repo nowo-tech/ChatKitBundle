@@ -1,13 +1,13 @@
-# ChatKitBundle client API v1 (2.4; 2.5 writes; 2.6 typed cards; 2.7 attachments; 2.13 mute, members, references, mentions). Kept in step with the routes by ChatClientApiOpenApiTest. See docs/API.md.
+# ChatKitBundle client API v1 (2.4; 2.5 writes; 2.6 typed cards; 2.7 attachments; 2.13 mute, members, references, mentions; 2.28 contacts and direct). Kept in step with the routes by ChatClientApiOpenApiTest. See docs/API.md.
 openapi: 3.1.0
 info:
   title: ChatKitBundle client API
-  version: 1.7.0
+  version: 1.8.0
   description: >-
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -39,7 +39,8 @@ paths:
       summary: The caller's conversations in the context, newest activity first, a page at a time
       description: >-
         Follow nextCursor until it is null; a page may hold fewer rows than limit, or none. unreadTotal is answered on
-        the first page only (muted conversations excluded, counted over the 200 most recent conversations).
+        the first page only (muted conversations excluded, counted over the 200 most recent conversations). 2.28: a
+        direct conversation without a message is in nobody's list until its first message.
       parameters:
         - $ref: '#/components/parameters/Context'
         - name: archived
@@ -1303,6 +1304,67 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /contacts:
+    get:
+      operationId: contacts
+      summary: The people the caller may write to in the request's context (2.28, chat:read; me.features.contacts)
+      description: >-
+        In the host's order, without the caller. In a context the people come from the host's context directory only;
+        while the host has none, the route answers the audited 404 and me.features.contacts is false. No cursor: narrow
+        the search when `truncated` is true.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: q, in: query, required: false, description: 'Search text, trimmed and cut at 80 characters. Empty: the default list of the host.', schema: { type: string } }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 30, default: 20 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [contacts, truncated]
+                properties:
+                  contacts: { type: array, maxItems: 30, items: { $ref: '#/components/schemas/Contact' } }
+                  truncated: { type: boolean, description: 'More people match than were returned (or may: the server reads at most 100 candidates).' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /direct:
+    post:
+      operationId: openDirect
+      summary: Opens the direct conversation with a person (2.28, chat:write; Idempotency-Key required; me.features.openDirect)
+      description: >-
+        One conversation per pair. 201 when this request created it, 200 when it existed (also for the loser of a race).
+        A replay of the key answers with the status of the first time, after checking access again. A malformed or unknown
+        userUuid, the caller's own, a person the caller may not write to and a person outside the context answer the same
+        audited 404 not_found, and nothing is written. No message is sent and nobody is notified; the conversation is in
+        nobody's GET /conversations until its first message.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [userUuid]
+              additionalProperties: false
+              properties:
+                userUuid: { type: string, description: 'The uuid of a GET /contacts row.' }
+      responses:
+        '200': { description: 'The conversation existed.', content: { application/json: { schema: { type: object, required: [conversation], properties: { conversation: { $ref: '#/components/schemas/Conversation' } } } } } }
+        '201': { description: 'This request (or the first one with the key) created it.', content: { application/json: { schema: { type: object, required: [conversation], properties: { conversation: { $ref: '#/components/schemas/Conversation' } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -1610,6 +1672,8 @@ components:
             channelManagement: { type: boolean, description: '2.19: the /channels routes are offered (ChatKit-owned channels and client API writes on).' }
             channelCreate: { type: boolean, description: '2.19: the caller may create a channel in the request context.' }
             channelExplore: { type: boolean, description: '2.21: GET /channels (Explore) and POST /channels/{channel}/join are offered (same value as channelManagement).' }
+            contacts: { type: boolean, description: '2.28: GET /contacts is offered in the context of the request.' }
+            openDirect: { type: boolean, description: '2.28: POST /direct is offered in the context of the request to this token (writes on and chat:write).' }
         limits:
           type: object
           properties:
@@ -1621,6 +1685,7 @@ components:
             muteMaxMinutes: { type: integer, description: '2.13: the longest timed mute.' }
             membersMax: { type: integer, description: '2.13: the most people GET …/members answers.' }
             mentionsPageMax: { type: integer, description: '2.13: the largest limit of GET /mentions.' }
+            contactsMax: { type: integer, description: '2.28: the largest limit of GET /contacts.' }
             attachments:
               type: object
               description: 2.7 — present while me.features.attachments is true.
@@ -1810,6 +1875,18 @@ components:
               count: { type: integer }
               mine: { type: boolean }
         replayed: { type: boolean }
+    Contact:
+      type: object
+      required: [uuid, name, initials, avatarUrl, source, via, email, conversationUuid]
+      properties:
+        uuid: { type: string }
+        name: { type: string }
+        initials: { type: string }
+        avatarUrl: { type: [string, 'null'] }
+        source: { type: string, description: 'Why the host offers the person (free text key: group, project, search …).' }
+        via: { type: [string, 'null'], description: 'Name of the group or project of the source; null when there is none.' }
+        email: { type: [string, 'null'], description: 'Only when another row of this answer has the same or a look-alike name; null otherwise.' }
+        conversationUuid: { type: [string, 'null'], description: 'The existing direct conversation, when the caller may see it in the context of the request.' }
     Person:
       type: object
       required: [uuid, name, initials, avatarUrl]

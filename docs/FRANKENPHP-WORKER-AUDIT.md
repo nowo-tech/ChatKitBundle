@@ -236,3 +236,15 @@ starts the next request on the same kernel: nothing crosses.
 - Any outbound client added later needs explicit timeouts (REQ-RUNTIME-001).
 
 Re-run this audit (and update the table) whenever services are added under `src/`.
+
+## 2.28.0 additions: contacts and direct conversations (2026-12-21)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatClientPeople` | readonly; the candidates, the names compared and the conversations found are locals; people and access are asked again per request | Safe |
+| `ChatClientDirectOpener` | readonly; the key, the hash and the closures are locals | Safe |
+| `ChatClientDirectController` | readonly; the call is a request attribute, as for the other client API controllers | Safe |
+| `ChatService::openDirectWith()` | the claim and completion closures are passed per call and run inside the unit of work | Safe |
+
+`ChatClientApiDirectTest::testNothingIsKeptBetweenRequestsOnOneKernel` runs 200 rounds on one kernel with no resetter while
+the people of a context change between requests: every answer follows its own request, and memory stays flat.

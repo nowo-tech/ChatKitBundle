@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.28.0](#to-2280)
 - [To 2.27.0](#to-2270)
 - [To 2.26.1](#to-2261)
 - [To 2.26.0](#to-2260)
@@ -141,6 +142,23 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.28.0
+
+From **2.27.x**. A minor release: no schema change and no required configuration.
+
+- The client API gains `GET contacts` and `POST direct` ([API.md](API.md#contacts-and-direct-conversations-228)). **A host
+  without a `client_api.context_policy` offers them at once**: `contacts` to tokens with `chat:read` (the people of the web
+  picker, `ChatDirectoryInterface::contactsFor()`), `direct` with `client_api.writes: true` and `chat:write`.
+- **With a context policy both answer `404`** until you alias `ChatContextDirectoryInterface`
+  ([USAGE.md](USAGE.md#chatcontextdirectoryinterface-optional-228)). Your `includes()` must accept, in the same context, the
+  direct conversations that port lets people open.
+- `contactsFor()` may now be asked for up to 101 contacts (the web picker asks for less). Honour `$limit`.
+- `GET <prefix>/chat/v1/conversations` no longer lists direct conversations without a message. A client that opened one keeps
+  the uuid of the answer, or reads it from `GET contacts` (`conversationUuid`).
+- `me` adds `features.contacts`, `features.openDirect` and `limits.contactsMax`: clients that read it with a strict schema
+  must accept them. An exhaustive `match` on `ChatClientApiWriteEvent::$action` needs `open_direct`.
+- `ChatClientApiController` takes a new optional last constructor argument, `$people` (the container wires it).
 
 ## To 2.27.0
 

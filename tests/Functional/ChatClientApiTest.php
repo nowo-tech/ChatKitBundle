@@ -84,8 +84,8 @@ final class ChatClientApiTest extends DatabaseTestCase
         self::assertSame('personal', $me['context']);
         // The host's labels lose their control and bidirectional characters.
         self::assertSame([['key' => 'personal', 'label' => 'Personal'], ['key' => 'org:acme', 'label' => 'Acme']], $me['contexts']);
-        self::assertSame(['realtime' => true, 'realtimeEvents' => 'ids', 'send' => false, 'threadReply' => false, 'reactions' => false, 'editOwn' => false, 'deleteOwn' => false, 'search' => false, 'attachments' => false, 'threadAttachments' => false, 'cards' => false, 'serverLogout' => false, 'notificationPreviews' => true, 'desktopPresence' => true, 'previews' => false, 'filesTab' => false, 'unfurls' => false, 'unfurlRemove' => false, 'links' => true, 'mute' => false, 'close' => false, 'members' => true, 'references' => true, 'mentions' => true, 'channelManagement' => false, 'channelCreate' => false, 'channelExplore' => false], $me['features']);
-        self::assertSame(['conversationsPageMax' => 100, 'messagesPageMax' => 100, 'textMaxLength' => 4000, 'editWindowSeconds' => 900, 'idempotencyKeyMaxLength' => 80, 'muteMaxMinutes' => 525_600, 'membersMax' => 20, 'mentionsPageMax' => 100], $me['limits']);
+        self::assertSame(['realtime' => true, 'realtimeEvents' => 'ids', 'send' => false, 'threadReply' => false, 'reactions' => false, 'editOwn' => false, 'deleteOwn' => false, 'search' => false, 'attachments' => false, 'threadAttachments' => false, 'cards' => false, 'serverLogout' => false, 'notificationPreviews' => true, 'desktopPresence' => true, 'previews' => false, 'filesTab' => false, 'unfurls' => false, 'unfurlRemove' => false, 'links' => true, 'mute' => false, 'close' => false, 'members' => true, 'references' => true, 'mentions' => true, 'channelManagement' => false, 'channelCreate' => false, 'channelExplore' => false, 'contacts' => false, 'openDirect' => false], $me['features']);
+        self::assertSame(['conversationsPageMax' => 100, 'messagesPageMax' => 100, 'textMaxLength' => 4000, 'editWindowSeconds' => 900, 'idempotencyKeyMaxLength' => 80, 'muteMaxMinutes' => 525_600, 'membersMax' => 20, 'mentionsPageMax' => 100, 'contactsMax' => 30], $me['limits']);
         self::assertSame(['👍', '❤️', '😂', '😮', '😢', '🎉'], $me['reactions']['quick']);
         // The resolver saw the request without its token, and the raw context header.
         $request = $this->tokens()->requests[0];
@@ -267,7 +267,8 @@ final class ChatClientApiTest extends DatabaseTestCase
         // 2.18.1: the first list also creates Ana's Acme channel row (the newest activity): one direct conversation less,
         // and the lists run in org:acme, where that row is visible.
         for ($i = 1; $i < ChatClientApiController::UNREAD_SCAN - 1; ++$i) {
-            $this->direct($this->ana, $this->user('Peer ' . $i));
+            // 2.28: an empty direct conversation is not in the list: each has a message of Ana's (read).
+            $this->send($this->ana, $this->direct($this->ana, $this->user('Peer ' . $i)), 'Hi');
         }
         $connection = $this->em->getConnection();
         $connection->executeStatement('UPDATE nowo_chat_conversation SET last_message_at = ?', ['2026-11-25 10:00:00']);
@@ -278,6 +279,7 @@ final class ChatClientApiTest extends DatabaseTestCase
         self::assertSame(1, $first['unreadTotal']);
 
         $newest = $this->direct($this->ana, $this->user('Newest'));
+        $this->send($this->ana, $newest, 'Hi');
         $connection->executeStatement('UPDATE nowo_chat_conversation SET last_message_at = ? WHERE id = ?', ['2026-11-25 10:00:00', $newest->getId()]);
         $capped = $this->ok('GET', self::API . '/conversations?limit=1', 'ana-token', 'org:acme');
         self::assertTrue($capped['unreadTotalCapped']);
