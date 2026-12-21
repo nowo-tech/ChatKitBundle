@@ -382,13 +382,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - **Client API: people one may write to (spec 013).** `GET <prefix>/chat/v1/contacts?q=&limit=` answers
   `{contacts: [{uuid, name, initials, avatarUrl, source, via, email, conversationUuid}], truncated}`: only people the caller
-  may write to, at most 30. `email` is `null` unless two rows have the same or a look-alike name.
+  may write to, at most 30. `email` is `null` unless two rows have the same or a look-alike name. `conversationUuid` is the
+  direct conversation once it holds a message. Searches have their own budget per person,
+  `client_api.limits.contacts_per_person_per_minute` (60).
 - **Client API: open a direct conversation (spec 013).** `POST <prefix>/chat/v1/direct` `{userUuid}` with an
   `Idempotency-Key` answers `{conversation}`: `201` when this request created it, `200` when it existed. A malformed or
   unknown uuid, oneself, a refused person and a person outside the context answer one audited `404`, checked before
   anything is written. No message is sent and nobody is notified. `ChatClientApiWriteEvent::OPEN_DIRECT` audits it.
-- **`ChatContextDirectoryInterface`** (optional host port): the people of a client API context. In a request with a context
-  it is the only source of people; without it both routes answer `404` there (fail closed).
+- **Off until the host says so.** `client_api.contacts` offers both on a host without a context policy (off by default). With a
+  context policy the opt-in is the new optional port **`ChatContextDirectoryInterface`**, the only source of people in a context.
+  Off, both routes answer `404`.
 - `me.features.contacts`, `me.features.openDirect` and `me.limits.contactsMax` (30).
 
 ### Changed
@@ -396,6 +399,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **Client API `GET conversations`** leaves out direct conversations without a message, for both people, until the first
   message (the web dock already hides them). Pages, cursors and `unreadTotal` count without them. The web API and
   `ChatQueryInterface` answers are unchanged.
+- **Client API `conversation.subtitle`** of a direct conversation is `""` until its first message; it was the other person's
+  e-mail. From the first message on it is unchanged.
 
 ## [2.27.0] - 2026-12-20
 

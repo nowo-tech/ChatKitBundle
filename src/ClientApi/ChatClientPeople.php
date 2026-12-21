@@ -27,8 +27,8 @@ use function preg_replace;
 
 /**
  * 2.28 (client API v1): whom the caller may find and write to in the request's context. Without a context: the host's
- * directory, as on the web. In a context: only what the host's ChatContextDirectoryInterface answers; without that port
- * nobody is offered (fail closed). Stateless (FrankenPHP worker mode, kernel reset false).
+ * directory, as on the web, once `client_api.contacts` is on. In a context: only what the host's
+ * ChatContextDirectoryInterface answers; without that port nobody is offered (fail closed). Stateless (FrankenPHP worker mode, kernel reset false).
  *
  * @internal
  */
@@ -47,7 +47,7 @@ final readonly class ChatClientPeople
     private const string PUBLIC_ID = '/^[^\s\p{C}\p{Z}]{1,190}$/Du';
 
     /** Characters that show nothing: a name padded with them looks like the plain one. */
-    private const string INVISIBLE = '/[\p{C}\x{034F}\x{115F}\x{1160}\x{3164}\x{FFA0}]+/u';
+    private const string INVISIBLE = '/[\p{C}\x{034F}\x{115F}\x{1160}\x{2800}\x{3164}\x{FFA0}]+/u';
 
     private ChatClientVisibility $visibility;
 
@@ -59,6 +59,7 @@ final readonly class ChatClientPeople
      * @param ChatConversationRepository $conversations The existing direct conversations
      * @param ChatPresenter $presenter Profile pictures
      * @param ChatContextDirectoryInterface|null $contextDirectory The host's people per context; null: none in a context
+     * @param bool $enabled Whether the host offers people at all (`client_api.contacts`; by default only with a context policy)
      */
     public function __construct(
         private ChatDirectoryInterface $directory,
@@ -68,6 +69,7 @@ final readonly class ChatClientPeople
         private ChatConversationRepository $conversations,
         private ChatPresenter $presenter,
         private ?ChatContextDirectoryInterface $contextDirectory = null,
+        private bool $enabled = false,
     ) {
         $this->visibility = new ChatClientVisibility($voter, $access, $guard);
     }
@@ -77,11 +79,11 @@ final readonly class ChatClientPeople
      *
      * @param string|null $contextKey The request's context
      *
-     * @return bool False in a context while the host has no ChatContextDirectoryInterface
+     * @return bool False while `client_api.contacts` is off, and in a context while the host has no ChatContextDirectoryInterface
      */
     public function offered(?string $contextKey): bool
     {
-        return $contextKey === null || $this->contextDirectory instanceof ChatContextDirectoryInterface;
+        return $this->enabled && ($contextKey === null || $this->contextDirectory instanceof ChatContextDirectoryInterface);
     }
 
     /**
@@ -95,7 +97,11 @@ final readonly class ChatClientPeople
      */
     public function search(ChatClientCall $call, ?string $query, int $limit): array
     {
-        $user       = $call->principal->user;
+        $user = $call->principal->user;
+        // The caller's own reachability, once per search and not once per candidate.
+        if (!$this->access->isReachable($user)) {
+            return ['contacts' => [], 'truncated' => false];
+        }
         $asked      = self::CANDIDATES + 1;
         $candidates = array_slice($this->candidates($user, $call->contextKey, $query, $asked), 0, $asked);
         // More candidates than read: somebody further down may match too.
@@ -104,7 +110,7 @@ final readonly class ChatClientPeople
         foreach ($candidates as $contact) {
             $uuid = $contact->user->getChatPublicId();
             // The same person twice (two groups) is one row, never a "shared name".
-            if (isset($people[$uuid]) || !$this->access->canOpenDirect($user, $contact->user)) {
+            if (isset($people[$uuid]) || !$this->access->canOpenDirectFrom($user, $contact->user)) {
                 continue;
             }
             if (count($people) === $limit) {
@@ -189,8 +195,9 @@ final readonly class ChatClientPeople
     }
 
     /**
-     * The direct conversations with these people the caller may see in the request's context (one query, one directory
-     * call for the peers).
+     * The direct conversations with these people that hold a message and the caller may see in the request's context (one
+     * query, one directory call for the peers). An empty one is left out for both people, its opener included: listing
+     * people never tells that somebody opened a conversation.
      *
      * @param array<array-key, ChatContact> $people public id => contact
      *

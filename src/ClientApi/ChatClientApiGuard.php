@@ -75,6 +75,9 @@ use const FILTER_VALIDATE_IP;
  * 2.11: notification previews spend the person's preview budget (`previews_per_person_per_minute`) and the desktop
  * heartbeat the token's heartbeat budget (`presence_per_token_per_minute`) instead of the read budget at step 6; a
  * heartbeat `false` spends neither (it must always apply). Every refusal body carries `request_id`.
+ *
+ * 2.28: a search of people spends the person's contacts budget (`contacts_per_person_per_minute`) instead of the read
+ * budget: each one asks the host's access policy about up to 101 people.
  */
 final readonly class ChatClientApiGuard
 {
@@ -112,6 +115,9 @@ final readonly class ChatClientApiGuard
      */
     public const string BUDGET_PRESENCE_OFF = 'presence_off';
 
+    /** 2.28: a search of people: the person's contacts budget instead of the read budget. */
+    public const string BUDGET_CONTACTS = 'contacts';
+
     /**
      * @param ChatAccess $access Reachability of the token's person
      * @param RateLimiterFactoryInterface $ipLimiter Per-IP budget of the client API
@@ -130,6 +136,7 @@ final readonly class ChatClientApiGuard
      * @param RateLimiterFactoryInterface|null $sendLimiter 2.5: the person's send budget (shared with the web UI)
      * @param RateLimiterFactoryInterface|null $previewLimiter 2.11: the person's notification preview budget; null: none
      * @param RateLimiterFactoryInterface|null $presenceLimiter 2.11: the token's desktop heartbeat budget; null: none
+     * @param RateLimiterFactoryInterface|null $contactsLimiter 2.28: the person's budget of people searches; null: none
      */
     public function __construct(
         private ChatAccess $access,
@@ -148,6 +155,7 @@ final readonly class ChatClientApiGuard
         private ?RateLimiterFactoryInterface $sendLimiter = null,
         private ?RateLimiterFactoryInterface $previewLimiter = null,
         private ?RateLimiterFactoryInterface $presenceLimiter = null,
+        private ?RateLimiterFactoryInterface $contactsLimiter = null,
     ) {
     }
 
@@ -271,7 +279,7 @@ final readonly class ChatClientApiGuard
             $this->consume($this->writeLimiter, 'nowo_chat_client_write_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);
         }
         $person = $principal->user->getChatPublicId();
-        if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF], true)) {
+        if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF, self::BUDGET_CONTACTS], true)) {
             // 2.11: budgets of their own, outside the person's read budget (a heartbeat `false` spends none).
             $this->ownBudget($budget, $principal, $ipPrefix);
         } elseif ($budget === self::BUDGET_READ) {
@@ -487,6 +495,9 @@ final readonly class ChatClientApiGuard
     {
         if ($budget === self::BUDGET_PREVIEW && $this->previewLimiter instanceof RateLimiterFactoryInterface) {
             $this->consume($this->previewLimiter, 'nowo_chat_preview_' . $principal->user->getChatPublicId(), $principal, $ipPrefix);
+        }
+        if ($budget === self::BUDGET_CONTACTS && $this->contactsLimiter instanceof RateLimiterFactoryInterface) {
+            $this->consume($this->contactsLimiter, 'nowo_chat_client_contacts_' . $principal->user->getChatPublicId(), $principal, $ipPrefix);
         }
         if ($budget === self::BUDGET_PRESENCE && $this->presenceLimiter instanceof RateLimiterFactoryInterface) {
             $this->consume($this->presenceLimiter, 'nowo_chat_client_presence_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);

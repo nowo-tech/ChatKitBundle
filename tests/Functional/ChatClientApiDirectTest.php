@@ -62,7 +62,7 @@ final class ChatClientApiDirectTest extends DatabaseTestCase
     protected function chatKitConfig(): array
     {
         return self::clientApiConfig([
-            'client_api' => ['writes' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
+            'client_api' => ['writes' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000, 'contacts_per_person_per_minute' => 100_000]],
             'push'       => true,
         ]);
     }
@@ -143,6 +143,8 @@ final class ChatClientApiDirectTest extends DatabaseTestCase
         $empty = $this->dm($this->ana, $this->bea);
         self::assertSame([$this->luis->getChatPublicId()], array_column($this->ok('GET', self::API . '/contacts', 'ana', 'org:acme')['contacts'], 'uuid'));
         self::assertSame([], $this->ok('GET', self::API . '/contacts?q=Bea', 'ana', 'org:acme')['contacts']);
+        // Empty: no uuid, where the port returns her too.
+        self::assertSame([null, null], array_column($this->ok('GET', self::API . '/contacts', 'ana')['contacts'], 'conversationUuid'));
         // With a message neither.
         $this->get(ChatService::class)->send($this->bea, $empty, 'Hi');
         self::assertSame([$this->luis->getChatPublicId()], array_column($this->ok('GET', self::API . '/contacts', 'ana-acme', null)['contacts'], 'uuid'));
@@ -203,15 +205,48 @@ final class ChatClientApiDirectTest extends DatabaseTestCase
         // Closed by the opener: still not listed.
         self::assertSame(200, $this->call('POST', self::API . '/conversations/' . $uuid . '/close', 'ana')->getStatusCode());
         self::assertSame([], $this->ok('GET', self::API . '/conversations?closed=1', 'ana')['conversations']);
-        // The opener finds it again, and reads it.
-        self::assertSame([$uuid], array_column($this->ok('GET', self::API . '/contacts?q=Luis', 'ana')['contacts'], 'conversationUuid'));
+        // Audit ZOA-L1: no contact row names it, to the other person or to the opener. She gets back to it with POST direct.
+        foreach (['ana' => 'Luis', 'luis' => 'Ana'] as $token => $name) {
+            self::assertSame([null], array_column($this->ok('GET', self::API . '/contacts?q=' . $name, $token)['contacts'], 'conversationUuid'));
+        }
+        self::assertSame([200, $uuid], $this->opened($this->open('ana', $this->luis, 'k-again')));
         self::assertSame([], $this->ok('GET', self::API . '/conversations/' . $uuid . '/messages', 'ana')['messages']);
 
         $sent = $this->call('POST', self::API . '/conversations/' . $uuid . '/messages', 'ana', 'personal', '{"text":"Hello"}', ['Idempotency-Key' => 's-1']);
         self::assertSame(201, $sent->getStatusCode(), (string) $sent->getContent());
+        foreach (['ana' => 'Luis', 'luis' => 'Ana'] as $token => $name) {
+            self::assertSame([$uuid], array_column($this->ok('GET', self::API . '/contacts?q=' . $name, $token)['contacts'], 'conversationUuid'));
+        }
         $list = $this->ok('GET', self::API . '/conversations', 'luis');
         self::assertSame([[$uuid], 1], [array_column($list['conversations'], 'uuid'), $list['unreadTotal']]);
         self::assertSame([$uuid, $older->getUuid()], array_column($this->ok('GET', self::API . '/conversations', 'ana')['conversations'], 'uuid'));
+    }
+
+    /**
+     * Audit ZOA-M1: opening a conversation tells no address. `subtitle` is empty until the first message, on every route
+     * that answers the conversation.
+     */
+    public function testAnEmptyConversationTellsNoEmail(): void
+    {
+        $eva = new TestUser('Eva', 'eva@example.test');
+        $this->em->persist($eva);
+        $this->em->flush();
+        $this->people()->members['personal'][] = $eva->getChatPublicId();
+
+        self::assertSame([null], array_column($this->ok('GET', self::API . '/contacts?q=Eva', 'ana')['contacts'], 'email'));
+        $created = $this->open('ana', $eva, 'k-1');
+        $uuid    = self::decode($created)['conversation']['uuid'];
+        $answers = [$created, $this->open('ana', $eva, 'k-1'), $this->open('ana', $eva, 'k-2'), $this->call('GET', self::API . '/conversations/' . $uuid, 'ana')];
+        self::assertSame([201, 201, 200, 200], array_map(static fn (Response $answer): int => $answer->getStatusCode(), $answers));
+        foreach ($answers as $answer) {
+            self::assertSame(['Eva', ''], [self::decode($answer)['conversation']['title'], self::decode($answer)['conversation']['subtitle']]);
+            self::assertStringNotContainsString('example.test', (string) $answer->getContent());
+        }
+
+        // From the first message on: as before 2.28.
+        self::assertSame(201, $this->call('POST', self::API . '/conversations/' . $uuid . '/messages', 'ana', 'personal', '{"text":"Hello"}', ['Idempotency-Key' => 's-1'])->getStatusCode());
+        self::assertSame('eva@example.test', $this->ok('GET', self::API . '/conversations/' . $uuid, 'ana')['conversation']['subtitle']);
+        self::assertSame(['eva@example.test'], array_column($this->ok('GET', self::API . '/conversations', 'ana')['conversations'], 'subtitle'));
     }
 
     public function testEveryRefusedPersonIsTheSameAuditedNotFoundWithoutATrace(): void
