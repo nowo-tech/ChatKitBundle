@@ -80,7 +80,7 @@ final class ChatReferences implements ResetInterface
     private const string FENCE_MARK = "\u{F8FF}";
 
     /**
-     * 2.29: placeholder (`mark index mark`) of a provider's generic card line while the Markdown markers are removed, so
+     * 2.29: placeholder (mark, index, space, mark) of a provider's generic card line while the Markdown markers are removed, so
      * the line itself is never read as Markdown. A noncharacter; plainText() first takes out the ones typed in a message or
      * held by a title, so every placeholder is its own (audit ZOC-L1).
      */
@@ -550,7 +550,8 @@ final class ChatReferences implements ResetInterface
                     if ($line !== null) {
                         $lines[] = $line;
 
-                        return self::LINE_MARK . (count($lines) - 1) . self::LINE_MARK;
+                        // The space keeps the placeholder out of a link address, which the plain text drops (audit ZOC-v-L1).
+                        return self::LINE_MARK . (count($lines) - 1) . ' ' . self::LINE_MARK;
                     }
 
                     return $this->translator->trans('chat.card_secret', [], self::DOMAIN, $locale);
@@ -562,7 +563,7 @@ final class ChatReferences implements ResetInterface
         if ($lines === []) {
             return $markdown->plainText($body, $maxLength);
         }
-        $text = (string) preg_replace_callback('/' . self::LINE_MARK . '(\d{1,4})' . self::LINE_MARK . '/u', static fn (array $match): string => $lines[(int) $match[1]] ?? '', $markdown->plainText($body, PHP_INT_MAX));
+        $text = (string) preg_replace_callback('/' . self::LINE_MARK . '(\d{1,4}) ' . self::LINE_MARK . '/u', static fn (array $match): string => $lines[(int) $match[1]] ?? '', $markdown->plainText($body, PHP_INT_MAX));
 
         return ChatMarkdownRenderer::cut($text, $maxLength);
     }

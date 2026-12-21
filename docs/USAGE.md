@@ -1783,6 +1783,7 @@ final class IssueAlertCards implements ChatCardPreviewLineInterface   // extends
   current one, as in Symfony's translator.
 - **Plain text.** Never read as Markdown or HTML; one line, at most 80 characters. *Reply* and *Quote* put a line that holds
   Markdown or an address in the message as inline code, so it reads as written and is no link (a backtick in it becomes `'`).
+  An unpaired backtick typed before the card on the same row can still make the line render as Markdown there.
   An empty or blank line, or an exception (logged by class name), falls back to "🔑 Shared a secret".
 - A type with `isSecret(): false` keeps `#Title`, and its line is not asked. A reader who may not see the card still reads
   "Content not visible".

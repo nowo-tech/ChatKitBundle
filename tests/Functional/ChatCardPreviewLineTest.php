@@ -45,6 +45,7 @@ use function assert;
 use function implode;
 use function json_decode;
 use function json_encode;
+use function sprintf;
 use function str_repeat;
 
 use const JSON_THROW_ON_ERROR;
@@ -213,6 +214,36 @@ final class ChatCardPreviewLineTest extends DatabaseTestCase
         $this->send($mark . '5#[…](alert:a1)');
         self::assertSame('5🚨 Issue alert', $this->push($this->eva));
         self::assertSame('5🚨 Issue alert', $this->webPreview($this->eva));
+    }
+
+    public function testACardInsideALinkAddressKeepsItsLine(): void
+    {
+        $texts = $this->get(ChatReferences::class);
+        $plain = fn (string $body, int $max = PHP_INT_MAX): string => $texts->plainText(new ChatMarkdownRenderer(), $body, $this->ana, $max, 'en', $this->channel);
+        $card  = '#[…](alert:a1)';
+        $line  = '🚨 Issue alert';
+
+        // Audit ZOC-v-L1: the thread draws the card and no link, so the address is text here too.
+        foreach (['[click](https://x.example/%s)', '[click](mailto:a@x.example%s)', '!link[click](https://x.example/%s)'] as $link) {
+            self::assertSame('look ' . sprintf($link, $line), $plain('look ' . sprintf($link, $card)));
+            self::assertSame(sprintf($link, $line . $line), $plain(sprintf($link, $card . $card)), 'two cards');
+            self::assertSame(sprintf($link, $line . '/end'), $plain(sprintf($link, $card . '/end')), 'before the end');
+        }
+        self::assertSame('[click](https://' . $line . 'x.example)', $plain('[click](https://' . $card . 'x.example)'), 'at the start');
+        self::assertSame('[click](' . $line . 'https://x.example)', $plain('[click](' . $card . 'https://x.example)'), 'before the scheme');
+        self::assertSame($line . ' click', $plain($card . ' [click](https://x.example/)'), 'a link next to a card is still its text');
+
+        // Cut at every length: a prefix of the whole text, never a piece of a placeholder.
+        $body = '[click](https://x.example/' . $card . $card . ')';
+        $full = $plain($body);
+        for ($max = 2; $max < mb_strlen($full); ++$max) {
+            self::assertSame(rtrim(mb_substr($full, 0, $max - 1)) . '…', $plain($body, $max));
+        }
+
+        // The list and the push of another person.
+        $this->send('look ' . sprintf('[click](https://x.example/%s)', $card));
+        self::assertSame('look [click](https://x.example/' . $line . ')', $this->push($this->eva));
+        self::assertSame('look [click](https://x.example/' . $line . ')', $this->webPreview($this->eva));
     }
 
     public function testAnEmptyOrFailingLineFallsBackToTheSecretLine(): void

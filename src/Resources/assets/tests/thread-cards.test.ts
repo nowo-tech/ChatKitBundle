@@ -348,6 +348,16 @@ describe('ThreadView cards and slots (2.6)', () => {
     expect(cut.endsWith('> `*bold* [link…`\n\n')).toBe(true);
     expect((await quoted(line, `<p>${'a'.repeat(190)}</p>`)).reply.endsWith('a `*bold*…`\n\n')).toBe(true);
     expect(`${cut}${texts.reply}${texts.quote}`).not.toMatch(/[\uE000\uE001]/);
+    // Audit ZOC-v-I1: the mark characters in a title, an image, an address or the line itself garble nothing.
+    const icon = '\uE000';
+    const end = '\uE001';
+    const title = `<p><span class="nowo-chat-ref"><span class="nowo-chat-ref__title">${icon}Deploy</span></span> <img alt="${end}pic"> <a href="https://a.example/${icon}">x${end}</a></p>`;
+    const garbled = await quoted(`${icon}*a*${end} _b_`, title);
+    expect(garbled.reply).toBe('> Bot: Deploy pic x (https://a.example/) `*a* _b_`\n\n');
+    expect(garbled.quote.endsWith('> Deploy pic x (https://a.example/)\n> `*a* _b_`\n\n')).toBe(true);
+    // Copy text has no marks, so it keeps the characters as shown.
+    expect(garbled.copy).toContain(`${icon}Deploy`);
+    expect(garbled.copy.endsWith(`${icon}*a*${end} _b_`)).toBe(true);
   });
 
   it('asks the host before a thread reply and an edit (audit ZCI-L4)', async () => {

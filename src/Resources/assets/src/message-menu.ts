@@ -97,7 +97,7 @@ export function cardText(card: Element, secretLine: string = SECRET_CARD_FALLBAC
   return `#${card.querySelector('.nowo-chat-ref__title')?.textContent ?? ''}`;
 }
 
-/** 2.29 (audit ZOC-L2): start and end of a card line in a text to quote: private-use characters, which no message can hold. */
+/** 2.29 (audit ZOC-L2): start and end of a card line in a text to quote: private-use characters; plainText() removes any other. */
 const LINE_START = '\uE000';
 const LINE_END = '\uE001';
 
@@ -136,9 +136,11 @@ export function plainText(root: Element, secretLine: string = SECRET_CARD_FALLBA
     lines.push(line.replace(/[ \t]+/g, ' ').trim());
     line = '';
   };
+  // Audit ZOC-v-I1: a reference title or the host's line may hold the mark characters (an icon font).
+  const unmarked = (text: string | null): string => (marked ? (text ?? '').replace(/[\uE000\uE001]/g, '') : text ?? '');
   const walk = (node: Node, quote: number): void => {
     if (node.nodeType === Node.TEXT_NODE) {
-      line += node.textContent ?? '';
+      line += unmarked(node.textContent);
       return;
     }
     if (!(node instanceof Element) || node.matches('[hidden], [aria-hidden="true"], script, style, template')) {
@@ -150,12 +152,12 @@ export function plainText(root: Element, secretLine: string = SECRET_CARD_FALLBA
       return;
     }
     if (node.tagName === 'IMG') {
-      line += node.getAttribute('alt') ?? '';
+      line += unmarked(node.getAttribute('alt'));
       return;
     }
     // 2.6 (audit ZCI-M2): a typed card reads as the generic secret line, or `#Title` (never its facts or actions).
     if (node.classList.contains('nowo-chat-card')) {
-      const text = cardText(node, secretLine);
+      const text = unmarked(cardText(node, secretLine));
       line += marked && node.getAttribute('data-card-secret') !== '0' ? `${LINE_START}${text}${LINE_END}` : text;
       return;
     }
@@ -170,7 +172,7 @@ export function plainText(root: Element, secretLine: string = SECRET_CARD_FALLBA
     const before = line.length;
     node.childNodes.forEach((child) => walk(child, depth));
     if (node.tagName === 'A') {
-      const href = node.getAttribute('href') ?? '';
+      const href = unmarked(node.getAttribute('href'));
       const shown = line.slice(before).trim();
       if (/^(?:https?:|mailto:)/i.test(href) && shown !== href && shown !== href.replace(/^mailto:/i, '')) {
         line += ` (${href})`;
