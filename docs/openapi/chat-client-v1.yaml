@@ -1,13 +1,13 @@
-# ChatKitBundle client API v1 (2.4; 2.5 writes; 2.6 typed cards; 2.7 attachments; 2.13 mute, members, references, mentions; 2.28 contacts and direct). Kept in step with the routes by ChatClientApiOpenApiTest. See docs/API.md.
+# ChatKitBundle client API v1 (2.4; 2.5 writes; 2.6 typed cards; 2.7 attachments; 2.13 mute, members, references, mentions; 2.28 contacts and direct; 2.30 card actions and read markers). Kept in step with the routes by ChatClientApiOpenApiTest. See docs/API.md.
 openapi: 3.1.0
 info:
   title: ChatKitBundle client API
-  version: 1.8.0
+  version: 1.9.0
   description: >-
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -448,6 +448,181 @@ paths:
         '404': { $ref: '#/components/responses/Error' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/unread:
+    post:
+      operationId: markUnread
+      summary: 2.30 — "Mark unread from here" (scope chat:read, as /read; me.features.markUnread)
+      description: >-
+        Moves the caller's read cursor to just before the message, as the web UI; the receipts other people see do not
+        move. Not the caller's own message, not an imported one, a conversation the caller may read in the request's
+        context; anything else (and message_menu.mark_unread off) answers the audited 404. The participant row is locked:
+        two devices never lose an update.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, readUpTo]
+                properties:
+                  ok: { type: boolean, const: true }
+                  readUpTo: { type: [integer, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/thread/read:
+    post:
+      operationId: threadRead
+      summary: 2.30 — moves the caller's read cursor of the message's thread (scope chat:read; me.features.threadRead)
+      description: >-
+        A reply's uuid names its root's thread. Never moved back, never past the newest reply. 404 while threads are off
+        and for a thread the caller may not read in the request's context.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [messageId]
+              properties:
+                messageId: { type: integer, minimum: 1, description: The newest reply read. }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, readUpTo]
+                properties:
+                  ok: { type: boolean, const: true }
+                  readUpTo: { type: [integer, 'null'], description: The thread cursor after the call. }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}:
+    get:
+      operationId: card
+      summary: 2.30 — one card of the message as the caller sees it now (scope chat:read; me.features.cards)
+      description: >-
+        The card's reference token exactly as the message body holds it for the caller, rendered now in the request's
+        context (the neutral placeholder when the caller may not see it). Fetch it after a message_updated hint or before
+        acting. A card the message does not hold (outside code), a deleted message, a bot or system line: 404.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/CardType'
+        - $ref: '#/components/parameters/CardId'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema: { type: object, required: [card], properties: { card: { $ref: '#/components/schemas/Token' } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}/actions/{action}/options:
+    get:
+      operationId: cardActionOptions
+      summary: 2.30 — the options of a select action for the caller (scope chat:read; me.features.cardActions)
+      description: >-
+        The checks of a run. 404 while me.features.cardActions is false for this token. At most 100 options; truncated
+        is true when the host offered more.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/CardType'
+        - $ref: '#/components/parameters/CardId'
+        - $ref: '#/components/parameters/CardAction'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [options, truncated]
+                properties:
+                  options:
+                    type: array
+                    maxItems: 100
+                    items:
+                      type: object
+                      required: [value, label]
+                      properties:
+                        value: { type: string, maxLength: 64 }
+                        label: { type: string, maxLength: 80 }
+                  truncated: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CardActionError' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}/actions/{action}:
+    post:
+      operationId: cardAction
+      summary: 2.30 — runs a post or select action of a typed card (chat:write; Idempotency-Key required; me.features.cardActions)
+      description: >-
+        The web dock's rule: the card must offer the action of that kind to the caller now and the host's handler must
+        allow it (ChatCardScope carries the request's context and api true). An empty body or {} runs a post; {value}
+        a select (one of the options, byte for byte). The same key again answers replayed true without a second run.
+        404 while client_api.card_actions or writes are off; 403 insufficient_scope without chat:write. The answer
+        carries the card as it is now, on a replay too; a 403 or 422 refusal carries it as well, a 404 never.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/CardType'
+        - $ref: '#/components/parameters/CardId'
+        - $ref: '#/components/parameters/CardAction'
+        - { $ref: '#/components/parameters/IdempotencyKey' }
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                value: { type: [string, 'null'], description: The chosen option of a select; absent or null for a post. }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [ok, notice, replayed, card]
+                properties:
+                  ok: { type: boolean, const: true }
+                  notice: { type: string, description: The host's short notice; empty on a replay. }
+                  replayed: { type: boolean }
+                  card: { oneOf: [{ $ref: '#/components/schemas/Token' }, { type: 'null' }], description: 'The card now; null when the message no longer holds it.' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/CardActionError' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/CardActionError' }
         '429': { $ref: '#/components/responses/RateLimited' }
   /conversations/{uuid}/mute:
     post:
@@ -1434,6 +1609,21 @@ components:
       in: path
       required: true
       schema: { type: string, format: uuid }
+    CardType:
+      name: type
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
+    CardId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+    CardAction:
+      name: action
+      in: path
+      required: true
+      schema: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
     IdempotencyKey:
       name: Idempotency-Key
       in: header
@@ -1456,6 +1646,20 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    CardActionError:
+      description: >-
+        2.30: card_action_forbidden (403: the card does not offer the action to the caller now, or the host refused it),
+        card_action_invalid_value (422: not one of the options, or a value for a post), card_action_failed (422: the
+        host's handler failed; the key is released), idempotency_mismatch (422). The body carries `card`, the card as it
+        is now (a Token, or null when the message no longer holds it), so an old card corrects itself.
+      content:
+        application/json:
+          schema:
+            allOf:
+              - { $ref: '#/components/schemas/Error' }
+              - type: object
+                properties:
+                  card: { oneOf: [{ $ref: '#/components/schemas/Token' }, { type: 'null' }] }
     WriteError:
       description: >-
         2.5 write refusals (422): unsupported_field (a body field other than text, e.g. 2.6 cards on a 2.5 server),
@@ -1676,6 +1880,9 @@ components:
             channelExplore: { type: boolean, description: '2.21: GET /channels (Explore) and POST /channels/{channel}/join are offered (same value as channelManagement).' }
             contacts: { type: boolean, description: '2.28: GET /contacts is offered in the context of the request.' }
             openDirect: { type: boolean, description: '2.28: POST /direct is offered in the context of the request to this token (writes on and chat:write).' }
+            cardActions: { type: boolean, description: '2.30: card actions are offered to this token (client_api.card_actions, a host handler, writes on and chat:write). false: no card lists a post or select action and the action routes answer 404 (or 403 insufficient_scope).' }
+            markUnread: { type: boolean, description: '2.30: POST …/messages/{messageUuid}/unread is offered (message_menu.mark_unread).' }
+            threadRead: { type: boolean, description: '2.30: POST …/messages/{messageUuid}/thread/read is offered (threads on).' }
         limits:
           type: object
           properties:
@@ -1847,7 +2054,7 @@ components:
               kind:
                 type: string
                 enum: [open, request_access, host, post, select]
-                description: '2.16: `post` and `select` run through the web dock''s card action route (no URL; a native client shows them as read-only).'
+                description: '2.16: `post` and `select` run through the card action route (no URL). 2.30: listed only while me.features.cardActions is true; a client runs them with POST …/cards/{type}/{id}/actions/{action}.'
               url: { type: string, description: A same-origin path of the host (a web page); empty for `post` and `select`. }
               dialog: { type: boolean }
     Written:

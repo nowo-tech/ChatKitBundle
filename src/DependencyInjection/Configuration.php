@@ -932,6 +932,10 @@ final class Configuration implements ConfigurationInterface
                     ->values([null, true, false])
                     ->defaultNull()
                 ->end()
+                ->booleanNode('card_actions')
+                    ->info('2.30: the card action routes of the client API (run a post or select action of a typed card, the options of a select). Off by default: turn it on once every ChatCardActionHandlerInterface works without the web session (ChatCardScope::$api is true and $contextKey names the request\'s context). Off, or without client_api.writes, or for a token without chat:write: they answer 404, me.features.cardActions is false and the client API lists no post or select action.')
+                    ->defaultFalse()
+                ->end()
                 ->scalarNode('prefix')
                     ->info('Path the API is mounted under (the API answers at <prefix>/chat/v1). Exposed as %nowo_chat_kit.client_api.v1_path_prefix% for security.yaml.')
                     ->defaultValue('/api')
@@ -980,6 +984,10 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['contacts'] === true && $config['principal_resolver'] === null)
                 ->thenInvalid('client_api.contacts needs client_api.principal_resolver (the API is off without it).')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['card_actions'] === true && $config['principal_resolver'] === null)
+                ->thenInvalid('client_api.card_actions needs client_api.principal_resolver (the API is off without it).')
             ->end();
 
         return $node;

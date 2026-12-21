@@ -37,6 +37,12 @@ final class TestAlertStore
     /** @var array<string, list<string>> 2.18: action keys isAllowed() refuses for one reader (public id => keys) */
     public array $refusedFor = [];
 
+    /** @var list<array{viewer: string, conversation: string, kind: string, channel: string|null, context: string|null, api: bool}> 2.30: the scope of every handle() call */
+    public array $scopes = [];
+
+    /** 2.30: handle() asks isAllowed() again and refuses (throws) when it says no, as a host handler that checks twice. */
+    public bool $recheck = false;
+
     /** handle() throws. */
     public bool $fail = false;
 

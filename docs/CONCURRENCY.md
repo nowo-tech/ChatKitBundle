@@ -95,6 +95,14 @@ set each other's cursor back and unread counters stay exact (`testClientApiUnrea
 with two worker processes on MySQL 8.4, MariaDB 11.4 and PostgreSQL 16 in CI. A lock conflict answers `409`
 `CONFLICT_001`: nothing was written, retry with the same key.
 
+2.30 client API markers: `POST …/messages/{messageUuid}/unread` runs `ChatMessageActions::markUnreadFrom()` (the
+participant row read again under `PESSIMISTIC_WRITE`) and `POST …/thread/read` runs `ChatThreads::markRead()` (one guarded
+`UPDATE … WHERE last_read_reply_id < :reply`), the dock's own writes. Two devices at once never lose an update and never move
+a thread cursor back (`testClientApiMarkUnreadAgainstReadsOnTwoDevices`, `testClientApiThreadReadOnTwoDevices`, two worker
+processes on MySQL 8.4, MariaDB 11.4 and PostgreSQL 16 in CI). A client card action claims its `Idempotency-Key` (scoped to
+the token and the conversation) in ChatKit's unit of work before the host's handler runs, as the dock's: a retry racing its
+first attempt waits on the key and answers `replayed: true` without a second run.
+
 2.28 client API `POST direct`: the `Idempotency-Key` is claimed and the conversation found or created in one unit of work.
 The unique `direct_key` lets one of two racing requests create the pair's conversation (`201`); the other's unit is rolled
 back whole, its claim too, and runs again on the winner's row (`200`). A retry racing its first attempt waits on the key and

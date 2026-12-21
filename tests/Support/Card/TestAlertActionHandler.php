@@ -48,6 +48,10 @@ final class TestAlertActionHandler implements ChatCardActionHandlerInterface
         if ($this->store->fail) {
             throw new RuntimeException('tracker down for ' . $id);
         }
+        $this->store->scopes[] = ['viewer' => $scope->viewerPublicId, 'conversation' => $scope->conversationUuid, 'kind' => $scope->conversationKind, 'channel' => $scope->channelKey, 'context' => $scope->contextKey, 'api' => $scope->api];
+        if ($this->store->recheck && !$this->isAllowed($scope, $id, $action)) {
+            throw new RuntimeException('not allowed on a second look');
+        }
         $this->store->runs[] = [$id, $action, $value];
         if ($action === 'resolve') {
             $this->store->status[$id] = 'resolved';

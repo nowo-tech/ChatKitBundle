@@ -95,6 +95,19 @@ final readonly class ChatMessageTokens
     }
 
     /**
+     * 2.30: the token of one card or reference as a message body holds it for the reader: `$reference` rendered for
+     * them, or the neutral placeholder when they may not see it (null).
+     *
+     * @param ChatReference|null $reference The card as the reader sees it now; null when hidden
+     *
+     * @return array<string, mixed> The `reference` token
+     */
+    public function card(?ChatReference $reference): array
+    {
+        return $this->reference($reference);
+    }
+
+    /**
      * A plain text as one paragraph (bot and system lines, already translated).
      *
      * @param string $text The text

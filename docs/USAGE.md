@@ -1502,6 +1502,24 @@ Since 2.28 clients can search the people one may write to (`GET contacts`) and o
 (`POST direct`). Both are off until you set `client_api.contacts: true` or, with a context policy, alias
 [`ChatContextDirectoryInterface`](#chatcontextdirectoryinterface-optional-228).
 
+Since 2.30 clients can read one card's current state, mark a conversation unread from a message and mark a thread as
+read with no setting (the dock's own rules and services). Running a card's `post` / `select` action needs
+`client_api.card_actions: true`, which is **off by default**: check your `ChatCardActionHandlerInterface` handlers
+first. Through the client API they receive the same `ChatCardScope` as from the dock, plus `$api = true` and
+`$contextKey` (the request's context); there is no web session and no organization open in it, so a handler must decide
+from the scope alone. A handler that checks the permission again in `handle()` keeps working. Until the switch is on (and
+for tokens without `chat:write`, or with `client_api.writes` off) the client API lists no `post` / `select` action on any
+card. See [API.md, "Card actions and read markers"](API.md#card-actions-and-read-markers-230).
+
+```yaml
+nowo_chat_kit:
+    profiles:
+        default:
+            client_api:
+                writes: true
+                card_actions: true # 2.30, after checking your card action handlers
+```
+
 ## Events
 
 | Event | When | Typical use |

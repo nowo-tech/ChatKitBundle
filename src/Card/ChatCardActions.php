@@ -122,9 +122,40 @@ final class ChatCardActions
      */
     public function options(ChatUserInterface $user, ChatMessage $message, string $type, string $id, string $action, ?string $contextKey = null, bool $api = false): array
     {
-        [$handler, $scope] = $this->check($user, $message, $type, $id, $action, ChatCardActionKind::Select, $contextKey, $api);
+        return $this->selectOptions($user, $message, $type, $id, $action, $contextKey, $api)['options'];
+    }
 
-        return $this->optionsOf($handler, $scope, $id, $action);
+    /**
+     * 2.30 (client API): options() and whether the handler offered more than MAX_OPTIONS distinct values.
+     *
+     * @param ChatUserInterface $user The person
+     * @param ChatMessage $message A message of a conversation the person may read
+     * @param string $type The card type
+     * @param string $id The card id
+     * @param string $action The action key
+     * @param string|null $contextKey The client API context (null on the web)
+     * @param bool $api Whether the request comes through the client API
+     *
+     * @throws ChatCardActionRefused `not_found` or `card_action_forbidden`
+     *
+     * @return array{options: list<ChatCardActionOption>, truncated: bool}
+     */
+    public function selectOptions(ChatUserInterface $user, ChatMessage $message, string $type, string $id, string $action, ?string $contextKey = null, bool $api = false): array
+    {
+        [$handler, $scope]     = $this->check($user, $message, $type, $id, $action, ChatCardActionKind::Select, $contextKey, $api);
+        [$options, $truncated] = $this->optionsOf($handler, $scope, $id, $action);
+
+        return ['options' => $options, 'truncated' => $truncated];
+    }
+
+    /**
+     * 2.30: whether a handler runs the actions of the card type (a `post` / `select` action of another type is never run).
+     *
+     * @param string $type The card type
+     */
+    public function handles(string $type): bool
+    {
+        return isset($this->handlers()[$type]);
     }
 
     /**
@@ -156,7 +187,7 @@ final class ChatCardActions
             return ['notice' => '', 'replayed' => true];
         }
         [$handler, $scope] = $this->check($user, $message, $type, $id, $action, $kind, $contextKey, $api);
-        if ($value !== null && !$this->isOffered($this->optionsOf($handler, $scope, $id, $action), $value)) {
+        if ($value !== null && !$this->isOffered($this->optionsOf($handler, $scope, $id, $action)[0], $value)) {
             throw new ChatCardActionRefused(self::INVALID_VALUE);
         }
         $call = function () use ($handler, $scope, $id, $action, $value): ChatCardActionResult {
@@ -249,9 +280,10 @@ final class ChatCardActions
     }
 
     /**
-     * The handler's options (at most MAX_OPTIONS, the first value of a repeated one); none when it fails.
+     * The handler's options (at most MAX_OPTIONS, the first value of a repeated one) and whether a further distinct value
+     * was offered (2.30: the handler is not read past it); none when it fails.
      *
-     * @return list<ChatCardActionOption>
+     * @return array{0: list<ChatCardActionOption>, 1: bool}
      */
     private function optionsOf(ChatCardActionHandlerInterface $handler, ChatCardScope $scope, string $id, string $action): array
     {
@@ -262,18 +294,22 @@ final class ChatCardActions
                 if (!$option instanceof ChatCardActionOption) {
                     throw new UnexpectedValueException(sprintf('Expected %s, got %s.', ChatCardActionOption::class, get_debug_type($option)));
                 }
-                if (!isset($seen[$option->value]) && count($options) < self::MAX_OPTIONS) {
-                    $seen[$option->value] = true;
-                    $options[]            = $option;
+                if (isset($seen[$option->value])) {
+                    continue;
                 }
+                if (count($options) >= self::MAX_OPTIONS) {
+                    return [$options, true];
+                }
+                $seen[$option->value] = true;
+                $options[]            = $option;
             }
         } catch (Throwable $exception) {
             $this->failed($handler, $exception);
 
-            return [];
+            return [[], false];
         }
 
-        return $options;
+        return [$options, false];
     }
 
     /**

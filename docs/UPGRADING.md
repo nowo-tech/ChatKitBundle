@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.30.0](#to-2300)
 - [To 2.29.0](#to-2290)
 - [To 2.28.0](#to-2280)
 - [To 2.27.0](#to-2270)
@@ -143,6 +144,27 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.30.0
+
+From **2.29.x**. A minor release: no schema change, no migration and nothing required. Clear the cache (new routes in the
+client API import).
+
+- **Client API: card actions are off after the upgrade.** The new `client_api.card_actions` (default `false`) opens
+  `POST …/cards/{type}/{id}/actions/{action}` and `GET …/actions/{action}/options` to native clients
+  ([API.md](API.md#card-actions-and-read-markers-230)). Before turning it on, check every `ChatCardActionHandlerInterface`:
+  through the client API there is no web session and no organization open in it. The handler receives the dock's
+  `ChatCardScope` (viewer, conversation, kind, channel) with `$api = true` and `$contextKey` set to the request's context;
+  it must decide from that scope (and may check the permission again in `handle()`). Turning it on also needs
+  `client_api.writes: true`, and only tokens holding `chat:write` may act.
+- **Client API: `post` and `select` actions are listed only to tokens that may run them.** Until `me.features.cardActions`
+  is `true` for a token (the switch, a handler, writes and `chat:write`), no card in a client API answer lists a `post` or
+  `select` action; links stay. A client that showed them read-only sees fewer buttons; nothing to change on the host.
+- **Client API, no setting:** `GET …/messages/{messageUuid}/cards/{type}/{id}` (one card's current state),
+  `POST …/messages/{messageUuid}/unread` (`message_menu.mark_unread`, on by default) and
+  `POST …/messages/{messageUuid}/thread/read` (threads on). Both markers need `chat:read` only, as `POST …/read`.
+- A listener of `ChatClientApiWriteEvent` may see the new action `card_action`.
+- Code that reads `ChatApiException::$details` gets any JSON value there (`card` is an object or `null`).
 
 ## To 2.29.0
 

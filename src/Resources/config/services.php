@@ -18,6 +18,8 @@ use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
+use Nowo\ChatKitBundle\ClientApi\ChatClientCards;
+use Nowo\ChatKitBundle\ClientApi\ChatClientCardsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientChannelsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientDirectController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
@@ -188,7 +190,7 @@ return static function (ContainerConfigurator $container): void {
             '../../SearchKit',
             '../../Doctrine/{ChatKitEntityManager,ChatKitManagerRegistry,ChatKitSavepoint,PrivateEntityManagerConnection,PrivateEntityManagerDriver,PrivateEntityManagerMiddleware,PrivateManagerRepositoryFactory}.php',
             // 2.4: the client API's controller and route loader are registered below; its call and cursor are values.
-            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
+            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientCardsController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
         ]);
     // REQ-SF-004 rule 7: controllers are NOT autoconfigured. On Symfony >= 7.3 autoconfiguration tags every #[Route]
     // class with routing.controller, and the host's default `routing.controllers` import would then register the chat
@@ -251,6 +253,12 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$contactsLimiter', service('limiter.nowo_chat_client_contacts'));
     $services->get(ChatClientPeople::class)
         ->arg('$enabled', param('nowo_chat_kit.client_api.contacts'));
+    // 2.30: card actions through the client API (off by default: client_api.card_actions).
+    $services->get(ChatClientCards::class)
+        ->arg('$switch', param('nowo_chat_kit.client_api.card_actions'));
+    $services->set(ChatClientCardsController::class)
+        ->autoconfigure(false)
+        ->tag('controller.service_arguments');
     $services->load('Nowo\\ChatKitBundle\\Repository\\', '../../Repository/')
         ->tag('doctrine.repository_service');
 
