@@ -56,7 +56,7 @@ Every user action that writes runs as **one unit of work** through ChatKit's own
 | 1.24 mute / unmute (web, 2.13 client API) | one unit: the conversation row lock (`lockActivity`), then the caller's participant row claimed and changed; only the caller's row is written | idempotent target state (a retry mutes again from now) |
 | 2.12 *Remove preview* | savepoint inserts of `removed` markers for the message's links first (a racing worker then loses the key), then one statement turns every card already written into `removed` (content dropped) | idempotent |
 | 2.12 previews, shared files, link list, unfurl reads | read-only: no write unit, no lock (preview `render()` and storage `open()` outside any transaction) | — |
-| 1.36 forward | every target checked first; one unit claims the `Idempotency-Key` (savepoint insert on the unique `(user, key)`), then locks the target conversations in id order and writes the comment and the copy of each | `Idempotency-Key` (required): a replay answers the first forward |
+| 1.36 forward | every target checked first; one unit claims the `Idempotency-Key` (savepoint insert on the unique `(user, key)`), then (2.33) locks the ChatKit-owned target channel rows shared in id order and refuses one archived meanwhile, then locks the target conversations in id order, writes the comment and the copy of each, and (2.33) reads the source again under a row lock (`FOR UPDATE`, after the conversations: a delete or pin locks the source's conversation first, so no cycle) and refuses one deleted meanwhile (`not_found`) | `Idempotency-Key` (required): a replay answers the first forward |
 | 1.36 thread reply | the `Idempotency-Key` claim, the conversation row lock (as send, without moving its activity), then an atomic `thread_reply_count + 1` on the root. 2.14.1 (audit ZFP-I1): a reply with files then locks its drafts as 2.7 U2 does (by id, `FOR UPDATE`, the same `attachAll()` checks), so the order is conversation → root count → drafts, all under the conversation lock; every other writer of the conversation's attachment rows takes that lock first, so no cycle forms. One refused file refuses the whole reply | `Idempotency-Key` (required; covers the files) |
 | 1.36 thread read | savepoint insert on the unique `(root, user)` key; the cursor moves forward in one statement | forward-only |
 | 1.36 edit + revision | the conversation row lock, then the message is read again under it: the text another edit committed is the previous text; the revision insert and the prune happen in the same unit | the same text again is no edit |
@@ -110,6 +110,14 @@ change from another device. Save keeps the savepoint insert on the unique `(user
 reads the message again under the conversation's row lock. `ConcurrentWritersTest::testClientApiPinsOfTheSameMessagesAtOnce`
 and `testClientApiSavesOfTheSameMessageAtOnce` race two workers on MySQL, MariaDB and PostgreSQL. Info, history, the
 Saved list, pins and links only read.
+
+2.33 client forward: `POST …/forward` goes through `ChatForwarder` (the row above) with the `Idempotency-Key` scoped to the
+token, the request's context and the source conversation; the send budget is spent once per target before the unit.
+Lock order: idempotency claim, owned channel rows (shared), target conversations (id order), source message. Channel
+writers lock the channel row before the conversation, so a forward and an archive never form a cycle; a forward and a
+delete of its source neither (the delete locks the source's conversation, then writes the message).
+`ConcurrentWritersTest::testClientApiForwardsAgainstDeletesOfTheSource` races client forwards against deletes of their
+sources on MySQL, MariaDB and PostgreSQL: every call answers and no copy holds a tombstone. `GET forward-targets` only reads.
 
 2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
 edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row

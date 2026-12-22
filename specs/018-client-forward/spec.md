@@ -1,7 +1,7 @@
 # Feature specification: client API forward (2.33.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Draft (2.33.0, unreleased)
+**Status**: Implemented (2.33.0, unreleased)
 **Design**: client parity, agreed order row 2.33.0 (host team and client team, 2026-12-21): forward alone, after the
 message tools (2.32.0). **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md) ·
 **Reference**: [`docs/API.md`](../../docs/API.md#forward-233)

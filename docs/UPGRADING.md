@@ -4,7 +4,8 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
-- [To 2.32.0 (unreleased)](#to-2320-unreleased)
+- [To 2.33.0 (unreleased)](#to-2330-unreleased)
+- [To 2.32.0](#to-2320)
 - [To 2.31.0](#to-2310)
 - [To 2.30.0](#to-2300)
 - [To 2.29.0](#to-2290)
@@ -147,7 +148,29 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
-## To 2.32.0 (unreleased)
+## To 2.33.0 (unreleased)
+
+From **2.32.x**. A minor release: **no schema change, no migration**, no new option, no new host interface and nothing
+required. Clear the cache (new routes in the client API import).
+
+- **Client API: forward** ([API.md](API.md#forward-233)). Native clients list forward targets and forward a message,
+  following the web item: `message_menu.forward` stays off by default, and with it off the routes answer `404` and
+  `me.features.forward` is `false`. Forward also needs `client_api.writes` and a token holding `chat:write`.
+- **Both sides in the request's context.** The source and every target must be visible to the person in the request's
+  context; a person as a target must be one `POST direct` would accept there (your `ChatContextDirectoryInterface` in a
+  context). Your `ChatMessageForwardingEvent` listeners and `ChatForwardPolicyInterface` are asked as for a web forward;
+  they cannot tell a client forward from a web one (both sides are already in one context).
+- **Files and typed cards are still never forwarded** (`422 has_attachments`, `card_not_allowed`), so a forward never
+  gives a target's members access to the source's files.
+- **Forward races fixed for the dock too.** A forward now reads its source again under a row lock and refuses one deleted
+  meanwhile (`404`), and refuses a ChatKit-owned target channel archived meanwhile (`403 forward_forbidden`). Rights your
+  application decides (channel membership, blocks, ticket status) are still checked before the write, as for a send.
+- **Send budget.** A client forward spends the person's send budget once per target, as the dock's route; keep
+  `limits.send_per_minute` at or above `message_menu.forward.max_targets`.
+- Code that listens to `ChatClientApiWriteEvent` sees a new action, `forward` (one event per copy: the target
+  conversation and the copy's uuid).
+
+## To 2.32.0
 
 From **2.31.x**. A minor release: **no schema change, no migration**, no new option, no new host interface and nothing
 required. Clear the cache (new routes in the client API import).

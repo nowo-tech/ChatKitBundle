@@ -1180,14 +1180,16 @@ runtime settings may change it), present only while `forward` is `true`.
 `{"targets": [{"conversationUuid": "…", "contactUuid": null, "kind": "channel", "title": "#Acme", "initials": "A", "avatarUrl": null}]}`:
 where the caller may forward to now, in the request's context, at most 30 rows (the dock's picker):
 
-- the caller's conversations (the 50 most recent, as the dock; 500 scanned in a context, then narrowed) that are visible
+- the caller's conversations (the 50 most recent, as the dock; 500 scanned in a context, then narrowed; a direct
+  conversation without a message is left out, as in the conversation list) that are visible
   in the request's context and where the dock's rule allows a forward (`ChatForwarder::mayForwardInto()`: the caller may
   read and write there, so no read-only or archived channel, no blocked direct conversation, no closed ticket; a ticket
   only for a support agent);
 - with `q` (at most 80 characters, case-insensitive, on the title as the caller sees it), also people for a direct
   conversation (`conversationUuid: null`, `contactUuid` set, `kind: "direct"`): only while `me.features.contacts` is
   `true` in this context, the people `GET contacts` would offer here and the dock's rule allows
-  (`ChatForwarder::mayForwardTo()`), without the people already listed by their direct conversation.
+  (`ChatForwarder::mayForwardTo()`), without the people already listed by their direct conversation (a person whose
+  direct conversation holds no message yet is offered here; the forward writes into that conversation).
 
 `chat:read` with the read budget; with a non-empty `q`, the person's contacts budget instead (as `GET contacts`). `404`
 while `me.features.forward` is `false`. The list is a picker, not a promise: the forward checks every target again.
