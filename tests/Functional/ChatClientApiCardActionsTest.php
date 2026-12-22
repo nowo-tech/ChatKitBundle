@@ -21,6 +21,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 use function array_column;
+use function array_diff_key;
 use function array_filter;
 use function array_map;
 use function array_values;
@@ -224,7 +225,7 @@ final class ChatClientApiCardActionsTest extends DatabaseTestCase
         $people = [
             'ana'      => [$this->ana, 200],
             'vera'     => [$this->member('Vera', 'view'), 403],
-            'gus'      => [$this->member('Gus', null), 403],
+            'gus'      => [$this->member('Gus', null), 404],
             'stranger' => [$this->member('Stranger Sam', 'triage', false), 404],
             'reader'   => [$this->member('Reader Rita', 'triage'), 200],
         ];
@@ -235,9 +236,21 @@ final class ChatClientApiCardActionsTest extends DatabaseTestCase
             self::assertSame($expected, $client->getStatusCode(), $token . ': ' . $client->getContent());
             self::assertSame($expected, $this->webRun($web, $person, 'parity-web-' . $token), $token . ' on the web');
         }
-        // A refusal carries the card as that person sees it: Vera's without actions, Gus's the neutral placeholder.
+        // A refusal carries the card as that person sees it: Vera's without actions.
         self::assertSame([], self::decode($this->act('vera', 'resolve', null, 'again-vera'))['card']['card']['actions']);
-        self::assertSame(['type' => 'reference', 'visible' => false, 'text' => 'Content not visible'], self::decode($this->act('gus', 'resolve', null, 'again-gus'))['card']);
+        // Audit ZOR-L1: a card hidden from Gus answers exactly like a card the message does not hold, on every route.
+        $notHeld = static fn (string $url): string => str_replace('/cards/alert/a1', '/cards/alert/a9', $url);
+        foreach ([
+            ['POST', $this->url('resolve'), '{}'],
+            ['GET', $this->url('assign') . '/options', null],
+            ['GET', $this->cardUrl(), null],
+        ] as [$method, $url, $body]) {
+            $hidden = $this->call($method, $url, 'gus', self::ACME, $body, ['Idempotency-Key' => 'hidden-gus']);
+            $absent = $this->call($method, $notHeld($url), 'gus', self::ACME, $body, ['Idempotency-Key' => 'absent-gus']);
+            self::assertSame([404, $absent->getStatusCode()], [$hidden->getStatusCode(), 404], $url);
+            // Same body apart from the request id.
+            self::assertSame(array_diff_key(self::decode($absent), ['request_id' => true]), array_diff_key(self::decode($hidden), ['request_id' => true]), $url);
+        }
         // The 404 carries no card.
         self::assertArrayNotHasKey('card', self::decode($this->act('stranger', 'resolve', null, 'again-stranger')));
 
@@ -302,10 +315,12 @@ final class ChatClientApiCardActionsTest extends DatabaseTestCase
         // Changed elsewhere: the next read is the new state.
         $this->store()->status['a1'] = 'resolved';
         self::assertSame('resolved', $this->ok('GET', $this->cardUrl(), 'ana', self::ACME)['card']['badge']);
-        // A reader the card is hidden from gets the placeholder the message body shows them.
+        // A reader the card is hidden from: 404, as for a card the message does not hold (the body shows them the
+        // neutral placeholder, without type or id).
         $gus = $this->member('Gus', null);
         $this->tokens()->grant('gus', $gus, [ChatClientPrincipal::SCOPE_READ], null, 'tok-gus');
-        self::assertSame(['type' => 'reference', 'visible' => false, 'text' => 'Content not visible'], $this->ok('GET', $this->cardUrl(), 'gus', self::ACME)['card']);
+        self::assertError($this->call('GET', $this->cardUrl(), 'gus', self::ACME), 404, 'not_found');
+        self::assertSame(['type' => 'reference', 'visible' => false, 'text' => 'Content not visible'], $this->bodyToken('gus'));
     }
 
     public function testAHandlerThatChecksAgainOrFails(): void

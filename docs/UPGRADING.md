@@ -155,7 +155,9 @@ client API import).
   ([API.md](API.md#card-actions-and-read-markers-230)). Before turning it on, check every `ChatCardActionHandlerInterface`:
   through the client API there is no web session and no organization open in it. The handler receives the dock's
   `ChatCardScope` (viewer, conversation, kind, channel) with `$api = true` and `$contextKey` set to the request's context;
-  it must decide from that scope (and may check the permission again in `handle()`). Turning it on also needs
+  it must decide from that scope (and may check the permission again in `handle()`). `$contextKey` is `null` when the host
+  has no context policy and the token is not bound to a context: a tenant-scoped handler must refuse when
+  `$api && $contextKey === null` instead of falling back to a session's organization. Turning it on also needs
   `client_api.writes: true`, and only tokens holding `chat:write` may act.
 - **Client API: `post` and `select` actions are listed only to tokens that may run them.** Until `me.features.cardActions`
   is `true` for a token (the switch, a handler, writes and `chat:write`), no card in a client API answer lists a `post` or
@@ -164,6 +166,9 @@ client API import).
   `POST …/messages/{messageUuid}/unread` (`message_menu.mark_unread`, on by default) and
   `POST …/messages/{messageUuid}/thread/read` (threads on). Both markers need `chat:read` only, as `POST …/read`.
 - A listener of `ChatClientApiWriteEvent` may see the new action `card_action`.
+- Card actions, web dock and client API: a card the reader can't see now answers like one the message doesn't hold
+  (`404 not_found`); `403 card_action_forbidden` stays for a visible card that does not offer the action or that the host
+  refuses. A replay no longer calls `ChatCardUpdatesInterface::changed()` again.
 - Code that reads `ChatApiException::$details` gets any JSON value there (`card` is an object or `null`).
 
 ## To 2.29.0

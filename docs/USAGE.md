@@ -2064,13 +2064,14 @@ The dock calls two routes (session, CSRF and the action rate limit, as every doc
 | `POST /chat/api/conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}/actions/{action}` | Runs the action. Body `{}` (`post`) or `{"value": "…"}` (`select`); `X-CSRF-TOKEN` and `Idempotency-Key` required. Answer `{ok, notice, replayed}` |
 
 Each request is checked, in this order: the conversation can be read (404 `not_found` as an unknown one), the message
-belongs to it and is not deleted, it holds `#[…](type:id)` outside code, a handler exists for the type (404); the card
+belongs to it and is not deleted, it holds `#[…](type:id)` outside code, a handler exists for the type, the card renders
+for this person (404: a card the reader can't see answers like one the message doesn't hold); the card
 rendered **for this person** offers the action with that kind, and `isAllowed()` says yes (403
 `card_action_forbidden`; an `isAllowed()` that throws is a no); for `select`, the value is one of the options
 `options()` gives **now** (422 `card_action_invalid_value`). Then `handle()` runs once per `Idempotency-Key`: a repeat
 answers `replayed: true` without running it again, another request with the same key is `422 idempotency_mismatch`.
 A handler that throws is `422 card_action_failed` (logged by class name) and frees the key for a retry. After a run,
-`ChatCardUpdatesInterface::changed()` refreshes the card for every reader.
+`ChatCardUpdatesInterface::changed()` refreshes the card for every reader (a replay changed nothing and refreshes nothing).
 
 - Values are `[A-Za-z0-9_.:-]{1,64}`, labels plain text (80 characters); at most 100 options are listed, repeats
   dropped. An `options()` that fails lists nothing.

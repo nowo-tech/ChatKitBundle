@@ -409,6 +409,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the switch, a handler, `client_api.writes` and `chat:write`). Before, they were listed to every reader the host's handler
   allowed, while no client route could run them; links are unchanged.
 - `ChatApiException::$details` may hold any JSON value (the `card` of a refused client card action).
+- **Card actions (web dock and client API):** a card the reader can't see now answers like one the message doesn't hold
+  (`404 not_found`, on the run and options routes and on the new card route); `403 card_action_forbidden` stays for a
+  visible card that does not offer the action or that the host refuses.
+- A replayed card action no longer calls `ChatCardUpdatesInterface::changed()` again (nothing changed).
+- The client card action route authenticates before it looks at `client_api.card_actions` (`401` without a valid token).
 
 ### Tests
 

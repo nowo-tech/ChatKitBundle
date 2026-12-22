@@ -225,8 +225,10 @@ final class ChatCardActions
                 },
             );
         }
-        // After the commit: every reader's card shows the new state (never throws).
-        $this->updates->changed($type, $id, $message->getConversation()->getUuid());
+        // After the commit: every reader's card shows the new state (never throws). A replay changed nothing.
+        if (!$replayed) {
+            $this->updates->changed($type, $id, $message->getConversation()->getUuid());
+        }
 
         return ['notice' => $notice, 'replayed' => $replayed];
     }
@@ -234,7 +236,7 @@ final class ChatCardActions
     /**
      * The handler and the person's scope, once the card offers the action of that kind and the handler allows it.
      *
-     * @throws ChatCardActionRefused `not_found` or `card_action_forbidden`
+     * @throws ChatCardActionRefused `not_found` (also for a card the person may not see) or `card_action_forbidden`
      *
      * @return array{ChatCardActionHandlerInterface, ChatCardScope}
      */
@@ -250,7 +252,11 @@ final class ChatCardActions
         }
         $scope = ChatCards::scope($user, $message->getConversation(), $contextKey, $api);
         $card  = $this->cards->render($scope, $type, [$id])[$id] ?? null;
-        if (!$card instanceof ChatCard || !$this->offers($card, $action, $kind) || !$this->allowed($handler, $scope, $id, $action)) {
+        // A card the person may not see answers like one the message does not hold.
+        if (!$card instanceof ChatCard) {
+            throw new ChatCardActionRefused(self::NOT_FOUND);
+        }
+        if (!$this->offers($card, $action, $kind) || !$this->allowed($handler, $scope, $id, $action)) {
             throw new ChatCardActionRefused(self::FORBIDDEN);
         }
 

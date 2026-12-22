@@ -890,7 +890,10 @@ audited `404 not_found`, as everywhere in this API.
 `client_api.card_actions` is **off by default**. A handler written for the web may rely on the web session or on the
 organization open in it; turn the switch on once every `ChatCardActionHandlerInterface` works from the scope alone
 (`ChatCardScope::$api` is `true` through the client API and `$contextKey` names the request's context; the viewer,
-conversation, kind and channel are the ones the dock passes).
+conversation, kind and channel are the ones the dock passes). **`$contextKey` may be `null`**: with no `context_policy` and
+a token not bound to a context there is no request context. A handler that would fall back to "the organization open in
+the session" gets no session through the API: a tenant-scoped handler must refuse (`isAllowed()` false) when
+`$scope->api && $scope->contextKey === null`, instead of falling back.
 
 `me.features.cardActions` is `true` only with the switch on, a handler, `client_api.writes` on and a token holding
 `chat:write`. While it is `false`, **no card the client API answers lists a `post` or `select` action** (messages, threads,
@@ -903,8 +906,9 @@ too: the dock asks only that the person may read the conversation, the host's ha
 `GET conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}` (`chat:read`, the read budget, `me.features.cards`)
 answers `{"card": {…}}`: the card's `reference` token exactly as the message body holds it for the caller, rendered now in
 the request's context. Fetch it after a `message_updated` hint, or before acting on an old card. A card the caller may not
-see is the neutral placeholder (`visible: false`), as in the body. A card the message does not hold (outside code), a
-deleted message, a bot or system line, or a bot-only type outside its bot's message: `404`.
+see answers the audited `404`, exactly like a card the message does not hold (outside code), a deleted message, a bot or
+system line, or a bot-only type outside its bot's message (the body shows such a card as the neutral placeholder, without
+type or id). A card that became hidden: show the placeholder.
 
 ### Running an action
 
@@ -917,16 +921,19 @@ deleted message, a bot or system line, or a bot-only type outside its bot's mess
   budget. The key is scoped to the token and the conversation: a retry with the same key answers `replayed: true` without
   a second run; the same key for another request is `422 idempotency_mismatch`.
 - The answer is `{"ok": true, "notice": "Resolved", "replayed": false, "card": {…}}`. `card` is the card **now** (on a
-  replay too, not the one of the first call), or `null` when the message no longer holds it.
-- Refusals keep the dock's codes: `403 card_action_forbidden` (the card does not offer the action to the caller now, or
-  the host refused it), `422 card_action_invalid_value` (not one of the options, a value for a `post`, a value that is
+  replay too, not the one of the first call), or `null` when the message no longer shows it to the caller (no longer
+  holds it, or the caller may no longer see it).
+- Refusals keep the dock's codes: `403 card_action_forbidden` (a card the caller sees does not offer the action now, or
+  the host refused it; a card the caller may not see is the `404` of a card the message does not hold, here and on the
+  dock), `422 card_action_invalid_value` (not one of the options, a value for a `post`, a value that is
   not a string), `422 card_action_failed` (the host's handler failed; the key is released and a retry runs). A `403` or
   `422` carries `card`, so an old card corrects itself; a `404` carries none. `400 invalid_json` for a body that is no
   JSON object (or over 1 KB), `422 unsupported_field` for another field.
-- `404` while the switch or the writes are off; `403 insufficient_scope` for a token without `chat:write`.
+- `401` without a valid token, whatever the switch says; then `404` while the switch or the writes are off and
+  `403 insufficient_scope` for a token without `chat:write`.
 - Dispatches `ChatClientApiWriteEvent` (`card_action`, the card's message; never the card id, the action or the value),
   after a run and after a replay. The host's handler and `ChatCardUpdatesInterface::changed()` run as for the dock: every
-  reader's card is signalled with `message_updated`.
+  reader's card is signalled with `message_updated` (after a run that ran; a replay changed nothing and signals nothing).
 
 ### Mark unread and thread read
 

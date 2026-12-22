@@ -91,10 +91,10 @@ final readonly class ChatClientCards
     }
 
     /**
-     * The `reference` token of one card of the message for the reader, rendered now in the request's context (the
-     * neutral placeholder when the reader may not see it), with the actions the call may run. Null when the message
-     * does not show that card: deleted, a bot or system line, a card the body does not hold outside code, or a bot-only
-     * type outside its bot's message.
+     * The `reference` token of one card of the message for the reader, rendered now in the request's context, with the
+     * actions the call may run. Null when the message does not show that card to the reader: deleted, a bot or system
+     * line, a card the body does not hold outside code, a bot-only type outside its bot's message, or a card the reader
+     * may not see (it answers exactly like one the message does not hold).
      *
      * @param ChatClientCall $call The call
      * @param ChatMessage $message A message of a conversation the caller may see in the request's context
@@ -114,7 +114,11 @@ final readonly class ChatClientCards
         }
         $scope = ChatCards::scope($call->principal->user, $message->getConversation(), $call->contextKey, true);
         $card  = $cards->render($scope, $type, [$id])[$id] ?? null;
-        $token = $this->tokens->card($card instanceof ChatCard ? new ChatReference($type, $id, $card->title, '', $card->subtitle, $card->badge, $card->tone, $card) : null);
+        // A card the caller may not see answers like one the message does not hold.
+        if (!$card instanceof ChatCard) {
+            return null;
+        }
+        $token = $this->tokens->card(new ChatReference($type, $id, $card->title, '', $card->subtitle, $card->badge, $card->tone, $card));
 
         return $this->withoutHandledActions($token, $this->offered($call));
     }

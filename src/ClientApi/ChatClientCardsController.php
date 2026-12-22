@@ -85,7 +85,7 @@ final readonly class ChatClientCardsController
     /**
      * One card of the message as the reader sees it now (after a `message_updated` hint, or before acting on it).
      *
-     * @return JsonResponse `{card}`: the `reference` token (the neutral placeholder when the reader may not see it)
+     * @return JsonResponse `{card}`: the `reference` token (a card the reader may not see answers 404, like one the message does not hold)
      */
     #[Route('/conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}', name: 'card', requirements: self::REQUIREMENTS, methods: ['GET'])]
     public function card(string $uuid, string $messageUuid, string $type, string $id, Request $request): JsonResponse
@@ -130,19 +130,17 @@ final readonly class ChatClientCardsController
      * Runs a `post` action (empty body or `{}`) or a `select` action (`{value}`) for the caller, once per
      * `Idempotency-Key`.
      *
-     * @return JsonResponse `{ok: true, notice, replayed, card}` (`card`: the card now; on a replay too)
+     * @return JsonResponse `{ok: true, notice, replayed, card}` (`card`: the card now, on a replay too; null when the message no longer shows it to the caller)
      */
     #[Route('/conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}/actions/{action}', name: 'card_action', requirements: self::REQUIREMENTS, methods: ['POST'])]
     public function run(string $uuid, string $messageUuid, string $type, string $id, string $action, Request $request): JsonResponse
     {
-        if (!$this->cards->routesOpen()) {
-            throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND);
-        }
-        // The guard answers 404 while `client_api.writes` is off and 403 `insufficient_scope` without `chat:write`.
+        // Authentication first: an anonymous caller gets 401 whatever the switch says. The guard answers 404 while
+        // `client_api.writes` is off and 403 `insufficient_scope` without `chat:write`.
         $call    = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_WRITE, ChatClientApiGuard::BUDGET_ACTION);
         $actions = $this->cards->actions();
         if (!$actions instanceof ChatCardActions || !$this->cards->offered($call)) {
-            $this->guard->notFound($request, $call); // @codeCoverageIgnore
+            $this->guard->notFound($request, $call);
         }
         $key     = $this->idempotencyKey($request);
         $value   = $this->value($request);

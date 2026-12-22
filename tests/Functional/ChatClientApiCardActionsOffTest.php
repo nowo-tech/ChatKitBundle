@@ -51,6 +51,10 @@ final class ChatClientApiCardActionsOffTest extends DatabaseTestCase
         self::assertSame(['open'], array_column($this->ok('GET', $card, 'ana')['card']['card']['actions'], 'key'));
         self::assertError($this->call('POST', $card . '/actions/resolve', 'ana', 'personal', '{}', ['Idempotency-Key' => 'k1']), 404, 'not_found');
         self::assertError($this->call('GET', $card . '/actions/assign/options', 'ana'), 404, 'not_found');
+        // Audit ZOR-I2: an anonymous caller is answered 401 on every new route, whatever the switch says.
+        foreach ([['POST', $card . '/actions/resolve'], ['GET', $card . '/actions/assign/options'], ['GET', $card]] as [$method, $url]) {
+            self::assertSame(401, $this->call($method, $url, null, 'personal', $method === 'POST' ? '{}' : null, ['Idempotency-Key' => 'k1'])->getStatusCode(), $url);
+        }
         self::assertSame([], $this->get(TestAlertStore::class)->runs);
     }
 }

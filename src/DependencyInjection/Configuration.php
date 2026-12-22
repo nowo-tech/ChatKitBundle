@@ -933,7 +933,7 @@ final class Configuration implements ConfigurationInterface
                     ->defaultNull()
                 ->end()
                 ->booleanNode('card_actions')
-                    ->info('2.30: the card action routes of the client API (run a post or select action of a typed card, the options of a select). Off by default: turn it on once every ChatCardActionHandlerInterface works without the web session (ChatCardScope::$api is true and $contextKey names the request\'s context). Off, or without client_api.writes, or for a token without chat:write: they answer 404, me.features.cardActions is false and the client API lists no post or select action.')
+                    ->info('2.30: the card action routes of the client API (run a post or select action of a typed card, the options of a select). Off by default: turn it on once every ChatCardActionHandlerInterface works without the web session (ChatCardScope::$api is true and $contextKey names the request\'s context; null without a context policy and a token not bound to one: a tenant-scoped handler must then refuse). Off, or without client_api.writes, or for a token without chat:write: they answer 404, me.features.cardActions is false and the client API lists no post or select action.')
                     ->defaultFalse()
                 ->end()
                 ->scalarNode('prefix')

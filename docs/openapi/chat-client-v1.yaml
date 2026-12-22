@@ -522,8 +522,8 @@ paths:
       summary: 2.30 — one card of the message as the caller sees it now (scope chat:read; me.features.cards)
       description: >-
         The card's reference token exactly as the message body holds it for the caller, rendered now in the request's
-        context (the neutral placeholder when the caller may not see it). Fetch it after a message_updated hint or before
-        acting. A card the message does not hold (outside code), a deleted message, a bot or system line: 404.
+        context. Fetch it after a message_updated hint or before acting. A card the caller may not see answers exactly
+        like a card the message does not hold (outside code), a deleted message or a bot or system line: 404.
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -585,7 +585,9 @@ paths:
         The web dock's rule: the card must offer the action of that kind to the caller now and the host's handler must
         allow it (ChatCardScope carries the request's context and api true). An empty body or {} runs a post; {value}
         a select (one of the options, byte for byte). The same key again answers replayed true without a second run.
-        404 while client_api.card_actions or writes are off; 403 insufficient_scope without chat:write. The answer
+        401 without a valid token; then 404 while client_api.card_actions or writes are off; 403 insufficient_scope
+        without chat:write. A card the caller may not see answers 404, like one the message does not hold; 403
+        card_action_forbidden is for a visible card that does not offer the action or that the host refuses. The answer
         carries the card as it is now, on a replay too; a 403 or 422 refusal carries it as well, a 404 never.
       parameters:
         - $ref: '#/components/parameters/Context'
