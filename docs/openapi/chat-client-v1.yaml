@@ -7,7 +7,7 @@ info:
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker; (2.31) message search and the conversation list's `q`; (2.32) message tools; (2.33) forward. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker; (2.31) message search and the conversation list's `q`; (2.32) message tools; (2.33) forward; (2.34) the person: status, automatic reply, settings, sidebar state, quick replies, close all read, typing and buzz. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -1982,6 +1982,302 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/WriteError' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /person:
+    get:
+      operationId: person
+      summary: 2.34 — the caller's own status, automatic reply, chat settings, sidebar state and the allowed values (scope chat:read)
+      description: >-
+        The token's person only. Status, automatic reply, settings, quick replies and the sidebar state are one per
+        person (the dock's), the same in every context. sidebar is null unless web_ui.sidebar.state_storage is person.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, autoReply, settings, sidebar, options]
+                properties:
+                  status: { $ref: '#/components/schemas/PersonStatus' }
+                  autoReply: { $ref: '#/components/schemas/AutoReply' }
+                  settings: { type: object, additionalProperties: true, description: 'ChatUserSettings::preferences(): sound, sounds, volume, backgroundOnly, buzz, buzzOpenWindow, openOnMessage, sendKey, pushPreview, presence, push, emailDigest, shareReadTimes.' }
+                  sidebar: { oneOf: [{ $ref: '#/components/schemas/SidebarState' }, { type: 'null' }] }
+                  options:
+                    type: object
+                    required: [statuses, clearAfter, autoReplyWhen, sounds, sendKeys, settingKeys, sidebarModes]
+                    properties:
+                      statuses: { type: array, items: { type: string } }
+                      clearAfter: { type: array, items: { type: string } }
+                      autoReplyWhen: { type: array, items: { type: string } }
+                      sounds: { type: array, items: { type: string } }
+                      sendKeys: { type: array, items: { type: string } }
+                      settingKeys: { type: array, items: { type: string } }
+                      sidebarModes: { type: array, items: { type: string } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /person/status:
+    put:
+      operationId: setPersonStatus
+      summary: 2.34 — sets the caller's status (scope chat:write; me.features.status)
+      description: >-
+        The dock's status menu: status one of options.statuses, text at most 80 characters, emoji at most 16 characters
+        without letters, digits or spaces, clearAfter one of options.clearAfter. 422 invalid_status. The direct contacts
+        get it live (the web's visibility rules). Idempotency-Key required; a replay answers the state now.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status: { type: string }
+                text: { type: [string, 'null'], maxLength: 80 }
+                emoji: { type: [string, 'null'], maxLength: 16 }
+                clearAfter: { type: string, default: never }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [status, replayed], properties: { status: { $ref: '#/components/schemas/PersonStatus' }, replayed: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /person/auto-reply:
+    put:
+      operationId: setPersonAutoReply
+      summary: 2.34 — sets the caller's automatic reply (scope chat:write; me.features.autoReply)
+      description: >-
+        The dock's automatic reply: text (Markdown, at most 500 characters, required when enabled), when status or range
+        (from and until, ISO 8601, until after from). 422 invalid_auto_reply; 422 card_not_allowed for a typed card.
+        Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                enabled: { type: boolean }
+                text: { type: [string, 'null'], maxLength: 500 }
+                when: { type: string, enum: [status, range] }
+                from: { type: [string, 'null'], format: date-time }
+                until: { type: [string, 'null'], format: date-time }
+                mentions: { type: boolean }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [autoReply, replayed], properties: { autoReply: { $ref: '#/components/schemas/AutoReply' }, replayed: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /person/settings:
+    patch:
+      operationId: setPersonSettings
+      summary: 2.34 — changes one or more chat settings, all or nothing (scope chat:write; me.features.settings)
+      description: >-
+        Keys of options.settingKeys with the dock's values; one invalid key or value is 422 invalid_setting and nothing is
+        stored. push is read-only. Idempotency-Key required. Answers every setting after the change.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object, minProperties: 1, additionalProperties: true }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [settings, replayed], properties: { settings: { type: object, additionalProperties: true }, replayed: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /person/sidebar:
+    patch:
+      operationId: setPersonSidebar
+      summary: 2.34 — stores the caller's folded sections and list order (scope chat:write; me.features.sidebarState)
+      description: >-
+        web_ui.sidebar.state_storage person only (404 otherwise). collapsed maps a section the person may fold now to a
+        boolean (at most 20 keys, merged into the stored state); mode recent or unread. 422 invalid_sidebar_state.
+        Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                collapsed: { type: object, maxProperties: 20, additionalProperties: { type: boolean } }
+                mode: { type: string, enum: [recent, unread] }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [sidebar, replayed], properties: { sidebar: { $ref: '#/components/schemas/SidebarState' }, replayed: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /person/quick-replies:
+    get:
+      operationId: quickReplies
+      summary: 2.34 — the caller's quick replies, by title (scope chat:read; me.features.quickReplies)
+      parameters:
+        - $ref: '#/components/parameters/Context'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [quickReplies], properties: { quickReplies: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/QuickReply' } } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: addQuickReply
+      summary: 2.34 — adds a quick reply (scope chat:write; me.features.quickReplyWrite)
+      description: >-
+        Title 1–80 and text 1–2000 characters (422 invalid_quick_reply); at most 50 per person, counted under the person's
+        row lock (422 too_many_quick_replies). Idempotency-Key required: a replay answers the quick reply the first
+        request added (null when removed since) with status 200.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuickReplyBody' }
+      responses:
+        '200': { description: 'A replay of the key.', content: { application/json: { schema: { $ref: '#/components/schemas/QuickReplyWritten' } } } }
+        '201': { description: 'Added.', content: { application/json: { schema: { $ref: '#/components/schemas/QuickReplyWritten' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /person/quick-replies/{id}:
+    patch:
+      operationId: editQuickReply
+      summary: 2.34 — changes one of the caller's quick replies (scope chat:write; me.features.quickReplyWrite)
+      description: Another person's or an unknown id is the audited 404 not_found. Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuickReplyBody' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/QuickReplyWritten' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: removeQuickReply
+      summary: 2.34 — removes one of the caller's quick replies (scope chat:write; me.features.quickReplyWrite)
+      description: Another person's or an unknown id is the audited 404 not_found. Idempotency-Key required (a replay answers replayed true).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+        - { name: id, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [deleted, replayed], properties: { deleted: { type: boolean }, replayed: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/close-read:
+    post:
+      operationId: closeRead
+      summary: 2.34 — "Close all read" in the request's context (scope chat:write; me.features.closeRead)
+      description: >-
+        Closes, in the caller's own list only, every conversation visible in the request's context without unread
+        messages (not a channel nobody wrote in). Idempotency-Key required; a replay answers the first count.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [closed, replayed], properties: { closed: { type: integer, minimum: 0 }, replayed: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/typing:
+    post:
+      operationId: typing
+      summary: 2.34 — "is typing", ephemeral, no Idempotency-Key (scope chat:write; me.features.typing)
+      description: >-
+        The person's typing budget, shared with the dock (limits.typing_per_minute); over it the ping is dropped and the
+        answer is sent false (never 429 for that budget; the IP and token budgets still apply). Within it the
+        conversation must be visible in the request's context and writable by the caller (else the audited 404); the
+        signal reaches the people who may read that conversation only.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { type: object, required: [ok, sent], properties: { ok: { type: boolean }, sent: { type: boolean } } } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/buzz:
+    post:
+      operationId: buzz
+      summary: 2.34 — buzz in a direct conversation (scope chat:write; me.features.buzz)
+      description: >-
+        The dock's buzz: visible in the request's context (404), writable (403 read_only), direct only (422
+        buzz_direct_only), the dock's buzz budgets (429 buzz_too_soon with Retry-After; a replay spends none).
+        Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200': { description: 'A replay of the key.', content: { application/json: { schema: { $ref: '#/components/schemas/Buzzed' } } } }
+        '201': { description: 'Buzzed.', content: { application/json: { schema: { $ref: '#/components/schemas/Buzzed' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -2152,6 +2448,60 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    PersonStatus:
+      type: object
+      description: 2.34 — the caller's own status, as their dock shows it (an expired status reads available, without text).
+      required: [status, text, emoji, expiresAt]
+      properties:
+        status: { type: string, enum: [available, busy, away, dnd, invisible] }
+        text: { type: [string, 'null'] }
+        emoji: { type: [string, 'null'] }
+        expiresAt: { type: [string, 'null'], format: date-time }
+    AutoReply:
+      type: object
+      description: 2.34 — the caller's automatic reply.
+      required: [enabled, text, when, from, until, mentions]
+      properties:
+        enabled: { type: boolean }
+        text: { type: string }
+        when: { type: string, enum: [status, range] }
+        from: { type: [string, 'null'], format: date-time }
+        until: { type: [string, 'null'], format: date-time }
+        mentions: { type: boolean }
+    SidebarState:
+      type: object
+      description: 2.34 — the person's folded sections (key => folded) and list order.
+      required: [collapsed, mode]
+      properties:
+        collapsed: { type: object, additionalProperties: { type: boolean } }
+        mode: { type: string, enum: [recent, unread] }
+    QuickReply:
+      type: object
+      required: [id, title, body]
+      properties:
+        id: { type: integer }
+        title: { type: string, maxLength: 80 }
+        body: { type: string, maxLength: 2000 }
+    QuickReplyBody:
+      type: object
+      required: [title, body]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 80 }
+        body: { type: string, minLength: 1, maxLength: 2000 }
+    QuickReplyWritten:
+      type: object
+      required: [quickReply, replayed]
+      properties:
+        quickReply: { oneOf: [{ $ref: '#/components/schemas/QuickReply' }, { type: 'null' }] }
+        replayed: { type: boolean }
+    Buzzed:
+      type: object
+      description: 2.34 — the buzz line (null on a replay whose line is gone).
+      required: [message, replayed]
+      properties:
+        message: { oneOf: [{ $ref: '#/components/schemas/Message' }, { type: 'null' }] }
+        replayed: { type: boolean }
     Forwarded:
       type: object
       description: 2.33 — the copies a forward wrote, one per target the caller may read, in the order of targets.

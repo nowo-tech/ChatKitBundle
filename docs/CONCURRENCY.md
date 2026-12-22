@@ -123,6 +123,18 @@ forward and an archive never form a cycle; a delete of the source locks its conv
 `testClientApiForwardsOfOneSourceIntoDifferentConversations` (two workers, one source, two targets) run on MySQL,
 MariaDB and PostgreSQL: every call answers. `GET forward-targets` only reads.
 
+2.34 the person: status, automatic reply, settings and sidebar writes run in one unit: the `Idempotency-Key` claim, then
+the person's settings row read with `FOR UPDATE` (`ChatUserSettingsRepository::locked()`; a first write inserts the
+defaults row through a savepoint and, when another request inserted it first, reads and locks that row), then the
+change, flushed at the end. Only the changed columns are written, and two devices queue on the row, so neither change is
+lost. Quick reply writes take the same row lock first, then count (add, the cap of 50 holds) or read the quick reply
+again `FOR UPDATE` (edit, delete: gone meanwhile is `404`). Values are checked before the unit, so a refusal never
+leaves a half-changed row. "Close all read" claims its key, then locks the conversations in id order (the dock's
+`archive()`); the candidates are read before the unit, as the dock's (a message arriving in between brings the
+conversation back as usual). Buzz claims its key in the dock's buzz unit. Typing writes nothing.
+`ConcurrentWritersTest::testClientApiDoubleAddsOfAQuickReply`, `testClientApiQuickRepliesKeepTheCapUnderARace` and
+`testClientApiSettingsFromTwoDevicesLoseNothing` race two workers on MySQL, MariaDB and PostgreSQL.
+
 2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
 edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row
 again).

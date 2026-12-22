@@ -1,7 +1,7 @@
 # Feature specification: client API, the person (2.34.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Contract (2.34.0, unreleased)
+**Status**: Implemented (2.34.0, unreleased)
 **Design**: client parity, agreed order row 2.34.0 (host team and client team, 2026-12-21): "The person: status,
 automatic reply, quick replies, settings, typing, close all read, sidebar; buzz last". **Plan**: [`plan.md`](plan.md) ·
 **Tasks**: [`tasks.md`](tasks.md) · **Reference**: [`docs/API.md`](../../docs/API.md#the-person-234)
@@ -111,3 +111,10 @@ person's own state; no route names another person.
   different keys are two quick replies. Recommended: keep (parity); the key covers a double tap and a retry.
 - **Q7 Buzz** (owner): included. It follows the dock's rules and budgets, with a key so that a retry does not buzz
   twice. Recommended: ship it in 2.34.0.
+- **Q8 Status presets** (CLIENTS): the dock's `status_presets` (quick buttons and the "more" list) have translation keys
+  as labels, so they are not in `GET person` yet. Recommended: add them in a later release with labels translated for the
+  request's locale.
+- **Q9 The dock's own writes** (owner): the dock's routes for quick replies and settings keep their 1.11 behaviour: the
+  quick reply cap is counted without a lock (two tabs at 49 may end at 51) and a person's first settings write does not
+  take the row lock. The client API uses the locked path. Recommended: move the dock's routes onto
+  `ChatUserSettingsRepository::locked()` in a patch release (no GHSA: own data only, soft cap).

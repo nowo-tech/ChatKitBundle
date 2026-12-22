@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.34.0 (unreleased)](#to-2340-unreleased)
 - [To 2.33.0 (unreleased)](#to-2330-unreleased)
 - [To 2.32.0](#to-2320)
 - [To 2.31.0](#to-2310)
@@ -147,6 +148,25 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.34.0 (unreleased)
+
+From **2.33.x**. A minor release: **no schema change, no migration**, no new option, no new host interface and nothing
+required. Clear the cache (new routes in the client API import).
+
+- **Client API: the person** ([API.md](API.md#the-person-234)). Native clients read and change the person's status,
+  automatic reply, chat settings, quick replies and (with `web_ui.sidebar.state_storage: person`) the sidebar state, and
+  run "Close all read", typing and buzz, with the dock's rules. Every write needs `client_api.writes` and a token holding
+  `chat:write`; with writes off the routes answer `404` and the `me.features` flags are `false`.
+- **One state per person.** These settings are stored once per person, as in the dock: a change in one context is a
+  change in every context. "Close all read", typing and buzz act only on conversations visible in the request's context.
+- **Budgets shared with the dock.** Typing spends the person's typing budget (`limits.typing_per_minute`, same key as
+  the dock) instead of the action and write budgets; buzz spends the dock's buzz budgets.
+- Code that listens to `ChatClientApiWriteEvent` sees new actions: `status`, `auto_reply`, `settings`, `sidebar`,
+  `quick_reply_add`, `quick_reply_edit`, `quick_reply_remove`, `close_read` (`conversationUuid` is `""` for these), and
+  `buzz`.
+- A subclass of `ChatUserSettingsRepository` that overrides `mergeSidebarState()` must accept its two new optional
+  parameters.
 
 ## To 2.33.0 (unreleased)
 

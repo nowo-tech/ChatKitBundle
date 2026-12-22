@@ -1535,6 +1535,12 @@ Since 2.33 clients forward messages as the dock does (`message_menu.forward`, no
 `POST …/forward`, with `client_api.writes` and `chat:write`. The source and every target must be in the request's context;
 files and typed cards are never forwarded. See [API.md, "Forward"](API.md#forward-233).
 
+Since 2.34 clients change the person's own state as the dock does, with no new setting: status, automatic reply, chat
+settings, quick replies and (with `web_ui.sidebar.state_storage: person`) the sidebar state, plus "Close all read",
+typing and buzz. Every write needs `client_api.writes` and `chat:write`; typing takes no `Idempotency-Key` and has the
+dock's typing budget. These settings are one per person, the same in every context; "Close all read", typing and buzz
+follow the request's context. See [API.md, "The person"](API.md#the-person-234).
+
 ## Events
 
 | Event | When | Typical use |
