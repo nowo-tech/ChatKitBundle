@@ -394,14 +394,15 @@ final class ChatSlackSidebarTest extends ChannelTestCase
         $person->answer($ana, 'http://localhost');
         self::assertLessThanOrEqual($plain + 1, $counter->count(), 'the stored state costs one query');
 
-        // The state write: three statements at most (the settings row read and written; the test's savepoints and the
-        // framework's refresh of the signed-in user are not the write's).
+        // The state write: the row's existence checked, then read locked and written — three statements; the person's
+        // first write adds the insert of the defaults row before the locked unit (2.34, audit ZOW-M1). The test's
+        // savepoints and the framework's refresh of the signed-in user are not the write's.
         $config = $this->login($this->ana);
-        foreach ([['collapsed' => ['channels' => true]], ['collapsed' => ['conversations' => true], 'mode' => 'unread']] as $body) {
+        foreach ([4 => ['collapsed' => ['channels' => true]], 3 => ['collapsed' => ['conversations' => true], 'mode' => 'unread']] as $budget => $body) {
             $counter->clear();
             $this->patch((string) $config['csrf'], $body);
             $own = array_values(array_filter($counter->queries(), static fn (string $sql): bool => !str_contains($sql, 'SAVEPOINT') && !str_contains($sql, 'FROM test_user')));
-            self::assertLessThanOrEqual(3, count($own), (string) json_encode($own));
+            self::assertLessThanOrEqual($budget, count($own), (string) json_encode($own));
         }
     }
 

@@ -29,6 +29,7 @@ use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Contracts\Service\ResetInterface;
+use Throwable;
 
 use function assert;
 use function json_encode;
@@ -358,19 +359,28 @@ final class ChatRepositoriesTest extends DatabaseTestCase
         self::assertSame([10, 'ctrl_enter'], [(int) $this->em->getConnection()->fetchOne('SELECT volume FROM nowo_chat_user_settings'), (string) $this->em->getConnection()->fetchOne('SELECT send_key FROM nowo_chat_user_settings')], 'both changes kept');
 
         $repository = $this->get(ChatUserSettingsRepository::class);
+        $refusal    = null;
         try {
             $repository->locked($ana, static fn (ChatUserSettings $row): null => null, static fn (): bool => false);
-            self::fail('a refused claim aborts the unit');
-        } catch (ChatIdempotencyConflict) {
+        } catch (Throwable $refused) {
+            $refusal = $refused;
         }
-        $luis = $this->user('Luis');
+        self::assertInstanceOf(ChatIdempotencyConflict::class, $refusal, 'a refused claim aborts the unit');
+        $luis    = $this->user('Luis');
+        $refusal = null;
         try {
-            $repository->locked($luis, static function (ChatUserSettings $row): void {
-                throw new InvalidArgumentException('refused');
+            $repository->locked($luis, static function (ChatUserSettings $row): bool {
+                $row->setVolume(1);
+                if ($row->getId() !== null) {
+                    throw new InvalidArgumentException('refused');
+                }
+
+                return true;
             });
-            self::fail('the change refused');
-        } catch (InvalidArgumentException) {
+        } catch (Throwable $refused) {
+            $refusal = $refused;
         }
+        self::assertInstanceOf(InvalidArgumentException::class, $refusal, 'the change refused');
         self::assertSame(2, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_user_settings'), 'Luis\'s defaults row, written before the unit');
         $this->em->clear();
         self::assertSame('pop', $this->get(ChatUserSettingsRepository::class)->locked($luis, static fn (ChatUserSettings $row): string => $row->getSound()));
