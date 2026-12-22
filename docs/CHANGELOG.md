@@ -395,13 +395,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the client API's visibility rule (`ChatVoter::VIEW`, then the host's context policy), so a client never finds what the
   person cannot find on the web. Rows are the web JSON rows plus `segments`; an opaque id cursor, no total. It spends the
   person's web search budget (`limits.searches_per_minute`, shared with the web search page and its JSON endpoint) instead
-  of the read budget. `me.features.search` is `true` while search is on (it was always `false`).
+  of the read budget, only after the scope and context checks and only while search is on (audit ZOS-I1).
+  `me.features.search` is `true` while search is on (it was always `false`).
 - **`GET conversations?q=`** keeps the rows whose title or subtitle holds the text, as the dock's search box
   (`me.features.conversationSearch`).
 - `ChatMessageSearch::searchWithin()` (a narrowing closure and an id cursor on the web search's own steps),
   `ChatMessageSearchRun`, `ChatMessageSearchQuery::day()`, `ChatClientApiGuard::BUDGET_SEARCH`,
-  `ChatConversationRepository::findChannels()`. `searchWithin()` removes the channels outside the request's context
-  from the SQL scope and answers a conversation filter outside it before any read; excerpts render typed cards with the
+  `ChatConversationRepository::findChannels()`, `ChatMessageSearchSql::ownConversationIds()`,
+  `ChatSearchScope::$ownConversationIds`, `ChatMessageSearch::MAX_OWN_CONVERSATIONS`. `searchWithin()` narrows the SQL
+  scope to the request's context before any read (channels by key; the person's newest 2,000 direct conversations and
+  own tickets by id, audit ZOS-L1) and answers a conversation filter outside it first, so messages of other contexts
+  are never read (a support agent's tickets are still narrowed row by row); excerpts render typed cards with the
   client API's scope and context (as every client API answer).
 
 ### Tests
@@ -409,6 +413,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Client search parity with the web (tenants, contexts, channels left or never joined, deleted, edited and hidden text,
   threads, people outside the context), identical answers for filters outside the context, bounds, wildcards, paging past
   other contexts, the shared budget and the kept-alive kernel; `searchWithin()` on MySQL, MariaDB and PostgreSQL.
+  Audit ZOS: a bound token gets the same bytes for a word found only in another context as for an unknown word (every
+  filter, several limits) and no cursor naming a hidden row; refused calls spend no search budget.
 
 ## [2.30.0] - 2026-12-22
 

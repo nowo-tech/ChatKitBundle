@@ -18,11 +18,15 @@ final readonly class ChatSearchScope
      * @param int|string|null $viewer SQL value of the viewer's user reference (null: no direct or own support conversation)
      * @param bool $supportAgent Whether every support ticket is readable
      * @param list<string> $channelKeys Keys of the channels the viewer may use now (exact keys)
+     * @param list<int>|null $ownConversationIds 2.31 (audit ZOS-L1): only these of the viewer's direct conversations and
+     *                                           own tickets (conversation ids; null: all of them, the web; []: none).
+     *                                           It narrows the direct and own-ticket branches only, never widens them
      */
     public function __construct(
         public int|string|null $viewer,
         public bool $supportAgent,
         public array $channelKeys,
+        public ?array $ownConversationIds = null,
     ) {
     }
 }

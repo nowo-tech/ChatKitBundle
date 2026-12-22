@@ -999,14 +999,17 @@ search while `me.features.search` is `true`; filter the conversation list while 
   context), so a card the host shows on the web only is the neutral placeholder here. `author` is `null` for a removed author. `origin` only on a message written through an agent.
 - **Pages.** `limit` 1–50 (default `search.page_size`, 20), else `400 invalid_limit`. Newest first. Follow `nextCursor`
   until it is `null`; it is opaque (`400 invalid_cursor` for anything else, a conversation or mentions cursor included). A
-  page may hold fewer rows than `limit`, or none, with a cursor: the server reads at most five batches of candidates per
-  request. Channels outside the request's context are left out before any read; direct conversations and tickets
-  outside it take part in those reads and are left out row by row. There is no offset, no total and no count.
+  page may hold fewer rows than `limit`, or none, with a cursor: the server reads at most five batches of `limit`
+  candidates per request. Conversations outside the request's context are left out before any read (a support agent's
+  tickets one by one, see below). There is no offset, no total and no count.
 - **Budget.** The token's budget and the IP budget as every route, and instead of the read budget the person's search
-  budget, **the same one as the web search** (`limits.searches_per_minute`, 30): web tabs and every client of the person
+  budget, **the same one as the web search** (`limits.searches_per_minute`, 30), spent only once the token's scope and
+  the context are accepted and search is on: web tabs and every client of the person
   share it. Over it, `429 rate_limited` with `Retry-After`. Search when the person stops typing or presses Enter.
 - **Audit.** A refusal dispatches `ChatClientApiDeniedEvent` (ids only), as on every route. A search dispatches no event,
-  as the other reads; the query text is never logged, stored or sent in an event.
+  as the other reads; the query text is never logged, stored or sent in an event by ChatKit. `q` travels in the URL of a
+  GET, so keep the query string of `search/messages` (and of the web's `/chat/api/search`) out of your access logs,
+  proxies and Symfony's request log (the router logs `request_uri` at info level).
 
 ### Conversations and people
 
@@ -1020,17 +1023,23 @@ search while `me.features.search` is `true`; filter the conversation list while 
 ### What a search never tells
 
 - A filter naming a conversation of another tenant or context, a conversation the person cannot read, an unknown uuid,
-  a person who writes only elsewhere or nobody at all: the same `200` with the same empty page, byte for byte, as a
-  filter that matches nothing. No `404`, no `403`.
-- No count or total anywhere. A hidden row never shortens or lengthens a page in a way that depends on it: pages end
-  where the reads end.
-- A `conversation` filter outside the context is answered before any message is read.
-- `nextCursor` carries a message id only. When a page stops on the read limit it may point just past a direct or
-  ticket message of another context of the same person (never a message the person cannot read on the web), so the
-  next page starts after it. It never names a message.
-- Timing: a search whose candidates are mostly direct conversations or tickets of other contexts reads more rows (at
-  most five batches of `limit` + 1), so it can be slower. Only the person's own readable rows are involved; channels of
-  other contexts are never read.
+  a person who writes only in other contexts or nobody at all: the same `200` with the same empty page as a filter that
+  matches nothing. No `404`, no `403`.
+- What is searched is fixed before any message is read: the channels, direct conversations and own support tickets of
+  the person that the request's context includes (the newest 2,000 direct conversations and tickets; older ones are
+  not searched through the client API). Messages of the person's other contexts are never read, so a word found only
+  there answers the same bytes as a word found nowhere, with every filter (`from`, `after`, `before`, `link`), and no
+  cursor or timing depends on them.
+- No count or total anywhere.
+- `nextCursor` carries a message id (`s1.<id>`, base64url). It may point just past a message the page read but did not
+  show (a row whose visible text lacks the words); that message is in the context. The id is the installation's message
+  id: two cursors taken apart show roughly how many messages were written in between (by everyone).
+- What remains for a **support agent**: the agent may read every ticket, so tickets are narrowed one by one, not before
+  the read. For an agent's token bound to a context, an empty page with a cursor, the cursor's id and the response time
+  can show that tickets of other contexts match the query and filters (at least 5 × `limit` of them). Never a ticket the
+  agent cannot read on the web.
+- Timing: each request reads at most five batches of `limit` candidate rows. Working out what is searched costs time
+  that grows with the person's number of conversations, not with the query.
 
 ## Implementing the ports (Beacon)
 

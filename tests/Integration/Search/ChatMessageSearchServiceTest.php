@@ -83,6 +83,7 @@ final class ChatMessageSearchServiceTest extends DatabaseTestCase
         $sql = $this->get(ChatMessageSearchSql::class);
         self::assertSame([], $sql->candidateIds(new ChatSearchScope(null, false, []), $search->query('hello'), null, new DateTimeImmutable('-1 day'), null, 5));
         self::assertNull($sql->readableId(new ChatSearchScope(null, false, []), Uuid::v4()->toRfc4122()));
+        self::assertSame([], $sql->ownConversationIds(new ChatSearchScope(null, false, []), 10));
     }
 
     public function testPerRowRecheckAndOutOfStepText(): void

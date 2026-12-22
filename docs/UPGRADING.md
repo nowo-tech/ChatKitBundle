@@ -160,6 +160,10 @@ new route in the client API import).
   people search a lot from several devices, raise it.
 - `GET conversations?q=` filters the list by title and subtitle (`me.features.conversationSearch`).
 - Code calling the internal `ChatMessageSearch` sees a new public method, `searchWithin()`; `search()` is unchanged.
+- Keep the query string of `GET …/search/messages` (and of the web's `/chat/api/search`) out of your access logs,
+  proxies and Symfony's request log: `q` is the text people search for.
+- A client searches the person's newest 2,000 direct conversations and tickets in the context
+  (`ChatMessageSearch::MAX_OWN_CONVERSATIONS`); older ones are found on the web.
 
 ## To 2.30.0
 
