@@ -423,6 +423,7 @@ final readonly class ChatClientPersonController
         }
         $settings     = $this->settings;
         [, $replayed] = $this->ownQuickReply($request, $call, fn (): array => $this->writing(static fn (): array => $idempotency->runRecorded($user, $scoped, $hash, static fn (Closure $claim, Closure $complete): array => $settings->locked($user, static function () use ($replies, $user, $replyId, $complete): array {
+            // @igor-ignore - removes one database row in the unit; the repository keeps no state.
             $replies->removeInUnit($replies->lockOwned($user, $replyId) ?? throw new InvalidArgumentException('not_found'));
             $complete([(string) $replyId]);
 
