@@ -42,14 +42,17 @@ conversation and message checks, the same tenant boundary (the request's context
   `card_action` is dispatched after a run and after a replay.
 - **FR-CCA-004**: the refusals are the dock's codes: 404 `not_found` (audited), 403 `card_action_forbidden`, 422
   `card_action_invalid_value`, 422 `card_action_failed`, 422 `idempotency_mismatch`. A 403 or 422 carries the current
-  `card`; a 404 none. On a replay the card is the current one.
+  `card`; a 404 none. On a replay the card is the current one, and a replay calls no `ChatCardUpdatesInterface::changed()`
+  (audit ZOR-I1). A card the reader may not see answers exactly like one the message does not hold (404), on the client
+  and on the web dock; 403 only for a visible card that does not offer the action or that the handler refuses (audit
+  ZOR-L1). The run route authenticates before it looks at the switch: 401 without a valid token (audit ZOR-I2).
 - **FR-CCA-005**: `GET …/actions/{action}/options` (`chat:read`, the read budget, the switch on, the same checks as a
   run) answers `{options: [{value, label}], truncated}`; a token without `chat:write` or writes off: 404, as the action
   is not listed. `truncated` is `true` when the handler offered more than 100 distinct values.
 - **FR-CCA-006**: `GET conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}` (`chat:read`, read budget,
   `me.features.cards`) answers `{card}`: the reference token of that card exactly as in the message body, rendered now
-  for the reader in the request's context (a card the reader may not see is the neutral placeholder, as in the body). A
-  card the message does not hold (outside code), a deleted message, a bot-only type outside its bot's message: 404.
+  for the reader in the request's context. A card the reader may not see (audit ZOR-L1), a card the message does not
+  hold (outside code), a deleted message, a bot-only type outside its bot's message: the same audited 404.
 - **FR-CCA-007**: `POST conversations/{uuid}/messages/{messageUuid}/unread` (`chat:read`, action budget, as `read`)
   runs ChatMessageActions::markUnreadFrom() after ChatVoter::MARK_UNREAD for the token's person (the menu item on, not
   the caller's own message, not an imported one, a conversation they may read); anything else 404. Answer `{ok,
@@ -67,3 +70,23 @@ conversation and message checks, the same tenant boundary (the request's context
 
 - An "ask first" text on actions, a search text for options (a new optional port), host composer entries and menu
   entries for clients: later rows of the agreed order.
+
+## Open questions (built with the recommendation)
+
+- **Q1**: unread and thread read need `chat:read` only, work with `client_api.writes` off, and dispatch no client write
+  event (Q-BD-8 precedent of `POST …/read`); mark unread still fires `ChatConversationMarkedUnreadEvent`. Recommended: keep.
+- **Q2**: the card route follows `me.features.cards` only, not `client_api.card_actions`. Recommended: keep.
+- **Q3**: options answer 404 to a read-only token or while writes are off (the action is not listed). Recommended: keep.
+- **Q4**: `post` / `select` actions of a card type no handler runs are left out even when actions are offered.
+  Recommended: keep.
+- **Q5**: idempotency keys are per token and conversation: another device of the same person runs again. Recommended:
+  keep, as the other client writes.
+- **Q6**: an option search port and an "ask first" text are left for a later row. Recommended: defer.
+- **Q7**: bot and system lines answer 404 on the card route; the action route follows the dock's `ChatCardActions` rule.
+  Recommended: keep.
+- **Q8**: `ChatApiException::$details` widened to any JSON value (docblock only, no BC break). Recommended: keep.
+- **Q9**: `MARK_UNREAD` is checked with `voter->decide` (the bundle's rules, as the other client routes), not
+  `isGranted` with host voters. Recommended: keep.
+- **ContextKey** (audit ZOR-I3): `ChatCardScope::$contextKey` may be null through the API (no context policy, token not
+  bound); documented that a tenant-scoped handler must refuse when `$api && $contextKey === null`.
+
