@@ -216,12 +216,11 @@ final readonly class ChatMessageSearch
         if (preg_match('/^' . ChatApiController::UUID . '$/D', $uuid) !== 1) {
             return false;
         }
-        if (!$this->conversations instanceof ChatConversationRepository) {
-            return true; // @codeCoverageIgnore (the container always passes the repository; the rows are then narrowed one by one)
-        }
-        $conversation = $this->conversations->findOneByUuid($uuid);
+        // Without the repository (never in the container) the rows are narrowed one by one.
+        $conversation = $this->conversations?->findOneByUuid($uuid);
 
-        return $conversation instanceof ChatConversation && $conversation->getUuid() === $uuid && $this->access->canView($conversation, $viewer) && $inScope($conversation);
+        return !$this->conversations instanceof ChatConversationRepository
+            || ($conversation instanceof ChatConversation && $conversation->getUuid() === $uuid && $this->access->canView($conversation, $viewer) && $inScope($conversation));
     }
 
     /**
