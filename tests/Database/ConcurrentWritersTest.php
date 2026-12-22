@@ -379,6 +379,45 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.34 (the person): both workers add the same quick replies under the same keys at the same moment (a double tap,
+     * a retry racing its first attempt): one row per key, never a duplicate.
+     */
+    public function testClientApiDoubleAddsOfAQuickReply(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capiqr', 'capiqr');
+        $this->assertClean($a, $b);
+        self::assertSame(40, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_quick_reply'));
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM (SELECT title FROM nowo_chat_quick_reply GROUP BY title HAVING COUNT(*) > 1) d'));
+        self::assertSame(40, (int) ($a['created'] ?? 0) + (int) ($b['created'] ?? 0), 'one 201 per key');
+    }
+
+    /**
+     * 2.34 (the person): two devices add quick replies past the cap at the same moment: the count runs under the
+     * person's row lock, so the cap of 50 holds.
+     */
+    public function testClientApiQuickRepliesKeepTheCapUnderARace(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capiqrcap', 'capiqrcap');
+        $this->assertClean($a, $b);
+        self::assertSame(50, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_quick_reply'));
+    }
+
+    /**
+     * 2.34 (the person): two devices change different settings at the same moment, starting without a settings row:
+     * one row, and both last changes are kept.
+     */
+    public function testClientApiSettingsFromTwoDevicesLoseNothing(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capiset', 'capiset');
+        $this->assertClean($a, $b);
+        self::assertSame(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_user_settings'));
+        self::assertSame(['ctrl_enter', self::CALLS - 1], [(string) $this->connection()->fetchOne('SELECT send_key FROM nowo_chat_user_settings'), (int) $this->connection()->fetchOne('SELECT volume FROM nowo_chat_user_settings')]);
+    }
+
+    /**
      * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
      * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
      * copy is one 201 answer.
