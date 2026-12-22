@@ -141,13 +141,16 @@ conversation back as usual). Buzz claims its key in the dock's buzz unit. Typing
 `ConcurrentWritersTest::testClientApiDoubleAddsOfAQuickReply`, `testClientApiQuickRepliesKeepTheCapUnderARace` and
 `testClientApiSettingsFromTwoDevicesLoseNothing` race two workers on MySQL, MariaDB and PostgreSQL.
 
-2.35 pinned links through the client API: every keyed add, change and removal runs in one unit — the
-`Idempotency-Key` claim, then the conversation row locked `FOR UPDATE` (as the dock's add since audit FZ-L2), then the
-add counts the links again (the cap of `links.max_pinned` holds between every adding writer, the dock included) or the
-change / removal reads the link again (removed meanwhile: `404`, nothing written, no event). The same key twice writes
-once. The dock's own change and removal routes keep their 1.19 path without the conversation lock.
-`ConcurrentWritersTest::testClientApiPinnedLinksKeepTheCapUnderARace`, `testClientApiDoubleAddsOfAPinnedLink` and
-`testClientApiPinnedLinkChangesAgainstRemovals` race two workers on MySQL, MariaDB and PostgreSQL.
+2.35 pinned links: every add, change and removal (dock and client API) runs in one unit — the `Idempotency-Key` claim
+first when keyed, then the conversation row locked `FOR UPDATE` (as the dock's add since audit FZ-L2), then the add
+counts the links again (the cap of `links.max_pinned` holds between every adding writer) or the change / removal reads
+the link again with a write lock (removed meanwhile: `404`, nothing written, no event). The count and the read under the
+lock are locking reads, so they see the latest committed rows even when the unit made a plain read before the lock
+(MySQL/MariaDB REPEATABLE READ fix their snapshot at the first plain read). The same key twice writes once. The client
+API's quick reply cap (2.34) counts with a locking read too.
+`ConcurrentWritersTest::testClientApiPinnedLinksKeepTheCapUnderARace`, `testClientApiDoubleAddsOfAPinnedLink`,
+`testClientApiPinnedLinkChangesAgainstRemovals` and `testDockAndClientApiRemovalsOfAPinnedLink` race two workers on
+MySQL, MariaDB and PostgreSQL.
 
 2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
 edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row

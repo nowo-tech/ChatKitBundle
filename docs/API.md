@@ -1448,15 +1448,15 @@ while writing, and the host's composer actions and message menu entries. Every r
 check for the token's person (the conversation through `ChatVoter::VIEW` and the host's context policy; unknown,
 foreign and out-of-context ids are one audited `404 not_found`). Reads need `chat:read` and spend the read budget;
 writes need `chat:write`, `client_api.writes` on (`404` otherwise), an `Idempotency-Key`, and spend the person's action
-budget (shared with the dock) and the token's write budget. **Nothing here fetches a remote URL**: pinned links are
-validated and stored as typed, link previews come from the host's own provider; remote pages are only read by link
+budget (shared with the dock) and the token's write budget. **ChatKit fetches no remote URL here**: pinned links are
+validated and stored as typed, link previews come from the host's own provider (what it does is the host's); remote pages are only read by link
 cards ([unfurls](#files-previews-and-link-cards-212)) after a message is sent.
 
 | `me.features` | `true` when |
 |---|---|
 | `pinnedLinks` | `links.enabled` (`GET conversations/{uuid}/pinned-links`) |
 | `pinnedLinkWrite` | `pinnedLinks`, `client_api.writes` on and the token holds `chat:write`; who may change them where: `canManage` |
-| `linkPreviews` | the host aliased a `ChatLinkPreviewProviderInterface` (`GET link-previews`) |
+| `linkPreviews` | `client_api.link_previews` on (off by default) and the host aliased a `ChatLinkPreviewProviderInterface` (`GET link-previews`) |
 | `hostEntries` | `client_api.host_entries` on (off by default) and the host has a card type, composer action or menu slot provider (`GET conversations/{uuid}/host-entries`) |
 
 `me.limits` (always): `linkUrlMaxLength` (2048), `linkTitleMaxLength` (120), `linkPreviewsMax` (10),
@@ -1483,7 +1483,8 @@ cards ([unfurls](#files-previews-and-link-cards-212)) after a message is sent.
   are off. `404` while `links.enabled` is off.
 - `POST conversations/{uuid}/pinned-links` `{url, title?}` pins a link: `201 {link, links, canManage, max, replayed}`
   (`200` for a replay). `PATCH conversations/{uuid}/pinned-links/{linkUuid}` `{url, title?}` changes one:
-  `{link, links, canManage, max, replayed}`. `DELETE …/{linkUuid}` removes one: `{links, canManage, max, replayed}`.
+  `{link, links, canManage, max, replayed}`. A `PATCH` replaces both fields, as the dock: a `title` left out or `null`
+  removes the title (send the current title to keep it). `DELETE …/{linkUuid}` removes one: `{links, canManage, max, replayed}`.
 - **The dock's rules.** `403 links_forbidden` where the person may not manage the links; `422 invalid_link_url`
   (`https` only unless `links.allow_http`, no credentials in the URL, at most 2048 characters; `url` must be a string),
   `422 invalid_link_title` (at most 120 characters; a string or `null`), `422 too_many_links` over `links.max_pinned`.
@@ -1499,9 +1500,9 @@ cards ([unfurls](#files-previews-and-link-cards-212)) after a message is sent.
   bar. Each write also dispatches `ChatClientApiWriteEvent` `pinned_link_add`, `pinned_link_edit` or `pinned_link_remove`
   (the conversation; never the URL or the title), after a run and after a replay.
 - **Races.** Every keyed write claims its key as the first statement of its unit of work and then locks the
-  conversation row: an add counts the links again under the lock (the cap holds between every writer that adds, the dock
-  included), a change or a removal reads the link again under the lock (removed meanwhile: `404`, nothing written). The
-  dock's own change and removal routes do not take that lock (unchanged since 1.19). See [CONCURRENCY.md](CONCURRENCY.md).
+  conversation row, as the dock's writes do: an add counts the links again under the lock (the cap holds between every
+  writer that adds, the dock included), a change or a removal reads the link again under the lock (removed meanwhile:
+  `404`, nothing written, no event), with locking reads. See [CONCURRENCY.md](CONCURRENCY.md).
 
 ### Link previews while writing
 
@@ -1511,11 +1512,16 @@ cards ([unfurls](#files-previews-and-link-cards-212)) after a message is sent.
 {"previews": {"https://beacon.test/projects/acme/issues/42": {"title": "Acme · 42", "subtitle": "Issue", "badge": "open"}}}
 ```
 
+- **Turning it on.** `client_api.link_previews` is **off by default** (`404`, `me.features.linkPreviews: false`), and
+  the route also answers `404` without a provider. The provider was written for the dock, where it runs inside the web
+  request; here it runs in a stateless token request and gets only the person and the URLs (no context, no web session).
+  Turn the route on after checking that it answers there. A provider that throws answers `{"previews": {}}` (logged
+  with its class name), not `500`.
 - Only the host's `ChatLinkPreviewProviderInterface` is asked, with the token's person: it resolves the host's own links
-  and leaves out what the person may not open (the dock's per-viewer rule). Nothing is fetched from the link. `404`
-  without a provider.
-- The dock's URL rule: each value at most 500 bytes, `http(s)://…` or a root-relative path (`/…`, not `//…` or
-  `/\…`), no control characters; other values are left out silently, as the dock. Duplicates count once. More than 10
+  and leaves out what the person may not open (the dock's per-viewer rule). ChatKit fetches nothing from the link.
+- The shared URL rule (`ChatLinkPreviewUrls::accepts()`, the same for the dock): each value at most 500 bytes of valid
+  UTF-8, `http(s)://…` or a root-relative path (`/…`, not `//…` or `/\…`), no control characters; other values are left
+  out silently, as the dock. Duplicates count once. More than 10
   distinct values: `400 too_many_urls` (the dock cuts at 10). `previews` is always an object; a link without a preview is
   not in it.
 - The provider receives the person, not the request's context: a link the person may open is previewed in every

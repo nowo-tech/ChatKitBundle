@@ -1542,8 +1542,8 @@ dock's typing budget. These settings are one per person, the same in every conte
 follow the request's context. See [API.md, "The person"](API.md#the-person-234).
 
 Since 2.35 clients read and change the pinned links of a conversation as the dock does (`links.enabled`; writes need
-`client_api.writes` and `chat:write`), ask the host's link previews for the links of a draft (`GET link-previews`, only
-the host's provider, no remote fetch) and, with `client_api.host_entries` (off by default), list the host's composer
+`client_api.writes` and `chat:write`), with `client_api.link_previews` (off by default) ask the host's link previews for
+the links of a draft (`GET link-previews`, only the host's provider; ChatKit fetches nothing) and, with `client_api.host_entries` (off by default), list the host's composer
 actions and message menu entries with the host page each one opens. See [API.md, "Links and composer"](API.md#links-and-composer-235).
 
 ## Events
