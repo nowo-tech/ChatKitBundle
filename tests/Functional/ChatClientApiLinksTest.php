@@ -251,7 +251,7 @@ final class ChatClientApiLinksTest extends DatabaseTestCase
         self::assertError($this->call('GET', self::API . '/link-previews?' . self::query('url', $many), 'ana'), 400, 'too_many_urls');
 
         // 2.35: invalid UTF-8 never reaches the provider (nor a JSON key).
-        self::assertSame('{"previews":{}}', (string) $this->call('GET', self::API . '/link-previews?url=' . '/projects/acme/%FF', 'ana')->getContent());
+        self::assertSame('{"previews":{}}', (string) $this->call('GET', self::API . '/link-previews?url=/projects/acme/%FF', 'ana')->getContent());
 
         // A provider that throws (one that needs the web session) answers no previews, not a 500.
         $provider->fail = true;
