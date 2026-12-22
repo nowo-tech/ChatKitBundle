@@ -411,17 +411,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `sidebarState`, `closeRead`, `typing`, `buzz`) and `me.limits` values; new `ChatClientApiWriteEvent` actions
   (`status`, `auto_reply`, `settings`, `sidebar`, `quick_reply_add`, `quick_reply_edit`, `quick_reply_remove`,
   `close_read`, `buzz`).
-- `ChatUserSettingsRepository::locked()`: a unit of work on the person's settings row read with a write lock (first
-  row through a savepoint insert); `mergeSidebarState()` takes an optional key claim and completion.
+- `ChatUserSettingsRepository::locked()`: a unit of work on the person's settings row read with a write lock (a first
+  row with the defaults is written before the unit); `mergeSidebarState()` takes an optional key claim and completion.
   `ChatQuickReplyRepository::lockOwned()`, `insertInUnit()`, `removeInUnit()`. `ChatIdempotency::runRecorded()` (a key
   that records strings instead of messages). `ChatService::buzzWith()` and `archiveWith()` (the key's claim and
   completion in the unit).
+
+### Fixed
+
+- The sidebar state's first write for a person (`mergeSidebarState()`, used by the dock's sidebar route since 2.26)
+  could end in a database deadlock on MySQL and MariaDB when two first writes for the same person ran at once. The
+  person's row is now written with the defaults in its own short unit before the locked one, and the locked unit only
+  reads an existing row.
 
 ### Tests
 
 - Functional: every person route, refusals (scopes, writes off, keys, bodies, the dock's values, another person's quick
   replies, out-of-context conversations), replays, realtime recipients, the typing budget (shared with the dock, not
-  spending the write budgets), buzz budgets. Integration: `locked()` first-write race and rollback, `runRecorded()`.
+  spending the write budgets), buzz budgets, typing on a read-only conversation, `403 insufficient_scope` for a
+  `chat:read`-only token. Integration: `locked()` first-write race and refusals, `runRecorded()`.
   Database races: a double add under one key, the quick reply cap under two devices, settings from two devices.
 
 ## [2.33.0] - 2026-12-22

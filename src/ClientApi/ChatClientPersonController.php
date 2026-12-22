@@ -195,7 +195,7 @@ final readonly class ChatClientPersonController
         } catch (InvalidArgumentException) {
             throw $invalid;
         }
-        [, $replayed] = $this->ownWrite($call, $idempotency, $key, 'status', $data, $invalid, function (ChatUserSettings $row) use ($status, $text, $emoji, $expiry): void {
+        [, $replayed] = $this->ownWrite($call, $idempotency, $key, 'status', $data, $invalid, static function (ChatUserSettings $row) use ($status, $text, $emoji, $expiry): void {
             // @igor-ignore - the caller's own settings row (a Doctrine entity), not a shared worker service.
             $row->setStatus($status, $text, $emoji, $expiry);
         });
@@ -447,8 +447,8 @@ final readonly class ChatClientPersonController
         if (!$chat instanceof ChatService) {
             $this->guard->notFound($request, $call); // @codeCoverageIgnore
         }
-        $user              = $call->principal->user;
-        $api               = $this->api;
+        $user               = $call->principal->user;
+        $api                = $this->api;
         [$count, $replayed] = $this->recorded($idempotency, $call, $key, 'close-read', [], static function (Closure $claim, Closure $complete) use ($api, $call, $chat, $user): array {
             $candidates = $api->closeReadCandidates($call);
             $count      = [(string) count($candidates)];
@@ -467,8 +467,9 @@ final readonly class ChatClientPersonController
     /**
      * "Is typing": ephemeral, never stored, no `Idempotency-Key`. The person's typing budget (the dock's, same key)
      * instead of the action and write budgets; over it the ping is dropped (`sent: false`), as the dock. Within it the
-     * conversation must be visible in the request's context and writable by the caller (else the audited 404); the
-     * signal goes to the people who may read that conversation only.
+     * conversation must be visible in the request's context (else the audited 404); one the caller may read but not
+     * write drops the ping too (`sent: false`, no denial: the dock's typing never refuses). The signal goes to the
+     * people who may read that conversation only.
      *
      * @return JsonResponse `{ok: true, sent}`
      */
@@ -486,7 +487,8 @@ final readonly class ChatClientPersonController
         }
         $conversation = $this->conversation($request, $call, $uuid);
         if (!$this->voter->decide(ChatVoter::SEND, $conversation, $user)) {
-            $this->guard->notFound($request, $call);
+            // Visible but read-only (a channel's write policy): nothing to signal, and nothing to refuse.
+            return $this->json(['ok' => true, 'sent' => false]);
         }
         $this->notifier?->typing($conversation, $user);
 
@@ -644,9 +646,9 @@ final readonly class ChatClientPersonController
             $code = $refused->getMessage();
 
             throw match ($code) {
-                'not_found'                                                => new ChatApiException('not_found', Response::HTTP_NOT_FOUND, $refused),
+                'not_found'                                                             => new ChatApiException('not_found', Response::HTTP_NOT_FOUND, $refused),
                 'idempotency_mismatch', 'too_many_quick_replies', 'invalid_quick_reply' => new ChatApiException($code, Response::HTTP_UNPROCESSABLE_ENTITY, $refused),
-                default                                                    => new ChatApiException('invalid_request', Response::HTTP_UNPROCESSABLE_ENTITY, $refused),
+                default                                                                 => new ChatApiException('invalid_request', Response::HTTP_UNPROCESSABLE_ENTITY, $refused),
             };
         }
     }
@@ -767,8 +769,10 @@ final readonly class ChatClientPersonController
             }
         }
 
-        /** @var array<string, mixed> $data */
-        return $data;
+        /** @var array<string, mixed> $object */
+        $object = $data;
+
+        return $object;
     }
 
     /**

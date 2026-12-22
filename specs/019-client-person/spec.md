@@ -28,7 +28,8 @@ person's own state; no route names another person.
 - **US-07 (P2)**: In her `org:acme` context "Close all read" closes only the Acme conversations without unread messages.
 - **US-08 (P2)**: Ana buzzes Luis from the desktop; a second buzz within 15 s is refused, as on the web.
 - **US-09 (P1)**: A token without `chat:write`, or a server with `client_api.writes` off, can read `GET person` but
-  sees every write flag `false`; every write answers `404`.
+  sees every write flag `false`. With writes off every write answers `404`; a token without `chat:write` gets
+  `403 insufficient_scope`.
 
 ## Functional requirements
 
@@ -79,10 +80,12 @@ person's own state; no route names another person.
   (the dock's single ChatUserSettings row), the same in every context; the docs say so. Close all read, typing and buzz
   follow the request's context.
 - **FR-CPS-013 Concurrency**: settings-row writes (status, automatic reply, settings, sidebar) run in one unit of work
-  on the row read with a write lock; a first write inserts it through a savepoint and, when another request inserted it
-  first, applies its change on that row (ChatUserSettingsRepository::update()). Quick reply writes take the same lock
-  first, then count / read the quick reply again under it: the cap holds, an add with one key writes one row, an edit
-  after a delete is `404`. Tested with concurrent writers.
+  on the row read with a write lock (ChatUserSettingsRepository::locked() and mergeSidebarState()). A person without a
+  row gets the defaults row first, in its own short unit before the locked one (a savepoint insert; when another
+  request inserted it first, that row is used): the locked unit never reads a missing key with `FOR UPDATE`, which
+  deadlocks two first writes on MySQL/MariaDB (audit ZOW-M1). Quick reply writes through the client API take the same
+  lock first, then count / read the quick reply again under it: the cap holds between client API writers, an add with
+  one key writes one row, an edit after a delete is `404`. Tested with concurrent writers.
 - **FR-CPS-014**: no schema change, no new configuration option, no new host interface. Stateless services (FrankenPHP
   worker mode, kernel reset false).
 

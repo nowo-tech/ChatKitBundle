@@ -123,11 +123,17 @@ forward and an archive never form a cycle; a delete of the source locks its conv
 `testClientApiForwardsOfOneSourceIntoDifferentConversations` (two workers, one source, two targets) run on MySQL,
 MariaDB and PostgreSQL: every call answers. `GET forward-targets` only reads.
 
-2.34 the person: status, automatic reply, settings and sidebar writes run in one unit: the `Idempotency-Key` claim, then
-the person's settings row read with `FOR UPDATE` (`ChatUserSettingsRepository::locked()`; a first write inserts the
-defaults row through a savepoint and, when another request inserted it first, reads and locks that row), then the
-change, flushed at the end. Only the changed columns are written, and two devices queue on the row, so neither change is
-lost. Quick reply writes take the same row lock first, then count (add, the cap of 50 holds) or read the quick reply
+2.34 the person: a person without a settings row gets one with the defaults first, in its own short unit **before** the
+write's unit (a savepoint insert; when another request inserted it first, the unique key refuses this one quietly and
+that row is used). Then status, automatic reply, settings and sidebar writes run in one unit: the `Idempotency-Key`
+claim, then the person's existing settings row read with `FOR UPDATE` (`ChatUserSettingsRepository::locked()`, and
+`mergeSidebarState()` for the sidebar, the dock's route included), then the change, flushed at the end. The unit never
+locks a missing key: on MySQL/MariaDB a `FOR UPDATE` of a missing unique key takes a gap lock, and two first writes that
+both inserted after it deadlocked (audit ZOW-M1; the dock's sidebar route had that path since 2.26). Only the changed
+columns are written, and two devices queue on the row, so neither change is lost. A write that fails or is refused
+leaves the defaults row, which reads as the defaults. Quick reply writes through the client API take the same row lock
+first, then count (add: the cap of 50 holds between client API writers; the dock's own form does not take the lock) or
+read the quick reply
 again `FOR UPDATE` (edit, delete: gone meanwhile is `404`). Values are checked before the unit, so a refusal never
 leaves a half-changed row. "Close all read" claims its key, then locks the conversations in id order (the dock's
 `archive()`); the candidates are read before the unit, as the dock's (a message arriving in between brings the

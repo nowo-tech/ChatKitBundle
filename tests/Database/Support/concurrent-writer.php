@@ -273,8 +273,8 @@ for ($i = 0; $i < (int) $calls; ++$i) {
             'capiqr'    => $api('POST', '/person/quick-replies', 'ana', json_encode(['title' => 'qr ' . $i, 'body' => 'x'], \JSON_THROW_ON_ERROR), 'qr-' . $i),
             'capiqrcap' => $api('POST', '/person/quick-replies', 'ana', json_encode(['title' => $tag . ' ' . $i, 'body' => 'x'], \JSON_THROW_ON_ERROR), $tag . '-' . $i, false, 422),
             'capiset'   => $api('PATCH', '/person/settings', 'ana', json_encode($tag === 'a' ? ['sendKey' => $i % 2 === 0 ? 'enter' : 'ctrl_enter'] : ['volume' => $i], \JSON_THROW_ON_ERROR), $tag . '-' . $i),
-            'cardsend' => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
-            'carddel'  => (static function () use ($em, $chat, $ana, $dm): void {
+            'cardsend'  => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
+            'carddel'   => (static function () use ($em, $chat, $ana, $dm): void {
                 $carded = $em()->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')
                     ->where('m.conversation = :dm AND m.deletedAt IS NULL AND m.body LIKE :card')->setParameter('dm', $dm)->setParameter('card', '%(note:%')
                     ->orderBy('m.id', 'DESC')->setMaxResults(1)->getQuery()->getResult();

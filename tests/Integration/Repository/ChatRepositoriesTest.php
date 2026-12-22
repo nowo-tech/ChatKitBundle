@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Integration\Repository;
 
+use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
+use InvalidArgumentException;
 use Nowo\ChatKitBundle\ClientApi\ChatClientCursor;
 use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -321,7 +323,8 @@ final class ChatRepositoriesTest extends DatabaseTestCase
     /**
      * 2.34 (client API, the person): locked() changes the person's row under a write lock; a first write that loses the
      * unique key to another request changes that request's row instead (its change is kept); a refused claim writes
-     * nothing; a failing change rolls the inserted row back.
+     * nothing; a failing change writes nothing of itself (audit ZOW-M1: the defaults row, written before the locked
+     * unit, stays and reads as the defaults).
      */
     public function testLockedChangesTheLatestRowAndSurvivesAFirstWriteRace(): void
     {
@@ -363,12 +366,12 @@ final class ChatRepositoriesTest extends DatabaseTestCase
         $luis = $this->user('Luis');
         try {
             $repository->locked($luis, static function (ChatUserSettings $row): void {
-                throw new \InvalidArgumentException('refused');
+                throw new InvalidArgumentException('refused');
             });
             self::fail('the change refused');
-        } catch (\InvalidArgumentException) {
+        } catch (InvalidArgumentException) {
         }
-        self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_user_settings'), 'Luis\'s first row rolled back');
+        self::assertSame(2, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_user_settings'), 'Luis\'s defaults row, written before the unit');
         $this->em->clear();
         self::assertSame('pop', $this->get(ChatUserSettingsRepository::class)->locked($luis, static fn (ChatUserSettings $row): string => $row->getSound()));
     }
@@ -383,7 +386,7 @@ final class ChatRepositoriesTest extends DatabaseTestCase
         $idempotency = $this->get(ChatIdempotency::class);
         $settings    = $this->get(ChatUserSettingsRepository::class);
         $runs        = 0;
-        $write       = static function (\Closure $claim, \Closure $complete) use ($settings, $ana, &$runs): array {
+        $write       = static function (Closure $claim, Closure $complete) use ($settings, $ana, &$runs): array {
             return $settings->locked($ana, static function () use ($complete, &$runs): array {
                 ++$runs;
                 $complete(['7']);

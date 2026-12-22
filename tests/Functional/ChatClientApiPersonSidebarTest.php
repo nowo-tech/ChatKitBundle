@@ -10,10 +10,12 @@ use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+use Symfony\Component\HttpFoundation\Response;
 
 use function array_map;
 use function assert;
 use function json_encode;
+use function ksort;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -59,10 +61,11 @@ final class ChatClientApiPersonSidebarTest extends DatabaseTestCase
         self::assertSame(['sidebar' => ['collapsed' => ['recent' => true], 'mode' => 'unread'], 'replayed' => false], $first);
         // Merged: a second device's fold keeps the first one.
         $second = self::decode($this->patch('k2', ['collapsed' => ['conversations' => false]]));
-        self::assertSame(['recent' => true, 'conversations' => false], $second['sidebar']['collapsed']);
+        // The keys and values are the contract, not their order (the stored JSON may come back in another order).
+        self::assertSame(['conversations' => false, 'recent' => true], self::sorted($second['sidebar']['collapsed']));
         self::assertSame('unread', $second['sidebar']['mode']);
         self::assertTrue(self::decode($this->patch('k1', ['collapsed' => ['recent' => true], 'mode' => 'unread']))['replayed']);
-        self::assertSame(['recent' => true, 'conversations' => false], $this->get(ChatUserSettingsRepository::class)->forUser($ana)->getSidebarState()['collapsed'], 'the replay undid nothing');
+        self::assertSame(['conversations' => false, 'recent' => true], self::sorted($this->get(ChatUserSettingsRepository::class)->forUser($ana)->getSidebarState()['collapsed']), 'the replay undid nothing');
 
         foreach ([['collapsed' => ['nope' => true]], ['collapsed' => ['recent' => 'yes']], ['mode' => 'alphabetical'], ['collapsed' => [true]]] as $i => $invalid) {
             self::assertError($this->patch('bad-' . $i, $invalid), 422, 'invalid_sidebar_state');
@@ -73,9 +76,20 @@ final class ChatClientApiPersonSidebarTest extends DatabaseTestCase
     }
 
     /**
+     * @return array<array-key, mixed> The folds by key
+     */
+    private static function sorted(mixed $folds): array
+    {
+        self::assertIsArray($folds);
+        ksort($folds);
+
+        return $folds;
+    }
+
+    /**
      * @param array<string, mixed> $body
      */
-    private function patch(string $key, array $body): \Symfony\Component\HttpFoundation\Response
+    private function patch(string $key, array $body): Response
     {
         return $this->call('PATCH', '/api/chat/v1/person/sidebar', 'ana', 'personal', json_encode($body, JSON_THROW_ON_ERROR), ['Idempotency-Key' => $key]);
     }

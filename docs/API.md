@@ -1293,7 +1293,8 @@ signals follow unchanged (the person's other tabs and devices apply the change).
 `quickRepliesMax` (50), `quickReplyTitleMaxLength` (80), `quickReplyBodyMaxLength` (2000), `sidebarStateMaxKeys` (20),
 `typingPerMinute` (`limits.typing_per_minute`).
 
-**Writes.** Every write here needs `chat:write` and `client_api.writes` (`404` otherwise), spends the person's action
+**Writes.** Every write here needs `client_api.writes` (`404` otherwise) and `chat:write` (a token without it:
+`403 insufficient_scope`, with `WWW-Authenticate`), spends the person's action
 budget (shared with the dock) and the token's write budget, and takes an `Idempotency-Key` — except typing, which is
 ephemeral (see below). The key is scoped to the token, the request's context and the route. A retry with the same key
 and body writes nothing and answers the state **now** with `replayed: true` (a quick reply created by the first request:
@@ -1307,6 +1308,9 @@ conversation, so its `conversationUuid` is `""`.
 chat settings, quick replies and the sidebar state are **the same in every context** (one person, one status), and a
 change through the client API in one context is a change everywhere, as on the web. Only the routes that touch
 conversations follow the request's context: "Close all read", typing and buzz act only on conversations visible in it.
+A context-bound token is therefore **not a tenant boundary for the person-wide state** (status, automatic reply,
+settings, quick replies, sidebar keys): a token bound to one context reads and changes the same state the person has
+everywhere, exactly as the web dock does.
 
 ### `GET person`
 
@@ -1362,7 +1366,8 @@ section the person may fold now (the bundle's `recent` / `conversations` and the
 (folded) or `false` (open), at most 20 keys; `mode` is the list order, `recent` or `unread`. The keys sent are merged into
 the stored state (two devices keep each other's keys), as the dock. Answers `{sidebar: {collapsed, mode}, replayed}`.
 `422 invalid_sidebar_state` for an unknown key, a non-boolean, too many keys or another mode. The sections themselves
-(their items and host actions) are not part of this release. Event `sidebar`.
+(their items and host actions) are not part of this release. The order of the keys in `collapsed` is not part of the
+contract (the stored JSON may come back in another order). Event `sidebar`.
 
 ### Quick replies
 
@@ -1374,11 +1379,14 @@ the stored state (two devices keep each other's keys), as the dock. Answers `{si
 - `PATCH person/quick-replies/{id}` `{title, body}`: `{quickReply, replayed}`. Event `quick_reply_edit`.
 - `DELETE person/quick-replies/{id}`: `{deleted: true, replayed}`. Event `quick_reply_remove`.
 - Another person's id, or an unknown one, is the audited `404 not_found`. A replay of an add whose quick reply was
-  removed since answers `quickReply: null`.
-- **Races.** Every write runs under a row lock on the person's settings row (written with the defaults the first time,
-  through a savepoint, so two first writes never clash): two adds at once are counted one after the other, so the cap
-  holds; the same key twice adds one quick reply; an edit and a delete of one quick reply never lose each other (an edit
-  after the delete answers `404`).
+  removed since answers `quickReply: null`; a replay of an edit (same key and body) after the quick reply was deleted
+  answers `404 not_found`.
+- **Races.** Every client API write runs under a row lock on the person's settings row (`locked()`; the row is written
+  with the defaults the first time, in its own short unit before the locked one, and a first write that loses that
+  insert to another request uses that request's row): two adds through the client API at once are counted one after
+  the other, so the cap holds between client API writers; the same key twice adds one quick reply; an edit and a delete
+  of one quick reply never lose each other (an edit after the delete answers `404`). The dock's own quick reply form
+  does not take that lock.
 
 ### `POST conversations/close-read`
 
@@ -1398,10 +1406,12 @@ shows the indicator a little longer). No body. Answers `{ok: true, sent: true|fa
   default, the same key): every client and tab of the person together. Over it the ping is dropped and the answer is
   `200 {ok: true, sent: false}`, as the dock (no `429`; the per-IP and per-token budgets still answer `429`). Typing does
   not spend the person's action budget nor the token's write budget, so typing never starves a send.
-- **Who gets it.** The conversation must be visible to the caller in the request's context and the caller must be
-  allowed to write there (`ChatVoter::SEND`); anything else is the audited `404` (checked only for a ping within the
-  budget, as the dock). The signal goes to the people who may read that conversation, never elsewhere, and carries the
-  conversation and the person only.
+- **Who gets it.** The conversation must be visible to the caller in the request's context (the audited `404`
+  otherwise, checked only for a ping within the budget, as the dock). Where the caller may read but not write
+  (`ChatVoter::SEND`, e.g. a channel's write policy) the ping is dropped: `200 {ok: true, sent: false}`, with no audited
+  denial. A token without `chat:write`: `403 insufficient_scope`. The signal goes to the people who may read that
+  conversation, never elsewhere: in `realtime_events: ids` it carries the conversation and the person only; with `full`
+  events it also carries the person's display name (`userName`), as the dock's.
 - No write event (nothing is written).
 
 ### `POST conversations/{uuid}/buzz`
@@ -1416,8 +1426,10 @@ follows their own settings, as on the web. Event `buzz` (the conversation and th
 ### Concurrency
 
 Status, automatic reply, settings and sidebar writes read the person's settings row with a write lock in their unit of
-work (a first write inserts it through a savepoint; a second one racing it reads that row and applies its change on top),
-so two devices changing different settings at once never lose either change. Quick replies lock the same row (above).
+work (`ChatUserSettingsRepository::locked()` and `mergeSidebarState()`). A person without a row yet gets one with the
+defaults first, in its own short unit **before** the locked one; when another request wrote it first, that row is used.
+The locked unit itself only ever locks an existing row (a locking read of a missing key followed by an insert deadlocks
+two first writes on MySQL/MariaDB). So two devices changing different settings at once never lose either change. Quick replies lock the same row (above).
 Every key is claimed as the first statement of the write's unit. See [CONCURRENCY.md](CONCURRENCY.md).
 
 ## Implementing the ports (Beacon)

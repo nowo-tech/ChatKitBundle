@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
+use DateTimeImmutable;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatQuickReply;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
@@ -133,11 +134,11 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
         self::assertSame(['busy', 'In a meeting', '📅'], [$body['status']['status'], $body['status']['text'], $body['status']['emoji']]);
         self::assertNotNull($body['status']['expiresAt']);
         self::assertFalse($body['replayed']);
-        self::assertSame('busy', $this->get(ChatUserSettingsRepository::class)->forUser($this->ana)->getStatus(new \DateTimeImmutable()));
+        self::assertSame('busy', $this->get(ChatUserSettingsRepository::class)->forUser($this->ana)->getStatus(new DateTimeImmutable()));
         // The dock's signals: Luis (a direct contact) gets `status`, Ana's own devices `my_status`.
         self::assertSame(['status', 'my_status'], $realtime->types());
-        self::assertSame([ChatTopics::forUser($this->luis->getChatPublicId())], $realtime->published[0]['topics']);
-        self::assertSame([ChatTopics::forUser($this->ana->getChatPublicId())], $realtime->published[1]['topics']);
+        self::assertSame([ChatTopics::forUser($this->luis->getChatPublicId())], self::event($realtime, 0)['topics']);
+        self::assertSame([ChatTopics::forUser($this->ana->getChatPublicId())], self::event($realtime, 1)['topics']);
 
         // A replay answers the state now and signals nothing.
         $realtime->published = [];
@@ -163,7 +164,10 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
         self::assertError($this->call('PUT', self::API . '/person/status', 'ana', 'personal', '[1]', ['Idempotency-Key' => 'j']), 400, 'invalid_json');
         self::assertError($this->call('PUT', self::API . '/person/status', 'ana', 'personal', '{"status":"away"}'), 400, 'idempotency_key_required');
         self::assertError($this->call('PUT', self::API . '/person/status', 'ana', 'personal', '{"status":"away"}', ['Idempotency-Key' => 'bad key']), 400, 'idempotency_key_invalid');
-        self::assertSame(403, $this->write('PUT', '/person/status', 'ana-read', 'r', ['status' => 'away'])->getStatusCode());
+        // A chat:read-only token writes nothing of the person: 403 insufficient_scope (not the 404 of writes off).
+        self::assertError($this->write('PUT', '/person/status', 'ana-read', 'r', ['status' => 'away']), 403, 'insufficient_scope');
+        self::assertError($this->write('PATCH', '/person/settings', 'ana-read', 'r2', ['volume' => 5]), 403, 'insufficient_scope');
+        self::assertError($this->write('POST', '/person/quick-replies', 'ana-read', 'r3', ['title' => 't', 'body' => 'b']), 403, 'insufficient_scope');
         self::assertSame('busy', $this->ok('GET', self::API . '/person', 'ana')['status']['status']);
         // Luis's own state is never touched.
         self::assertSame('available', $this->ok('GET', self::API . '/person', 'luis')['status']['status']);
@@ -174,7 +178,7 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
         $realtime            = $this->get(RecordingRealtime::class);
         $realtime->published = [];
         self::assertSame(200, $this->write('PUT', '/person/status', 'ana', 'i', ['status' => 'invisible', 'text' => 'secret'])->getStatusCode());
-        $toLuis = $realtime->published[0]['payload'];
+        $toLuis = self::event($realtime, 0)['payload'];
         self::assertSame('offline', $toLuis['status']);
         self::assertArrayNotHasKey('text', $toLuis, 'ids-only events never carry the text');
     }
@@ -206,7 +210,7 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
         $body                = self::decode($this->write('PATCH', '/person/settings', 'ana', 'p1', ['volume' => 40, 'soundMessage' => 'bell', 'sendKey' => 'ctrl_enter', 'presenceVisible' => false]));
         self::assertSame([40, 'bell', 'ctrl_enter', false], [$body['settings']['volume'], $body['settings']['sound'], $body['settings']['sendKey'], $body['settings']['presence']]);
         self::assertSame(['prefs'], $realtime->types());
-        self::assertSame([ChatTopics::forUser($this->ana->getChatPublicId())], $realtime->published[0]['topics'], 'only the person\'s own devices');
+        self::assertSame([ChatTopics::forUser($this->ana->getChatPublicId())], self::event($realtime, 0)['topics'], 'only the person\'s own devices');
 
         foreach ([
             [],
@@ -255,7 +259,7 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
         self::assertError($this->write('PATCH', '/person/quick-replies/' . $luis->getId(), 'ana', 'e2', ['title' => 'x', 'body' => 'y']), 404, 'not_found');
         self::assertError($this->call('DELETE', self::API . '/person/quick-replies/' . $luis->getId(), 'ana', 'personal', null, ['Idempotency-Key' => 'd0']), 404, 'not_found');
         self::assertError($this->call('DELETE', self::API . '/person/quick-replies/999999', 'ana', 'personal', null, ['Idempotency-Key' => 'd9']), 404, 'not_found');
-        self::assertSame($denied + 3, count($this->denied), 'audited 404s');
+        self::assertCount($denied + 3, $this->denied, 'audited 404s');
         self::assertSame(['Luis only'], array_column($this->ok('GET', self::API . '/person/quick-replies', 'luis')['quickReplies'], 'body'));
 
         foreach ([['title' => '', 'body' => 'x'], ['title' => 'x', 'body' => str_repeat('y', 2001)], ['title' => str_repeat('t', 81), 'body' => 'x'], ['title' => 1, 'body' => 'x'], ['body' => 'x']] as $i => $invalid) {
@@ -309,7 +313,7 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
         self::assertSame([$this->dm->getUuid(), $acme->getUuid()], $this->closedUuids());
         // Only Ana's list: Luis keeps the conversation.
         self::assertContains($this->dm->getUuid(), array_column($this->ok('GET', self::API . '/conversations', 'luis')['conversations'], 'uuid'));
-        self::assertSame(403, $this->call('POST', self::API . '/conversations/close-read', 'ana-read', 'personal', null, ['Idempotency-Key' => 'c2'])->getStatusCode());
+        self::assertError($this->call('POST', self::API . '/conversations/close-read', 'ana-read', 'personal', null, ['Idempotency-Key' => 'c2']), 403, 'insufficient_scope');
         self::assertSame(ChatClientApiWriteEvent::CLOSE_READ, $this->events[0]->action);
     }
 
@@ -323,17 +327,24 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
 
         self::assertSame(['ok' => true, 'sent' => true], $this->ok('POST', $typing, 'ana'));
         self::assertSame(['typing'], $realtime->types());
-        self::assertSame([ChatTopics::forUser($this->luis->getChatPublicId())], $realtime->published[0]['topics'], 'Luis only, never the typist');
+        self::assertSame([ChatTopics::forUser($this->luis->getChatPublicId())], self::event($realtime, 0)['topics'], 'Luis only, never the typist');
         self::assertSame([], $this->events, 'nothing is written');
 
         // The Acme channel is outside the personal context: the audited 404, and no signal.
         $realtime->published = [];
         $denied              = count($this->denied);
         self::assertError($this->call('POST', self::API . '/conversations/' . $acme->getUuid() . '/typing', 'ana'), 404, 'not_found');
-        self::assertSame($denied + 1, count($this->denied));
+        self::assertCount($denied + 1, $this->denied);
+        self::assertSame([], $realtime->published);
+        // A channel the person may read but not write: the ping is dropped, with no audited denial.
+        $reader                                                    = $this->user('Reader Rui');
+        $this->contexts()->acmeMembers[$reader->getChatPublicId()] = true;
+        $this->tokens()->grant('reader', $reader, self::RW, null, 'tok-reader');
+        self::assertSame(['ok' => true, 'sent' => false], $this->ok('POST', self::API . '/conversations/' . $acme->getUuid() . '/typing', 'reader', 'org:acme'));
+        self::assertCount($denied + 1, $this->denied, 'no denial for a read-only conversation');
         self::assertSame([], $realtime->published);
         // No key needed; a token without chat:write may not type.
-        self::assertSame(403, $this->call('POST', $typing, 'ana-read')->getStatusCode());
+        self::assertError($this->call('POST', $typing, 'ana-read'), 403, 'insufficient_scope');
 
         // The budget (3 a minute here, the dock's key): over it the ping is dropped, never a 429.
         self::assertSame(['ok' => true, 'sent' => true], $this->ok('POST', self::API . '/conversations/' . $acme->getUuid() . '/typing', 'ana', 'org:acme'));
@@ -380,6 +391,17 @@ final class ChatClientApiPersonTest extends DatabaseTestCase
     private function write(string $method, string $path, string $token, string $key, array $body): Response
     {
         return $this->call($method, self::API . $path, $token, 'personal', json_encode($body, JSON_THROW_ON_ERROR), ['Idempotency-Key' => $key]);
+    }
+
+    /**
+     * @return array{topics: list<string>, payload: array<string, mixed>}
+     */
+    private static function event(RecordingRealtime $realtime, int $index): array
+    {
+        $published = $realtime->published;
+        self::assertArrayHasKey($index, $published, 'event ' . $index . ' published');
+
+        return $published[$index];
     }
 
     private function lastId(ChatConversation $conversation): int

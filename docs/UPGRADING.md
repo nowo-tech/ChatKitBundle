@@ -5,7 +5,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 ## Table of contents
 
 - [To 2.34.0 (unreleased)](#to-2340-unreleased)
-- [To 2.33.0 (unreleased)](#to-2330-unreleased)
+- [To 2.33.0](#to-2330)
 - [To 2.32.0](#to-2320)
 - [To 2.31.0](#to-2310)
 - [To 2.30.0](#to-2300)
@@ -157,7 +157,8 @@ required. Clear the cache (new routes in the client API import).
 - **Client API: the person** ([API.md](API.md#the-person-234)). Native clients read and change the person's status,
   automatic reply, chat settings, quick replies and (with `web_ui.sidebar.state_storage: person`) the sidebar state, and
   run "Close all read", typing and buzz, with the dock's rules. Every write needs `client_api.writes` and a token holding
-  `chat:write`; with writes off the routes answer `404` and the `me.features` flags are `false`.
+  `chat:write`; with writes off the routes answer `404` and the `me.features` flags are `false`; a token without
+  `chat:write` gets `403 insufficient_scope`.
 - **One state per person.** These settings are stored once per person, as in the dock: a change in one context is a
   change in every context. "Close all read", typing and buzz act only on conversations visible in the request's context.
 - **Budgets shared with the dock.** Typing spends the person's typing budget (`limits.typing_per_minute`, same key as
@@ -167,8 +168,11 @@ required. Clear the cache (new routes in the client API import).
   `buzz`.
 - A subclass of `ChatUserSettingsRepository` that overrides `mergeSidebarState()` must accept its two new optional
   parameters.
+- A person's first settings write (the client API's, and the dock's sidebar state) now writes the defaults row in its
+  own short unit before the locked one. A write that is refused afterwards leaves that defaults row, which reads as the
+  defaults; nothing else changes.
 
-## To 2.33.0 (unreleased)
+## To 2.33.0
 
 From **2.32.x**. A minor release: **no schema change, no migration**, no new option, no new host interface and nothing
 required. Clear the cache (new routes in the client API import).

@@ -2244,8 +2244,9 @@ paths:
       description: >-
         The person's typing budget, shared with the dock (limits.typing_per_minute); over it the ping is dropped and the
         answer is sent false (never 429 for that budget; the IP and token budgets still apply). Within it the
-        conversation must be visible in the request's context and writable by the caller (else the audited 404); the
-        signal reaches the people who may read that conversation only.
+        conversation must be visible in the request's context (else the audited 404); one the caller may read but not
+        write drops the ping too (sent false, no denial). A token without chat:write gets 403 insufficient_scope. The
+        signal reaches the people who may read that conversation only (with full realtime events it carries userName).
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
