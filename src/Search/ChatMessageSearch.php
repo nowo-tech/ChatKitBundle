@@ -158,6 +158,9 @@ final readonly class ChatMessageSearch
         if (!$this->enabled || $query->words === [] || !$this->access->isReachable($viewer)) {
             return ChatMessageSearchPage::empty();
         }
+        if ($query->conversation !== null && preg_match('/^' . ChatApiController::UUID . '$/D', $query->conversation) !== 1) {
+            return ChatMessageSearchPage::empty();
+        }
         $scope  = $this->scope($viewer);
         $cursor = null;
         if ($query->cursor !== null) {
@@ -210,10 +213,13 @@ final readonly class ChatMessageSearch
      */
     private function conversationInScope(ChatUserInterface $viewer, string $uuid, Closure $inScope): bool
     {
+        if (preg_match('/^' . ChatApiController::UUID . '$/D', $uuid) !== 1) {
+            return false;
+        }
         if (!$this->conversations instanceof ChatConversationRepository) {
             return true; // @codeCoverageIgnore (the container always passes the repository; the rows are then narrowed one by one)
         }
-        $conversation = preg_match('/^' . ChatApiController::UUID . '$/D', $uuid) === 1 ? $this->conversations->findOneByUuid($uuid) : null;
+        $conversation = $this->conversations->findOneByUuid($uuid);
 
         return $conversation instanceof ChatConversation && $conversation->getUuid() === $uuid && $this->access->canView($conversation, $viewer) && $inScope($conversation);
     }
@@ -249,9 +255,7 @@ final readonly class ChatMessageSearch
     {
         $limit = max(1, min(self::MAX_PAGE_SIZE, $limit ?? $this->runtimeSettings?->current()->limit(ChatKitSettings::SEARCH_PAGE_SIZE) ?? $this->pageSize));
         $none  = new ChatMessageSearchRun(ChatMessageSearchPage::empty(), null);
-        if ($query->conversation !== null && preg_match('/^' . ChatApiController::UUID . '$/D', $query->conversation) !== 1) {
-            return $none;
-        }
+        // A malformed conversation filter never gets here: search() and searchWithin() answer it first.
         $author = null;
         if ($query->author !== null) {
             $author = $this->author($viewer, $query->author);
