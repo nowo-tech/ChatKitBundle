@@ -39,10 +39,14 @@ the same person cannot find on the web; in a context it finds the web's rows tha
   narrowing, ChatClientVisibility::isVisible() for the call, asked once per conversation of the call. No other query.
 - **FR-CS-003**: answer `{messages: [{uuid, threadRootUuid, conversation: {uuid, kind, title}, author: {name,
   publicId}|null, createdAt, snippet, segments, origin?}], nextCursor}`: the web JSON row plus `segments` (the excerpt
-  split with the words marked, plain text). No total, no count, no relevance score.
+  split with the words marked, plain text). No total, no count, no relevance score. Typed cards in the text check and
+  the excerpt are rendered with the client API's scope and the request's context only (audit ZCI-L3 lesson: no web-scope
+  render on the API path).
 - **FR-CS-004**: paging by keyset on the message id: a full page's cursor is its last row; reads stopped by the round
   limit (`ChatMessageSearch::MAX_ROUNDS`) go on from the last row read that the person may read on the web (a row of
-  another context included), so rows of other contexts never end the list early; at the end, `null`. The cursor is
+  another context included), so rows of other contexts never end the list early; at the end, `null`. Channels the
+  narrowing leaves out are removed from the SQL scope before any read, and a conversation filter outside the context is
+  answered before any read; direct conversations and tickets are narrowed row by row. The cursor is
   base64url of `s1.<id>`; a conversation or mentions cursor is refused.
 - **FR-CS-005**: unknown, forbidden and out-of-context filter values (conversation, author) give the same answer as a
   filter that matches nothing (`200`, empty page), not a 404, as on the web.
@@ -80,8 +84,9 @@ the same person cannot find on the web; in a context it finds the web's rows tha
 - **Q6 Empty answer for filters outside the context**: `200` with an empty page, as the web (no audited 404). A 404 would
   tell an existing conversation of another context from an unknown uuid only if the two differed; they do not.
   Recommended: keep.
-- **Q7 Timing**: rows of other contexts cost reads (at most `MAX_ROUNDS` × page size rows per request), so a search whose
-  candidates are mostly in other contexts can take longer. Only the person's own readable rows are involved. Recommended:
+- **Q7 Timing**: direct and ticket rows of other contexts cost reads (at most `MAX_ROUNDS` × page size rows per
+  request; channels of other contexts are never read), so a search whose candidates are mostly in other contexts can
+  take longer. Narrowing direct conversations in SQL too would need the host policy as SQL (a port change). Only the person's own readable rows are involved. Recommended:
   accept; documented in SECURITY.
 - **Q8 `webUrl`**: not on search rows (the client has the conversation and message uuids and the message route's
   `webUrl`). Recommended: keep out; add later if clients ask.

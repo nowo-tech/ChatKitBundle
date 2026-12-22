@@ -995,11 +995,13 @@ search while `me.features.search` is `true`; filter the conversation list while 
   a person's public id), `after` and `before` (`YYYY-MM-DD`, both days included; any other value is ignored, as on the web),
   `link=1` (only messages with a link).
 - **Rows.** The web's JSON rows plus `segments`, the excerpt split with the searched words marked. Everything is plain
-  text: escape it. `author` is `null` for a removed author. `origin` only on a message written through an agent.
+  text: escape it. Typed cards in the excerpt are rendered as in every client API answer (the API scope and the request's
+  context), so a card the host shows on the web only is the neutral placeholder here. `author` is `null` for a removed author. `origin` only on a message written through an agent.
 - **Pages.** `limit` 1–50 (default `search.page_size`, 20), else `400 invalid_limit`. Newest first. Follow `nextCursor`
   until it is `null`; it is opaque (`400 invalid_cursor` for anything else, a conversation or mentions cursor included). A
   page may hold fewer rows than `limit`, or none, with a cursor: the server reads at most five batches of candidates per
-  request, and rows of the person's other contexts take part in those reads. There is no offset, no total and no count.
+  request. Channels outside the request's context are left out before any read; direct conversations and tickets
+  outside it take part in those reads and are left out row by row. There is no offset, no total and no count.
 - **Budget.** The token's budget and the IP budget as every route, and instead of the read budget the person's search
   budget, **the same one as the web search** (`limits.searches_per_minute`, 30): web tabs and every client of the person
   share it. Over it, `429 rate_limited` with `Retry-After`. Search when the person stops typing or presses Enter.
@@ -1022,11 +1024,13 @@ search while `me.features.search` is `true`; filter the conversation list while 
   filter that matches nothing. No `404`, no `403`.
 - No count or total anywhere. A hidden row never shortens or lengthens a page in a way that depends on it: pages end
   where the reads end.
-- `nextCursor` carries a message id only. When a page stops on the read limit it may point just past a message of
-  another context of the same person (never a message the person cannot read on the web), so the next page starts
-  after it. It never names a message.
-- Timing: a search whose candidates are mostly in other contexts reads more rows (at most five batches of `limit` + 1),
-  so it can be slower. Only the person's own readable rows are involved.
+- A `conversation` filter outside the context is answered before any message is read.
+- `nextCursor` carries a message id only. When a page stops on the read limit it may point just past a direct or
+  ticket message of another context of the same person (never a message the person cannot read on the web), so the
+  next page starts after it. It never names a message.
+- Timing: a search whose candidates are mostly direct conversations or tickets of other contexts reads more rows (at
+  most five batches of `limit` + 1), so it can be slower. Only the person's own readable rows are involved; channels of
+  other contexts are never read.
 
 ## Implementing the ports (Beacon)
 

@@ -211,7 +211,7 @@ final class MessageSearchDatabaseTest extends TestCase
         $before = null;
         $pages  = 0;
         do {
-            $run    = $search->searchWithin($ana, $search->query('lantern'), $direct, $before, 2);
+            $run    = $search->searchWithin($ana, $search->query('lantern'), $direct, null, $before, 2);
             $found  = [...$found, ...array_map(static fn (ChatMessageSearchHit $hit): string => $hit->messageUuid, $run->page->hits)];
             $before = $run->nextId;
             ++$pages;

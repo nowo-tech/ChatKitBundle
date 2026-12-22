@@ -52,17 +52,6 @@ final readonly class ChatClientSearchController
     }
 
     /**
-     * Whether `GET search/messages` answers (`me.features.search`): search on and the client API on. Every token may call
-     * it (`chat:read` is the scope every token holds).
-     *
-     * @return bool True when offered
-     */
-    public function offered(): bool
-    {
-        return $this->search->enabled() && $this->guard->enabled();
-    }
-
-    /**
      * One page of the messages the caller finds in the request's context, newest first.
      *
      * @param Request $request Query `q`, `conversation`, `from`, `after`, `before`, `link`, `cursor`, `limit`
@@ -103,6 +92,7 @@ final readonly class ChatClientSearchController
             $call->principal->user,
             $query,
             fn (ChatConversation $conversation): bool => $this->visibility->isVisible($call, $conversation),
+            $call->contextKey,
             $before,
             $limit,
         );

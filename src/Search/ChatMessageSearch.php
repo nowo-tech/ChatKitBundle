@@ -16,6 +16,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Port\ChatChannelPort;
+use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
@@ -82,6 +83,7 @@ final readonly class ChatMessageSearch
      * @param ClockInterface $clock The clock of the retention window
      * @param LoggerInterface|null $logger Receives a warning when the retention cannot be read (never the query text)
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: the length bounds and the page size asked on every query; null keeps the values above
+     * @param ChatConversationRepository|null $conversations 2.31: the conversations searchWithin() narrows before the SQL (channels, the conversation filter); null: per row only
      */
     public function __construct(
         private ChatMessageSearchSql $sql,
@@ -102,6 +104,7 @@ final readonly class ChatMessageSearch
         private ClockInterface $clock = new Clock(),
         private ?LoggerInterface $logger = null,
         private ?ChatKitConfigProviderInterface $runtimeSettings = null,
+        private ?ChatConversationRepository $conversations = null,
     ) {
     }
 
@@ -174,21 +177,67 @@ final readonly class ChatMessageSearch
      * any row a per-row check drops: it never becomes a hit, so the page is a subset of what search() answers the same
      * person. `$query->cursor` is ignored; `$beforeId` is the previous page's {@see ChatMessageSearchRun::$nextId}.
      *
+     * Typed cards are rendered with the client API's scope and the request's context only (audit ZCI-L3: no web-scope
+     * render on the API path): the text check and the excerpt use the text the client shows.
+     *
      * @param ChatUserInterface $viewer The token's person
      * @param ChatMessageSearchQuery $query Text and filters (its uuid cursor is not read)
      * @param Closure(ChatConversation): bool $inScope Whether a conversation the viewer may read is in the call's scope
+     * @param string|null $contextKey The request's context (cards are rendered in it, with `api: true`)
      * @param int|null $beforeId Only messages with a smaller id (keyset), or null for the first page
      * @param int|null $limit Rows of the page (null: `search.page_size`; at most {@see self::MAX_PAGE_SIZE})
      *
      * @return ChatMessageSearchRun The page and the id the next page starts before
      */
-    public function searchWithin(ChatUserInterface $viewer, ChatMessageSearchQuery $query, Closure $inScope, ?int $beforeId = null, ?int $limit = null): ChatMessageSearchRun
+    public function searchWithin(ChatUserInterface $viewer, ChatMessageSearchQuery $query, Closure $inScope, ?string $contextKey = null, ?int $beforeId = null, ?int $limit = null): ChatMessageSearchRun
     {
+        $none = new ChatMessageSearchRun(ChatMessageSearchPage::empty(), null);
         if (!$this->enabled || $query->words === [] || !$this->access->isReachable($viewer)) {
-            return new ChatMessageSearchRun(ChatMessageSearchPage::empty(), null);
+            return $none;
+        }
+        if ($query->conversation !== null && !$this->conversationInScope($viewer, $query->conversation, $inScope)) {
+            // Before any read: a conversation of another context answers as an unknown one, whatever it holds.
+            return $none;
         }
 
-        return $this->run($viewer, $this->scope($viewer), $query, $beforeId, $limit, $inScope);
+        return $this->run($viewer, $this->narrowed($this->scope($viewer), $inScope), $query, $beforeId, $limit, $inScope, $contextKey);
+    }
+
+    /**
+     * 2.31: whether the conversation filter names a conversation the viewer may read and the narrowing keeps (exact uuid).
+     *
+     * @param Closure(ChatConversation): bool $inScope
+     */
+    private function conversationInScope(ChatUserInterface $viewer, string $uuid, Closure $inScope): bool
+    {
+        if (!$this->conversations instanceof ChatConversationRepository) {
+            return true; // @codeCoverageIgnore (the container always passes the repository; the rows are then narrowed one by one)
+        }
+        $conversation = preg_match('/^' . ChatApiController::UUID . '$/D', $uuid) === 1 ? $this->conversations->findOneByUuid($uuid) : null;
+
+        return $conversation instanceof ChatConversation && $conversation->getUuid() === $uuid && $this->access->canView($conversation, $viewer) && $inScope($conversation);
+    }
+
+    /**
+     * 2.31: the scope with only the channels the narrowing keeps, so the SQL never reads a channel of another context
+     * (no read, no round, no cursor move for them). A channel without a conversation holds no message and is left out.
+     * Direct conversations and tickets are narrowed per row.
+     *
+     * @param Closure(ChatConversation): bool $inScope
+     */
+    private function narrowed(ChatSearchScope $scope, Closure $inScope): ChatSearchScope
+    {
+        if (!$this->conversations instanceof ChatConversationRepository || $scope->channelKeys === []) {
+            return $scope; // without the repository (never in the container) the rows are narrowed one by one
+        }
+        $keys = [];
+        foreach ($this->conversations->findChannels($scope->channelKeys) as $key => $conversation) {
+            if ($inScope($conversation)) {
+                $keys[] = $key;
+            }
+        }
+
+        return new ChatSearchScope($scope->viewer, $scope->supportAgent, $keys);
     }
 
     /**
@@ -196,7 +245,7 @@ final readonly class ChatMessageSearch
      *
      * @param Closure(ChatConversation): bool|null $inScope 2.31: the client API's narrowing (null: none)
      */
-    private function run(ChatUserInterface $viewer, ChatSearchScope $scope, ChatMessageSearchQuery $query, ?int $cursor, ?int $limit, ?Closure $inScope): ChatMessageSearchRun
+    private function run(ChatUserInterface $viewer, ChatSearchScope $scope, ChatMessageSearchQuery $query, ?int $cursor, ?int $limit, ?Closure $inScope, ?string $contextKey = null): ChatMessageSearchRun
     {
         $limit = max(1, min(self::MAX_PAGE_SIZE, $limit ?? $this->runtimeSettings?->current()->limit(ChatKitSettings::SEARCH_PAGE_SIZE) ?? $this->pageSize));
         $none  = new ChatMessageSearchRun(ChatMessageSearchPage::empty(), null);
@@ -215,7 +264,7 @@ final readonly class ChatMessageSearch
             return $none;
         }
 
-        return $this->collect($viewer, $scope, $query, $author, $cutoff, $cursor, $limit, $inScope);
+        return $this->collect($viewer, $scope, $query, $author, $cutoff, $cursor, $limit, $inScope, $contextKey);
     }
 
     /**
@@ -228,7 +277,7 @@ final readonly class ChatMessageSearch
      * at {@see self::MAX_ROUNDS} (five reads of candidates the per-row checks dropped) go on from the last readable row
      * read.
      */
-    private function collect(ChatUserInterface $viewer, ChatSearchScope $scope, ChatMessageSearchQuery $query, int|string|null $author, DateTimeImmutable $cutoff, ?int $cursor, int $limit, ?Closure $inScope): ChatMessageSearchRun
+    private function collect(ChatUserInterface $viewer, ChatSearchScope $scope, ChatMessageSearchQuery $query, int|string|null $author, DateTimeImmutable $cutoff, ?int $cursor, int $limit, ?Closure $inScope, ?string $contextKey): ChatMessageSearchRun
     {
         $hits        = [];
         $lastScanned = null;
@@ -241,7 +290,8 @@ final readonly class ChatMessageSearch
         for ($round = 0; $round < self::MAX_ROUNDS; ++$round) {
             $ids  = $this->sql->candidateIds($scope, $query, $author, $cutoff, $cursor, $limit);
             $rows = $this->load($ids);
-            $this->references->prime($viewer, $rows);
+            // 2.31 (audit ZCI-L3): a client API call renders cards with the API scope and the request's context only.
+            $this->references->prime($viewer, $rows, $contextKey, $inScope instanceof Closure);
             foreach ($rows as $message) {
                 $cursor       = (int) $message->getId();
                 $conversation = $message->getConversation();
@@ -257,7 +307,10 @@ final readonly class ChatMessageSearch
                 if ($inScope instanceof Closure && !($inScopeOf[(int) $conversation->getId()] ??= $inScope($conversation))) {
                     continue;
                 }
-                $text = $this->references->plainText($this->markdown, $message->getBody(), $viewer, self::PLAIN_LENGTH, null, $message->getConversation(), botKey: $message->getBotKey());
+                // 2.31 (audit ZCI-L3): for a client API call, the text the client shows (cards with the API scope and the
+                // request's context). The database matched the viewer-neutral search text, which holds no card title, so
+                // the words are outside any card in both texts: the check keeps no row the web check would drop.
+                $text = $this->references->plainText($this->markdown, $message->getBody(), $viewer, self::PLAIN_LENGTH, null, $message->getConversation(), $contextKey, $inScope instanceof Closure, $message->getBotKey());
                 if (!ChatSearchText::containsAll($query->words, $text)) {
                     continue;
                 }

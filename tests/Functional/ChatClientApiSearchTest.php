@@ -23,7 +23,10 @@ use function array_column;
 use function array_diff;
 use function array_keys;
 use function array_map;
+use function array_slice;
+use function array_unique;
 use function array_values;
+use function count;
 use function gc_collect_cycles;
 use function http_build_query;
 use function json_encode;
@@ -81,6 +84,9 @@ final class ChatClientApiSearchTest extends DatabaseTestCase
         self::assertSame('not_found', $this->denied[0]->reason);
         // Anonymous: 401 first, whatever the switch says.
         self::assertError($this->call('GET', self::SEARCH . '?q=hello'), 401, 'invalid_token');
+        // The service itself answers nothing while search is off.
+        $search = $this->get(ChatMessageSearch::class);
+        self::assertSame([], $search->searchWithin($ana, $search->query('hello'), static fn (): bool => true)->page->hits);
     }
 
     public function testTheFeatureAndTheScope(): void
@@ -285,26 +291,56 @@ final class ChatClientApiSearchTest extends DatabaseTestCase
         $luis = $this->user('Luis');
         $chat = $this->get(ChatService::class);
         $this->tokens()->grant('ana', $ana);
-        $dm   = $chat->openDirect($ana, $luis);
-        $old  = $chat->send($luis, $dm, 'Lantern from long ago');
-        $acme = $chat->openChannel($ana, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $this->contexts()->acmeMembers = [$ana->getChatPublicId() => true];
+        $dm                            = $chat->openDirect($ana, $luis);
+        $acme                          = $chat->openChannel($ana, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $old                           = $chat->send($luis, $dm, 'Lantern from long ago');
+        $first                         = $chat->send($ana, $acme, 'Lantern in the channel, first');
         for ($i = 0; $i < ChatMessageSearch::MAX_ROUNDS * 2 + 3; ++$i) {
             $chat->send($ana, $acme, 'Lantern in the channel ' . $i);
+            $chat->send($luis, $dm, 'Lantern in the direct ' . $i);
         }
-        $new = $chat->send($luis, $dm, 'Lantern of today');
+        $last = $chat->send($ana, $acme, 'Lantern in the channel, last');
+        $new  = $chat->send($luis, $dm, 'Lantern of today');
 
+        // Personal: a channel of another context is left out before the SQL (never read, no round spent on it).
+        $personal = $this->pages('ana', 'personal');
+        self::assertSame([2], array_values(array_unique(array_map(count(...), array_slice($personal[1], 0, -1)))), 'every page but the last is full');
+        self::assertContains($old->getUuid(), $personal[0]);
+        self::assertContains($new->getUuid(), $personal[0]);
+        self::assertNotContains($first->getUuid(), $personal[0]);
+        self::assertCount(ChatMessageSearch::MAX_ROUNDS * 2 + 5, $personal[0]);
+
+        // The host hides the direct conversation from the client API: its rows are narrowed one by one; the rounds may
+        // stop on them, the cursor then goes on, and every channel row is found.
+        $this->contexts()->hidden = [$dm->getUuid()];
+        $acmeRows                 = $this->pages('ana', 'org:acme');
+        self::assertContains($first->getUuid(), $acmeRows[0]);
+        self::assertContains($last->getUuid(), $acmeRows[0]);
+        self::assertNotContains($old->getUuid(), $acmeRows[0]);
+        self::assertCount(ChatMessageSearch::MAX_ROUNDS * 2 + 5, $acmeRows[0]);
+        self::assertGreaterThan(1, count($acmeRows[1]), 'more than one page');
+    }
+
+    /**
+     * Every page of `GET search/messages?q=lantern` for the token in the context.
+     *
+     * @return array{list<string>, list<list<string>>} The uuids found and the uuids of each page
+     */
+    private function pages(string $token, string $context): array
+    {
         $found  = [];
+        $pages  = [];
         $cursor = null;
-        $pages  = 0;
         do {
-            $page   = $this->ok('GET', self::SEARCH . '?' . http_build_query(['q' => 'lantern'] + ($cursor === null ? [] : ['cursor' => $cursor])), 'ana');
-            $found  = [...$found, ...array_column($page['messages'], 'uuid')];
-            $cursor = $page['nextCursor'];
-            ++$pages;
-        } while ($cursor !== null && $pages < 20);
-        sort($found);
-        self::assertSame($this->sorted([$old, $new]), $found);
-        self::assertGreaterThan(1, $pages, 'the rounds stopped on rows of another context');
+            $page    = $this->ok('GET', self::SEARCH . '?' . http_build_query(['q' => 'lantern'] + ($cursor === null ? [] : ['cursor' => $cursor])), $token, $context);
+            $uuids   = array_column($page['messages'], 'uuid');
+            $pages[] = $uuids;
+            $found   = [...$found, ...$uuids];
+            $cursor  = $page['nextCursor'];
+        } while ($cursor !== null && count($pages) < 40);
+
+        return [$found, $pages];
     }
 
     public function testTheWebAndTheClientShareOneBudget(): void

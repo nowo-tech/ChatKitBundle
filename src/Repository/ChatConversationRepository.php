@@ -21,7 +21,9 @@ use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
+use function array_chunk;
 use function array_filter;
+use function array_keys;
 use function array_slice;
 use function count;
 use function implode;
@@ -177,6 +179,35 @@ class ChatConversationRepository extends ServiceEntityRepository
         $conversation = $this->findOneBy(['channelKey' => $key]);
 
         return $conversation?->getChannelKey() === $key ? $conversation : null;
+    }
+
+    /**
+     * 2.31: the conversations of these application channels, keyed by their exact key (compared byte for byte, house rule
+     * LQ, as findChannel()); a key without a conversation yet is left out.
+     *
+     * @param list<string> $keys Channel keys
+     *
+     * @return array<string, ChatConversation> key => conversation
+     */
+    public function findChannels(array $keys): array
+    {
+        $wanted = [];
+        foreach ($keys as $key) {
+            if (ChatChannelKey::isValid($key)) {
+                $wanted[$key] = true;
+            }
+        }
+        $byKey = [];
+        foreach (array_chunk(array_keys($wanted), 500) as $chunk) {
+            foreach ($this->findBy(['channelKey' => $chunk]) as $conversation) {
+                $key = (string) $conversation->getChannelKey();
+                if (isset($wanted[$key]) && $conversation->isChannel()) {
+                    $byKey[$key] = $conversation;
+                }
+            }
+        }
+
+        return $byKey;
     }
 
     /**

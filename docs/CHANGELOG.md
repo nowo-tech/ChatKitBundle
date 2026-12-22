@@ -399,7 +399,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`GET conversations?q=`** keeps the rows whose title or subtitle holds the text, as the dock's search box
   (`me.features.conversationSearch`).
 - `ChatMessageSearch::searchWithin()` (a narrowing closure and an id cursor on the web search's own steps),
-  `ChatMessageSearchRun`, `ChatMessageSearchQuery::day()`, `ChatClientApiGuard::BUDGET_SEARCH`.
+  `ChatMessageSearchRun`, `ChatMessageSearchQuery::day()`, `ChatClientApiGuard::BUDGET_SEARCH`,
+  `ChatConversationRepository::findChannels()`. `searchWithin()` removes the channels outside the request's context
+  from the SQL scope and answers a conversation filter outside it before any read; excerpts render typed cards with the
+  client API's scope and context (as every client API answer).
 
 ### Tests
 
