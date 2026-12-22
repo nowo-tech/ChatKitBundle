@@ -936,6 +936,10 @@ final class Configuration implements ConfigurationInterface
                     ->info('2.30: the card action routes of the client API (run a post or select action of a typed card, the options of a select). Off by default: turn it on once every ChatCardActionHandlerInterface works without the web session (ChatCardScope::$api is true and $contextKey names the request\'s context; null without a context policy and a token not bound to one: a tenant-scoped handler must then refuse). Off, or without client_api.writes, or for a token without chat:write: they answer 404, me.features.cardActions is false and the client API lists no post or select action.')
                     ->defaultFalse()
                 ->end()
+                ->booleanNode('host_entries')
+                    ->info('2.35: GET <prefix>/chat/v1/conversations/{uuid}/host-entries lists the host\'s composer actions and message menu slots (ChatComposerActionProviderInterface, ChatMessageMenuSlotProviderInterface) with the host page each one opens. Off by default: turn it on once every such provider answers without the web session (ChatComposerScope::$api is true and $contextKey names the request\'s context; null without a context policy and a token not bound to one: a tenant-scoped provider must then offer nothing). Off: the route answers 404 and me.features.hostEntries is false. The 2.6 composerActions of GET conversations/{uuid} do not depend on it.')
+                    ->defaultFalse()
+                ->end()
                 ->scalarNode('prefix')
                     ->info('Path the API is mounted under (the API answers at <prefix>/chat/v1). Exposed as %nowo_chat_kit.client_api.v1_path_prefix% for security.yaml.')
                     ->defaultValue('/api')
@@ -988,6 +992,10 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['card_actions'] === true && $config['principal_resolver'] === null)
                 ->thenInvalid('client_api.card_actions needs client_api.principal_resolver (the API is off without it).')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['host_entries'] === true && $config['principal_resolver'] === null)
+                ->thenInvalid('client_api.host_entries needs client_api.principal_resolver (the API is off without it).')
             ->end();
 
         return $node;

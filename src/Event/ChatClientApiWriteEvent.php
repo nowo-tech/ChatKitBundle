@@ -69,6 +69,14 @@ final class ChatClientApiWriteEvent extends Event
     public const string BUZZ = 'buzz';
 
     /**
+     * 2.35: a pinned link of the conversation added, changed or removed (`messageUuid` is null; never the URL or the
+     * title).
+     */
+    public const string PINNED_LINK_ADD    = 'pinned_link_add';
+    public const string PINNED_LINK_EDIT   = 'pinned_link_edit';
+    public const string PINNED_LINK_REMOVE = 'pinned_link_remove';
+
+    /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)
      * @param string $userPublicId The public id of the token's person

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Link;
 
+use Closure;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
@@ -18,6 +19,7 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Repository\ChatConversationLinkRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageLinkRepository;
+use Nowo\ChatKitBundle\Service\ChatIdempotencyConflict;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
@@ -134,12 +136,15 @@ final readonly class ChatLinks
      * @param ChatConversation $conversation The conversation
      * @param string $url The link as typed
      * @param string|null $title Optional title
+     * @param (Closure(): bool)|null $before 2.35: an `Idempotency-Key`'s claim, first statement of the unit; false aborts it (ChatIdempotencyConflict)
+     * @param (Closure(list<string>): void)|null $after 2.35: the key's completion, last statement of the unit (the link's uuid)
      *
      * @throws InvalidArgumentException `invalid_link_url`, `invalid_link_title` or `too_many_links`
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @return ChatConversationLink The new link
      */
-    public function add(ChatUserInterface $by, ChatConversation $conversation, string $url, ?string $title): ChatConversationLink
+    public function add(ChatUserInterface $by, ChatConversation $conversation, string $url, ?string $title, ?Closure $before = null, ?Closure $after = null): ChatConversationLink
     {
         $url   = $this->urls->normalize($url);
         $title = $this->urls->title($title);
@@ -153,7 +158,10 @@ final readonly class ChatLinks
         // Audit FZ-L2: the limit holds under concurrent adds — the conversation row is locked (SELECT … FOR UPDATE where
         // the platform has it) and the count is checked again after the insert, inside one unit of work (1.30: run
         // through the transaction runner; a refusal there rolls it back and discards the manager's pending changes).
-        $link = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $conversation, $url, $host, $title, $now, $max): ChatConversationLink {
+        $link = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $conversation, $url, $host, $title, $now, $max, $before, $after): ChatConversationLink {
+            if ($before instanceof Closure && $before() !== true) {
+                throw new ChatIdempotencyConflict();
+            }
             // The row to lock must be managed: the same instance normally, loaded again after a failed earlier write of
             // this request (the runner detached the chat rows).
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
@@ -167,6 +175,9 @@ final readonly class ChatLinks
             if ($this->pinned->countFor($conversation) > $max) {
                 throw new InvalidArgumentException('too_many_links');
             }
+            if ($after instanceof Closure) {
+                $after([$link->getUuid()]);
+            }
 
             return $link;
         });
@@ -179,17 +190,29 @@ final readonly class ChatLinks
     /**
      * Changes a pinned link; dispatches ChatLinkUpdatedEvent and broadcasts `links` when something changed.
      *
+     * 2.35: with `$before` / `$after` (a keyed client API write) the unit claims the key first, locks the conversation
+     * row and reads the link again under the lock (removed meanwhile: `not_found`, nothing written), and completes the
+     * key last; the key is claimed and completed also when nothing changes.
+     *
      * @param ChatUserInterface $by Who changes it
      * @param ChatConversationLink $link The pinned link
      * @param string $url The link as typed
      * @param string|null $title Optional title
+     * @param (Closure(): bool)|null $before 2.35: an `Idempotency-Key`'s claim, first statement of the unit
+     * @param (Closure(list<string>): void)|null $after 2.35: the key's completion, last statement of the unit
      *
-     * @throws InvalidArgumentException `invalid_link_url` or `invalid_link_title`
+     * @throws InvalidArgumentException `invalid_link_url`, `invalid_link_title` or (keyed) `not_found`
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      */
-    public function update(ChatUserInterface $by, ChatConversationLink $link, string $url, ?string $title): void
+    public function update(ChatUserInterface $by, ChatConversationLink $link, string $url, ?string $title, ?Closure $before = null, ?Closure $after = null): void
     {
         $url   = $this->urls->normalize($url);
         $title = $this->urls->title($title);
+        if ($before instanceof Closure || $after instanceof Closure) {
+            $this->updateKeyed($by, $link, $url, $title, $before, $after);
+
+            return;
+        }
         if ($url === $link->getUrl() && $title === $link->getTitle()) {
             return;
         }
@@ -210,17 +233,99 @@ final readonly class ChatLinks
     /**
      * Removes a pinned link, dispatches ChatLinkRemovedEvent and broadcasts `links`.
      *
+     * 2.35: with `$before` / `$after` (a keyed client API write) the unit claims the key first, locks the conversation
+     * row and reads the link again under the lock (removed meanwhile: `not_found`, nothing written, no event).
+     *
      * @param ChatUserInterface $by Who removes it
      * @param ChatConversationLink $link The pinned link
+     * @param (Closure(): bool)|null $before 2.35: an `Idempotency-Key`'s claim, first statement of the unit
+     * @param (Closure(list<string>): void)|null $after 2.35: the key's completion, last statement of the unit
+     *
+     * @throws InvalidArgumentException (keyed) `not_found`
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      */
-    public function remove(ChatUserInterface $by, ChatConversationLink $link): void
+    public function remove(ChatUserInterface $by, ChatConversationLink $link, ?Closure $before = null, ?Closure $after = null): void
     {
+        if ($before instanceof Closure || $after instanceof Closure) {
+            $uuid  = $link->getUuid();
+            $event = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $link, $uuid, $before, $after): ChatLinkRemovedEvent {
+                $current = $this->lockedLink($link, $before);
+                $event   = new ChatLinkRemovedEvent($current->getConversation(), $current->getUuid(), $current->getUrl(), $current->getTitle(), $by);
+                $this->entityManager->remove($current);
+                if ($after instanceof Closure) {
+                    $after([$uuid]);
+                }
+
+                return $event;
+            });
+            $this->events?->dispatch($event);
+            $this->notifier->linksChanged($event->conversation);
+
+            return;
+        }
         $event = new ChatLinkRemovedEvent($link->getConversation(), $link->getUuid(), $link->getUrl(), $link->getTitle(), $by);
         ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($link): void {
             $this->entityManager->remove(ChatKitWrites::attach($this->entityManager, $link));
         });
         $this->events?->dispatch($event);
         $this->notifier->linksChanged($event->conversation);
+    }
+
+    /**
+     * 2.35: a keyed change of a pinned link (see update()).
+     *
+     * @param (Closure(): bool)|null $before
+     * @param (Closure(list<string>): void)|null $after
+     */
+    private function updateKeyed(ChatUserInterface $by, ChatConversationLink $link, string $url, ?string $title, ?Closure $before, ?Closure $after): void
+    {
+        $host = $this->urls->host($url);
+        $now  = $this->clock->now();
+        $uuid = $link->getUuid();
+        /** @var array{ChatConversationLink, string, string|null, bool} $result */
+        $result = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($link, $url, $host, $title, $now, $uuid, $before, $after): array {
+            $current       = $this->lockedLink($link, $before);
+            $previousUrl   = $current->getUrl();
+            $previousTitle = $current->getTitle();
+            $changed       = $url !== $previousUrl || $title !== $previousTitle;
+            if ($changed) {
+                $current->change($url, $host, $title, $now);
+            }
+            if ($after instanceof Closure) {
+                $after([$uuid]);
+            }
+
+            return [$current, $previousUrl, $previousTitle, $changed];
+        });
+        [$current, $previousUrl, $previousTitle, $changed] = $result;
+        if ($changed) {
+            $this->events?->dispatch(new ChatLinkUpdatedEvent($current, $by, $previousUrl, $previousTitle));
+            $this->notifier->linksChanged($current->getConversation());
+        }
+    }
+
+    /**
+     * 2.35: inside a keyed unit — the key's claim first, then the conversation row locked, then the pinned link read
+     * again under the lock (`not_found` when it was removed meanwhile).
+     *
+     * @param (Closure(): bool)|null $before
+     */
+    private function lockedLink(ChatConversationLink $link, ?Closure $before): ChatConversationLink
+    {
+        if ($before instanceof Closure && $before() !== true) {
+            throw new ChatIdempotencyConflict();
+        }
+        $uuid         = $link->getUuid();
+        $conversation = ChatKitWrites::attach($this->entityManager, $link->getConversation());
+        $this->entityManager->lock($conversation, LockMode::PESSIMISTIC_WRITE);
+        $current = $this->pinned->findOneInConversation($conversation, $uuid);
+        if (!$current instanceof ChatConversationLink) {
+            throw new InvalidArgumentException('not_found');
+        }
+        // The row as stored now (another request may have changed it since this one read it).
+        $this->entityManager->refresh($current);
+
+        return $current;
     }
 
     /**
