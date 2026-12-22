@@ -342,10 +342,12 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         $this->replies(6);
         [$a, $b] = $this->race('capithread', 'capithread');
         $this->assertClean($a, $b);
-        self::assertSame(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_thread_read'));
+        // Luis's row (Ana, who wrote the replies, has her own).
+        $luis = 'SELECT id FROM test_user WHERE name = ?';
+        self::assertSame(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_thread_read WHERE user_id = (' . $luis . ')', ['luis']));
         self::assertSame(
             (int) $this->connection()->fetchOne('SELECT MAX(id) FROM nowo_chat_message WHERE thread_root_id IS NOT NULL'),
-            (int) $this->connection()->fetchOne('SELECT last_read_reply_id FROM nowo_chat_thread_read'),
+            (int) $this->connection()->fetchOne('SELECT last_read_reply_id FROM nowo_chat_thread_read WHERE user_id = (' . $luis . ')', ['luis']),
         );
     }
 
