@@ -7,7 +7,7 @@
 3. `ChatClientApiGuard::spendSends()`: the send budget once more per extra target (the dock's rule).
 4. `ChatForwarder::forward()`: the request's context and the API flag for the comment; the race re-checks under the
    locks (owned target channels before the conversation locks, the source after them). `ChatChannelRepository::lock()`
-   takes a shared mode. `ChatService::lockMessage()` reads a message again under a row lock in the unit.
+   takes a shared mode. `ChatService::stillThereShared()` reads whether a message is deleted under a shared row lock in the unit (audit ZOV-M1).
 5. `ChatClientApiWriteEvent::FORWARD`.
 6. Tests: functional (both routes, every refusal: cross-context source and targets, lost access, archived targets,
    scopes, writes off, caps, keys, replays, files and cards), integration (the race re-checks in the forwarder, dock and

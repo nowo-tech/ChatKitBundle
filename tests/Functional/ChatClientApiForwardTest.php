@@ -249,6 +249,20 @@ final class ChatClientApiForwardTest extends DatabaseTestCase
         self::assertSame(Response::HTTP_CREATED, $this->forward($inAcme, 'ana', 'x-e', ['targets' => [['conversationUuid' => $this->dm->getUuid()]]], 'org:acme')->getStatusCode());
     }
 
+    /**
+     * Audit ZOV-I3: a person whose existing direct conversation with the caller is outside the request's context is no
+     * target there (the `POST direct` rule), even when the context's directory lists them: the audited 404.
+     */
+    public function testAPersonWhoseConversationIsOutsideTheContextIsUnknown(): void
+    {
+        $source                     = $this->get(ChatService::class)->send($this->luis, $this->dm, 'news');
+        $this->contexts()->hidden[] = $this->withBea->getUuid();
+        $before                     = $this->messageCount();
+        self::assertError($this->forward($source, 'ana', 'h-1', ['targets' => [['contactUuid' => $this->bea->getChatPublicId()]]]), 404, 'not_found');
+        self::assertSame($before, $this->messageCount());
+        self::assertNotContains($this->bea->getChatPublicId(), array_column($this->ok('GET', self::API . '/forward-targets?q=bea', 'ana')['targets'], 'contactUuid'));
+    }
+
     public function testTheDocksRefusals(): void
     {
         $chat     = $this->get(ChatService::class);

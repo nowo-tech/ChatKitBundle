@@ -135,11 +135,13 @@ final readonly class ChatClientForwardController
             if (count($targets) === self::TARGETS_MAX) {
                 break;
             }
-            if (!$forwarder->mayForwardInto($user, $conversation)) {
-                continue;
-            }
+            // Audit ZOV-L3: the title filter first, then the host's rights (voter, channel membership, blocks) only for
+            // the rows that match.
             $row = $this->api->forwardTarget($call, $conversation);
             if ($query !== '' && !str_contains(mb_strtolower($row['title']), $query)) {
+                continue;
+            }
+            if (!$forwarder->mayForwardInto($user, $conversation)) {
                 continue;
             }
             $peer = $conversation->isDirect() ? $this->access->directPeer($conversation, $user) : null;
@@ -211,12 +213,13 @@ final readonly class ChatClientForwardController
 
             throw new ChatApiException(self::ERRORS[$code] ?? 'invalid_request', Response::HTTP_UNPROCESSABLE_ENTITY, $refused);
         }
-        // A replay answers the copies the caller may still see here (the access was checked again above).
-        $copies = array_values(array_filter($copies, fn (ChatMessage $copy): bool => $this->visibility->isVisible($call, $copy->getConversation())));
+        // Audit ZOV-I4: one write event per copy written (or replayed), whether or not the context shows it.
         foreach ($copies as $copy) {
             $this->guard->written($request, $call, ChatClientApiWriteEvent::FORWARD, $copy->getConversation()->getUuid(), $copy->getUuid(), $replayed);
         }
-        $rows = $this->api->presentMessagesFor($call, $copies);
+        // The answer holds the copies the caller may see here (a replay: the access was checked again above).
+        $copies = array_values(array_filter($copies, fn (ChatMessage $copy): bool => $this->visibility->isVisible($call, $copy->getConversation())));
+        $rows   = $this->api->presentMessagesFor($call, $copies);
 
         return $this->json([
             'messages' => array_map(fn (ChatMessage $copy, array $row): array => ['conversation' => $this->api->conversationRef($call, $copy->getConversation()), 'message' => $row], $copies, $rows),

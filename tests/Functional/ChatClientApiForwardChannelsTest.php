@@ -15,8 +15,10 @@ use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Response;
 
 use function array_column;
+use function array_filter;
 use function array_intersect_key;
 use function array_replace_recursive;
+use function array_values;
 use function assert;
 use function json_encode;
 
@@ -107,6 +109,34 @@ final class ChatClientApiForwardChannelsTest extends ChannelTestCase
         self::assertError($this->call('POST', $this->sourceUrl(), 'ana', 'org:acme', json_encode($body, JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'f-4']), 403, 'forward_forbidden', ['target' => 1]);
         self::assertSame($before, $this->messageCount());
         self::assertSame($keys, (int) $connection->fetchOne('SELECT COUNT(*) FROM nowo_chat_idempotency'), 'the claim was rolled back');
+    }
+
+    /**
+     * Audit ZOV: a copy in a conversation of several contexts (a direct conversation) names its source channel only in
+     * the context the channel belongs to; elsewhere the marker is the neutral "Forwarded".
+     */
+    public function testTheForwardedFromLabelFollowsTheContext(): void
+    {
+        $board = $this->board['conversationUuid'];
+        $sent  = self::decode($this->call('POST', self::API . '/conversations/' . $board . '/messages', 'ana', 'org:acme', json_encode(['text' => 'agenda'], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 's-1']))['message'];
+        $dm    = $this->source->getConversation()->getUuid();
+        $done  = $this->call('POST', self::API . '/conversations/' . $board . '/messages/' . $sent['uuid'] . '/forward', 'ana', 'org:acme', json_encode(['targets' => [['conversationUuid' => $dm]]], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'f-5']);
+        self::assertSame(Response::HTTP_CREATED, $done->getStatusCode(), (string) $done->getContent());
+        $copy = self::decode($done)['messages'][0]['message']['uuid'];
+        self::assertSame('channel', $this->forwardedOf($dm, $copy, 'org:acme')['from']);
+        self::assertSame(['from' => null, 'label' => null], $this->forwardedOf($dm, $copy, 'personal'));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function forwardedOf(string $conversation, string $message, string $context): array
+    {
+        $single = $this->ok('GET', self::API . '/conversations/' . $conversation . '/messages/' . $message, 'ana', $context)['message'];
+        $page   = array_values(array_filter($this->ok('GET', self::API . '/conversations/' . $conversation . '/messages', 'ana', $context)['messages'], static fn (array $row): bool => $row['uuid'] === $message));
+        self::assertSame($single['forwarded'], $page[0]['forwarded']);
+
+        return $single['forwarded'];
     }
 
     /**

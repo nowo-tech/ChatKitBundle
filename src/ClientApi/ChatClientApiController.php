@@ -574,7 +574,7 @@ final readonly class ChatClientApiController
         }
 
         return $this->json([
-            'messages' => $this->presentMessages($user, $page, $call->contextKey, $call->principal->tokenId, $this->cardActions($call)),
+            'messages' => $this->presentMessages($call, $page, $this->cardActions($call)),
             'hasMore'  => $hasMore,
             // 2.25 (audit ZMP-L7): never below the import's read floor.
             'readUpTo' => $conversation->readUpTo($this->participants->findOneFor($conversation, $user)?->getLastReadMessageId()),
@@ -599,7 +599,7 @@ final readonly class ChatClientApiController
             $this->guard->notFound($request, $call);
         }
 
-        return $this->json(['message' => $this->presentMessages($call->principal->user, [$message], $call->contextKey, $call->principal->tokenId, $this->cardActions($call))[0]]);
+        return $this->json(['message' => $this->presentMessages($call, [$message], $this->cardActions($call))[0]]);
     }
 
     /**
@@ -721,7 +721,7 @@ final readonly class ChatClientApiController
         $root = ChatThreads::rootOf($message);
         $page = $threads->page($user, $root, $before, $after);
         // Audit ZCI-v-L1: typed cards of the thread rendered with the request's context, as in the timeline.
-        $rows = $this->presentMessages($user, [$root, ...$page['replies']], $call->contextKey, $call->principal->tokenId, $this->cardActions($call));
+        $rows = $this->presentMessages($call, [$root, ...$page['replies']], $this->cardActions($call));
 
         return $this->json([
             'root'       => $rows[0],
@@ -952,7 +952,7 @@ final readonly class ChatClientApiController
             $id        = $ids[$i];
             $rows[$id] = ['archived' => isset($closed[$id])] + $row;
         }
-        $messages = $this->presentMessages($user, array_map(static fn (ChatMessageMention $mention): ChatMessage => $mention->getMessage(), $kept), $call->contextKey, $call->principal->tokenId, $this->cardActions($call));
+        $messages = $this->presentMessages($call, array_map(static fn (ChatMessageMention $mention): ChatMessage => $mention->getMessage(), $kept), $this->cardActions($call));
 
         return $this->json([
             'ok'       => true,
@@ -1054,7 +1054,7 @@ final readonly class ChatClientApiController
         $message = $messages[0] ?? $this->guard->notFound($request, $call);
         $this->guard->written($request, $call, ChatClientApiWriteEvent::SEND, $conversation->getUuid(), $message->getUuid(), $replayed);
 
-        return $this->json(['message' => $this->presentMessages($user, [$message], $call->contextKey, $call->principal->tokenId, $this->cardActions($call))[0], 'replayed' => $replayed], $replayed ? Response::HTTP_OK : Response::HTTP_CREATED);
+        return $this->json(['message' => $this->presentMessages($call, [$message], $this->cardActions($call))[0], 'replayed' => $replayed], $replayed ? Response::HTTP_OK : Response::HTTP_CREATED);
     }
 
     /**
@@ -1093,7 +1093,7 @@ final readonly class ChatClientApiController
         [$reply, $replayed] = $this->writing(static fn (): array => $threads->reply($user, $message, $text, self::scopedKey($call, $conversation, $key), $call->contextKey, true, $files));
         $root               = ChatThreads::rootOf($reply);
         $this->guard->written($request, $call, ChatClientApiWriteEvent::THREAD_REPLY, $conversation->getUuid(), $reply->getUuid(), $replayed);
-        $rows = $this->presentMessages($user, [$reply, $root], $call->contextKey, $call->principal->tokenId, $this->cardActions($call));
+        $rows = $this->presentMessages($call, [$reply, $root], $this->cardActions($call));
 
         return $this->json(['message' => $rows[0], 'root' => $rows[1], 'replayed' => $replayed], $replayed ? Response::HTTP_OK : Response::HTTP_CREATED);
     }
@@ -1177,7 +1177,7 @@ final readonly class ChatClientApiController
         // The key promises this message (its uuid is in the request hash): the one read above, as the write left it.
         $this->guard->written($request, $call, ChatClientApiWriteEvent::EDIT, $conversation->getUuid(), $message->getUuid(), $replayed);
 
-        return $this->json(['message' => $this->presentMessages($user, [$message], $call->contextKey, $call->principal->tokenId, $this->cardActions($call))[0], 'replayed' => $replayed]);
+        return $this->json(['message' => $this->presentMessages($call, [$message], $this->cardActions($call))[0], 'replayed' => $replayed]);
     }
 
     /**
@@ -1214,7 +1214,7 @@ final readonly class ChatClientApiController
         ));
         $this->guard->written($request, $call, ChatClientApiWriteEvent::DELETE, $conversation->getUuid(), $message->getUuid(), $replayed);
 
-        return $this->json(['message' => $this->presentMessages($user, [$message], $call->contextKey, $call->principal->tokenId, $this->cardActions($call))[0], 'replayed' => $replayed]);
+        return $this->json(['message' => $this->presentMessages($call, [$message], $this->cardActions($call))[0], 'replayed' => $replayed]);
     }
 
     /**
@@ -1474,7 +1474,7 @@ final readonly class ChatClientApiController
      */
     public function presentMessagesFor(ChatClientCall $call, array $messages): array
     {
-        return $messages === [] ? [] : $this->presentMessages($call->principal->user, $messages, $call->contextKey, $call->principal->tokenId, $this->cardActions($call));
+        return $messages === [] ? [] : $this->presentMessages($call, $messages, $this->cardActions($call));
     }
 
     /**
@@ -1852,15 +1852,20 @@ final readonly class ChatClientApiController
     /**
      * Messages as the reader sees them: tokens, reactions (counts), and their link previews.
      *
+     * @param ChatClientCall $call The call: the reader, the request's context (typed cards are rendered in it) and the token
      * @param list<ChatMessage> $page
-     * @param string|null $contextKey 2.6: the request's context (typed cards are rendered in it)
      * @param bool $cardActions 2.30: whether the call may run card actions (ChatClientCards::offered()); false leaves
      *                          the `post` / `select` actions out of every card
      *
      * @return list<array<string, mixed>>
      */
-    private function presentMessages(ChatUserInterface $user, array $page, ?string $contextKey = null, ?string $tokenId = null, bool $cardActions = false): array
+    private function presentMessages(ChatClientCall $call, array $page, bool $cardActions = false): array
     {
+        $user       = $call->principal->user;
+        $contextKey = $call->contextKey;
+        $tokenId    = $call->principal->tokenId;
+        // 2.33 (audit ZOV): a forward names its source only when the source is visible in the request's context.
+        $sources = [];
         // 2.7 (spec 259): the page's clean files in one query, each with a URL signed for this token and context.
         $files = $this->attachmentViews?->stubs($page);
         // 2.6: typed cards of the page rendered in one batch per type and conversation, once, with the API scope (audit
@@ -1887,7 +1892,14 @@ final readonly class ChatClientApiController
             foreach ($links as $url) {
                 $urls[$url] = $url;
             }
-            $row = $this->messageRow($message, $view, $body, $reactions[(int) $message->getId()] ?? [], $user, $contextKey);
+            $row    = $this->messageRow($message, $view, $body, $reactions[(int) $message->getId()] ?? [], $user, $contextKey);
+            $source = $message->getForwardedFromConversation();
+            if (isset($row['forwarded']) && $source instanceof ChatConversation) {
+                $sources[(int) $source->getId()] ??= $this->isVisible($call, $source);
+                if (!$sources[(int) $source->getId()]) {
+                    $row['forwarded'] = ['from' => null, 'label' => null];
+                }
+            }
             if ($files !== null) {
                 $row['attachments'] = $this->signedFiles($user, $files[(int) $message->getId()] ?? [], $tokenId, $contextKey);
             }

@@ -395,6 +395,23 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.33 (audit ZOV-M1): two workers forward the same messages into two different conversations at the same moment.
+     * Each copy's foreign key holds a shared lock on the source and the source is read again under a shared lock: no
+     * deadlock, every forward writes its copy.
+     */
+    public function testClientApiForwardsOfOneSourceIntoDifferentConversations(): void
+    {
+        $this->seed();
+        $this->moreMessages(self::CALLS);
+        $chat = $this->get(ChatService::class);
+        $ana  = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        $chat->send($ana, $chat->openDirect($ana, $this->user('bea')), 'hi bea');
+        [$a, $b] = $this->race('capifwd2', 'capifwd2');
+        $this->assertClean($a, $b);
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ?', [true], [ParameterType::BOOLEAN]));
+    }
+
+    /**
      * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} ...$writers
      */
     private function assertClean(array ...$writers): void

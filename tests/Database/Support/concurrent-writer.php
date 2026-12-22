@@ -38,7 +38,8 @@ declare(strict_types=1);
  * worker b newest first (the cursor ends on the newest reply).
  *
  * 2.33: `capifwd` forwards each `more <n>` message into the conversation through the client API (404 accepted: deleted
- * meanwhile) while `capifwddel` deletes the same messages one by one.
+ * meanwhile) while `capifwddel` deletes the same messages one by one; `capifwd2` forwards the same `more <n>` messages
+ * in both workers, into two different conversations (audit ZOV-M1).
  *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
@@ -76,7 +77,7 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
@@ -190,6 +191,7 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         // 2.33
         'capifwd'    => 'capifwd',
         'capifwddel' => 'capifwddel',
+        'capifwd2'   => 'capifwd2',
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -199,7 +201,7 @@ for ($i = 0; $i < (int) $calls; ++$i) {
     try {
         $ana   = $em()->getRepository(TestUser::class)->findOneBy(['name' => 'ana']) ?? throw new RuntimeException('ana');
         $luis  = $em()->getRepository(TestUser::class)->findOneBy(['name' => 'luis']) ?? throw new RuntimeException('luis');
-        $dm    = $em()->getRepository(ChatConversation::class)->findOneBy(['kind' => 'direct']) ?? throw new RuntimeException('dm');
+        $dm    = $em()->getRepository(ChatConversation::class)->findOneBy(['kind' => 'direct'], ['id' => 'ASC']) ?? throw new RuntimeException('dm');
         $last  = static fn (): ChatMessage => $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm], ['id' => 'DESC']) ?? throw new RuntimeException('message');
         $first = static fn (): ChatMessage => $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm], ['id' => 'ASC']) ?? throw new RuntimeException('first');
         match ($op) {
@@ -244,6 +246,13 @@ for ($i = 0; $i < (int) $calls; ++$i) {
                     return;
                 }
                 $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . $source->getUuid() . '/forward', 'ana', json_encode(['targets' => [['conversationUuid' => $dm->getUuid()]]], \JSON_THROW_ON_ERROR), $tag . '-' . $i, true);
+            })(),
+            // 2.33 (audit ZOV-M1): both workers forward the same `more <n>` message as Ana, worker a into the seeded
+            // conversation, worker b into Ana's conversation with Bea: two units holding the copies' foreign keys on one source.
+            'capifwd2' => (static function () use ($api, $em, $dm, $tag, $i): void {
+                $source = $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i, 'forwarded' => false]) ?? throw new RuntimeException('more ' . $i);
+                $target = $tag === 'a' ? $dm : ($em()->getRepository(ChatConversation::class)->findOneBy(['kind' => 'direct'], ['id' => 'DESC']) ?? throw new RuntimeException('bea'));
+                $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . $source->getUuid() . '/forward', 'ana', json_encode(['targets' => [['conversationUuid' => $target->getUuid()]]], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
             })(),
             'capifwddel' => (static function () use ($chat, $em, $ana, $dm, $i): void {
                 $source = $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i, 'forwarded' => false]);

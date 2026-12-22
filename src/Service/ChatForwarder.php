@@ -45,7 +45,8 @@ use function usort;
  * 2.33 (races, dock and client API): in the unit, after the key's claim, the ChatKit-owned channel rows of the targets
  * are locked (shared, in id order, before the conversation locks: the house order channel → conversation) and a channel
  * archived meanwhile refuses the forward (ChatForwardRefused with its index); after the conversation locks the source is
- * read again under a row lock and one deleted (or no longer a text message) meanwhile answers `not_found`. Nothing is
+ * read again under a shared row lock (audit ZOV-M1: the copies' foreign keys already hold one) and one deleted meanwhile
+ * answers `not_found`. Nothing is
  * written then. Rights the host decides are checked before the unit only (no host call under a lock).
  */
 final readonly class ChatForwarder
@@ -194,7 +195,8 @@ final readonly class ChatForwarder
                 return true;
             };
             $complete = function (array $messages) use ($after, $source): void {
-                if (!$this->chat->lockMessage($source)->isPinnable()) {
+                // Audit ZOV-M1: a shared lock (the copies' foreign keys already hold one on the source).
+                if (!$this->chat->stillThereShared($source)) {
                     throw new InvalidArgumentException('not_found');
                 }
                 $after(array_values($messages));

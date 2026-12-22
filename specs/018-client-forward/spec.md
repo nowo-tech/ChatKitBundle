@@ -67,8 +67,10 @@ source and every target must belong to it.
 - **FR-CFW-010 Races** (ChatForwarder, so the dock's route gets them too): in the unit, after the key's claim, the
   ChatKit-owned channel rows of the targets are locked (shared, in id order) and read again before the conversation
   locks (the house order channel → conversation); an archived one refuses the forward (`forward_forbidden`, its
-  index). After the conversation locks the source message is read again under a row lock (`FOR UPDATE`); a source
-  deleted or no longer forwardable meanwhile answers `404 not_found`. Nothing is written in either case and the key's
+  index). After the conversation locks the source message is read again under a **shared** row lock (`FOR SHARE`;
+  MariaDB `LOCK IN SHARE MODE`), never an exclusive one: each copy's foreign key to the source already holds a shared
+  lock on its row, so two forwards of one source upgrading to an exclusive lock would deadlock (audit ZOV-M1). A source
+  deleted meanwhile answers `404 not_found` (a delete committed first is seen; one arriving later waits for the unit). Nothing is written in either case and the key's
   claim rolls back. Rights the host decides are checked before the unit, as for a send (REQ-RUNTIME-003 rule 9).
 - **FR-CFW-011 Events**: refusals dispatch `ChatClientApiDeniedEvent`; one `ChatClientApiWriteEvent` `forward` per copy
   (target conversation, copy uuid; also after a replay). The dock's events, realtime and Web Push are unchanged.

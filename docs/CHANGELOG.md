@@ -411,16 +411,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `me.features.forward`, `me.limits.forwardMaxTargets`; `ChatClientApiWriteEvent` action `forward` (one per copy);
     OpenAPI document updated.
 - `ChatForwarder::forward()` takes the request's context and the client API flag for the comment (the host's card
-  `canShare()` sees both, as on a client send); `ChatForwarder::maxTargets()`, `ChatService::lockMessage()`,
+  `canShare()` sees both, as on a client send); `ChatForwarder::maxTargets()`, `ChatService::stillThereShared()`,
   `ChatChannelRepository::lockSharedArchived()` and `ChatClientApiGuard::spendSends()` (internal).
 
 ### Fixed
 
 - **Forward races (dock and client API alike).** A forward checked its source and targets before its unit of work only.
   Now, in the unit, the ChatKit-owned target channels are locked (shared, before the conversation locks, the house order)
-  and one archived meanwhile refuses the forward (`403 forward_forbidden`), and the source is read again under a row
-  lock after the conversation locks: a source deleted meanwhile answers `404` and nothing is written (before, its text
+  and one archived meanwhile refuses the forward (`403 forward_forbidden`), and the source is read again under a shared
+  row lock after the conversation locks: a source deleted meanwhile answers `404` and nothing is written (before, its text
   was copied although it was being deleted).
+- **A forward to more targets than the send budget answered `500`** on the dock (`limits.send_per_minute` below the
+  number of targets). It answers `429 rate_limited` now, as the client API does.
+- Forwarded-from labels follow the request's context in the client API.
 
 ### Tests
 
@@ -428,8 +431,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   out-of-context sources and targets, lost access, the dock's refusals and the host's veto, scopes, keys, caps, bodies,
   replays, the source deleted meanwhile, one kernel serving many callers), `ChatClientApiForwardChannelsTest` (owned
   channels: context mapping, archived, archived meanwhile), `ChatClientApiForwardOffTest`,
-  `ChatClientApiForwardWritesOffTest`, `ChatClientApiForwardBudgetTest`, and a `ConcurrentWritersTest` race (client
-  forwards against deletes of the source).
+  `ChatClientApiForwardWritesOffTest`, `ChatClientApiForwardBudgetTest`, `ChatClientApiForwardFromSupportTest`,
+  `ChatForwardOverBudgetTest` (client API and dock), and two `ConcurrentWritersTest` races (client forwards against
+  deletes of the source; two forwards of one source into different conversations).
 
 ## [2.32.0] - 2026-12-22
 

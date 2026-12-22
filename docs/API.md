@@ -1242,7 +1242,8 @@ answer (it arrives with the conversation's messages).
   key and body is checked again like a first request (lost access answers `404` or `403`), then answers the first
   forward's copies with `replayed: true` and writes nothing.
 - **Races.** In the forward's unit of work, after the target conversations are locked, the source message is read again
-  under a row lock: a source deleted meanwhile answers `404 not_found` and nothing is written. A ChatKit-owned target
+  under a shared row lock: a source deleted meanwhile answers `404 not_found` and nothing is written (two forwards of
+  one message never wait for each other). A ChatKit-owned target
   channel is read again under a shared lock on its channel row taken before the conversation locks (the house order:
   channel, then conversation): one archived meanwhile answers `403 forward_forbidden` with its index. Rights that the
   host decides (channel membership through its provider, blocks, ticket status) are checked before the unit, as for a

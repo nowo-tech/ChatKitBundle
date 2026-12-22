@@ -162,11 +162,12 @@ required. Clear the cache (new routes in the client API import).
   they cannot tell a client forward from a web one (both sides are already in one context).
 - **Files and typed cards are still never forwarded** (`422 has_attachments`, `card_not_allowed`), so a forward never
   gives a target's members access to the source's files.
-- **Forward races fixed for the dock too.** A forward now reads its source again under a row lock and refuses one deleted
+- **Forward races fixed for the dock too.** A forward now reads its source again under a shared row lock and refuses one deleted
   meanwhile (`404`), and refuses a ChatKit-owned target channel archived meanwhile (`403 forward_forbidden`). Rights your
   application decides (channel membership, blocks, ticket status) are still checked before the write, as for a send.
-- **Send budget.** A client forward spends the person's send budget once per target, as the dock's route; keep
-  `limits.send_per_minute` at or above `message_menu.forward.max_targets`.
+- **Send budget.** A client forward spends the person's send budget once per target, as the dock's route. A forward to
+  more targets than `limits.send_per_minute` now answers `429 rate_limited` on both paths (it answered `500` on the
+  dock before).
 - Code that listens to `ChatClientApiWriteEvent` sees a new action, `forward` (one event per copy: the target
   conversation and the copy's uuid).
 
