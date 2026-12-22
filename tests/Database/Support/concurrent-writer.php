@@ -32,6 +32,11 @@ declare(strict_types=1);
  * (one conversation per pair, one 201); `capidirectkey` does it with the key `open-<n>` in both workers (a retry racing
  * its first attempt: both answer 201). `created` counts the 201 answers.
  *
+ * 2.30 (REQ-RUNTIME-003, two devices): `capiunread` marks Luis's conversation unread from the newest message (even
+ * calls) and reads it (odd calls) through the client API; `capiread` reads it through the client API; `capithread` moves
+ * Luis's read cursor of the first message's thread through the client API, worker a over the replies oldest first,
+ * worker b newest first (the cursor ends on the newest reply).
+ *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
  * `cardread` reads the newest messages as Luis with their cards rendered (a reader against the deletions).
@@ -68,14 +73,15 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
     in_array($mode, $threadModes, true) => ['profiles' => ['default' => ['message_menu' => ['forward' => ['enabled' => true], 'threads' => ['enabled' => true], 'edit_history' => ['enabled' => true, 'max_revisions' => 200]]]]],
     in_array($mode, $clientModes, true) => ['profiles' => ['default' => [
-        'client_api' => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
-        'limits'     => ['reads_per_minute' => 100_000, 'actions_per_minute' => 100_000, 'send_per_minute' => 100_000],
+        'client_api'   => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
+        'limits'       => ['reads_per_minute' => 100_000, 'actions_per_minute' => 100_000, 'send_per_minute' => 100_000],
+        'message_menu' => ['threads' => ['enabled' => true]],
     ]]],
     default => [],
 }, cardProviders: in_array($mode, $cardModes, true));
@@ -168,6 +174,10 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'capichat'  => 'capichat',
         // 2.28
         'capidirect', 'capidirectkey' => 'capidirect',
+        // 2.30
+        'capiunread' => $i % 2 === 0 ? 'capiunread' : 'capiread',
+        'capiread'   => 'capiread',
+        'capithread' => 'capithread',
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -203,8 +213,15 @@ for ($i = 0; $i < (int) $calls; ++$i) {
             'capidelete' => $api('DELETE', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/reactions/' . rawurlencode('👍'), 'luis', null, $tag . '-' . $i),
             'capichat'   => $api('POST', '/conversations/' . $dm->getUuid() . '/messages', $tag === 'a' ? 'ana' : 'luis', '{"text":"' . $tag . ' ' . $i . '"}', $tag . '-' . $i),
             'capidirect' => $api('POST', '/direct', 'ana', json_encode(['userUuid' => $em()->getRepository(TestUser::class)->findOneBy(['name' => 'person' . $i])?->getChatPublicId()], \JSON_THROW_ON_ERROR), ($mode === 'capidirectkey' ? 'open' : $tag) . '-' . $i),
-            'cardsend'   => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
-            'carddel'    => (static function () use ($em, $chat, $ana, $dm): void {
+            'capiunread' => $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . $last()->getUuid() . '/unread', 'luis', null, $tag . '-' . $i),
+            'capiread'   => $api('POST', '/conversations/' . $dm->getUuid() . '/read', 'luis', json_encode(['messageId' => (int) $last()->getId()], \JSON_THROW_ON_ERROR), $tag . '-' . $i),
+            'capithread' => (static function () use ($api, $em, $dm, $first, $tag, $i, $calls): void {
+                $replies = $em()->getRepository(ChatMessage::class)->findBy(['threadRoot' => $first()], ['id' => 'ASC']);
+                $reply   = $replies[$tag === 'a' ? $i % count($replies) : count($replies) - 1 - ($i % count($replies))] ?? throw new RuntimeException('reply ' . $calls);
+                $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/thread/read', 'luis', json_encode(['messageId' => (int) $reply->getId()], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
+            })(),
+            'cardsend' => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
+            'carddel'  => (static function () use ($em, $chat, $ana, $dm): void {
                 $carded = $em()->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')
                     ->where('m.conversation = :dm AND m.deletedAt IS NULL AND m.body LIKE :card')->setParameter('dm', $dm)->setParameter('card', '%(note:%')
                     ->orderBy('m.id', 'DESC')->setMaxResults(1)->getQuery()->getResult();

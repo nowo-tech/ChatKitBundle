@@ -317,6 +317,41 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.30 (two devices): the client API's "mark unread" and reads on one device against reads on the other: every call
+     * answers, nothing is left open, and the receipt other people see is never behind Luis's own read cursor.
+     */
+    public function testClientApiMarkUnreadAgainstReadsOnTwoDevices(): void
+    {
+        $this->seed();
+        $this->moreMessages(3);
+        [$a, $b] = $this->race('capiunread', 'capiread');
+        $this->assertClean($a, $b);
+        $row = $this->connection()->fetchAssociative('SELECT last_read_message_id, receipt_message_id FROM nowo_chat_participant WHERE user_id = (SELECT id FROM test_user WHERE name = ?)', ['luis']);
+        self::assertIsArray($row);
+        self::assertNotNull($row['last_read_message_id']);
+        self::assertTrue($row['receipt_message_id'] === null || (int) $row['receipt_message_id'] >= (int) $row['last_read_message_id'], (string) json_encode($row));
+    }
+
+    /**
+     * 2.30 (two devices): the client API's thread read marker from two workers, one over the replies oldest first, the
+     * other newest first: one row, never moved back, ending on the newest reply.
+     */
+    public function testClientApiThreadReadOnTwoDevices(): void
+    {
+        $this->seed();
+        $this->replies(6);
+        [$a, $b] = $this->race('capithread', 'capithread');
+        $this->assertClean($a, $b);
+        // Luis's row (Ana, who wrote the replies, has her own).
+        $luis = 'SELECT id FROM test_user WHERE name = ?';
+        self::assertSame(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_thread_read WHERE user_id = (' . $luis . ')', ['luis']));
+        self::assertSame(
+            (int) $this->connection()->fetchOne('SELECT MAX(id) FROM nowo_chat_message WHERE thread_root_id IS NOT NULL'),
+            (int) $this->connection()->fetchOne('SELECT last_read_reply_id FROM nowo_chat_thread_read WHERE user_id = (' . $luis . ')', ['luis']),
+        );
+    }
+
+    /**
      * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} ...$writers
      */
     private function assertClean(array ...$writers): void

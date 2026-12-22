@@ -151,6 +151,17 @@ final readonly class ChatThreads
     }
 
     /**
+     * 2.30: the reader's read cursor of the thread (the newest reply read), null before the first read.
+     *
+     * @param ChatUserInterface $user The reader
+     * @param ChatMessage $root The thread's root
+     */
+    public function cursor(ChatUserInterface $user, ChatMessage $root): ?int
+    {
+        return $this->reads->findOneFor($root, $user)?->getLastReadReplyId();
+    }
+
+    /**
      * Moves the viewer's read cursor of a thread forward (never back, never past its newest reply) and follows it.
      *
      * @param ChatUserInterface $user The reader

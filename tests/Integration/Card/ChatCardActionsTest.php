@@ -123,8 +123,41 @@ final class ChatCardActionsTest extends DatabaseTestCase
             }
         };
         $handler = $this->handler(allowed: static fn (): bool => true);
-        $actions = $this->actions([$handler], null, $runner);
+        $updates = new class implements ChatCardUpdatesInterface {
+            /** @var list<string> */
+            public array $changed = [];
+
+            public function changed(string $type, string $id, string $conversationUuid): int
+            {
+                $this->changed[] = $type . ':' . $id;
+
+                return 1;
+            }
+        };
+        $actions = $this->actions([$handler], null, $runner, $updates);
         self::assertSame(['notice' => '', 'replayed' => true], $actions->run($ana, $message, 'alert', 'a1', 'resolve', null, 'card-race'));
+        // Audit ZOR-I1: a replay changed nothing, so no reader is told the card changed.
+        self::assertSame([], $updates->changed);
+    }
+
+    public function testOnlyARunThatRanTellsTheReaders(): void
+    {
+        [$ana, $message] = $this->alert();
+        $updates         = new class implements ChatCardUpdatesInterface {
+            /** @var list<string> */
+            public array $changed = [];
+
+            public function changed(string $type, string $id, string $conversationUuid): int
+            {
+                $this->changed[] = $type . ':' . $id;
+
+                return 1;
+            }
+        };
+        $actions = $this->actions([$this->handler(allowed: static fn (): bool => true)], null, null, $updates);
+        self::assertFalse($actions->run($ana, $message, 'alert', 'a1', 'resolve', null, 'card-once')['replayed']);
+        self::assertTrue($actions->run($ana, $message, 'alert', 'a1', 'resolve', null, 'card-once')['replayed']);
+        self::assertSame(['alert:a1'], $updates->changed);
     }
 
     /**
@@ -145,12 +178,12 @@ final class ChatCardActionsTest extends DatabaseTestCase
     /**
      * @param list<ChatCardActionHandlerInterface> $handlers
      */
-    private function actions(array $handlers, ?RecordingLogger $logger = null, ?TransactionRunnerInterface $runner = null): ChatCardActions
+    private function actions(array $handlers, ?RecordingLogger $logger = null, ?TransactionRunnerInterface $runner = null, ?ChatCardUpdatesInterface $updates = null): ChatCardActions
     {
         $em = $this->kernel->getContainer()->get(TestKernel::ENTITY_MANAGER_ALIAS);
         assert($em instanceof EntityManagerInterface);
 
-        return new ChatCardActions($this->get(ChatCards::class), $this->get(ChatReferences::class), $this->get(ChatIdempotency::class), $this->get(ChatCardUpdatesInterface::class), $em, $handlers, $runner, $logger);
+        return new ChatCardActions($this->get(ChatCards::class), $this->get(ChatReferences::class), $this->get(ChatIdempotency::class), $updates ?? $this->get(ChatCardUpdatesInterface::class), $em, $handlers, $runner, $logger);
     }
 
     /**

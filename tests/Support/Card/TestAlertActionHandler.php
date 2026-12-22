@@ -41,12 +41,19 @@ final class TestAlertActionHandler implements ChatCardActionHandlerInterface
         foreach ($this->store->assignees as $value => $label) {
             yield new ChatCardActionOption($value, $label);
         }
+        foreach ($this->store->repeated as $value) {
+            yield new ChatCardActionOption($value, 'Again ' . $value);
+        }
     }
 
     public function handle(ChatCardScope $scope, string $id, string $action, ?string $value): ChatCardActionResult
     {
         if ($this->store->fail) {
             throw new RuntimeException('tracker down for ' . $id);
+        }
+        $this->store->scopes[] = ['viewer' => $scope->viewerPublicId, 'conversation' => $scope->conversationUuid, 'kind' => $scope->conversationKind, 'channel' => $scope->channelKey, 'context' => $scope->contextKey, 'api' => $scope->api];
+        if ($this->store->recheck && !$this->isAllowed($scope, $id, $action)) {
+            throw new RuntimeException('not allowed on a second look');
         }
         $this->store->runs[] = [$id, $action, $value];
         if ($action === 'resolve') {

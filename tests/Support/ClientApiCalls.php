@@ -66,6 +66,8 @@ trait ClientApiCalls
 
     /**
      * @param array<string, string> $headers HTTP headers (`Authorization`, `X-Beacon-Context` …)
+     *
+     * @phpstan-impure Two identical requests may answer differently (the server's state changed in between)
      */
     protected function call(string $method, string $uri, ?string $token = null, ?string $context = 'personal', ?string $body = null, array $headers = [], string $ip = '203.0.113.9'): Response
     {
@@ -89,6 +91,8 @@ trait ClientApiCalls
     }
 
     /**
+     * @phpstan-impure Two identical requests may answer differently (the server's state changed in between)
+     *
      * @return array<string, mixed>
      */
     protected function ok(string $method, string $uri, string $token, ?string $context = 'personal', ?string $body = null): array

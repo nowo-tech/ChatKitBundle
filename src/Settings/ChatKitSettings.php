@@ -197,6 +197,7 @@ final class ChatKitSettings
         'client_api.token_revoker'                         => ['type' => 'string', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.token_revoker', 'env' => null],
         'client_api.writes'                                => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.writes', 'env' => null],
         'client_api.contacts'                              => ['type' => 'bool', 'default' => null, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.contacts', 'env' => null],
+        'client_api.card_actions'                          => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.card_actions', 'env' => null],
         'client_api.prefix'                                => ['type' => 'string', 'default' => '/api', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.prefix', 'env' => null],
         'client_api.context_header'                        => ['type' => 'string', 'default' => 'X-Chat-Context', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.context_header', 'env' => null],
         'client_api.limits.per_ip_per_minute'              => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.limits.per_ip_per_minute', 'env' => null],

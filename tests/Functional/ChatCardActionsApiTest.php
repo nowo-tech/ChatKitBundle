@@ -176,17 +176,24 @@ final class ChatCardActionsApiTest extends DatabaseTestCase
 
     public function testEveryOtherViewerAndTheHostRefusalAreDenied(): void
     {
-        // A viewer whose card shows no actions, a member the provider hides the card from, and the host's own refusal.
-        $viewer = $this->member('Vera', 'view');
-        $guest  = $this->member('Gus', null);
-        foreach ([$viewer, $guest] as $person) {
-            $config = $this->login($person);
-            $this->act('resolve', null, 'card-p', $config['csrf']);
-            self::assertSame(403, $this->httpStatus());
-            self::assertSame('card_action_forbidden', $this->decode()['error']);
-            $this->client->request(Request::METHOD_GET, $this->url('assign') . '/options');
-            self::assertSame(403, $this->httpStatus());
+        // A viewer whose card shows no actions, and the host's own refusal: 403.
+        $config = $this->login($this->member('Vera', 'view'));
+        $this->act('resolve', null, 'card-p', $config['csrf']);
+        self::assertSame(403, $this->httpStatus());
+        self::assertSame('card_action_forbidden', $this->decode()['error']);
+        $this->client->request(Request::METHOD_GET, $this->url('assign') . '/options');
+        self::assertSame(403, $this->httpStatus());
+        // A member the provider hides the card from: exactly the answer of a card the message does not hold (a9).
+        $config  = $this->login($this->member('Gus', null));
+        $answers = [];
+        foreach (['a1', 'a9'] as $id) {
+            $this->client->request(Request::METHOD_POST, str_replace('/alert/a1/', '/alert/' . $id . '/', $this->url('resolve')), server: ['HTTP_X_CSRF_TOKEN' => $config['csrf'], 'HTTP_IDEMPOTENCY_KEY' => 'card-g-' . $id, 'CONTENT_TYPE' => 'application/json'], content: '{}');
+            $answers[] = [$this->httpStatus(), $this->decode()];
+            $this->client->request(Request::METHOD_GET, str_replace('/alert/a1/', '/alert/' . $id . '/', $this->url('assign')) . '/options');
+            $answers[] = [$this->httpStatus(), $this->decode()];
         }
+        self::assertSame(404, $answers[0][0]);
+        self::assertSame([$answers[0], $answers[1]], [$answers[2], $answers[3]]);
         $this->login($this->ana);
         $this->store()->refuse = true;
         $this->act('resolve', null, 'card-r');
@@ -299,6 +306,7 @@ final class ChatCardActionsApiTest extends DatabaseTestCase
         return $this->get(TestAlertStore::class);
     }
 
+    /** @phpstan-impure The status of the last request (each request changes it) */
     private function httpStatus(): int
     {
         return $this->client->getResponse()->getStatusCode();
@@ -329,6 +337,8 @@ final class ChatCardActionsApiTest extends DatabaseTestCase
     }
 
     /**
+     * @phpstan-impure The body of the last request (each request changes it)
+     *
      * @return array<string, mixed>
      */
     private function decode(): array

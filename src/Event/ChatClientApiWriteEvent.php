@@ -37,6 +37,12 @@ final class ChatClientApiWriteEvent extends Event
     public const string OPEN_DIRECT = 'open_direct';
 
     /**
+     * 2.30: `POST conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}/actions/{action}` ran the host's handler
+     * (`messageUuid` is the card's message; never the card id, the action or the value).
+     */
+    public const string CARD_ACTION = 'card_action';
+
+    /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)
      * @param string $userPublicId The public id of the token's person

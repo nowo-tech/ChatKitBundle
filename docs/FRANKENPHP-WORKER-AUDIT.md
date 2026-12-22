@@ -258,3 +258,17 @@ the people of a context change between requests: every answer follows its own re
 
 `ChatCardPreviewLineTest` reads the same message in two languages and changes the provider's line between requests on one kernel:
 every answer follows its own request.
+
+## 2.30.0 additions: client card actions and read markers (2026-12-22)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatClientCards` | readonly; the offer is computed from the call per request; the card after an action is rendered by `ChatCards` directly, never read from the request memo of `ChatReferences` | Safe |
+| `ChatClientCardsController` | readonly; the call is a request attribute, the key and the value are locals | Safe |
+| `ChatCardActions::selectOptions()` / `handles()` | the options are locals; `handles()` reads the handler map built once from the container's immutable tagged services | Safe |
+| `ChatThreads::cursor()` | reads the row per call | Safe |
+
+`ChatClientApiCardActionsTest::testOneKernelServesEveryoneInTurn` serves a token that may act, a read-only token, a viewer
+without actions and an out-of-context request in turn on one kernel with no resetter, with the card changed between rounds:
+every answer follows its own request and the card is read fresh each time.
+

@@ -660,9 +660,11 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      * 2.28: `client_api.contacts` offers people and new direct conversations, exposed as `nowo_chat_kit.client_api.contacts`;
      * unset, only a host with a context policy does (there the ChatContextDirectoryInterface alias is the opt-in).
      *
+     * 2.30: `client_api.card_actions` opens the card action routes, exposed as `nowo_chat_kit.client_api.card_actions`.
+     *
      * 2.24: the host's web context resolver (`client_api.web_context_resolver`) and the context policy go on ChatWebContext.
      *
-     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, prefix: string, context_header: string} $clientApi The processed `client_api` options
+     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
      * @param string $realtimeEvents The profile's `realtime_events`
      *
      * @throws InvalidConfigurationException When a context policy is configured with `realtime_events: full`
@@ -689,6 +691,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setParameter(Configuration::ALIAS . '.client_api.writes', $clientApi['principal_resolver'] !== null && $clientApi['writes']);
         // 2.28: an upgrade gives no existing token the power to search people: off without a context policy.
         $container->setParameter(Configuration::ALIAS . '.client_api.contacts', $clientApi['principal_resolver'] !== null && ($clientApi['contacts'] ?? $clientApi['context_policy'] !== null));
+        // 2.30: card actions through the client API, off until the host has checked its handlers.
+        $container->setParameter(Configuration::ALIAS . '.client_api.card_actions', $clientApi['principal_resolver'] !== null && $clientApi['card_actions']);
     }
 
     /**

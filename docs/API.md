@@ -37,6 +37,11 @@ CSRF, it is unversioned, and native clients must not use it.
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
 - [Message origin (2.20)](#message-origin-220)
 - [Contacts and direct conversations (2.28)](#contacts-and-direct-conversations-228)
+- [Card actions and read markers (2.30)](#card-actions-and-read-markers-230)
+  - [Turning card actions on](#turning-card-actions-on)
+  - [One card's current state](#one-cards-current-state)
+  - [Running an action](#running-an-action)
+  - [Mark unread and thread read](#mark-unread-and-thread-read)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -171,6 +176,11 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `GET mentions?unread=&cursor=&limit=` (2.13) | `{ok, mentions, nextCursor}` (newest first) |
 | `GET contacts?q=&limit=` (2.28) | `{contacts, truncated}`. See [Contacts and direct conversations](#contacts-and-direct-conversations-228) |
 | `POST direct` `{userUuid}` (2.28, `chat:write`) | `201 {conversation}` when created, `200` when it existed |
+| `POST conversations/{uuid}/messages/{messageUuid}/unread` (2.30) | `{ok, readUpTo}`. See [Card actions and read markers](#card-actions-and-read-markers-230) |
+| `POST conversations/{uuid}/messages/{messageUuid}/thread/read` `{messageId}` (2.30) | `{ok, readUpTo}` (the thread cursor) |
+| `GET conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}` (2.30) | `{card}` (the card's `reference` token) |
+| `GET …/cards/{type}/{id}/actions/{action}/options` (2.30) | `{options, truncated}` |
+| `POST …/cards/{type}/{id}/actions/{action}` `{value?}` (2.30, `chat:write`) | `{ok, notice, replayed, card}` |
 
 How the routes behave:
 
@@ -867,6 +877,77 @@ audited `404 not_found`; when that is depends on the host ([below](#in-the-host-
 | any, with `client_api.contacts: false` | never |
 
 `POST direct` also needs `client_api.writes: true`.
+
+## Card actions and read markers (2.30)
+
+The first step of client parity with the web dock. Every route below calls the dock's own services and checks, for the
+token's person: the conversation through `ChatVoter::VIEW` and the host's context policy, the message matched byte for
+byte in it, then the same rule as the web. The token's scopes come on top. Unknown, foreign and out-of-context ids are one
+audited `404 not_found`, as everywhere in this API.
+
+### Turning card actions on
+
+`client_api.card_actions` is **off by default**. A handler written for the web may rely on the web session or on the
+organization open in it; turn the switch on once every `ChatCardActionHandlerInterface` works from the scope alone
+(`ChatCardScope::$api` is `true` through the client API and `$contextKey` names the request's context; the viewer,
+conversation, kind and channel are the ones the dock passes). **`$contextKey` may be `null`**: with no `context_policy` and
+a token not bound to a context there is no request context. A handler that would fall back to "the organization open in
+the session" gets no session through the API: a tenant-scoped handler must refuse (`isAllowed()` false) when
+`$scope->api && $scope->contextKey === null`, instead of falling back.
+
+`me.features.cardActions` is `true` only with the switch on, a handler, `client_api.writes` on and a token holding
+`chat:write`. While it is `false`, **no card the client API answers lists a `post` or `select` action** (messages, threads,
+mentions, writes and the card route alike); links (`open`, `request_access`, `host`) stay. While it is `true` the web's
+rule applies: an action is listed when the host's handler allows it to the reader, as in the dock. In a read-only channel
+too: the dock asks only that the person may read the conversation, the host's handler decides.
+
+### One card's current state
+
+`GET conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}` (`chat:read`, the read budget, `me.features.cards`)
+answers `{"card": {…}}`: the card's `reference` token exactly as the message body holds it for the caller, rendered now in
+the request's context. Fetch it after a `message_updated` hint, or before acting on an old card. A card the caller may not
+see answers the audited `404`, exactly like a card the message does not hold (outside code), a deleted message, a bot or
+system line, or a bot-only type outside its bot's message (the body shows such a card as the neutral placeholder, without
+type or id). A card that became hidden: show the placeholder.
+
+### Running an action
+
+- `GET …/cards/{type}/{id}/actions/{action}/options` (`chat:read`, the read budget) answers the options of a `select`
+  action after the checks of a run: `{"options": [{"value": "m-1", "label": "Ana"}], "truncated": false}`. At most 100
+  options (values up to 64 characters, labels up to 80); `truncated` is `true` when the host offered more. `404` while
+  `me.features.cardActions` is `false` for the token.
+- `POST …/cards/{type}/{id}/actions/{action}` (`chat:write`, `Idempotency-Key` required) runs a `post` (empty body or `{}`)
+  or a `select` (`{"value": "…"}`). It spends the person's action budget (shared with the dock) and the token's write
+  budget. The key is scoped to the token and the conversation: a retry with the same key answers `replayed: true` without
+  a second run; the same key for another request is `422 idempotency_mismatch`.
+- The answer is `{"ok": true, "notice": "Resolved", "replayed": false, "card": {…}}`. `card` is the card **now** (on a
+  replay too, not the one of the first call), or `null` when the message no longer shows it to the caller (no longer
+  holds it, or the caller may no longer see it).
+- Refusals keep the dock's codes: `403 card_action_forbidden` (a card the caller sees does not offer the action now, or
+  the host refused it; a card the caller may not see is the `404` of a card the message does not hold, here and on the
+  dock), `422 card_action_invalid_value` (not one of the options, a value for a `post`, a value that is
+  not a string), `422 card_action_failed` (the host's handler failed; the key is released and a retry runs). A `403` or
+  `422` carries `card`, so an old card corrects itself; a `404` carries none. `400 invalid_json` for a body that is no
+  JSON object (or over 1 KB), `422 unsupported_field` for another field.
+- `401` without a valid token, whatever the switch says; then `404` while the switch or the writes are off and
+  `403 insufficient_scope` for a token without `chat:write`.
+- Dispatches `ChatClientApiWriteEvent` (`card_action`, the card's message; never the card id, the action or the value),
+  after a run and after a replay. The host's handler and `ChatCardUpdatesInterface::changed()` run as for the dock: every
+  reader's card is signalled with `message_updated` (after a run that ran; a replay changed nothing and signals nothing).
+
+### Mark unread and thread read
+
+- `POST conversations/{uuid}/messages/{messageUuid}/unread` (`me.features.markUnread`) moves the caller's read cursor to
+  just before the message, as the dock's "Mark unread from here": `{"ok": true, "readUpTo": 41}`. Not on the caller's own
+  message or an imported one, and only with `message_menu.mark_unread` on; anything else is the audited `404`. The receipts
+  other people see do not move.
+- `POST conversations/{uuid}/messages/{messageUuid}/thread/read` `{"messageId": 57}` (`me.features.threadRead`) moves the
+  caller's read cursor of the message's thread (a reply's uuid names its root's thread): never back, never past the newest
+  reply. Answers `{"ok": true, "readUpTo": 57}`, the cursor after the call. `422 invalid_message_id` for a missing or
+  non-integer `messageId`; `404` while threads are off.
+- Both need `chat:read` only and work with `client_api.writes` off, as `POST conversations/{uuid}/read`: they change the
+  reader's own state. They spend the person's action budget. The cursor rows are locked or moved in one guarded statement,
+  so two devices at once never lose an update.
 
 ## Implementing the ports (Beacon)
 

@@ -21,7 +21,8 @@ use const JSON_THROW_ON_ERROR;
 
 /**
  * 2.16 (Beacon spec 275): a bot card in the client API v1 — `author.bot` true with the bot's key and name, the card's
- * revision, and its `post` / `select` actions without a URL.
+ * revision, and its `post` / `select` actions without a URL. 2.30: those actions are listed only to a token that may run
+ * them (`client_api.card_actions`, writes and `chat:write`); the tests grant such a token.
  */
 final class ChatClientApiBotCardsTest extends DatabaseTestCase
 {
@@ -39,7 +40,7 @@ final class ChatClientApiBotCardsTest extends DatabaseTestCase
 
     protected function chatKitConfig(): array
     {
-        return self::clientApiConfig(['bots' => ['alerts' => ['name' => 'Beacon alerts', 'card_types' => ['alert']]]]);
+        return self::clientApiConfig(['bots' => ['alerts' => ['name' => 'Beacon alerts', 'card_types' => ['alert']]], 'client_api' => ['writes' => true, 'card_actions' => true]]);
     }
 
     public function testABotCardReadsAsABot(): void
@@ -47,7 +48,7 @@ final class ChatClientApiBotCardsTest extends DatabaseTestCase
         $ana                                                              = $this->user('Ana');
         $dm                                                               = $this->get(ChatService::class)->openDirect($ana, $this->user('Luis'));
         $this->get(TestAlertStore::class)->roles[$ana->getChatPublicId()] = 'triage';
-        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ], null, 'tok-ana');
+        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-ana');
         $uuid = $this->get(ChatBotCardsInterface::class)->post($dm->getUuid(), 'alerts', 'alert', 'a1')->uuid;
         $this->get(ChatBotCardsInterface::class)->update($dm->getUuid(), $uuid, 'alert', 'a1', 1);
 
@@ -74,7 +75,7 @@ final class ChatClientApiBotCardsTest extends DatabaseTestCase
         $ana                                                              = $this->user('Ana');
         $dm                                                               = $this->get(ChatService::class)->openDirect($ana, $this->user('Luis'));
         $this->get(TestAlertStore::class)->roles[$ana->getChatPublicId()] = 'triage';
-        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ], null, 'tok-ana');
+        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-ana');
         $body   = '#[…](alert:a1)';
         $legacy = new ChatMessage($dm, $ana, $body, $this->get(ChatMarkdownRenderer::class)->render($body));
         $this->em->persist($legacy);
@@ -101,7 +102,7 @@ final class ChatClientApiBotCardsTest extends DatabaseTestCase
         $store                                 = $this->get(TestAlertStore::class);
         $store->roles[$ana->getChatPublicId()] = 'triage';
         $store->wide                           = true;
-        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ], null, 'tok-ana');
+        $this->tokens()->grant('ana', $ana, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-ana');
         $this->get(ChatBotCardsInterface::class)->post($dm->getUuid(), 'alerts', 'alert', 'a1');
         $url = '/api/chat/v1/conversations/' . $dm->getUuid() . '/messages';
 
