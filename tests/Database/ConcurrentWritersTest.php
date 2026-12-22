@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Database;
 use Doctrine\DBAL\ParameterType;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
+use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
@@ -418,6 +419,45 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.35 (pinned links): two devices pin links past `links.max_pinned` at the same moment, each with its own keys: the
+     * count runs again under the conversation's row lock, so the cap of 20 holds.
+     */
+    public function testClientApiPinnedLinksKeepTheCapUnderARace(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capilinkcap', 'capilinkcap');
+        $this->assertClean($a, $b);
+        self::assertSame(20, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+    }
+
+    /**
+     * 2.35 (pinned links): both workers pin the same links under the same keys at the same moment (a double tap, a retry
+     * racing its first attempt): one link per key, one 201 per key.
+     */
+    public function testClientApiDoubleAddsOfAPinnedLink(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capilinkkey', 'capilinkkey');
+        $this->assertClean($a, $b);
+        self::assertSame(15, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM (SELECT url FROM nowo_chat_conversation_link GROUP BY url HAVING COUNT(*) > 1) d'));
+        self::assertSame(15, (int) ($a['created'] ?? 0) + (int) ($b['created'] ?? 0), 'one 201 per key');
+    }
+
+    /**
+     * 2.35 (pinned links): one device changes the pinned links while another removes them: every call answers (a change
+     * after the removal is a 404, read again under the conversation's row lock), and every link ends removed.
+     */
+    public function testClientApiPinnedLinkChangesAgainstRemovals(): void
+    {
+        $this->seed();
+        $this->pinnedLinks(20);
+        [$a, $b] = $this->race('capilinkedit', 'capilinkdel');
+        $this->assertClean($a, $b);
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+    }
+
+    /**
      * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
      * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
      * copy is one 201 answer.
@@ -470,6 +510,19 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         $luis  = $users->findOneBy(['name' => 'luis']) ?? self::fail('luis');
         for ($i = 0; $i < $count; ++$i) {
             $chat->send($ana, $chat->openDirect($ana, $luis), 'more ' . $i);
+        }
+    }
+
+    /** Pinned links `seed <n>` of the seeded direct conversation. */
+    private function pinnedLinks(int $count): void
+    {
+        $users = $this->em->getRepository(TestUser::class);
+        $ana   = $users->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        $luis  = $users->findOneBy(['name' => 'luis']) ?? self::fail('luis');
+        $dm    = $this->get(ChatService::class)->openDirect($ana, $luis);
+        $links = $this->get(ChatLinks::class);
+        for ($i = 0; $i < $count; ++$i) {
+            $links->add($ana, $dm, 'https://example.com/seed/' . $i, 'seed ' . $i);
         }
     }
 
