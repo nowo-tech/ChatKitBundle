@@ -458,6 +458,21 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.35 (audit ZOX-L3): the dock removes the pinned links while a device removes the same links through the client
+     * API: both paths read the link again under the conversation's row lock, so every link is removed once (the loser
+     * gets the 404) and every call answers.
+     */
+    public function testDockAndClientApiRemovalsOfAPinnedLink(): void
+    {
+        $this->seed();
+        $this->pinnedLinks(20);
+        [$a, $b] = $this->race('linkdockdel', 'capilinkdel');
+        $this->assertClean($a, $b);
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+        self::assertLessThanOrEqual(20, (int) ($a['created'] ?? 0), 'the dock removed each link at most once');
+    }
+
+    /**
      * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
      * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
      * copy is one 201 answer.

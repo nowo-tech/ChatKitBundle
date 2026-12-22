@@ -2388,10 +2388,11 @@ paths:
       summary: 2.35 — the host's previews of up to 10 links for the caller (scope chat:read; me.features.linkPreviews)
       description: >-
         The composer's links while writing, or any link the client shows. Only the host's ChatLinkPreviewProviderInterface
-        is asked, for the token's person (it leaves out what the person may not open); nothing is fetched from the
-        links. Each url at most 500 bytes, https?:// or root-relative (not // or /\), no control characters: other values
-        are left out, as the dock. More than 10 distinct values: 400 too_many_urls. 404 without a provider. Keep this
-        query string out of access logs.
+        is asked, for the token's person (it leaves out what the person may not open); ChatKit fetches nothing from the
+        links. Each url at most 500 bytes of valid UTF-8, https?:// or root-relative (not // or /\), no control
+        characters: other values are left out, as the dock. More than 10 distinct values: 400 too_many_urls. 404 unless
+        client_api.link_previews is on (off by default) and the host has a provider. A provider that throws answers no
+        previews. Keep this query string out of access logs.
       parameters:
         - $ref: '#/components/parameters/Context'
         - name: url
@@ -2680,7 +2681,7 @@ components:
         uuid: { type: string, format: uuid }
         url: { type: string, maxLength: 2048 }
         title: { type: [string, 'null'], maxLength: 120 }
-        label: { type: string, description: The title, else the host. }
+        label: { type: string, description: 'The title, else the host.' }
         host: { type: string }
         provider:
           oneOf:
@@ -2709,7 +2710,7 @@ components:
       additionalProperties: false
       properties:
         url: { type: string, maxLength: 2048 }
-        title: { type: [string, 'null'], maxLength: 120 }
+        title: { type: [string, 'null'], maxLength: 120, description: 'Left out or null: no title (a PATCH removes the current one, as the dock).' }
     PinnedLinkWritten:
       type: object
       required: [link, links, canManage, max, replayed]
@@ -2969,7 +2970,7 @@ components:
             forward: { type: boolean, description: '2.33: GET /forward-targets and POST …/messages/{messageUuid}/forward are offered to this token (message_menu.forward, writes on, chat:write).' }
             pinnedLinks: { type: boolean, description: '2.35: GET /conversations/{uuid}/pinned-links is offered (links.enabled).' }
             pinnedLinkWrite: { type: boolean, description: '2.35: POST|PATCH|DELETE …/pinned-links are offered to this token (links.enabled, writes on, chat:write); canManage of GET …/pinned-links tells per conversation.' }
-            linkPreviews: { type: boolean, description: '2.35: GET /link-previews is offered (the host has a link preview provider).' }
+            linkPreviews: { type: boolean, description: '2.35: GET /link-previews is offered (client_api.link_previews, off by default, and a link preview provider).' }
             hostEntries: { type: boolean, description: '2.35: GET /conversations/{uuid}/host-entries is offered (client_api.host_entries and a card, composer action or menu slot provider).' }
         limits:
           type: object

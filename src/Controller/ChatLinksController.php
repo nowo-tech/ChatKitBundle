@@ -136,9 +136,14 @@ final class ChatLinksController extends AbstractController
         $link         = $this->pinned->findOneInConversation($conversation, $linkUuid);
         $this->deny(!$link instanceof ChatConversationLink, 'not_found', Response::HTTP_NOT_FOUND);
         assert($link instanceof ChatConversationLink);
+        // 2.35 (audit ZOX-L3): the link is read again under the conversation's row lock; removed meanwhile is a 404.
         if ($request->isMethod('DELETE')) {
-            // @igor-ignore - a database write through a stateless service, not worker state.
-            $this->links->remove($user, $link);
+            try {
+                // @igor-ignore - a database write through a stateless service, not worker state.
+                $this->links->remove($user, $link);
+            } catch (InvalidArgumentException $exception) {
+                throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND, $exception);
+            }
 
             return $this->json($this->state($conversation, $user));
         }
@@ -146,7 +151,9 @@ final class ChatLinksController extends AbstractController
         try {
             $this->links->update($user, $link, $this->text($payload, 'url'), $this->text($payload, 'title'));
         } catch (InvalidArgumentException $exception) {
-            throw new ChatApiException($exception->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY, $exception);
+            $code = $exception->getMessage();
+
+            throw new ChatApiException($code, $code === 'not_found' ? Response::HTTP_NOT_FOUND : Response::HTTP_UNPROCESSABLE_ENTITY, $exception);
         }
 
         return $this->json(['link' => $this->links->presentPinned($link)] + $this->state($conversation, $user));
