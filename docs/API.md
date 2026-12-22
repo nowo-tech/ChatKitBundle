@@ -1147,7 +1147,12 @@ web. `404` while edit history is off and for a deleted message.
   read or outside the request's context, an unknown uuid — is the audited `404`: open the link in the browser then. A
   deleted message answers its tombstone (the conversation still opens). `400 invalid_url` without `url`, over 2048
   bytes or with control characters. Links to a conversation or a thread without a message are not resolved (open them in
-  the browser).
+  the browser). A link without any uuid answers the same `404` without the denial event.
+- **Clients:** call `links/resolve` only for links from the chat's own origin or that carry `?message=<uuid>`; never send
+  every link a person clicks (the URL goes to the server). The answer names a message the caller may read; it does not
+  make the original URL trusted: keep opening that URL with the usual care, and open the resolved message natively.
+- **Hosts:** the link travels in the query string; keep the `links/resolve` query string out of access logs (log the
+  path only).
 
 ### Events and concurrency
 

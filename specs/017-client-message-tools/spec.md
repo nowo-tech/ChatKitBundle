@@ -69,12 +69,16 @@ offers each of them with the dock's own service and rule, for the token's person
   for a link that is the message's `webUrl` for this caller and context (exact string) or ChatKit's page path with
   `?message=<uuid>` (any origin, same path, same `message`). The link must contain the message uuid (the `message` query
   parameter is tried first, then up to four uuids found in the link). Anything else is the audited `404`; `400
-  invalid_url` without `url`, over 2048 bytes or with control characters. A deleted message answers its tombstone.
+  invalid_url` without `url`, over 2048 bytes or with control characters. A deleted message answers its tombstone. A
+  link without any uuid answers the same `404` without the denial event (audit ZOU-L2). Clients call resolve only for
+  links from the chat's own origin or carrying `?message=<uuid>`, never for every clicked URL, and do not treat the
+  original URL as trusted because it resolved; hosts keep the `links/resolve` query string out of their access logs.
 - **FR-CMT-009 Flags**: `me.features.messageInfo`, `editHistory`, `saved`, `save`, `pins`, `pin`, `messageLinks`.
   `save` and `pin` are `false` for a token without `chat:write` and while writes are off.
 - **FR-CMT-010 Concurrency**: save is a savepoint insert on the unique `(user, message)` key (never two rows); pin and
   unpin read the message again under the conversation's row lock (`FOR UPDATE`), so two pins at once write one line and
-  keep the first pin time (a race fix that the dock gets too); `Idempotency-Key` claimed as the first statement of each
+  keep the first pin time (a race fix that the dock gets too), and the pinnable rules are applied again to that row (a
+  delete committed meanwhile answers `not_pinnable`, audit ZOU-L1); `Idempotency-Key` claimed as the first statement of each
   unit, scoped to the token and the conversation. `max_pins` and `max_per_user` stay soft caps.
 - **FR-CMT-011 Audit and events**: refusals dispatch `ChatClientApiDeniedEvent`; writes dispatch
   `ChatClientApiWriteEvent` `save`, `unsave`, `pin`, `unpin` (after a run and after a replay). The dock's own events and

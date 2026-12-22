@@ -821,7 +821,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * before the unit already is the target and no key is given, nothing runs. Under the conversation's row lock the
      * message is read again (`FOR UPDATE`): a pin or unpin committed meanwhile by another tab, device or person is seen,
      * so two pins of one message at once never write two "pinned a message" lines nor move the pin time (2.32 race fix;
-     * the dock's route goes through here too). `max_pins` stays a soft cap (docs/CONCURRENCY.md).
+     * the dock's route goes through here too). The pinnable rules are applied again to that row: a message deleted
+     * meanwhile answers `not_pinnable` and nothing is written. `max_pins` stays a soft cap (docs/CONCURRENCY.md).
      *
      * @param ChatUserInterface $user Who pins or unpins
      * @param ChatMessage $message A text message, not deleted
@@ -861,6 +862,10 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $conversation = $message->getConversation();
             $stored       = $this->conversations->lockActivity($conversation);
             $this->entityManager->refresh($message, LockMode::PESSIMISTIC_WRITE);
+            // Audit ZOU-L1: the pinnable rules again on the row read under the lock (a delete committed meanwhile).
+            if (!$message->isPinnable() || $message->getThreadRoot() instanceof ChatMessage) {
+                throw new InvalidArgumentException('not_pinnable');
+            }
             $line    = null;
             $changed = $pinned !== ($message->getPinnedAt() instanceof DateTimeImmutable);
             if ($changed) {

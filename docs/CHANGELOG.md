@@ -419,6 +419,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   the message before the unit. The message is now read again under the conversation's row lock (`FOR UPDATE`), so the
   second pin changes nothing and keeps the first pin time; an unpin racing a pin likewise. Reproduced on MySQL 8.4 with
   two workers (118 lines for 60 pins before, 60 after).
+- **A pin at the same time as a delete no longer pins the deleted message** (dock and client API alike): the pinnable
+  rules are applied again to the message read under the lock, so the pin answers `422 not_pinnable` and writes nothing.
 
 ### Tests
 

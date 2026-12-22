@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
+use Closure;
+use InvalidArgumentException;
 use Nowo\ChatKitBundle\ClientApi\ChatMessageTokens;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -15,6 +17,7 @@ use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Service\ChatEditHistory;
+use Nowo\ChatKitBundle\Service\ChatIdempotency;
 use Nowo\ChatKitBundle\Service\ChatIdempotencyConflict;
 use Nowo\ChatKitBundle\Service\ChatMessageActions;
 use Nowo\ChatKitBundle\Service\ChatService;
@@ -369,6 +372,46 @@ final class ChatClientApiMessageToolsTest extends DatabaseTestCase
     }
 
     /**
+     * Audit ZOU-L1: a delete committed between the first read and the lock. Under the lock the message is a tombstone,
+     * so both the dock's pin() and the client API's keyed pinWith() answer not_pinnable, write no pin and no line, and
+     * the key's claim is rolled back with the unit.
+     */
+    public function testAPinOfAMessageDeletedMeanwhileWritesNothing(): void
+    {
+        $chat        = $this->get(ChatService::class);
+        $idempotency = $this->get(ChatIdempotency::class);
+        $connection  = $this->em->getConnection();
+        $ana         = $this->ana;
+        $writes      = [
+            'dock'       => static fn (ChatMessage $message) => $chat->pin($ana, $message, true),
+            'client API' => static fn (ChatMessage $message) => $idempotency->run(
+                $ana,
+                'client:zou-l1',
+                ChatIdempotency::hash(['client:pin', $message->getUuid(), true]),
+                static function (Closure $before, Closure $after) use ($chat, $ana, $message): array {
+                    $chat->pinWith($ana, $message, true, $before, $after);
+
+                    return [$message];
+                },
+            ),
+        ];
+        foreach ($writes as $path => $write) {
+            $message = $chat->send($this->luis, $this->dm, 'deleted meanwhile');
+            $connection->executeStatement('UPDATE nowo_chat_message SET deleted_at = ?, body = ? WHERE id = ?', ['2026-12-01 10:00:00', '', $message->getId()]);
+            self::assertTrue($message->isPinnable(), 'this request still holds the message as it read it');
+            try {
+                $write($message);
+                self::fail($path . ': not refused');
+            } catch (InvalidArgumentException $refused) {
+                self::assertSame('not_pinnable', $refused->getMessage(), $path);
+            }
+            self::assertNull($connection->fetchOne('SELECT pinned_at FROM nowo_chat_message WHERE id = ?', [$message->getId()]), $path);
+            self::assertSame(0, $this->pinLines(), $path);
+        }
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM nowo_chat_idempotency'), 'the claim was rolled back');
+    }
+
+    /**
      * A key claimed by another request (the claim answers false): the unit writes nothing.
      */
     public function testAKeyClaimedElsewhereWritesNothing(): void
@@ -456,6 +499,12 @@ final class ChatClientApiMessageToolsTest extends DatabaseTestCase
         }
         // Bea's own link resolves for Bea only.
         self::assertSame($other->getUuid(), $this->ok('GET', $this->resolveUrl('/chat/' . $other->getConversation()->getUuid() . '?message=' . $other->getUuid()), 'bea')['message']['uuid']);
+        // A link without any uuid: the plain 404, no denial event (audit ZOU-L2); a uuid that names nothing: audited.
+        $denied = count($this->denied);
+        self::assertError($this->call('GET', $this->resolveUrl('https://example.org/some/page?q=1'), 'ana'), 404, 'not_found');
+        self::assertCount($denied, $this->denied);
+        self::assertError($this->call('GET', $this->resolveUrl('/chat/' . $this->dm->getUuid() . '?message=00000000-0000-4000-8000-000000000000'), 'ana'), 404, 'not_found');
+        self::assertCount($denied + 1, $this->denied);
         foreach (['', str_repeat('a', 2049), "/chat/x\n"] as $bad) {
             self::assertError($this->call('GET', $this->resolveUrl($bad), 'ana'), 400, 'invalid_url');
         }

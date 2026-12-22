@@ -342,7 +342,12 @@ final readonly class ChatClientMessageToolsController
         if (!is_string($url) || $url === '' || strlen($url) > self::LINK_MAX_LENGTH || preg_match('/[\x00-\x1F\x7F]/', $url) === 1) {
             throw new ChatApiException('invalid_url', Response::HTTP_BAD_REQUEST);
         }
-        foreach (self::candidates($url) as $candidate) {
+        $candidates = self::candidates($url);
+        if ($candidates === []) {
+            // Audit ZOU-L2: a link without any uuid names no message; the plain 404, no denial event.
+            throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND);
+        }
+        foreach ($candidates as $candidate) {
             $message = $this->messages->findOneByUuid($candidate);
             if (!$message instanceof ChatMessage || $message->getUuid() !== $candidate || !$this->visibility->isVisible($call, $message->getConversation())) {
                 continue;

@@ -1874,7 +1874,10 @@ paths:
         The link resolves when it is the message's webUrl for this caller in this context (exactly) or ChatKit's
         full-page chat path with ?message=<uuid> (any origin). The link must hold the message uuid. Anything else, a
         message the caller may not read or outside the request's context: the audited 404. A deleted message answers its
-        tombstone. 400 invalid_url without url, over 2048 bytes or with control characters.
+        tombstone. 400 invalid_url without url, over 2048 bytes or with control characters. A link without any uuid:
+        the same 404, not audited. Clients call this only for links from the chat's own origin or carrying
+        ?message=<uuid>, never for every clicked URL, and do not treat the original URL as trusted because it resolved.
+        Hosts keep this query string out of their access logs.
       parameters:
         - $ref: '#/components/parameters/Context'
         - { name: url, in: query, required: true, schema: { type: string, maxLength: 2048 } }

@@ -31,7 +31,7 @@ Every user action that writes runs as **one unit of work** through ChatKit's own
 | Path | Concurrency control (rule 4) | Retry |
 |------|-------------------------------|-------|
 | Send a message, buzz, system line | the conversation row is locked first (`lockActivity`, `SELECT … FOR UPDATE`), so lines of one conversation queue instead of deadlocking | the client resends a failed send |
-| Edit, delete, pin | the conversation row lock, then the message; 2.32: a pin or unpin reads the message again under it (`FOR UPDATE`), so two pins at once post one line and keep the first pin time | idempotent target state |
+| Edit, delete, pin | the conversation row lock, then the message; 2.32: a pin or unpin reads the message again under it (`FOR UPDATE`), so two pins at once post one line and keep the first pin time, and a message deleted meanwhile is not pinned (`not_pinnable`) | idempotent target state |
 | React | conversation lock, then re-read under it; the insert goes through a savepoint on the unique `(message, user, emoji)` key | toggle re-read under the lock |
 | Read cursor (`POST …/read`) | shared conversation lock, then the reader's participant row `FOR UPDATE` (1.35, audit TK-7); the cursor only moves forward | forward-only |
 | 1.35 read times | inside the read / send unit, under the same locks; an advance within 60 s of the newest row's first time updates it | forward-only |
