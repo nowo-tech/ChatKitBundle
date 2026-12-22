@@ -42,6 +42,10 @@ CSRF, it is unversioned, and native clients must not use it.
   - [One card's current state](#one-cards-current-state)
   - [Running an action](#running-an-action)
   - [Mark unread and thread read](#mark-unread-and-thread-read)
+- [Search (2.31)](#search-231)
+  - [`GET search/messages`](#get-searchmessages)
+  - [Conversations and people](#conversations-and-people)
+  - [What a search never tells](#what-a-search-never-tells)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -150,7 +154,7 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | Method and path | Answer |
 |---|---|
 | `GET me` | `{apiVersion, user, scopes, context, contexts, features, limits}`; 2.26: `preferences.sidebar` (`{collapsed, mode}`) only with `web_ui.sidebar.state_storage: person` |
-| `GET conversations?archived=&closed=&cursor=&limit=` (`closed` 2.18, same as `archived`) | `{conversations, nextCursor, unreadTotal, unreadTotalCapped}` |
+| `GET conversations?archived=&closed=&cursor=&limit=&q=` (`closed` 2.18, same as `archived`; `q` 2.31) | `{conversations, nextCursor, unreadTotal, unreadTotalCapped}` |
 | `GET conversations/{uuid}` | `{conversation}`, with `membersCount`, `permissions` and (2.6) `composerActions` |
 | `GET conversations/{uuid}/messages?before=&after=&limit=` | `{messages, hasMore, readUpTo}` (oldest first) |
 | `GET conversations/{uuid}/messages/{messageUuid}` | `{message}` |
@@ -181,6 +185,7 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `GET conversations/{uuid}/messages/{messageUuid}/cards/{type}/{id}` (2.30) | `{card}` (the card's `reference` token) |
 | `GET …/cards/{type}/{id}/actions/{action}/options` (2.30) | `{options, truncated}` |
 | `POST …/cards/{type}/{id}/actions/{action}` `{value?}` (2.30, `chat:write`) | `{ok, notice, replayed, card}` |
+| `GET search/messages?q=&conversation=&from=&after=&before=&link=&cursor=&limit=` (2.31) | `{messages, nextCursor}` (newest first). See [Search](#search-231) |
 
 How the routes behave:
 
@@ -416,6 +421,7 @@ These budgets come on top of the person's own budgets, which are shared with the
 | the person's sends (2.5: messages and thread replies, shared with the dock) | 30/min | `limits.send_per_minute` |
 | the person's notification previews (2.11; instead of the read budget) | 60/min | `client_api.limits.previews_per_person_per_minute` |
 | the person's searches of people (2.28 `GET contacts`; instead of the read budget) | 60/min | `client_api.limits.contacts_per_person_per_minute` |
+| the person's message searches (2.31 `GET search/messages`; instead of the read budget, **shared with the web search page and its JSON endpoint**) | 30/min | `limits.searches_per_minute` |
 | per token, the desktop heartbeat (2.11; instead of the read budget) | 5/min | `client_api.limits.presence_per_token_per_minute` |
 
 When a budget is spent, the API answers `429 rate_limited` with `Retry-After`. Limiters live in the framework's
@@ -948,6 +954,79 @@ type or id). A card that became hidden: show the placeholder.
 - Both need `chat:read` only and work with `client_api.writes` off, as `POST conversations/{uuid}/read`: they change the
   reader's own state. They spend the person's action budget. The cursor rows are locked or moved in one guarded statement,
   so two devices at once never lose an update.
+
+## Search (2.31)
+
+Search messages, conversations and people **in the request's context**, with the web dock's own rules. Show the message
+search while `me.features.search` is `true`; filter the conversation list while `me.features.conversationSearch` is
+`true`; search people with `GET contacts` while `me.features.contacts` is `true`.
+
+### `GET search/messages`
+
+```json
+{
+  "messages": [
+    {
+      "uuid": "0198…", "threadRootUuid": null,
+      "conversation": {"uuid": "0197…", "kind": "direct", "title": "Luis"},
+      "author": {"name": "Luis", "publicId": "u-12"},
+      "createdAt": "2026-12-22T10:11:12+00:00",
+      "snippet": "The invoice for March is ready",
+      "segments": [{"text": "The ", "mark": false}, {"text": "invoice", "mark": true}, {"text": " for March is ready", "mark": false}]
+    }
+  ],
+  "nextCursor": "czEuNDI"
+}
+```
+
+- **The web's search, narrowed.** The route runs the web's message search itself (`search.enabled`, spec 002): the same
+  permission filter in SQL (direct conversations of the person, their own tickets or every ticket for a support agent,
+  the channels the host lists and still allows now), the retention window, only `text` and `auto` messages, never a
+  deleted one, the text the person sees (reference titles they may not open never match, the old text of an edited
+  message is gone), and every row checked again. Then each conversation goes through the client API's rule: `ChatVoter::VIEW`
+  for the token's person and the host's context policy. A client never finds a message the person cannot find on the
+  web; in a context it finds the web's messages of that context only. Thread replies are found; `threadRootUuid` names
+  their root.
+- **Off:** while `search.enabled` is off the route answers the audited `404 not_found` and `me.features.search` is
+  `false`. There is no separate switch: a host that wants no search in clients turns web search off.
+- **Query.** `q` is required: `search.min_query_length` (2) to `search.max_query_length` (200) characters after trimming,
+  else `400 query_too_short` / `query_too_long`. Words must all appear (prefixes match on MySQL, MariaDB and PostgreSQL full
+  text; `%`, `_` and `!` are plain characters). Filters as on the web: `conversation` (a conversation uuid), `from` (`me` or
+  a person's public id), `after` and `before` (`YYYY-MM-DD`, both days included; any other value is ignored, as on the web),
+  `link=1` (only messages with a link).
+- **Rows.** The web's JSON rows plus `segments`, the excerpt split with the searched words marked. Everything is plain
+  text: escape it. `author` is `null` for a removed author. `origin` only on a message written through an agent.
+- **Pages.** `limit` 1–50 (default `search.page_size`, 20), else `400 invalid_limit`. Newest first. Follow `nextCursor`
+  until it is `null`; it is opaque (`400 invalid_cursor` for anything else, a conversation or mentions cursor included). A
+  page may hold fewer rows than `limit`, or none, with a cursor: the server reads at most five batches of candidates per
+  request, and rows of the person's other contexts take part in those reads. There is no offset, no total and no count.
+- **Budget.** The token's budget and the IP budget as every route, and instead of the read budget the person's search
+  budget, **the same one as the web search** (`limits.searches_per_minute`, 30): web tabs and every client of the person
+  share it. Over it, `429 rate_limited` with `Retry-After`. Search when the person stops typing or presses Enter.
+- **Audit.** A refusal dispatches `ChatClientApiDeniedEvent` (ids only), as on every route. A search dispatches no event,
+  as the other reads; the query text is never logged, stored or sent in an event.
+
+### Conversations and people
+
+- **Conversations.** `GET conversations?q=` keeps the rows whose `title` or `subtitle` holds the text, ignoring case, as
+  the dock's search box does with its list. `q` is trimmed, at most 100 characters (`400 query_too_long`), plain text.
+  Paging, `nextCursor` and `unreadTotal` are those of the list without `q`: a page may hold fewer rows than `limit`, or
+  none; follow `nextCursor`. Only conversations of the request's context are listed, so only they are found.
+- **People.** `GET contacts?q=` (2.28, [above](#contacts-and-direct-conversations-228)) is the web picker's search of the
+  people the caller may write to in the context. Nothing new in 2.31.
+
+### What a search never tells
+
+- A filter naming a conversation of another tenant or context, a conversation the person cannot read, an unknown uuid,
+  a person who writes only elsewhere or nobody at all: the same `200` with the same empty page, byte for byte, as a
+  filter that matches nothing. No `404`, no `403`.
+- No count or total anywhere. A hidden row never shortens or lengthens a page in a way that depends on it: pages end
+  where the reads end.
+- `nextCursor` carries a message id only. When a page stops on the read limit it may point just past a message of
+  another context of the same person (never a message the person cannot read on the web), so the next page starts
+  after it. It never names a message.
+- Timing: a search whose candidates are mostly in other contexts reads more rows (at most five batches of `limit` + 1),
+  so it can be slower. Only the person's own readable rows are involved.
 
 ## Implementing the ports (Beacon)
 

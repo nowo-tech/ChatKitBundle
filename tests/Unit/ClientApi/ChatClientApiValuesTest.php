@@ -124,6 +124,22 @@ final class ChatClientApiValuesTest extends TestCase
         yield 'impossible date' => [$encode('v1.2026-02-30T10:11:12.4')];
     }
 
+    /**
+     * 2.31: the message search cursor round-trips and is never read as another kind of cursor (nor they as it).
+     */
+    public function testTheSearchCursor(): void
+    {
+        $encode = static fn (string $raw): string => rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+        $cursor = ChatClientCursor::search(123_456_789);
+        self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]+$/', $cursor);
+        self::assertSame(123_456_789, ChatClientCursor::readSearch($cursor));
+        self::assertNull(ChatClientCursor::read($cursor));
+        self::assertNull(ChatClientCursor::readMention($cursor));
+        foreach (['', str_repeat('a', 65), 'a+b/', 'a', $encode('s1.0'), $encode('s1.-1'), $encode('s1.1.2'), $encode('s2.1'), $encode('s1.' . str_repeat('9', 19)), $encode('v1.2026-11-25T10:11:12.4'), $encode('m1.2026-11-25T10:11:12.4')] as $bad) {
+            self::assertNull(ChatClientCursor::readSearch($bad), $bad);
+        }
+    }
+
     public function testTheBearerReader(): void
     {
         $request = static fn (?string $header): Request => Request::create('/', 'GET', [], [], [], $header === null ? [] : ['HTTP_AUTHORIZATION' => $header]);

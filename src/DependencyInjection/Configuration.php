@@ -698,7 +698,7 @@ final class Configuration implements ConfigurationInterface
                                     ->end()
                                     ->integerNode('buzz_per_minute')->defaultValue(10)->min(1)->end()
                                     ->integerNode('searches_per_minute')
-                                        ->info('1.37: message searches per user and minute: the page and the API share one budget, the SearchKit palette has its own of the same size (one token per palette call since 1.38).')
+                                        ->info('1.37: message searches per user and minute: the page and the API share one budget (2.31: and every client API token of the person, GET search/messages), the SearchKit palette has its own of the same size (one token per palette call since 1.38).')
                                         ->defaultValue(30)->min(3)
                                     ->end()
                                     ->integerNode('mention_all_per_hour')
