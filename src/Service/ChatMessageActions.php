@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Service;
 
+use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
@@ -11,6 +12,7 @@ use InvalidArgumentException;
 use Nowo\ChatKitBundle\Avatar\ChatAvatars;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Doctrine\UnresolvedChatUser;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
 use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
@@ -119,16 +121,21 @@ final readonly class ChatMessageActions
      * @param ChatUserInterface $user The user (who may read the conversation)
      * @param ChatMessage $message The message
      * @param bool $saved True to save, false to unsave
+     * @param (Closure(): bool)|null $before 2.32: an `Idempotency-Key`'s claim, first statement of the unit; false aborts it (ChatIdempotencyConflict)
+     * @param (Closure(list<ChatMessage>): void)|null $after 2.32: the key's completion, last statement of the unit
      *
      * @throws InvalidArgumentException `not_savable` for lines, bot messages and tombstones; `too_many_saved` over `max_per_user`
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @return bool Whether the message is saved now
      */
-    public function markSaved(ChatUserInterface $user, ChatMessage $message, bool $saved): bool
+    public function markSaved(ChatUserInterface $user, ChatMessage $message, bool $saved, ?Closure $before = null, ?Closure $after = null): bool
     {
         $existing = $this->saved->findOneFor($message, $user);
+        // 2.32: with a key the unit always runs, so the key is claimed (a retry after another device's change replays).
+        $keyed = $before instanceof Closure || $after instanceof Closure;
         if ($saved) {
-            if ($existing instanceof ChatSavedMessage) {
+            if ($existing instanceof ChatSavedMessage && !$keyed) {
                 return true;
             }
             if (!$message->isPinnable()) {
@@ -136,22 +143,33 @@ final readonly class ChatMessageActions
             }
             $max = $this->runtimeSettings?->current()->limit(ChatKitSettings::SAVE_MAX_PER_USER) ?? $this->save['max_per_user'] ?? 500;
             // A soft cap: two saves racing at the limit may both pass (no data is lost; docs/CONCURRENCY.md).
-            if ($max > 0 && $this->saved->countFor($user) >= $max) {
+            if (!$existing instanceof ChatSavedMessage && $max > 0 && $this->saved->countFor($user) >= $max) {
                 throw new InvalidArgumentException('too_many_saved');
             }
-            $this->saved->assertInsertable($user);
-        } elseif (!$existing instanceof ChatSavedMessage) {
+            if (!$existing instanceof ChatSavedMessage) {
+                $this->saved->assertInsertable($user);
+            }
+        } elseif (!$existing instanceof ChatSavedMessage && !$keyed) {
             return false;
         }
         $now     = $this->clock->now();
-        $changed = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($user, $message, $saved, $now, $existing): bool {
+        $changed = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($user, $message, $saved, $now, $existing, $before, $after): bool {
+            if ($before instanceof Closure && $before() !== true) {
+                throw new ChatIdempotencyConflict();
+            }
             if ($saved) {
-                // A save of the same message by another request at the same moment is kept (savepoint insert).
-                return $this->saved->claim(ChatKitWrites::attach($this->entityManager, $message), $user, $now);
+                // A save of the same message by another request at the same moment is kept (savepoint insert on the
+                // unique (user, message) key: never two rows).
+                $changed = !$existing instanceof ChatSavedMessage && $this->saved->claim(ChatKitWrites::attach($this->entityManager, $message), $user, $now);
+            } else {
+                // An unsave racing another one deletes nothing the second time.
+                $changed = $existing instanceof ChatSavedMessage && $this->saved->delete($existing);
+            }
+            if ($after instanceof Closure) {
+                $after([$message]);
             }
 
-            // An unsave racing another one deletes nothing the second time.
-            return $this->saved->delete($existing);
+            return $changed;
         });
         if ($changed) {
             $this->notifier->saved($user, $message, $saved);
@@ -167,22 +185,24 @@ final readonly class ChatMessageActions
      *
      * @param ChatUserInterface $user The user
      * @param int|null $before Saved row id of the previous page's last entry; null for the first page
+     * @param (Closure(ChatConversation): bool)|null $visible 2.32: which conversations are shown (the client API: the
+     *                                                        token's person in the request's context); null: ChatAccess::canView()
      *
      * @return array{rows: list<ChatSavedMessage>, next: int|null} The rows and the cursor of the next page (null: no more)
      */
-    public function savedPage(ChatUserInterface $user, ?int $before): array
+    public function savedPage(ChatUserInterface $user, ?int $before, ?Closure $visible = null): array
     {
-        $rows    = [];
-        $cursor  = $before;
-        $visible = [];
+        $rows   = [];
+        $cursor = $before;
+        $shown  = [];
         // Hidden rows do not shorten a page: read on (bounded) until a page is full or the list ends.
         for ($round = 0; $round < 10 && count($rows) <= self::SAVED_PAGE; ++$round) {
             $batch = $this->saved->page($user, $cursor, self::SAVED_PAGE + 1);
             foreach ($batch as $row) {
                 $conversation = $row->getMessage()->getConversation();
                 $key          = (string) $conversation->getId();
-                $visible[$key] ??= $this->access->canView($conversation, $user);
-                if ($visible[$key] && !$row->getMessage()->isDeleted()) {
+                $shown[$key] ??= $visible instanceof Closure ? $visible($conversation) : $this->access->canView($conversation, $user);
+                if ($shown[$key] && !$row->getMessage()->isDeleted()) {
                     $rows[] = $row;
                 }
             }

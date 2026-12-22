@@ -1589,6 +1589,311 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/WriteError' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/info:
+    get:
+      operationId: messageInfo
+      summary: 2.32 — message info, as the dock (scope chat:read; me.features.messageInfo)
+      description: >-
+        Who read the message, with the time when both the caller and the reader share read times; counts only above per_person_max_members. ChatVoter::INFO decides (the caller's own text message unless a moderator, not deleted; message_menu.message_info on); anything else, and a conversation outside the request's context, answers the audited 404. edits only with edit history on.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [mode, memberCount, readCount, readTimes, readers, editedAt]
+                properties:
+                  mode: { type: string, enum: [people, counts] }
+                  memberCount: { type: integer }
+                  readCount: { type: integer }
+                  readTimes: { type: boolean }
+                  editedAt: { type: [string, 'null'], format: date-time }
+                  readers:
+                    type: array
+                    items:
+                      type: object
+                      required: [uuid, name, initials, avatarUrl, read, readAt]
+                      properties:
+                        uuid: { type: string }
+                        name: { type: string }
+                        initials: { type: string }
+                        avatarUrl: { type: [string, 'null'] }
+                        read: { type: boolean }
+                        readAt: { type: [string, 'null'], format: date-time }
+                  edits:
+                    type: array
+                    items: { type: object, required: [editedAt], properties: { editedAt: { type: string, format: date-time } } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/revisions:
+    get:
+      operationId: messageRevisions
+      summary: 2.32 — the previous texts of a message (scope chat:read; me.features.editHistory)
+      description: >-
+        Newest first, each a body of tokens rendered now for the caller (API scope, request context; no post/select card action). 403 history_forbidden for a reader who is not the author, a moderator or allowed by the host's history policy; 404 while edit history is off, for a deleted message and outside the request's context.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revisions]
+                properties:
+                  revisions:
+                    type: array
+                    items:
+                      type: object
+                      required: [editedAt, body]
+                      properties:
+                        editedAt: { type: string, format: date-time }
+                        body: { $ref: '#/components/schemas/Body' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/save:
+    put:
+      operationId: saveMessage
+      summary: 2.32 — saves the message for later (scope chat:write; me.features.save); idempotent
+      description: >-
+        The dock's SAVE rule (a text message of a conversation the caller may read; anything else 404). One row per person and message, whatever the races. 422 too_many_saved over message_menu.save.max_per_user. 404 while message_menu.save or client_api.writes is off. Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved, replayed]
+                properties:
+                  saved: { type: boolean, description: Whether the message is in the caller's Saved list now }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: unsaveMessage
+      summary: 2.32 — removes the message from the caller's Saved list (scope chat:write); idempotent
+      description: >-
+        Any message of a conversation the caller may see in the request's context, deleted ones too. Otherwise as PUT.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [saved, replayed]
+                properties:
+                  saved: { type: boolean, description: Whether the message is in the caller's Saved list now }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /saved:
+    get:
+      operationId: savedMessages
+      summary: 2.32 — the caller's Saved list, newest save first (scope chat:read; me.features.saved)
+      description: >-
+        30 per page; follow nextCursor until null (a page may hold fewer rows, or none, with a cursor). Only messages of
+        conversations the caller may see now in the request's context, never deleted ones: a row of a conversation the
+        person left or lost, or outside the context, is hidden (not removed). 404 while message_menu.save is off; 400
+        invalid_cursor for anything but a nextCursor of this list.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: cursor, in: query, required: false, schema: { type: string } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, nextCursor]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [savedAt, conversation, message]
+                      properties:
+                        savedAt: { type: string, format: date-time }
+                        conversation: { type: object, required: [uuid, kind, title], properties: { uuid: { type: string, format: uuid }, kind: { type: string }, title: { type: string } } }
+                        message: { $ref: '#/components/schemas/Message' }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/pins:
+    get:
+      operationId: pins
+      summary: 2.32 — the conversation's pinned messages, latest pin first (scope chat:read; me.features.pins)
+      description: >-
+        At most 50, never deleted ones. canPin is the dock's rule (both people of a direct conversation, agents in a
+        ticket, whom the host's pin policy allows in a channel) and the pin route offered to this token (writes on,
+        chat:write).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pins, canPin]
+                properties:
+                  pins: { type: array, items: { $ref: '#/components/schemas/Message' } }
+                  canPin: { type: boolean }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/pin:
+    post:
+      operationId: pinMessage
+      summary: 2.32 — pins the message (scope chat:write; me.features.pin); idempotent
+      description: >-
+        403 pin_forbidden for whom may not pin here (the dock's rule); 422 not_pinnable (a line, a bot message, a tombstone, a thread reply) or too_many_pins. Posts the pinned-a-message line once: the message is read again under the conversation's row lock. Idempotency-Key required; 404 while client_api.writes is off.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pins, canPin, replayed]
+                properties:
+                  pins: { type: array, items: { $ref: '#/components/schemas/Message' } }
+                  canPin: { type: boolean }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: unpinMessage
+      summary: 2.32 — unpins the message (scope chat:write); idempotent
+      description: >-
+        As POST.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [pins, canPin, replayed]
+                properties:
+                  pins: { type: array, items: { $ref: '#/components/schemas/Message' } }
+                  canPin: { type: boolean }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/link:
+    get:
+      operationId: messageLink
+      summary: 2.32 — the links of a message (scope chat:read; me.features.messageLinks)
+      description: >-
+        webUrl: the host's web UI (null without its resolver), the same as the message row's. path: ChatKit's full-page chat at the message, root-relative (null without the page routes). 404 for a deleted message, as the dock's Copy link.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [webUrl, path]
+                properties:
+                  webUrl: { type: [string, 'null'], format: uri }
+                  path: { type: [string, 'null'] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /links/resolve:
+    get:
+      operationId: resolveLink
+      summary: 2.32 — the message a chat link names (scope chat:read; me.features.messageLinks)
+      description: >-
+        The link resolves when it is the message's webUrl for this caller in this context (exactly) or ChatKit's
+        full-page chat path with ?message=<uuid> (any origin). The link must hold the message uuid. Anything else, a
+        message the caller may not read or outside the request's context: the audited 404. A deleted message answers its
+        tombstone. 400 invalid_url without url, over 2048 bytes or with control characters.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: url, in: query, required: true, schema: { type: string, maxLength: 2048 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, message]
+                properties:
+                  conversation: { type: object, required: [uuid, kind, title], properties: { uuid: { type: string, format: uuid }, kind: { type: string }, title: { type: string } } }
+                  message: { $ref: '#/components/schemas/Message' }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -1958,6 +2263,13 @@ components:
             cardActions: { type: boolean, description: '2.30: card actions are offered to this token (client_api.card_actions, a host handler, writes on and chat:write). false: no card lists a post or select action and the action routes answer 404 (or 403 insufficient_scope).' }
             markUnread: { type: boolean, description: '2.30: POST …/messages/{messageUuid}/unread is offered (message_menu.mark_unread).' }
             threadRead: { type: boolean, description: '2.30: POST …/messages/{messageUuid}/thread/read is offered (threads on).' }
+            messageInfo: { type: boolean, description: '2.32: GET …/messages/{messageUuid}/info is offered (message_menu.message_info).' }
+            editHistory: { type: boolean, description: '2.32: GET …/messages/{messageUuid}/revisions is offered and the info carries edits (message_menu.edit_history).' }
+            saved: { type: boolean, description: '2.32: GET /saved is offered (message_menu.save).' }
+            save: { type: boolean, description: '2.32: PUT|DELETE …/messages/{messageUuid}/save is offered to this token (save on, writes on, chat:write).' }
+            pins: { type: boolean, description: '2.32: GET /conversations/{uuid}/pins is offered (always true).' }
+            pin: { type: boolean, description: '2.32: POST|DELETE …/messages/{messageUuid}/pin is offered to this token (writes on, chat:write); canPin of GET …/pins tells per conversation.' }
+            messageLinks: { type: boolean, description: '2.32: GET …/messages/{messageUuid}/link and GET /links/resolve are offered (always true; webUrl needs the host resolver).' }
         limits:
           type: object
           properties:

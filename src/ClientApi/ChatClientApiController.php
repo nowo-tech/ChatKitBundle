@@ -54,6 +54,7 @@ use Nowo\ChatKitBundle\Search\ChatMessageSearch;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
 use Nowo\ChatKitBundle\Service\ChatChannelConversations;
+use Nowo\ChatKitBundle\Service\ChatEditHistory;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
 use Nowo\ChatKitBundle\Service\ChatMessageActions;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
@@ -226,6 +227,7 @@ final readonly class ChatClientApiController
      * @param ChatClientCards|null $clientCards 2.30: card actions (`me.features.cardActions`); null: none, and no card
      *                                          lists a `post` / `select` action
      * @param ChatMessageSearch|null $search 2.31: `me.features.search` (`GET search/messages` answers while search is on)
+     * @param ChatEditHistory|null $history 2.32: `me.features.editHistory` (`message_menu.edit_history`)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -277,6 +279,7 @@ final readonly class ChatClientApiController
         private ?ChatMessageActions $menu = null,
         private ?ChatClientCards $clientCards = null,
         private ?ChatMessageSearch $search = null,
+        private ?ChatEditHistory $history = null,
     ) {
     }
 
@@ -369,6 +372,17 @@ final readonly class ChatClientApiController
                 'cardActions' => $this->cardActions($call),
                 'markUnread'  => $this->menu?->markUnreadEnabled() === true,
                 'threadRead'  => $threads,
+                // 2.32 (message tools): message info (`message_menu.message_info`), edit history
+                // (`message_menu.edit_history`), the Saved list and save / unsave (`message_menu.save`; the write with
+                // `client_api.writes` and chat:write), the pins of a conversation and pin / unpin (writes and chat:write;
+                // who may pin where: `canPin` of GET pins), a message's link and the resolution of a link.
+                'messageInfo'  => $this->menu?->infoEnabled() === true,
+                'editHistory'  => $this->history?->enabled() === true,
+                'saved'        => $this->menu?->saveEnabled() === true,
+                'save'         => $this->menu?->saveEnabled() === true && $this->offersMessageWrites($call),
+                'pins'         => true,
+                'pin'          => $this->offersMessageWrites($call),
+                'messageLinks' => true,
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -1419,6 +1433,68 @@ final readonly class ChatClientApiController
     public function offersWrites(): bool
     {
         return $this->writable();
+    }
+
+    /**
+     * 2.32: whether the call may use the message tools' writes (save, pin): the write routes offered and a token holding
+     * `chat:write`.
+     *
+     * @param ChatClientCall $call The call
+     *
+     * @return bool True when offered
+     *
+     * @internal
+     */
+    public function offersMessageWrites(ChatClientCall $call): bool
+    {
+        return $this->writable() && $call->principal->hasScope(ChatClientPrincipal::SCOPE_WRITE);
+    }
+
+    /**
+     * 2.32: messages as every client API answer presents them to the caller (bodies as tokens with the API scope and the
+     * request's context, files signed for the token, card actions only when the token may run them).
+     *
+     * @param ChatClientCall $call The call
+     * @param list<ChatMessage> $messages Messages the caller may read in the request's context
+     *
+     * @return list<array<string, mixed>> The message rows
+     *
+     * @internal
+     */
+    public function presentMessagesFor(ChatClientCall $call, array $messages): array
+    {
+        return $messages === [] ? [] : $this->presentMessages($call->principal->user, $messages, $call->contextKey, $call->principal->tokenId, $this->cardActions($call));
+    }
+
+    /**
+     * 2.32: `{uuid, kind, title}` of conversations the caller may read, the title as the caller's list shows it.
+     *
+     * @param ChatClientCall $call The call
+     * @param ChatConversation $conversation The conversation
+     *
+     * @return array{uuid: string, kind: string, title: string}
+     *
+     * @internal
+     */
+    public function conversationRef(ChatClientCall $call, ChatConversation $conversation): array
+    {
+        $user = $call->principal->user;
+        $view = $this->presenter->conversation(
+            $conversation,
+            $user,
+            $conversation->isDirect() ? $this->access->directPeer($conversation, $user) : null,
+            $conversation->isChannel() ? $this->access->channel((string) $conversation->getChannelKey()) : null,
+            false,
+            0,
+            null,
+            $this->access->isSupportAgent($user),
+            false,
+            null,
+            $call->contextKey,
+            true,
+        );
+
+        return ['uuid' => $conversation->getUuid(), 'kind' => $conversation->getKind()->value, 'title' => (string) $view['title']];
     }
 
     /** 2.5: whether this server offers the write routes. */

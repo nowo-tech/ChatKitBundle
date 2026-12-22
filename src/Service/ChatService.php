@@ -813,42 +813,82 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function pin(ChatUserInterface $user, ChatMessage $message, bool $pinned): void
     {
+        $this->pinWith($user, $message, $pinned);
+    }
+
+    /**
+     * 2.32: pin() with an `Idempotency-Key`'s claim and completion in the unit (the client API). When the state read
+     * before the unit already is the target and no key is given, nothing runs. Under the conversation's row lock the
+     * message is read again (`FOR UPDATE`): a pin or unpin committed meanwhile by another tab, device or person is seen,
+     * so two pins of one message at once never write two "pinned a message" lines nor move the pin time (2.32 race fix;
+     * the dock's route goes through here too). `max_pins` stays a soft cap (docs/CONCURRENCY.md).
+     *
+     * @param ChatUserInterface $user Who pins or unpins
+     * @param ChatMessage $message A text message, not deleted
+     * @param bool $pinned True to pin, false to unpin
+     * @param (Closure(): bool)|null $before First statement of the unit; false aborts it (ChatIdempotencyConflict)
+     * @param (Closure(list<ChatMessage>): void)|null $after Last statement of the unit, with the message
+     *
+     * @throws InvalidArgumentException `not_pinnable` for lines, bot messages and tombstones; `too_many_pins` over the limit
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
+     *
+     * @return bool Whether this call changed the pin
+     *
+     * @internal
+     */
+    public function pinWith(ChatUserInterface $user, ChatMessage $message, bool $pinned, ?Closure $before = null, ?Closure $after = null): bool
+    {
         // 1.36: a thread reply is not pinned to the conversation.
         if (!$message->isPinnable() || $message->getThreadRoot() instanceof ChatMessage) {
             throw new InvalidArgumentException('not_pinnable');
         }
-        if ($pinned === ($message->getPinnedAt() instanceof DateTimeImmutable)) {
-            return;
+        $keyed = $before instanceof Closure || $after instanceof Closure;
+        if (!$keyed && $pinned === ($message->getPinnedAt() instanceof DateTimeImmutable)) {
+            return false;
         }
         $conversation = $message->getConversation();
         // 2.15: `max_pins` asked on every pin (runtime settings).
         $maxPins = $this->runtimeSettings?->current()->limit(ChatKitSettings::MAX_PINS) ?? $this->maxPins;
-        if ($pinned && $this->messageRepository instanceof ChatMessageRepository && count($this->messageRepository->findPinned($conversation, $maxPins)) >= $maxPins) {
+        if ($pinned && !$message->getPinnedAt() instanceof DateTimeImmutable && $this->messageRepository instanceof ChatMessageRepository && count($this->messageRepository->findPinned($conversation, $maxPins)) >= $maxPins) {
             throw new InvalidArgumentException('too_many_pins');
         }
-        $now              = $this->clock->now();
-        [$message, $line] = $this->write(function () use ($user, $message, $pinned, $now): array {
+        $now                        = $this->clock->now();
+        [$message, $line, $changed] = $this->write(function () use ($user, $message, $pinned, $now, $before, $after): array {
+            if ($before instanceof Closure && $before() !== true) {
+                throw new ChatIdempotencyConflict();
+            }
             $message      = ChatKitWrites::attach($this->entityManager, $message);
             $conversation = $message->getConversation();
-            $line         = null;
-            if ($pinned) {
-                $this->bump($conversation, $now);
-            } else {
-                $this->conversations->lockActivity($conversation);
+            $stored       = $this->conversations->lockActivity($conversation);
+            $this->entityManager->refresh($message, LockMode::PESSIMISTIC_WRITE);
+            $line    = null;
+            $changed = $pinned !== ($message->getPinnedAt() instanceof DateTimeImmutable);
+            if ($changed) {
+                if ($pinned && (!$stored instanceof DateTimeImmutable || $now > $stored)) {
+                    $conversation->touch($now);
+                }
+                $message->pin($user, $pinned ? $now : null);
+                if ($pinned) {
+                    $line = ChatMessage::pinLine($conversation, $user, $message, $now);
+                    $this->entityManager->persist($line);
+                }
             }
-            $message->pin($user, $pinned ? $now : null);
-            if ($pinned) {
-                $line = ChatMessage::pinLine($conversation, $user, $message, $now);
-                $this->entityManager->persist($line);
+            if ($after instanceof Closure) {
+                $after([$message]);
             }
 
-            return [$message, $line];
+            return [$message, $line, $changed];
         });
+        if (!$changed) {
+            return false;
+        }
         $this->notifier->messageUpdated($message);
         if ($line instanceof ChatMessage) {
             $this->notifier->botMessage($line);
         }
         $this->notifier->pinsChanged($message->getConversation());
+
+        return true;
     }
 
     /**

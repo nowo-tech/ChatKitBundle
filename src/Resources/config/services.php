@@ -23,6 +23,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientCardsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientChannelsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientDirectController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
+use Nowo\ChatKitBundle\ClientApi\ChatClientMessageToolsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientPeople;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
@@ -191,7 +192,7 @@ return static function (ContainerConfigurator $container): void {
             '../../SearchKit',
             '../../Doctrine/{ChatKitEntityManager,ChatKitManagerRegistry,ChatKitSavepoint,PrivateEntityManagerConnection,PrivateEntityManagerDriver,PrivateEntityManagerMiddleware,PrivateManagerRepositoryFactory}.php',
             // 2.4: the client API's controller and route loader are registered below; its call and cursor are values.
-            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientCardsController,ChatClientSearchController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
+            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientCardsController,ChatClientSearchController,ChatClientMessageToolsController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
         ]);
     // REQ-SF-004 rule 7: controllers are NOT autoconfigured. On Symfony >= 7.3 autoconfiguration tags every #[Route]
     // class with routing.controller, and the host's default `routing.controllers` import would then register the chat
@@ -264,6 +265,10 @@ return static function (ContainerConfigurator $container): void {
         ->tag('controller.service_arguments');
     // 2.31: message search (same rule: routes only through the client API import; 404 while search.enabled is off).
     $services->set(ChatClientSearchController::class)
+        ->autoconfigure(false)
+        ->tag('controller.service_arguments');
+    // 2.32: message tools (info, edit history, save, pins, links; same rule: routes only through the client API import).
+    $services->set(ChatClientMessageToolsController::class)
         ->autoconfigure(false)
         ->tag('controller.service_arguments');
     $services->load('Nowo\\ChatKitBundle\\Repository\\', '../../Repository/')
