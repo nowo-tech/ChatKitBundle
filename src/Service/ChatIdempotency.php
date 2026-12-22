@@ -121,6 +121,38 @@ final readonly class ChatIdempotency
     }
 
     /**
+     * 2.34 (client API, the person): run() for a write that creates no message. `$write` gets the claim (the unit's
+     * first statement) and the completion (its last statement), which records a short list of strings — an id, a count,
+     * or nothing — and returns that list. A replay (the key's earlier request committed, or commits while this one waits
+     * for it) writes nothing and returns what that request recorded.
+     *
+     * @param ChatUserInterface $user The user who sent the key
+     * @param string $key A valid key ({@see self::isValidKey()})
+     * @param string $requestHash {@see self::hash()} of the request
+     * @param Closure(Closure(): bool, Closure(list<string>): void): list<string> $write The write
+     *
+     * @throws InvalidArgumentException `idempotency_mismatch` when the key was used for another request
+     *
+     * @return array{list<string>, bool} What the write recorded, and whether an earlier request wrote it
+     */
+    public function runRecorded(ChatUserInterface $user, string $key, string $requestHash, Closure $write): array
+    {
+        $recorded = $this->recorded($user, $key, $requestHash);
+        if ($recorded !== null) {
+            return [$recorded, true];
+        }
+        try {
+            return [$write(
+                fn (): bool => $this->keys->claim($user, $key, $requestHash, $this->clock->now()),
+                fn (array $values) => $this->keys->complete($user, $key, array_values($values)),
+            ), false];
+        } catch (ChatIdempotencyConflict $conflict) {
+            // The other request committed: what it recorded (read now, after this unit was rolled back).
+            return [$this->recorded($user, $key, $requestHash, true) ?? throw $conflict, true];
+        }
+    }
+
+    /**
      * 2.16 (audit ZJK-2): whether an earlier request with this key and request already ran (its unit of work committed).
      *
      * @param ChatUserInterface $user The user who sent the key
@@ -132,6 +164,26 @@ final readonly class ChatIdempotency
     public function hasRun(ChatUserInterface $user, string $key, string $requestHash): bool
     {
         return $this->replay($user, $key, $requestHash) !== null;
+    }
+
+    /**
+     * 2.34: what an earlier request with the key recorded (runRecorded()).
+     *
+     * @throws InvalidArgumentException `idempotency_mismatch` when the key was used for another request
+     *
+     * @return list<string>|null The values; null when the key is new
+     */
+    private function recorded(ChatUserInterface $user, string $key, string $requestHash, bool $lock = false): ?array
+    {
+        $row = $this->keys->findOneFor($user, $key, $lock);
+        if (!$row instanceof ChatIdempotencyKey) {
+            return null;
+        }
+        if ($row->getRequestHash() !== $requestHash) {
+            throw new InvalidArgumentException('idempotency_mismatch');
+        }
+
+        return $row->getResult() ?? [];
     }
 
     /**

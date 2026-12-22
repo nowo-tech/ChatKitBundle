@@ -366,16 +366,38 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function buzz(ChatUserInterface $author, ChatConversation $conversation): ChatMessage
     {
+        return $this->buzzWith($author, $conversation);
+    }
+
+    /**
+     * 2.34: buzz() with the statements an `Idempotency-Key` adds to its unit of work (client API v1): `$before` claims
+     * the key as the unit's first statement, `$after` completes it with the buzz line.
+     *
+     * @param ChatUserInterface $author The user who buzzes
+     * @param ChatConversation $conversation The conversation
+     * @param (Closure(): bool)|null $before First statement of the unit; false aborts it (ChatIdempotencyConflict)
+     * @param (Closure(list<ChatMessage>): void)|null $after Last statement of the unit
+     *
+     * @return ChatMessage The stored buzz message
+     */
+    public function buzzWith(ChatUserInterface $author, ChatConversation $conversation, ?Closure $before = null, ?Closure $after = null): ChatMessage
+    {
         // 1.28 (audit PV-L7): a look-alike refusal comes before any write, so nothing stays pending.
         $this->checkMember($conversation, $author);
         $now     = $this->clock->now();
-        $message = $this->write(function () use ($author, $conversation, $now): ChatMessage {
+        $message = $this->write(function () use ($author, $conversation, $now, $before, $after): ChatMessage {
+            if ($before instanceof Closure && $before() !== true) {
+                throw new ChatIdempotencyConflict();
+            }
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
             $this->bump($conversation, $now);
             $participant = $this->participants->claim($conversation, $author, $now);
             $message     = ChatMessage::buzz($conversation, $author, $now);
             $this->entityManager->persist($message);
             $this->store($message, $participant);
+            if ($after instanceof Closure) {
+                $after([$message]);
+            }
 
             return $message;
         });
@@ -1086,6 +1108,21 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function archive(ChatUserInterface $user, array $conversations, bool $archived): void
     {
+        $this->archiveWith($user, $conversations, $archived);
+    }
+
+    /**
+     * 2.34: archive() with the statements an `Idempotency-Key` adds to its unit of work (client API "Close all read"):
+     * `$before` claims the key as the unit's first statement, `$after` is its last statement.
+     *
+     * @param ChatUserInterface $user The user
+     * @param list<ChatConversation> $conversations The conversations
+     * @param bool $archived True to close, false to reopen
+     * @param (Closure(): bool)|null $before First statement of the unit; false aborts it (ChatIdempotencyConflict)
+     * @param (Closure(): void)|null $after Last statement of the unit
+     */
+    public function archiveWith(ChatUserInterface $user, array $conversations, bool $archived, ?Closure $before = null, ?Closure $after = null): void
+    {
         foreach ($conversations as $conversation) {
             // 1.28: every look-alike refusal before the first write.
             $this->checkMember($conversation, $user);
@@ -1093,11 +1130,17 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         // One lock order for several conversations: by id.
         usort($conversations, static fn (ChatConversation $a, ChatConversation $b): int => $a->getId() <=> $b->getId());
         $now = $this->clock->now();
-        $this->write(function () use ($user, $conversations, $archived, $now): void {
+        $this->write(function () use ($user, $conversations, $archived, $now, $before, $after): void {
+            if ($before instanceof Closure && $before() !== true) {
+                throw new ChatIdempotencyConflict();
+            }
             foreach ($conversations as $conversation) {
                 $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
                 $this->conversations->lockActivity($conversation);
                 $this->participants->claim($conversation, $user, $now)->archive($archived ? $now : null);
+            }
+            if ($after instanceof Closure) {
+                $after();
             }
         });
     }
