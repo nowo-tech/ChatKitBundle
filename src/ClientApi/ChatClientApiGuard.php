@@ -288,7 +288,15 @@ final readonly class ChatClientApiGuard
             // 2.5: writes have a per-token budget of their own on top of the token's request budget.
             $this->consume($this->writeLimiter, 'nowo_chat_client_write_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);
         }
-        $person = $principal->user->getChatPublicId();
+        $person  = $principal->user->getChatPublicId();
+        $search  = $budget === self::BUDGET_SEARCH;
+        $context = null;
+        if ($search) {
+            // 2.31 (audit ZOS-I1): the scope and the context first, as ZCG-L2 for writes: a token that may not search here
+            // never spends the person's web search budget.
+            $this->requireScopes($principal, [$scope], $ipPrefix);
+            $context = $this->context($principal, $header, $ipPrefix);
+        }
         if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF, self::BUDGET_CONTACTS, self::BUDGET_SEARCH], true)) {
             // 2.11: budgets of their own, outside the person's read budget (a heartbeat `false` spends none).
             $this->ownBudget($budget, $principal, $ipPrefix);
@@ -301,11 +309,11 @@ final readonly class ChatClientApiGuard
             // The web UI's send budget (same key): a client cannot send faster than the person could in the dock.
             $this->consume($this->sendLimiter, 'nowo_chat_send_' . $person, $principal, $ipPrefix);
         }
-        if (!$write) {
+        if (!$write && !$search) {
             $this->requireScopes($principal, [$scope], $ipPrefix);
         }
 
-        $call = new ChatClientCall($principal, $this->context($principal, $header, $ipPrefix));
+        $call = new ChatClientCall($principal, $search ? $context : $this->context($principal, $header, $ipPrefix));
         $request->attributes->set(ChatClientCall::ATTRIBUTE, $call);
 
         return $call;
