@@ -186,6 +186,14 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `GET …/cards/{type}/{id}/actions/{action}/options` (2.30) | `{options, truncated}` |
 | `POST …/cards/{type}/{id}/actions/{action}` `{value?}` (2.30, `chat:write`) | `{ok, notice, replayed, card}` |
 | `GET search/messages?q=&conversation=&from=&after=&before=&link=&cursor=&limit=` (2.31) | `{messages, nextCursor}` (newest first). See [Search](#search-231) |
+| `GET conversations/{uuid}/messages/{messageUuid}/info` (2.32) | `{mode, memberCount, readCount, readTimes, readers, editedAt, edits?}`. See [Message tools](#message-tools-232) |
+| `GET conversations/{uuid}/messages/{messageUuid}/revisions` (2.32) | `{revisions: [{editedAt, body}]}` |
+| `PUT` / `DELETE conversations/{uuid}/messages/{messageUuid}/save` (2.32, `chat:write`) | `{saved, replayed}` |
+| `GET saved?cursor=` (2.32) | `{items: [{savedAt, conversation, message}], nextCursor}` (newest save first) |
+| `GET conversations/{uuid}/pins` (2.32) | `{pins, canPin}` (latest pin first) |
+| `POST` / `DELETE conversations/{uuid}/messages/{messageUuid}/pin` (2.32, `chat:write`) | `{pins, canPin, replayed}` |
+| `GET conversations/{uuid}/messages/{messageUuid}/link` (2.32) | `{webUrl, path}` |
+| `GET links/resolve?url=` (2.32) | `{conversation: {uuid, kind, title}, message}` |
 
 How the routes behave:
 
@@ -443,13 +451,13 @@ Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every
 
 | Status | Codes |
 |---|---|
-| 400 | `invalid_context`, `context_required`, `invalid_cursor`, `invalid_limit`, `invalid_json`; 2.5 writes: `idempotency_key_required`, `idempotency_key_invalid` |
+| 400 | `invalid_context`, `context_required`, `invalid_cursor`, `invalid_limit`, `invalid_json`; 2.5 writes: `idempotency_key_required`, `idempotency_key_invalid`; 2.32: `invalid_url` |
 | 401 | `invalid_token` (with `WWW-Authenticate`) |
-| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden` |
+| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden`; 2.32: `history_forbidden`, `pin_forbidden` |
 | 404 | `not_found` (2.5: also every write route while `client_api.writes` is off) |
 | 405 | a method the route does not take (for example `POST …/reactions/{emoji}`) |
 | 409 | `unavailable` / `conflict` with `code` `CONFLICT_001` / `CONFLICT_002` (lock conflicts, see [CONCURRENCY.md](CONCURRENCY.md)); a write answered `409` wrote nothing: retry with the same key |
-| 422 | `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed` |
+| 422 | `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins` |
 | 429 | `rate_limited` (with `Retry-After`) |
 
 Every refusal from the second step onwards, 404s included (reason `not_found`, audit ZBW-I2), dispatches `Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent` for the host's
@@ -1040,6 +1048,113 @@ search while `me.features.search` is `true`; filter the conversation list while 
   agent cannot read on the web.
 - Timing: each request reads at most five batches of `limit` candidate rows. Working out what is searched costs time
   that grows with the person's number of conversations, not with the query.
+
+## Message tools (2.32)
+
+What the web dock offers for one message: message info, edit history, save for later, pins, and links. Every route
+calls the dock's own service and check for the token's person: the conversation through `ChatVoter::VIEW` and the host's
+context policy, the message matched byte for byte in it, then the dock's rule. Unknown, foreign and out-of-context ids
+are one audited `404 not_found`. Reads need `chat:read` and spend the read budget; writes need `chat:write`,
+`client_api.writes` on (`404` otherwise) and an `Idempotency-Key`, and spend the person's action budget (shared with the
+dock) and the token's write budget. Forward comes in 2.33.
+
+| `me.features` | `true` when |
+|---|---|
+| `messageInfo` | `message_menu.message_info` is on (`GET …/info`) |
+| `editHistory` | `message_menu.edit_history` is on (`GET …/revisions`, and `edits` in the info) |
+| `saved` | `message_menu.save` is on (`GET saved`) |
+| `save` | `saved`, `client_api.writes` on and the token holds `chat:write` (`PUT` / `DELETE …/save`) |
+| `pins` | always (`GET conversations/{uuid}/pins`) |
+| `pin` | `client_api.writes` on and the token holds `chat:write`; who may pin in a conversation: `canPin` of `GET …/pins` |
+| `messageLinks` | always (`GET …/link`, `GET links/resolve`); `webUrl` needs the host's resolver |
+
+### Message info
+
+`GET conversations/{uuid}/messages/{messageUuid}/info` answers exactly the dock's message info:
+
+```json
+{
+  "mode": "people", "memberCount": 2, "readCount": 1, "readTimes": true, "editedAt": null,
+  "readers": [
+    {"uuid": "u-12", "name": "Luis", "initials": "L", "avatarUrl": null, "read": true, "readAt": "2026-12-22T10:12:00+00:00"},
+    {"uuid": "u-14", "name": "Bea", "initials": "B", "avatarUrl": null, "read": false, "readAt": null}
+  ],
+  "edits": [{"editedAt": "2026-12-22T10:15:00+00:00"}]
+}
+```
+
+- **Who may ask.** The dock's rule (`ChatVoter::INFO`): `message_menu.message_info` on, a text message that is not
+  deleted, the caller's own message (a moderator — a support agent outside direct conversations — any message), every
+  message with `own_messages_only: false`. Anything else is the audited `404`, as on the web.
+- **What it shows.** The same as the web, nothing more: the people who may read the conversation now, without the
+  author; a ticket's requester sees only the agents who read the ticket, never the roster. Above
+  `per_person_max_members` people only the counts (`mode: counts`, `readers: []`). `readAt` only when read times are on
+  and both the caller and that reader share them (reciprocal), and never a time stored before the reader last turned
+  sharing back on. `edits` only while edit history is on.
+
+### Edit history
+
+`GET conversations/{uuid}/messages/{messageUuid}/revisions` answers `{"revisions": [{"editedAt": "…", "body": {…}}]}`,
+newest first (at most `message_menu.edit_history.max_revisions`). `body` is a message body of tokens (see
+[Message bodies](#message-bodies)), rendered now for the caller with the client API's scope and the request's context:
+a #reference they may not open is the neutral placeholder, and a card lists no `post` / `select` action. The web answers
+`text` and `html`; the client API never answers HTML. The author, moderators and whom the host's
+`ChatHistoryPolicyInterface` allows may read it; another reader of the message gets `403 history_forbidden`, as on the
+web. `404` while edit history is off and for a deleted message.
+
+### Save for later
+
+- `PUT conversations/{uuid}/messages/{messageUuid}/save` saves, `DELETE` removes it from the caller's list. Both
+  answer `{"saved": true|false, "replayed": false}` (`saved`: the state now). Idempotent: saving a saved message changes
+  nothing; one person never has two rows for one message (unique key), even from two devices at once. The
+  `Idempotency-Key` makes a retry after a lost answer a replay, so it never undoes a later change from another device.
+- `PUT` follows the dock's rule (`ChatVoter::SAVE`: a text message of a conversation the caller may read; a line, a
+  bot message or a tombstone is the audited `404`). `DELETE` takes any message of a visible conversation, deleted ones
+  too. `422 too_many_saved` over `message_menu.save.max_per_user` (a soft cap). `404` while `message_menu.save` is off.
+- `GET saved?cursor=` lists the caller's saved messages, newest save first, 30 per page:
+  `{"items": [{"savedAt": "…", "conversation": {"uuid": "…", "kind": "channel", "title": "Acme"}, "message": {…}}],
+  "nextCursor": "YjEuNDI"}`. `message` is a message row as everywhere in this API. Follow `nextCursor` until it is
+  `null`; a page may hold fewer rows, or none, with a cursor. Another list's cursor is `400 invalid_cursor`.
+- **Lost access.** Only messages of conversations the caller may see **now, in the request's context** are listed;
+  deleted messages never. A saved message of a conversation the person left or lost, or that the request's context
+  leaves out, is hidden, not removed: it comes back when the access does (the web keeps it the same way). It cannot be
+  removed through `DELETE …/save` meanwhile (`404`), as on the web.
+
+### Pins
+
+- `GET conversations/{uuid}/pins` answers `{"pins": [message, …], "canPin": true}`: the conversation's pinned messages,
+  latest pin first (at most 50; deleted messages never). `canPin` is the dock's rule — both people of a direct
+  conversation, the agents in a ticket, in a channel whom the host's `ChatPinPolicyInterface` allows (nobody without
+  one) — and `false` for a token without `chat:write` or while writes are off.
+- `POST conversations/{uuid}/messages/{messageUuid}/pin` pins, `DELETE` unpins; both answer `{pins, canPin, replayed}`.
+  A pin posts the "pinned a message" line and every reader's pinned bar refreshes, as on the web. `403 pin_forbidden`
+  for whom may not pin here; `422 not_pinnable` for a line, a bot message, a tombstone or a thread reply; `422
+  too_many_pins` over `max_pins` (a soft cap). Idempotent: pinning a pinned message changes nothing, and two pins of one
+  message at once post one line (the message is read again under the conversation's row lock).
+
+### Links
+
+- `GET conversations/{uuid}/messages/{messageUuid}/link` answers `{"webUrl": "https://…", "path": "/chat/…?message=…"}`
+  for a message that is not deleted (`404` otherwise, as the dock's "Copy link"). `webUrl` is the same as the message
+  row's ([Web links](#web-links-and-deleted-messages-218); `null` without the host's resolver). `path` is ChatKit's
+  full-page chat at the message, root-relative (what the dock copies; `null` when the host did not import the page
+  routes).
+- `GET links/resolve?url=<link>` tells a client which message a chat link names, so it can open it natively:
+  `{"conversation": {"uuid": "…", "kind": "direct", "title": "Luis"}, "message": {…}}`. A link resolves when it is the
+  message's `webUrl` for this caller in this context (the exact string), or ChatKit's full-page chat path with
+  `?message=<uuid>` (with any origin, or none). The link must contain the message uuid: the `message` query parameter is
+  tried first, then up to four uuids found in it. Anything else — another kind of link, a message the caller may not
+  read or outside the request's context, an unknown uuid — is the audited `404`: open the link in the browser then. A
+  deleted message answers its tombstone (the conversation still opens). `400 invalid_url` without `url`, over 2048
+  bytes or with control characters. Links to a conversation or a thread without a message are not resolved (open them in
+  the browser).
+
+### Events and concurrency
+
+Writes dispatch `ChatClientApiWriteEvent` `save`, `unsave`, `pin` or `unpin` (the message's ids; after a run and after a
+replay); the dock's own events and realtime signals follow unchanged. Save is a savepoint insert on the unique
+`(user, message)` key; pin and unpin read the message again under the conversation's row lock. Every key is claimed as
+the first statement of the write's unit of work. See [CONCURRENCY.md](CONCURRENCY.md).
 
 ## Implementing the ports (Beacon)
 
