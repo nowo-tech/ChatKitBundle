@@ -1531,6 +1531,10 @@ edit history (`message_menu.edit_history`), save and the Saved list (`message_me
 resolution of a chat link. Each follows its web item and rule; save and pin also need `client_api.writes` and
 `chat:write`. See [API.md, "Message tools"](API.md#message-tools-232).
 
+Since 2.33 clients forward messages as the dock does (`message_menu.forward`, no new setting): `GET forward-targets` and
+`POST …/forward`, with `client_api.writes` and `chat:write`. The source and every target must be in the request's context;
+files and typed cards are never forwarded. See [API.md, "Forward"](API.md#forward-233).
+
 ## Events
 
 | Event | When | Typical use |

@@ -379,6 +379,39 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
+     * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
+     * copy is one 201 answer.
+     */
+    public function testClientApiForwardsAgainstDeletesOfTheSource(): void
+    {
+        $this->seed();
+        $this->moreMessages(self::CALLS);
+        [$a, $b] = $this->race('capifwd', 'capifwddel');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ? AND deleted_at IS NOT NULL', [false], [ParameterType::BOOLEAN]), 'every source was deleted');
+        self::assertSame((int) ($a['created'] ?? 0), (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ?', [true], [ParameterType::BOOLEAN]));
+        self::assertSame(0, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ? AND body NOT LIKE 'more %'", [true], [ParameterType::BOOLEAN]), 'no copy of a tombstone');
+    }
+
+    /**
+     * 2.33 (audit ZOV-M1): two workers forward the same messages into two different conversations at the same moment.
+     * Each copy's foreign key holds a shared lock on the source and the source is read again under a shared lock: no
+     * deadlock, every forward writes its copy.
+     */
+    public function testClientApiForwardsOfOneSourceIntoDifferentConversations(): void
+    {
+        $this->seed();
+        $this->moreMessages(self::CALLS);
+        $chat = $this->get(ChatService::class);
+        $ana  = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        $chat->send($ana, $chat->openDirect($ana, $this->user('bea')), 'hi bea');
+        [$a, $b] = $this->race('capifwd2', 'capifwd2');
+        $this->assertClean($a, $b);
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ?', [true], [ParameterType::BOOLEAN]));
+    }
+
+    /**
      * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} ...$writers
      */
     private function assertClean(array ...$writers): void

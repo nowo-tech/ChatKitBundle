@@ -7,7 +7,7 @@ info:
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker; (2.31) message search and the conversation list's `q`. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker; (2.31) message search and the conversation list's `q`; (2.32) message tools; (2.33) forward. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -1897,6 +1897,91 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /forward-targets:
+    get:
+      operationId: forwardTargets
+      summary: 2.33 — where the caller may forward a message now (scope chat:read; me.features.forward)
+      description: >-
+        At most 30 rows, all in the request's context: conversations the caller may send to (tickets only for agents),
+        newest activity first, filtered by title with q; with q, also people GET /contacts would offer here and POST
+        /direct would accept (contactUuid set, conversationUuid null). Empty direct conversations are not listed; their
+        person comes back as a contact row with q. 404 while me.features.forward is false.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 80 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [targets]
+                properties:
+                  targets:
+                    type: array
+                    maxItems: 30
+                    items:
+                      type: object
+                      required: [conversationUuid, contactUuid, kind, title, initials, avatarUrl]
+                      properties:
+                        conversationUuid: { type: [string, 'null'], format: uuid }
+                        contactUuid: { type: [string, 'null'] }
+                        kind: { type: string }
+                        title: { type: string }
+                        initials: { type: string }
+                        avatarUrl: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/messages/{messageUuid}/forward:
+    post:
+      operationId: forwardMessage
+      summary: 2.33 — forwards a message to one or more targets, with an optional comment (scope chat:write; me.features.forward)
+      description: >-
+        The dock's forward: all or nothing in one unit of work, a copy (and the comment before it) in each target.
+        Source and every target must be in the request's context; anything else is the audited 404 not_found. 403
+        forward_forbidden names the refused target (index in targets) and the host's reason when one was given.
+        Messages with files (422 has_attachments) or typed cards (422 card_not_allowed) are never forwarded. One send
+        of the person's send budget per target. Idempotency-Key required (a replay answers the first forward with
+        replayed true and status 200); 404 while client_api.writes or message_menu.forward is off.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/MessageUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [targets]
+              additionalProperties: false
+              properties:
+                targets:
+                  type: array
+                  minItems: 1
+                  description: 'At most me.limits.forwardMaxTargets; each names exactly one of conversationUuid or contactUuid.'
+                  items:
+                    type: object
+                    additionalProperties: false
+                    properties:
+                      conversationUuid: { type: string }
+                      contactUuid: { type: string }
+                comment: { type: [string, 'null'], description: 'Sent before the copy in each target; blank means none.' }
+      responses:
+        '200': { description: 'A replay of the key.', content: { application/json: { schema: { $ref: '#/components/schemas/Forwarded' } } } }
+        '201': { description: 'Forwarded.', content: { application/json: { schema: { $ref: '#/components/schemas/Forwarded' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -2067,6 +2152,20 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    Forwarded:
+      type: object
+      description: 2.33 — the copies a forward wrote, one per target the caller may read, in the order of targets.
+      required: [messages, replayed]
+      properties:
+        messages:
+          type: array
+          items:
+            type: object
+            required: [conversation, message]
+            properties:
+              conversation: { type: object, required: [uuid, kind, title], properties: { uuid: { type: string, format: uuid }, kind: { type: string }, title: { type: string } } }
+              message: { $ref: '#/components/schemas/Message' }
+        replayed: { type: boolean }
     SearchHit:
       type: object
       description: 2.31 — one message search result; plain text only.
@@ -2273,6 +2372,7 @@ components:
             pins: { type: boolean, description: '2.32: GET /conversations/{uuid}/pins is offered (always true).' }
             pin: { type: boolean, description: '2.32: POST|DELETE …/messages/{messageUuid}/pin is offered to this token (writes on, chat:write); canPin of GET …/pins tells per conversation.' }
             messageLinks: { type: boolean, description: '2.32: GET …/messages/{messageUuid}/link and GET /links/resolve are offered (always true; webUrl needs the host resolver).' }
+            forward: { type: boolean, description: '2.33: GET /forward-targets and POST …/messages/{messageUuid}/forward are offered to this token (message_menu.forward, writes on, chat:write).' }
         limits:
           type: object
           properties:
@@ -2285,6 +2385,7 @@ components:
             membersMax: { type: integer, description: '2.13: the most people GET …/members answers.' }
             mentionsPageMax: { type: integer, description: '2.13: the largest limit of GET /mentions.' }
             contactsMax: { type: integer, description: '2.28: the largest limit of GET /contacts.' }
+            forwardMaxTargets: { type: integer, description: '2.33: the most targets of one forward; present while me.features.forward is true.' }
             attachments:
               type: object
               description: 2.7 — present while me.features.attachments is true.

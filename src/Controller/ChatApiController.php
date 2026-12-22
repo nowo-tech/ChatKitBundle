@@ -1272,7 +1272,13 @@ final class ChatApiController extends AbstractController
         $targets = $payload['targets'] ?? null;
         $this->deny(!is_array($targets) || !array_is_list($targets), 'invalid_targets', Response::HTTP_UNPROCESSABLE_ENTITY);
         assert(is_array($targets) && array_is_list($targets));
-        $this->deny(!$this->sendLimiter->create('nowo_chat_send_' . $user->getChatPublicId())->consume(max(1, min(count($targets), 20)))->isAccepted(), 'rate_limited', Response::HTTP_TOO_MANY_REQUESTS);
+        try {
+            $accepted = $this->sendLimiter->create('nowo_chat_send_' . $user->getChatPublicId())->consume(max(1, min(count($targets), 20)))->isAccepted();
+        } catch (InvalidArgumentException) {
+            // Audit ZOV-L1: more targets than the whole send budget (`send_per_minute`): spent, not a server error.
+            $accepted = false;
+        }
+        $this->deny(!$accepted, 'rate_limited', Response::HTTP_TOO_MANY_REQUESTS);
         $comment = $payload['comment'] ?? null;
         try {
             [$copies, $replayed] = $forwarder->forward($user, $source, $targets, is_string($comment) ? $comment : null, $key);

@@ -8,6 +8,7 @@ use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\DBAL\LockMode;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
 use LogicException;
@@ -15,6 +16,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\AutoReply\ChatAutoReplier;
 use Nowo\ChatKitBundle\Contract\ChatServiceWithOriginInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
 use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserLookAlikeException;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -814,6 +816,33 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     public function pin(ChatUserInterface $user, ChatMessage $message, bool $pinned): void
     {
         $this->pinWith($user, $message, $pinned);
+    }
+
+    /**
+     * 2.33: inside a unit of work (post()'s `$after`, a forward): whether the message is still there (not deleted),
+     * read under a **shared** row lock (`FOR SHARE`; MariaDB `LOCK IN SHARE MODE`). A delete committed meanwhile is
+     * seen (a locking read reads the latest committed row) and a delete arriving later waits until the unit ends.
+     * Shared, not exclusive: each forwarded copy's foreign key to the message already holds a shared lock on its row,
+     * so two forwards of one message (into different conversations) asking for an exclusive lock would deadlock
+     * (audit ZOV-M1); shared locks never wait for each other.
+     *
+     * @param ChatMessage $message The message
+     *
+     * @return bool False when the message is deleted or gone
+     *
+     * @internal
+     */
+    public function stillThereShared(ChatMessage $message): bool
+    {
+        $metadata   = $this->entityManager->getClassMetadata(ChatMessage::class);
+        $connection = $this->entityManager->getConnection();
+        $deleted    = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
+            ->select('CASE WHEN ' . $metadata->getColumnName('deletedAt') . ' IS NULL THEN 0 ELSE 1 END')
+            ->from($metadata->getTableName())
+            ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
+            ->setParameter('id', (int) $message->getId(), ParameterType::INTEGER), true);
+
+        return $deleted !== false && (int) $deleted === 0;
     }
 
     /**

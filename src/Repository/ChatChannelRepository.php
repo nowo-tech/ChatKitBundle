@@ -290,6 +290,29 @@ class ChatChannelRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.33: shared lock on the channel row, and whether that row is archived as the lock reads it (the latest committed
+     * state, never an older snapshot). For writers that only need the channel to stay as it is while they write into its
+     * conversation (a forward into it): taken before the conversation's lock, as every channel writer does, so it never
+     * forms a cycle with settings, archive or membership changes (channel row first, then the conversation).
+     *
+     * @param ChatChannel $channel The channel
+     *
+     * @return bool True when the row is gone or archived
+     */
+    public function lockSharedArchived(ChatChannel $channel): bool
+    {
+        $metadata   = $this->getClassMetadata();
+        $connection = $this->getEntityManager()->getConnection();
+        $archived   = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
+            ->select('CASE WHEN ' . $metadata->getColumnName('archivedAt') . ' IS NULL THEN 0 ELSE 1 END')
+            ->from($metadata->getTableName())
+            ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
+            ->setParameter('id', (int) $channel->getId(), ParameterType::INTEGER), true);
+
+        return $archived === false || (int) $archived !== 0;
+    }
+
+    /**
      * Nulls the person's references on channels (erasure): `created_by` and `archived_by`.
      *
      * @param ChatUserInterface $user The person

@@ -293,3 +293,15 @@ no resetter, twenty rounds: every answer follows its own request and memory stay
 
 `ChatClientApiMessageToolsTest::testOneKernelServesManyCallers` serves two people and two contexts in turn on one kernel
 with no resetter, forty rounds: info, the Saved list and its context never leak between callers.
+
+## 2.33.0 additions: client forward (2026-12-22)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatClientForwardController` | readonly; the call is a request attribute, the body, the targets, the key and the copies are locals | Safe |
+| `ChatForwarder::forward()` | readonly; the context and the API flag are arguments, the owned channel rows and the wrapped claim / completion closures live for one call | Safe |
+| `ChatChannelRepository::lockSharedArchived()`, `ChatService::stillThereShared()` | stateless; one locking read in the current unit | Safe |
+| `ChatClientApiGuard::spendSends()` | readonly; the rate limiter's storage is the framework's pool | Safe |
+
+`ChatClientApiForwardTest::testOneKernelServesManyCallers` serves two people and two contexts in turn on one kernel with no
+resetter, thirty rounds: the picker of one context or person never shows another's conversations.

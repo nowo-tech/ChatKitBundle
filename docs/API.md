@@ -426,7 +426,7 @@ These budgets come on top of the person's own budgets, which are shared with the
 | the person's reads | 600/min | `limits.reads_per_minute` |
 | the person's actions (read marks; 2.5: every write; 2.28: `POST direct`) | 240/min | `limits.actions_per_minute` |
 | per token, writes only (2.5) | 30/min | `client_api.limits.writes_per_token_per_minute` |
-| the person's sends (2.5: messages and thread replies, shared with the dock) | 30/min | `limits.send_per_minute` |
+| the person's sends (2.5: messages and thread replies, shared with the dock; 2.33: one per forward target) | 30/min | `limits.send_per_minute` |
 | the person's notification previews (2.11; instead of the read budget) | 60/min | `client_api.limits.previews_per_person_per_minute` |
 | the person's searches of people (2.28 `GET contacts`; instead of the read budget) | 60/min | `client_api.limits.contacts_per_person_per_minute` |
 | the person's message searches (2.31 `GET search/messages`; instead of the read budget, **shared with the web search page and its JSON endpoint**) | 30/min | `limits.searches_per_minute` |
@@ -453,11 +453,11 @@ Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every
 |---|---|
 | 400 | `invalid_context`, `context_required`, `invalid_cursor`, `invalid_limit`, `invalid_json`; 2.5 writes: `idempotency_key_required`, `idempotency_key_invalid`; 2.32: `invalid_url` |
 | 401 | `invalid_token` (with `WWW-Authenticate`) |
-| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden`; 2.32: `history_forbidden`, `pin_forbidden` |
+| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden`; 2.32: `history_forbidden`, `pin_forbidden`; 2.33: `forward_forbidden` (with `target`, and `reason` when the host's veto gave one) |
 | 404 | `not_found` (2.5: also every write route while `client_api.writes` is off) |
 | 405 | a method the route does not take (for example `POST …/reactions/{emoji}`) |
 | 409 | `unavailable` / `conflict` with `code` `CONFLICT_001` / `CONFLICT_002` (lock conflicts, see [CONCURRENCY.md](CONCURRENCY.md)); a write answered `409` wrote nothing: retry with the same key |
-| 422 | `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins` |
+| 422 | `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins`; 2.33: `invalid_targets`, `invalid_comment`, `has_attachments` |
 | 429 | `rate_limited` (with `Retry-After`) |
 
 Every refusal from the second step onwards, 404s included (reason `not_found`, audit ZBW-I2), dispatches `Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent` for the host's
@@ -1056,7 +1056,7 @@ calls the dock's own service and check for the token's person: the conversation 
 context policy, the message matched byte for byte in it, then the dock's rule. Unknown, foreign and out-of-context ids
 are one audited `404 not_found`. Reads need `chat:read` and spend the read budget; writes need `chat:write`,
 `client_api.writes` on (`404` otherwise) and an `Idempotency-Key`, and spend the person's action budget (shared with the
-dock) and the token's write budget. Forward comes in 2.33.
+dock) and the token's write budget. Forward is [2.33](#forward-233).
 
 | `me.features` | `true` when |
 |---|---|
@@ -1160,6 +1160,98 @@ Writes dispatch `ChatClientApiWriteEvent` `save`, `unsave`, `pin` or `unpin` (th
 replay); the dock's own events and realtime signals follow unchanged. Save is a savepoint insert on the unique
 `(user, message)` key; pin and unpin read the message again under the conversation's row lock. Every key is claimed as
 the first statement of the write's unit of work. See [CONCURRENCY.md](CONCURRENCY.md).
+
+## Forward (2.33)
+
+The dock's "Forward" (`message_menu.forward`): copy a text message to up to `message_menu.forward.max_targets`
+conversations or people, with an optional comment. The client API calls the dock's own forwarder (`ChatForwarder`) with
+the dock's rules, and adds the request's context on **both sides**: the source and every target must be in it. Forward
+takes content out of one conversation, so the source is checked as a read and every target as a write.
+
+| `me.features` | `true` when |
+|---|---|
+| `forward` | `message_menu.forward` is on, `client_api.writes` is on and the token holds `chat:write` (both routes) |
+
+`me.limits.forwardMaxTargets` is the most targets of one forward (`message_menu.forward.max_targets`, 5 by default;
+runtime settings may change it), present only while `forward` is `true`.
+
+### `GET forward-targets?q=`
+
+`{"targets": [{"conversationUuid": "…", "contactUuid": null, "kind": "channel", "title": "#Acme", "initials": "A", "avatarUrl": null}]}`:
+where the caller may forward to now, in the request's context, at most 30 rows (the dock's picker):
+
+- the caller's conversations (the 50 most recent, as the dock; 500 scanned in a context, then narrowed; a direct
+  conversation without a message is left out, as in the conversation list) that are visible
+  in the request's context and where the dock's rule allows a forward (`ChatForwarder::mayForwardInto()`: the caller may
+  read and write there, so no read-only or archived channel, no blocked direct conversation, no closed ticket; a ticket
+  only for a support agent);
+- with `q` (at most 80 characters, case-insensitive, on the title as the caller sees it), also people for a direct
+  conversation (`conversationUuid: null`, `contactUuid` set, `kind: "direct"`): only while `me.features.contacts` is
+  `true` in this context, the people `GET contacts` would offer here and the dock's rule allows
+  (`ChatForwarder::mayForwardTo()`), without the people already listed by their direct conversation (a person whose
+  direct conversation holds no message yet is offered here; the forward writes into that conversation).
+
+`chat:read` with the read budget; with a non-empty `q`, the person's contacts budget instead (as `GET contacts`). `404`
+while `me.features.forward` is `false`. The list is a picker, not a promise: the forward checks every target again.
+
+### `POST conversations/{uuid}/messages/{messageUuid}/forward`
+
+```json
+{"targets": [{"conversationUuid": "…"}, {"contactUuid": "u-14"}], "comment": "FYI"}
+```
+
+Header `Idempotency-Key`. `chat:write`, the person's send budget once per target (as the dock) plus the action and
+write budgets. Answers `201` (a replay of the key `200`):
+
+```json
+{"messages": [{"conversation": {"uuid": "…", "kind": "channel", "title": "#Acme"}, "message": {…, "forwarded": {…}}}], "replayed": false}
+```
+
+one row per target, in the order sent (the same target twice is forwarded once); `message` is the copy as every message
+row of this API. The comment, when given, is posted first in each target as the caller's own message and is not in the
+answer (it arrives with the conversation's messages).
+
+- **The source.** The conversation and the message as every message route (the conversation visible in the request's
+  context, the message matched byte for byte in it), then the dock's rule (`ChatVoter::FORWARD`): forward on, a text
+  message — not a line, a bot message, an import placeholder or a tombstone — and, from a support ticket, only with
+  `message_menu.forward.from_support`. Anything else is the audited `404 not_found`.
+- **Each target.** `{"conversationUuid": "…"}` — a conversation visible to the caller **in the request's context**; or
+  `{"contactUuid": "<public id>"}` — a person the caller may write to in the request's context (the rule of `POST direct`:
+  `me.features.contacts` `true` here, the host's `ChatContextDirectoryInterface` in a context; an existing direct
+  conversation must be visible in the context). An unknown, foreign or out-of-context target is the audited `404
+  not_found` (no index: the same answer as an unknown id). Then the dock's checks, unchanged: write rights there
+  (`403 forward_forbidden` with `target`, the index of the refused target in `targets`), the host's
+  `ChatMessageForwardingEvent` veto (`reason` when the listener gave one) and `ChatForwardPolicyInterface`.
+- **All or nothing.** Every target is checked before anything is written, and every copy (and comment) is written in
+  one unit of work: one refused target refuses the whole forward and nothing is written, as on the web. There is no
+  partial success to report. A direct conversation opened for a person is removed again when the forward writes nothing.
+- **What is copied.** The text, as the dock copies it: mentions become plain names (nobody is notified as mentioned),
+  `@channel` / `@here` plain words, #reference tokens stay (each reader sees what they may open; a reference the
+  forwarder may not open loses its title). The copy remembers its source; a reader sees the source named (the
+  `forwarded` field of the row) only while they may read it.
+- **Files and cards are never forwarded.** A message with files answers `422 has_attachments`; a message with typed
+  cards `422 card_not_allowed` (the dock's rules since 2.6 and 2.7). No file reference, signed URL or card is copied, so
+  a forward never gives the target's members access to the source's files.
+- **Caps and codes.** `422 invalid_targets`: `targets` missing, not a list, empty, more than `forwardMaxTargets`, or
+  an entry that is not exactly one of `{conversationUuid}` / `{contactUuid}` with a string. `422 invalid_comment`
+  (not a string), `422 text_too_long` (the comment over `textMaxLength`), `invalid_link`, `card_not_allowed` (a typed
+  card in the comment); `422 unsupported_field` for any other body field; `400 invalid_json` (a body over 48 KB or not
+  a JSON object), `idempotency_key_required`, `idempotency_key_invalid`; `422 idempotency_mismatch` for a key reused
+  with another body; `429 rate_limited`; `404` while `me.features.forward` is `false`.
+- **Replays.** The key is scoped to the token, the request's context and the source conversation. A retry with the same
+  key and body is checked again like a first request (lost access answers `404` or `403`), then answers the first
+  forward's copies with `replayed: true` and writes nothing.
+- **Races.** In the forward's unit of work, after the target conversations are locked, the source message is read again
+  under a shared row lock: a source deleted meanwhile answers `404 not_found` and nothing is written (two forwards of
+  one message never wait for each other). A ChatKit-owned target
+  channel is read again under a shared lock on its channel row taken before the conversation locks (the house order:
+  channel, then conversation): one archived meanwhile answers `403 forward_forbidden` with its index. Rights that the
+  host decides (channel membership through its provider, blocks, ticket status) are checked before the unit, as for a
+  send.
+
+Writes dispatch one `ChatClientApiWriteEvent` `forward` per copy (the target conversation and the copy's uuid; after a
+run and after a replay). The dock's own `ChatMessageForwardingEvent` (before) and `ChatMessageForwardedEvent` (after the
+commit, not on a replay), realtime and Web Push follow unchanged.
 
 ## Implementing the ports (Beacon)
 
