@@ -282,3 +282,14 @@ every answer follows its own request and the card is read fresh each time.
 
 `ChatClientApiSearchTest::testOneKernelServesEveryoneInTurn` serves two people and two contexts in turn on one kernel with
 no resetter, twenty rounds: every answer follows its own request and memory stays flat.
+
+## 2.32.0 additions: client message tools (2026-12-22)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatClientMessageToolsController` | readonly; the call is a request attribute, the key, the cursor, the link and its candidates are locals | Safe |
+| `ChatMessageActions::markSaved()` / `savedPage()` | readonly; the key hooks and the visibility closure are arguments of one call, the per-conversation answers a local array | Safe |
+| `ChatService::pinWith()` | stateless; the message is re-read into the request's entity manager under the lock | Safe |
+
+`ChatClientApiMessageToolsTest::testOneKernelServesManyCallers` serves two people and two contexts in turn on one kernel
+with no resetter, forty rounds: info, the Saved list and its context never leak between callers.

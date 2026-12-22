@@ -1112,7 +1112,7 @@ web. `404` while edit history is off and for a deleted message.
   bot message or a tombstone is the audited `404`). `DELETE` takes any message of a visible conversation, deleted ones
   too. `422 too_many_saved` over `message_menu.save.max_per_user` (a soft cap). `404` while `message_menu.save` is off.
 - `GET saved?cursor=` lists the caller's saved messages, newest save first, 30 per page:
-  `{"items": [{"savedAt": "…", "conversation": {"uuid": "…", "kind": "channel", "title": "Acme"}, "message": {…}}],
+  `{"items": [{"savedAt": "…", "conversation": {"uuid": "…", "kind": "channel", "title": "#Acme"}, "message": {…}}],
   "nextCursor": "YjEuNDI"}`. `message` is a message row as everywhere in this API. Follow `nextCursor` until it is
   `null`; a page may hold fewer rows, or none, with a cursor. Another list's cursor is `400 invalid_cursor`.
 - **Lost access.** Only messages of conversations the caller may see **now, in the request's context** are listed;
