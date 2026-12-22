@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Integration\Repository;
 
+use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\Persistence\ManagerRegistry;
+use InvalidArgumentException;
 use Nowo\ChatKitBundle\ClientApi\ChatClientCursor;
 use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -20,11 +22,14 @@ use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
+use Nowo\ChatKitBundle\Service\ChatIdempotency;
+use Nowo\ChatKitBundle\Service\ChatIdempotencyConflict;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Contracts\Service\ResetInterface;
+use Throwable;
 
 use function assert;
 use function json_encode;
@@ -314,5 +319,95 @@ final class ChatRepositoriesTest extends DatabaseTestCase
         // A new person: the plain first write.
         $luis = $this->user('Luis');
         self::assertSame(['collapsed' => ['conversations' => true], 'mode' => 'recent'], $repository->mergeSidebarState($luis, ['conversations' => true], null, ['conversations'])->getSidebarState());
+    }
+
+    /**
+     * 2.34 (client API, the person): locked() changes the person's row under a write lock; a first write that loses the
+     * unique key to another request changes that request's row instead (its change is kept); a refused claim writes
+     * nothing; a failing change writes nothing of itself (audit ZOW-M1: the defaults row, written before the locked
+     * unit, stays and reads as the defaults).
+     */
+    public function testLockedChangesTheLatestRowAndSurvivesAFirstWriteRace(): void
+    {
+        $ana      = $this->user('Ana');
+        $registry = $this->get(ManagerRegistry::class);
+        $refs     = $this->get(ChatUserReferences::class);
+        assert($registry instanceof ManagerRegistry);
+        assert($refs instanceof ChatUserReferences);
+        $racing = new class($registry, $refs) extends ChatUserSettingsRepository {
+            public int $lost = 0;
+
+            protected function insertRow(ChatUserSettings $settings): ?UniqueConstraintViolationException
+            {
+                $other = new ChatUserSettings($settings->getUser());
+                $other->setVolume(10);
+                ChatKitRows::insert($this->getEntityManager(), $other);
+                $lost = parent::insertRow($settings);
+                $this->lost += $lost instanceof UniqueConstraintViolationException ? 1 : 0;
+
+                return $lost;
+            }
+        };
+        $sound = $racing->locked($ana, static function (ChatUserSettings $row): string {
+            $row->setSendKey('ctrl_enter');
+
+            return $row->getSendKey();
+        });
+        self::assertSame('ctrl_enter', $sound);
+        self::assertSame(1, $racing->lost);
+        self::assertTrue($this->em->isOpen());
+        self::assertSame([10, 'ctrl_enter'], [(int) $this->em->getConnection()->fetchOne('SELECT volume FROM nowo_chat_user_settings'), (string) $this->em->getConnection()->fetchOne('SELECT send_key FROM nowo_chat_user_settings')], 'both changes kept');
+
+        $repository = $this->get(ChatUserSettingsRepository::class);
+        $refusal    = null;
+        try {
+            $repository->locked($ana, static fn (ChatUserSettings $row): null => null, static fn (): bool => false);
+        } catch (Throwable $refused) {
+            $refusal = $refused;
+        }
+        self::assertInstanceOf(ChatIdempotencyConflict::class, $refusal, 'a refused claim aborts the unit');
+        $luis    = $this->user('Luis');
+        $refusal = null;
+        try {
+            $repository->locked($luis, static function (ChatUserSettings $row): bool {
+                $row->setVolume(1);
+                if ($row->getId() !== null) {
+                    throw new InvalidArgumentException('refused');
+                }
+
+                return true;
+            });
+        } catch (Throwable $refused) {
+            $refusal = $refused;
+        }
+        self::assertInstanceOf(InvalidArgumentException::class, $refusal, 'the change refused');
+        self::assertSame(2, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_user_settings'), 'Luis\'s defaults row, written before the unit');
+        $this->em->clear();
+        self::assertSame('pop', $this->get(ChatUserSettingsRepository::class)->locked($luis, static fn (ChatUserSettings $row): string => $row->getSound()));
+    }
+
+    /**
+     * 2.34: runRecorded() records a short list of strings with the key, answers it on a replay, and refuses the key
+     * for another request.
+     */
+    public function testRecordedKeysReplayWhatTheyRecorded(): void
+    {
+        $ana         = $this->user('Ana');
+        $idempotency = $this->get(ChatIdempotency::class);
+        $settings    = $this->get(ChatUserSettingsRepository::class);
+        $runs        = 0;
+        $write       = static function (Closure $claim, Closure $complete) use ($settings, $ana, &$runs): array {
+            return $settings->locked($ana, static function () use ($complete, &$runs): array {
+                ++$runs;
+                $complete(['7']);
+
+                return ['7'];
+            }, $claim);
+        };
+        self::assertSame([['7'], false], $idempotency->runRecorded($ana, 'client:x', ChatIdempotency::hash(['a']), $write));
+        self::assertSame([['7'], true], $idempotency->runRecorded($ana, 'client:x', ChatIdempotency::hash(['a']), $write));
+        self::assertSame(1, $runs);
+        $this->expectExceptionMessage('idempotency_mismatch');
+        $idempotency->runRecorded($ana, 'client:x', ChatIdempotency::hash(['b']), $write);
     }
 }

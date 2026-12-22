@@ -128,6 +128,13 @@ final readonly class ChatClientApiGuard
     public const string BUDGET_SEARCH = 'search';
 
     /**
+     * 2.34: a typing ping: neither the person's action budget nor the token's write budget (typing never starves a send);
+     * the route asks the person's typing budget, shared with the dock, and drops the ping when it is spent. The IP and
+     * token request budgets apply as on every route.
+     */
+    public const string BUDGET_TYPING = 'typing';
+
+    /**
      * @param ChatAccess $access Reachability of the token's person
      * @param RateLimiterFactoryInterface $ipLimiter Per-IP budget of the client API
      * @param RateLimiterFactoryInterface $tokenLimiter Per-token budget of the client API
@@ -258,7 +265,7 @@ final readonly class ChatClientApiGuard
      *
      * @param Request $request The request
      * @param string $scope The scope the route needs ({@see ChatClientPrincipal::SCOPE_WRITE}: `chat:read` too)
-     * @param string $budget {@see self::BUDGET_READ}, {@see self::BUDGET_ACTION} or {@see self::BUDGET_SEND}
+     * @param string $budget {@see self::BUDGET_READ}, {@see self::BUDGET_ACTION}, {@see self::BUDGET_SEND} or another budget constant
      *
      * @throws ChatApiException The refusal (status, code and headers)
      *
@@ -304,7 +311,7 @@ final readonly class ChatClientApiGuard
             // budget (the send budget is the person's dock budget). The IP and token budgets above still throttle probing.
             $this->requireScopes($principal, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], $ipPrefix);
         }
-        if ($write && $this->writeLimiter instanceof RateLimiterFactoryInterface) {
+        if ($write && $budget !== self::BUDGET_TYPING && $this->writeLimiter instanceof RateLimiterFactoryInterface) {
             // 2.5: writes have a per-token budget of their own on top of the token's request budget.
             $this->consume($this->writeLimiter, 'nowo_chat_client_write_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);
         }
@@ -322,7 +329,7 @@ final readonly class ChatClientApiGuard
             $this->ownBudget($budget, $principal, $ipPrefix);
         } elseif ($budget === self::BUDGET_READ) {
             $this->consume($this->readLimiter, 'nowo_chat_read_' . $person, $principal, $ipPrefix);
-        } else {
+        } elseif ($budget !== self::BUDGET_TYPING) {
             $this->consume($this->actionLimiter, 'nowo_chat_action_' . $person, $principal, $ipPrefix);
         }
         if ($budget === self::BUDGET_SEND && $this->sendLimiter instanceof RateLimiterFactoryInterface) {

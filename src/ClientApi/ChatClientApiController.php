@@ -27,6 +27,8 @@ use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatIdempotencyKey;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
+use Nowo\ChatKitBundle\Entity\ChatQuickReply;
+use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Link\ChatLinks;
@@ -48,6 +50,7 @@ use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageMentionRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
+use Nowo\ChatKitBundle\Repository\ChatQuickReplyRepository;
 use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
 use Nowo\ChatKitBundle\Search\ChatMessageSearch;
@@ -155,6 +158,9 @@ final readonly class ChatClientApiController
     /** 2.33: conversations the forward picker reads without a context (the dock's list limit). */
     public const int FORWARD_SCAN = 50;
 
+    /** 2.34: conversations "Close all read" reads without a context (the dock's list limit). */
+    public const int CLOSE_READ_SCAN = 50;
+
     /** Link previews per message (as the dock) and per response; the provider takes 10 URLs per call. */
     public const int PREVIEWS_PER_MESSAGE = 3;
     public const int PREVIEWS_MAX         = 30;
@@ -233,6 +239,8 @@ final readonly class ChatClientApiController
      * @param ChatMessageSearch|null $search 2.31: `me.features.search` (`GET search/messages` answers while search is on)
      * @param ChatEditHistory|null $history 2.32: `me.features.editHistory` (`message_menu.edit_history`)
      * @param ChatForwarder|null $forwarder 2.33: `me.features.forward` (`message_menu.forward`); null: no forward
+     * @param ChatQuickReplyRepository|null $quickReplies 2.34: `me.features.quickReplies`; null: no quick replies
+     * @param int $typingPerMinute 2.34: `me.limits.typingPerMinute` (`limits.typing_per_minute`)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -286,6 +294,8 @@ final readonly class ChatClientApiController
         private ?ChatMessageSearch $search = null,
         private ?ChatEditHistory $history = null,
         private ?ChatForwarder $forwarder = null,
+        private ?ChatQuickReplyRepository $quickReplies = null,
+        private int $typingPerMinute = 30,
     ) {
     }
 
@@ -391,6 +401,18 @@ final readonly class ChatClientApiController
                 'messageLinks' => true,
                 // 2.33: GET forward-targets and POST …/forward (`message_menu.forward`, writes on and chat:write).
                 'forward' => $this->offersForward($call),
+                // 2.34 (the person): GET person always; the person's writes, close-read, typing and buzz with the writes
+                // on and chat:write; quick replies while ChatKit's repository is there; the sidebar state with person storage.
+                'person'          => true,
+                'status'          => $this->offersMessageWrites($call),
+                'autoReply'       => $this->offersMessageWrites($call),
+                'settings'        => $this->offersMessageWrites($call),
+                'quickReplies'    => $this->quickReplies instanceof ChatQuickReplyRepository,
+                'quickReplyWrite' => $this->quickReplies instanceof ChatQuickReplyRepository && $this->offersMessageWrites($call),
+                'sidebarState'    => $this->sidebar?->storesStateForPerson() === true && $this->offersMessageWrites($call),
+                'closeRead'       => $this->offersMessageWrites($call),
+                'typing'          => $this->offersMessageWrites($call),
+                'buzz'            => $this->offersMessageWrites($call),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -405,6 +427,15 @@ final readonly class ChatClientApiController
                 'mentionsPageMax' => self::MENTIONS_PAGE_MAX,
                 // 2.28: the most people GET contacts answers.
                 'contactsMax' => ChatClientPeople::CONTACTS_MAX,
+                // 2.34 (the person): the dock's lengths and counts, and the person's typing budget (shared with the dock).
+                'statusTextMaxLength'      => ChatUserSettings::STATUS_TEXT_MAX,
+                'statusEmojiMaxLength'     => ChatUserSettings::STATUS_EMOJI_MAX,
+                'autoReplyMaxLength'       => ChatUserSettings::AUTO_REPLY_MAX,
+                'quickRepliesMax'          => ChatQuickReply::MAX_PER_USER,
+                'quickReplyTitleMaxLength' => ChatQuickReply::TITLE_MAX,
+                'quickReplyBodyMaxLength'  => ChatQuickReply::BODY_MAX,
+                'sidebarStateMaxKeys'      => ChatUserSettings::SIDEBAR_STATE_MAX_KEYS,
+                'typingPerMinute'          => $this->typingPerMinute,
             ] + ($this->offersForward($call) && $this->forwarder instanceof ChatForwarder ? [
                 // 2.33: the most targets of one forward (`message_menu.forward.max_targets`, runtime settings).
                 'forwardMaxTargets' => $this->forwarder->maxTargets(),
@@ -1552,6 +1583,44 @@ final readonly class ChatClientApiController
         $this->ownedChannels?->owned()->primeKeys(array_map(static fn (ChatConversation $conversation): string => (string) $conversation->getChannelKey(), array_values(array_filter($scan, static fn (ChatConversation $conversation): bool => $conversation->isChannel()))));
 
         return $this->visible($call, $scan);
+    }
+
+    /**
+     * 2.34: the conversations "Close all read" closes now, the dock's rule in the request's context: the caller's most
+     * recent conversations ({@see self::CLOSE_READ_SCAN}; 500 scanned when a context narrows them) visible in the
+     * request's context, without unread messages, not closed yet, and not a channel nobody has written in yet.
+     *
+     * @param ChatClientCall $call The call
+     *
+     * @return list<ChatConversation> The conversations
+     *
+     * @internal
+     */
+    public function closeReadCandidates(ChatClientCall $call): array
+    {
+        $user        = $call->principal->user;
+        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $narrowed    = $call->contextKey !== null && $this->guard->contexts() instanceof ChatClientContextPolicyInterface;
+        $scan        = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $narrowed ? ChatWebContext::SCAN_MAX : self::CLOSE_READ_SCAN);
+        $this->ownedChannels?->owned()->primeKeys(array_map(static fn (ChatConversation $conversation): string => (string) $conversation->getChannelKey(), array_values(array_filter($scan, static fn (ChatConversation $conversation): bool => $conversation->isChannel()))));
+        $list = $this->visible($call, $scan);
+        $ids  = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
+        if ($ids === []) {
+            return [];
+        }
+        $unread = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
+        $latest = $this->messages->findLatestByConversationIds($ids);
+        $now    = $this->clock->now();
+        $closed = [];
+        foreach ($this->participants->findForUser($user, $ids) as $id => $participant) {
+            if ($participant->isArchived($now)) {
+                $closed[$id] = true;
+            }
+        }
+
+        return array_values(array_filter($list, static fn (ChatConversation $conversation): bool => ($unread[(int) $conversation->getId()] ?? 0) === 0
+            && !isset($closed[(int) $conversation->getId()])
+            && (!$conversation->isChannel() || isset($latest[(int) $conversation->getId()]))));
     }
 
     /**

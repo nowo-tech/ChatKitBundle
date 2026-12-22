@@ -315,6 +315,8 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         foreach (['user_class', 'retention_days', 'realtime', 'realtime_events', 'push', 'push_url', 'push_icon', 'push_preview', 'push_payload', 'push_desktop_dedupe', 'cache_pool', 'web_ui', 'reactions', 'icon_set', 'icons', 'presence_ttl', 'auto_away_minutes', 'status_presets', 'max_pins', 'auto_reply_interval_hours', 'limits', 'digest', 'doctrine', 'support', 'dock', 'links'] as $key) {
             $container->setParameter(Configuration::ALIAS . '.' . $key, $profile[$key]);
         }
+        // 2.34: the person's typing budget, for the client API's `me.limits.typingPerMinute`.
+        $container->setParameter(Configuration::ALIAS . '.limits.typing_per_minute', $profile['limits']['typing_per_minute']);
         // 1.35: the message menu; the quick reactions must be ones the server accepts.
         $accepted = ChatEmojiCatalog::accepted($profile['reactions'], $profile['message_menu']['quick_reactions']['picker']);
         foreach ($profile['message_menu']['quick_reactions']['emojis'] as $emoji) {

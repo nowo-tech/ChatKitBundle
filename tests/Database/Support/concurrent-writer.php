@@ -41,6 +41,11 @@ declare(strict_types=1);
  * meanwhile) while `capifwddel` deletes the same messages one by one; `capifwd2` forwards the same `more <n>` messages
  * in both workers, into two different conversations (audit ZOV-M1).
  *
+ * 2.34 (the person, REQ-RUNTIME-003): `capiqr` adds Ana's quick replies `qr <n>` with the key `qr-<n>` in both workers for
+ * the first 40 calls (a double add: one row per key); `capiqrcap` adds them with each worker's own keys past the cap of
+ * 50 (`422 too_many_quick_replies` accepted); `capiset` changes Ana's settings from two devices, worker a the send key
+ * (ending `ctrl_enter`), worker b the volume (ending at the last call's number): no change is lost.
+ *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
  * `cardread` reads the newest messages as Luis with their cards rendered (a reader against the deletions).
@@ -77,7 +82,7 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
@@ -116,11 +121,11 @@ assert($testServices instanceof ContainerInterface);
 $created = 0;
 // 2.5: one client API request of this worker (Bearer token, JSON body, Idempotency-Key); a 2xx is a success.
 // 2.33: `$gone` accepts a 404 (a forward of a message deleted meanwhile) as an answer.
-$api = static function (string $method, string $uri, string $token, ?string $body, string $key, bool $gone = false) use ($http, &$created): void {
+$api = static function (string $method, string $uri, string $token, ?string $body, string $key, bool $gone = false, int $accept = 0) use ($http, &$created): void {
     $request  = Request::create('/api/chat/v1' . $uri, $method, [], [], [], ['REMOTE_ADDR' => '203.0.113.9', 'HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'HTTP_IDEMPOTENCY_KEY' => $key, 'CONTENT_TYPE' => 'application/json'], $body);
     $response = $http->handle($request);
     $http->terminate($request, $response);
-    if ($response->getStatusCode() >= 300 && !($gone && $response->getStatusCode() === 404)) {
+    if ($response->getStatusCode() >= 300 && !($gone && $response->getStatusCode() === 404) && $response->getStatusCode() !== $accept) {
         throw new RuntimeException('HTTP ' . $response->getStatusCode() . ' ' . $response->getContent());
     }
     $created += $response->getStatusCode() === 201 ? 1 : 0;
@@ -192,6 +197,10 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'capifwd'    => 'capifwd',
         'capifwddel' => 'capifwddel',
         'capifwd2'   => 'capifwd2',
+        // 2.34
+        'capiqr'    => $i < 40 ? 'capiqr' : 'idle',
+        'capiqrcap' => 'capiqrcap',
+        'capiset'   => 'capiset',
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -260,8 +269,12 @@ for ($i = 0; $i < (int) $calls; ++$i) {
                     $chat->delete($ana, $source);
                 }
             })(),
-            'cardsend' => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
-            'carddel'  => (static function () use ($em, $chat, $ana, $dm): void {
+            // 2.34: a double add under one key per call, the cap under a race, and settings from two devices.
+            'capiqr'    => $api('POST', '/person/quick-replies', 'ana', json_encode(['title' => 'qr ' . $i, 'body' => 'x'], \JSON_THROW_ON_ERROR), 'qr-' . $i),
+            'capiqrcap' => $api('POST', '/person/quick-replies', 'ana', json_encode(['title' => $tag . ' ' . $i, 'body' => 'x'], \JSON_THROW_ON_ERROR), $tag . '-' . $i, false, 422),
+            'capiset'   => $api('PATCH', '/person/settings', 'ana', json_encode($tag === 'a' ? ['sendKey' => $i % 2 === 0 ? 'enter' : 'ctrl_enter'] : ['volume' => $i], \JSON_THROW_ON_ERROR), $tag . '-' . $i),
+            'cardsend'  => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
+            'carddel'   => (static function () use ($em, $chat, $ana, $dm): void {
                 $carded = $em()->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')
                     ->where('m.conversation = :dm AND m.deletedAt IS NULL AND m.body LIKE :card')->setParameter('dm', $dm)->setParameter('card', '%(note:%')
                     ->orderBy('m.id', 'DESC')->setMaxResults(1)->getQuery()->getResult();

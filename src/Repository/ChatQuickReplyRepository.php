@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Repository;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\LockMode;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatQuickReply;
@@ -98,5 +100,50 @@ class ChatQuickReplyRepository extends ServiceEntityRepository
             // @igor-ignore - Unit of work of this call (the runner discards it on failure), not worker state.
             $manager->remove(ChatKitWrites::attach($manager, $reply));
         });
+    }
+
+    /**
+     * 2.34 (client API): one of the user's quick replies read again with a write lock, inside the caller's unit of work
+     * (ChatUserSettingsRepository::locked()); null when it is gone or someone else's.
+     *
+     * @param ChatUserInterface $user The owner
+     * @param int $id The snippet id
+     *
+     * @return ChatQuickReply|null The snippet
+     */
+    public function lockOwned(ChatUserInterface $user, int $id): ?ChatQuickReply
+    {
+        $row = $this->getEntityManager()->getUnitOfWork()->getEntityPersister(ChatQuickReply::class)
+            ->load(['id' => $id] + $this->refs->criteria('user', $user), null, null, [Query::HINT_REFRESH => true], LockMode::PESSIMISTIC_WRITE, 1);
+
+        return $row instanceof ChatQuickReply && ChatUserReferences::same($row->getUser(), $user) ? $row : null;
+    }
+
+    /**
+     * 2.34 (client API): writes a new snippet inside the caller's unit of work and flushes it, so its id is known before
+     * the unit ends (the `Idempotency-Key` records it).
+     *
+     * @param ChatQuickReply $reply The new snippet
+     *
+     * @return int Its id
+     */
+    public function insertInUnit(ChatQuickReply $reply): int
+    {
+        $manager = $this->getEntityManager();
+        $manager->persist($reply);
+        $manager->flush();
+
+        return (int) $reply->getId();
+    }
+
+    /**
+     * 2.34 (client API): deletes a snippet (read with lockOwned()) inside the caller's unit of work.
+     *
+     * @param ChatQuickReply $reply The snippet
+     */
+    public function removeInUnit(ChatQuickReply $reply): void
+    {
+        // @igor-ignore - Unit of work of this call (the runner discards it on failure), not worker state.
+        $this->getEntityManager()->remove($reply);
     }
 }

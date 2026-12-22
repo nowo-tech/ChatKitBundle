@@ -46,6 +46,10 @@ CSRF, it is unversioned, and native clients must not use it.
   - [`GET search/messages`](#get-searchmessages)
   - [Conversations and people](#conversations-and-people)
   - [What a search never tells](#what-a-search-never-tells)
+- [The person (2.34)](#the-person-234)
+  - [`GET person`](#get-person)
+  - [Quick replies](#quick-replies)
+  - [`POST conversations/{uuid}/typing`](#post-conversationsuuidtyping)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -194,6 +198,17 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `POST` / `DELETE conversations/{uuid}/messages/{messageUuid}/pin` (2.32, `chat:write`) | `{pins, canPin, replayed}` |
 | `GET conversations/{uuid}/messages/{messageUuid}/link` (2.32) | `{webUrl, path}` |
 | `GET links/resolve?url=` (2.32) | `{conversation: {uuid, kind, title}, message}` |
+| `GET person` (2.34) | `{status, autoReply, settings, sidebar, options}`. See [The person](#the-person-234) |
+| `PUT person/status` `{status, text?, emoji?, clearAfter?}` (2.34, `chat:write`) | `{status, replayed}` |
+| `PUT person/auto-reply` `{enabled, text, when, from?, until?, mentions}` (2.34, `chat:write`) | `{autoReply, replayed}` |
+| `PATCH person/settings` `{<key>: <value>, …}` (2.34, `chat:write`) | `{settings, replayed}` |
+| `PATCH person/sidebar` `{collapsed?, mode?}` (2.34, `chat:write`) | `{sidebar, replayed}` |
+| `GET person/quick-replies` (2.34) | `{quickReplies}` |
+| `POST person/quick-replies` `{title, body}` (2.34, `chat:write`) | `201 {quickReply, replayed}` |
+| `PATCH` / `DELETE person/quick-replies/{id}` (2.34, `chat:write`) | `{quickReply, replayed}` / `{deleted, replayed}` |
+| `POST conversations/close-read` (2.34, `chat:write`) | `{closed, replayed}` |
+| `POST conversations/{uuid}/typing` (2.34, `chat:write`, no key) | `{ok, sent}` |
+| `POST conversations/{uuid}/buzz` (2.34, `chat:write`) | `201 {message, replayed}` |
 
 How the routes behave:
 
@@ -431,6 +446,8 @@ These budgets come on top of the person's own budgets, which are shared with the
 | the person's searches of people (2.28 `GET contacts`; instead of the read budget) | 60/min | `client_api.limits.contacts_per_person_per_minute` |
 | the person's message searches (2.31 `GET search/messages`; instead of the read budget, **shared with the web search page and its JSON endpoint**) | 30/min | `limits.searches_per_minute` |
 | per token, the desktop heartbeat (2.11; instead of the read budget) | 5/min | `client_api.limits.presence_per_token_per_minute` |
+| the person's typing pings (2.34; instead of the action and write budgets, **shared with the dock**; over it the ping is dropped, not refused) | 30/min | `limits.typing_per_minute` |
+| the person's buzzes (2.34; on top of the action budget, shared with the dock): one per conversation per interval, and per minute | 15 s, 10/min | `limits.buzz_interval_seconds`, `limits.buzz_per_minute` |
 
 When a budget is spent, the API answers `429 rate_limited` with `Retry-After`. Limiters live in the framework's
 rate-limiter cache pool. Share it across workers (for example in Redis).
@@ -453,12 +470,12 @@ Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every
 |---|---|
 | 400 | `invalid_context`, `context_required`, `invalid_cursor`, `invalid_limit`, `invalid_json`; 2.5 writes: `idempotency_key_required`, `idempotency_key_invalid`; 2.32: `invalid_url` |
 | 401 | `invalid_token` (with `WWW-Authenticate`) |
-| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden`; 2.32: `history_forbidden`, `pin_forbidden`; 2.33: `forward_forbidden` (with `target`, and `reason` when the host's veto gave one) |
+| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden`; 2.32: `history_forbidden`, `pin_forbidden`; 2.33: `forward_forbidden` (with `target`, and `reason` when the host's veto gave one); 2.34: `read_only` (buzz) |
 | 404 | `not_found` (2.5: also every write route while `client_api.writes` is off) |
 | 405 | a method the route does not take (for example `POST …/reactions/{emoji}`) |
 | 409 | `unavailable` / `conflict` with `code` `CONFLICT_001` / `CONFLICT_002` (lock conflicts, see [CONCURRENCY.md](CONCURRENCY.md)); a write answered `409` wrote nothing: retry with the same key |
-| 422 | `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins`; 2.33: `invalid_targets`, `invalid_comment`, `has_attachments` |
-| 429 | `rate_limited` (with `Retry-After`) |
+| 422 | `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins`; 2.33: `invalid_targets`, `invalid_comment`, `has_attachments`; 2.34: `invalid_status`, `invalid_auto_reply`, `invalid_setting`, `invalid_sidebar_state`, `invalid_quick_reply`, `too_many_quick_replies`, `buzz_direct_only` |
+| 429 | `rate_limited` (with `Retry-After`); 2.34: `buzz_too_soon` |
 
 Every refusal from the second step onwards, 404s included (reason `not_found`, audit ZBW-I2), dispatches `Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent` for the host's
 audit log. The event carries the `reason` (the code; `account_inactive` for a disabled or anonymised account, answered 401;
@@ -1252,6 +1269,168 @@ answer (it arrives with the conversation's messages).
 Writes dispatch one `ChatClientApiWriteEvent` `forward` per copy (the target conversation and the copy's uuid; after a
 run and after a replay). The dock's own `ChatMessageForwardingEvent` (before) and `ChatMessageForwardedEvent` (after the
 commit, not on a replay), realtime and Web Push follow unchanged.
+
+## The person (2.34)
+
+What the web dock lets a person change about themselves: their status, the automatic reply, quick replies, chat
+settings, the sidebar state; plus typing, "Close all read" and buzz. Every route acts on **the token's person only**:
+no route takes a person id, and nothing reads or writes another person's settings. Each one calls the dock's own entity
+rules (`ChatUserSettings`, `ChatQuickReply`) with the dock's lengths, counts and allowed values, and the dock's realtime
+signals follow unchanged (the person's other tabs and devices apply the change).
+
+| `me.features` | `true` when |
+|---|---|
+| `person` | always (`GET person`) |
+| `status`, `autoReply`, `settings` | `client_api.writes` on and the token holds `chat:write` (`PUT person/status`, `PUT person/auto-reply`, `PATCH person/settings`) |
+| `quickReplies` | ChatKit's quick replies are in use (`GET person/quick-replies`) |
+| `quickReplyWrite` | `quickReplies`, writes on and `chat:write` (`POST`, `PATCH`, `DELETE person/quick-replies…`) |
+| `sidebarState` | `web_ui.sidebar.state_storage: person`, writes on and `chat:write` (`PATCH person/sidebar`) |
+| `closeRead` | writes on and `chat:write` (`POST conversations/close-read`) |
+| `typing` | writes on and `chat:write` (`POST conversations/{uuid}/typing`) |
+| `buzz` | writes on and `chat:write` (`POST conversations/{uuid}/buzz`; who may buzz where: the dock's rule below) |
+
+`me.limits` (always): `statusTextMaxLength` (80), `statusEmojiMaxLength` (16), `autoReplyMaxLength` (500),
+`quickRepliesMax` (50), `quickReplyTitleMaxLength` (80), `quickReplyBodyMaxLength` (2000), `sidebarStateMaxKeys` (20),
+`typingPerMinute` (`limits.typing_per_minute`).
+
+**Writes.** Every write here needs `client_api.writes` (`404` otherwise) and `chat:write` (a token without it:
+`403 insufficient_scope`, with `WWW-Authenticate`), spends the person's action
+budget (shared with the dock) and the token's write budget, and takes an `Idempotency-Key` — except typing, which is
+ephemeral (see below). The key is scoped to the token, the request's context and the route. A retry with the same key
+and body writes nothing and answers the state **now** with `replayed: true` (a quick reply created by the first request:
+that quick reply), so a retry after a lost answer never undoes a later change made on another device. `422
+idempotency_mismatch` for a key reused with another body. Bodies are JSON objects of at most 32 KB (`400 invalid_json`
+otherwise); any field the route does not know is `422 unsupported_field`. Each write dispatches
+`ChatClientApiWriteEvent` (after a run and after a replay) with the action named below; the person's own state has no
+conversation, so its `conversationUuid` is `""`.
+
+**Global or per context.** The dock keeps one row of settings per person, not one per tenant: status, automatic reply,
+chat settings, quick replies and the sidebar state are **the same in every context** (one person, one status), and a
+change through the client API in one context is a change everywhere, as on the web. Only the routes that touch
+conversations follow the request's context: "Close all read", typing and buzz act only on conversations visible in it.
+A context-bound token is therefore **not a tenant boundary for the person-wide state** (status, automatic reply,
+settings, quick replies, sidebar keys): a token bound to one context reads and changes the same state the person has
+everywhere, exactly as the web dock does.
+
+### `GET person`
+
+```json
+{
+  "status": {"status": "busy", "text": "In a meeting", "emoji": "📅", "expiresAt": "2026-12-22T11:00:00+00:00"},
+  "autoReply": {"enabled": false, "text": "", "when": "status", "from": null, "until": null, "mentions": false},
+  "settings": {"sound": "pop", "sounds": {"message": "pop", "mention": "chime", "buzz": "buzz", "support": "ding"},
+    "volume": 80, "backgroundOnly": false, "buzz": true, "buzzOpenWindow": true, "openOnMessage": false,
+    "sendKey": "enter", "pushPreview": true, "presence": true, "push": false, "emailDigest": true, "shareReadTimes": true},
+  "sidebar": {"collapsed": {"recent": true}, "mode": "recent"},
+  "options": {"statuses": ["available", "busy", "away", "dnd", "invisible"], "clearAfter": ["never", "30m", "1h", "2h", "4h", "today", "week"],
+    "autoReplyWhen": ["status", "range"], "sounds": ["none", "pop", "…"], "sendKeys": ["enter", "ctrl_enter"],
+    "settingKeys": ["soundMessage", "…"], "sidebarModes": ["recent", "unread"]}
+}
+```
+
+The caller's own state, as their dock shows it (a status that expired reads `available`, without text). `sidebar` is
+`null` unless `web_ui.sidebar.state_storage: person`. `chat:read`, the read budget.
+
+### `PUT person/status` `{status, text?, emoji?, clearAfter?}`
+
+The dock's status menu: `status` one of `options.statuses` (`dnd`: no sounds, buzz or push; `invisible`: offline to
+everyone), `text` at most 80 characters, `emoji` at most 16 characters without letters, digits or spaces, `clearAfter`
+one of `options.clearAfter` (`never` by default). Blank text or emoji clears it; a control character drops it, as the
+dock. Answers `{status, replayed}`. `422 invalid_status` for anything else. Who sees it is the web's rule, unchanged:
+the person's direct contacts get the change live (an `invisible` person is offline to them, without text); someone who
+hides their own presence sees nobody's (reciprocal). The status is one per person (see above). Event `status`.
+
+### `PUT person/auto-reply` `{enabled, text, when, from?, until?, mentions}`
+
+The dock's automatic reply: `enabled` and `mentions` booleans, `text` Markdown of at most 500 characters (required when
+`enabled`), `when` `status` (while away, busy or in do not disturb) or `range` (between `from` and `until`, ISO 8601,
+`until` after `from`). Answers `{autoReply, replayed}`. `422 invalid_auto_reply` for anything else (the client API also
+refuses a field of the wrong type and a date it cannot read, which the dock reads as empty); `422 card_not_allowed` for a
+typed card in the text (as the dock since 2.16). Event `auto_reply`.
+
+### `PATCH person/settings` `{<key>: <value>, …}`
+
+One or more of the dock's chat settings (`options.settingKeys`): `soundMessage`, `soundMention`, `soundBuzz`,
+`soundSupport` (one of `options.sounds`), `volume` (integer 0–100), `sendKey` (one of `options.sendKeys`), and the
+booleans `soundBackgroundOnly`, `buzzEnabled`, `buzzOpenWindow`, `openOnMessage`, `pushPreview`, `presenceVisible`,
+`emailDigest`, `shareReadTimes`. The dock changes one key per call; the client API takes several, **all or nothing**:
+every key is checked before any is stored (`422 invalid_setting` names nothing and stores nothing). `push` is read-only
+here (it needs the browser's subscription). Answers `{settings, replayed}`, every setting after the change. As on the
+web, `presenceVisible: false` hides the person's online dot and, reciprocally, everyone else's from them;
+`shareReadTimes: false` deletes their stored read times in the same unit of work. Event `settings`.
+
+### `PATCH person/sidebar` `{collapsed?, mode?}`
+
+The dock's sidebar state (`web_ui.sidebar.state_storage: person`; `404` otherwise): `collapsed` maps the key of a
+section the person may fold now (the bundle's `recent` / `conversations` and the host's collapsible sections) to `true`
+(folded) or `false` (open), at most 20 keys; `mode` is the list order, `recent` or `unread`. The keys sent are merged into
+the stored state (two devices keep each other's keys), as the dock. Answers `{sidebar: {collapsed, mode}, replayed}`.
+`422 invalid_sidebar_state` for an unknown key, a non-boolean, too many keys or another mode. The sections themselves
+(their items and host actions) are not part of this release. The order of the keys in `collapsed` is not part of the
+contract (the stored JSON may come back in another order). Event `sidebar`.
+
+### Quick replies
+
+- `GET person/quick-replies`: `{"quickReplies": [{"id": 12, "title": "Thanks", "body": "Thank you!"}]}`, by title, at
+  most 50. `chat:read`, the read budget. `404` without quick replies.
+- `POST person/quick-replies` `{title, body}`: `201 {quickReply, replayed}` (`200` for a replay). Title 1–80 and text
+  1–2000 characters, trimmed (`422 invalid_quick_reply`); at most 50 per person (`422 too_many_quick_replies`). Event
+  `quick_reply_add`.
+- `PATCH person/quick-replies/{id}` `{title, body}`: `{quickReply, replayed}`. Event `quick_reply_edit`.
+- `DELETE person/quick-replies/{id}`: `{deleted: true, replayed}`. Event `quick_reply_remove`.
+- Another person's id, or an unknown one, is the audited `404 not_found`. A replay of an add whose quick reply was
+  removed since answers `quickReply: null`; a replay of an edit (same key and body) after the quick reply was deleted
+  answers `404 not_found`.
+- **Races.** Every client API write runs under a row lock on the person's settings row (`locked()`; the row is written
+  with the defaults the first time, in its own short unit before the locked one, and a first write that loses that
+  insert to another request uses that request's row): two adds through the client API at once are counted one after
+  the other, so the cap holds between client API writers; the same key twice adds one quick reply; an edit and a delete
+  of one quick reply never lose each other (an edit after the delete answers `404`). The dock's own quick reply form
+  does not take that lock.
+
+### `POST conversations/close-read`
+
+The dock's "Close all read": closes, in the caller's own list only, every conversation **visible in the request's
+context** that has no unread message, is not closed yet and is not a channel nobody wrote in (the dock's rule since
+2.18.1). The candidates are the caller's 50 most recent conversations (500 scanned, then narrowed, in a context), as
+the dock. Nothing is deleted; the others keep the conversations. Answers `{closed: <count>, replayed}` (a replay: the
+first request's count). Conversations are closed under their row locks, by id. Event `close_read`, one per request
+(`conversationUuid` `""`).
+
+### `POST conversations/{uuid}/typing`
+
+"Is typing", ephemeral and never stored: **no `Idempotency-Key`** (a lost ping needs no retry, and a repeated one only
+shows the indicator a little longer). No body. Answers `{ok: true, sent: true|false}`.
+
+- **Budget.** The person's typing budget, **shared with the dock** (`limits.typing_per_minute`, 30 per minute by
+  default, the same key): every client and tab of the person together. Over it the ping is dropped and the answer is
+  `200 {ok: true, sent: false}`, as the dock (no `429`; the per-IP and per-token budgets still answer `429`). Typing does
+  not spend the person's action budget nor the token's write budget, so typing never starves a send.
+- **Who gets it.** The conversation must be visible to the caller in the request's context (the audited `404`
+  otherwise, checked only for a ping within the budget, as the dock). Where the caller may read but not write
+  (`ChatVoter::SEND`, e.g. a channel's write policy) the ping is dropped: `200 {ok: true, sent: false}`, with no audited
+  denial. A token without `chat:write`: `403 insufficient_scope`. The signal goes to the people who may read that
+  conversation, never elsewhere: in `realtime_events: ids` it carries the conversation and the person only; with `full`
+  events it also carries the person's display name (`userName`), as the dock's.
+- No write event (nothing is written).
+
+### `POST conversations/{uuid}/buzz`
+
+The dock's buzz: a nudge stored as a `buzz` line in a **direct** conversation. The conversation must be visible in the
+request's context (`404` otherwise), the caller must be allowed to write there (`403 read_only`), it must be direct
+(`422 buzz_direct_only`), and the dock's buzz budgets apply, shared with the dock: one per conversation every
+`limits.buzz_interval_seconds` and `limits.buzz_per_minute` in all (`429 buzz_too_soon`). Answers `201 {message,
+replayed}` (`200` for a replay; a replay spends no buzz budget). What the other person's devices do (open, shake, sound)
+follows their own settings, as on the web. Event `buzz` (the conversation and the line's uuid).
+
+### Concurrency
+
+Status, automatic reply, settings and sidebar writes read the person's settings row with a write lock in their unit of
+work (`ChatUserSettingsRepository::locked()` and `mergeSidebarState()`). A person without a row yet gets one with the
+defaults first, in its own short unit **before** the locked one; when another request wrote it first, that row is used.
+The locked unit itself only ever locks an existing row (a locking read of a missing key followed by an insert deadlocks
+two first writes on MySQL/MariaDB). So two devices changing different settings at once never lose either change. Quick replies lock the same row (above).
+Every key is claimed as the first statement of the write's unit. See [CONCURRENCY.md](CONCURRENCY.md).
 
 ## Implementing the ports (Beacon)
 

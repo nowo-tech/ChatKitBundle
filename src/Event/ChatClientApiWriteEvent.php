@@ -52,10 +52,27 @@ final class ChatClientApiWriteEvent extends Event
     public const string FORWARD = 'forward';
 
     /**
+     * 2.34 (the person): the person's own state changed — status, automatic reply, chat settings, sidebar state, a
+     * quick reply added, changed or removed, "Close all read". No conversation: `conversationUuid` is `""` and
+     * `messageUuid` is null (never the text, the quick reply or a setting's value).
+     */
+    public const string STATUS             = 'status';
+    public const string AUTO_REPLY         = 'auto_reply';
+    public const string SETTINGS           = 'settings';
+    public const string SIDEBAR            = 'sidebar';
+    public const string QUICK_REPLY_ADD    = 'quick_reply_add';
+    public const string QUICK_REPLY_EDIT   = 'quick_reply_edit';
+    public const string QUICK_REPLY_REMOVE = 'quick_reply_remove';
+    public const string CLOSE_READ         = 'close_read';
+
+    /** 2.34: a buzz (the direct conversation and the buzz line). */
+    public const string BUZZ = 'buzz';
+
+    /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)
      * @param string $userPublicId The public id of the token's person
-     * @param string $conversationUuid The conversation written to
+     * @param string $conversationUuid The conversation written to (2.34: `""` for the person's own state)
      * @param string|null $messageUuid The message created or changed (for reactions: the message reacted to)
      * @param bool $replayed True when an earlier request with the same Idempotency-Key wrote it (nothing written now)
      * @param string|null $contextKey The request's context; null when the host has no tenants

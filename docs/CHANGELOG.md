@@ -397,6 +397,41 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **The person through the client API (spec 019).** What the dock lets a person change about themselves, for the
+  token's person only and with the dock's rules, lengths and realtime signals: `GET person` (status, automatic reply,
+  settings, sidebar state, allowed values), `PUT person/status`, `PUT person/auto-reply`, `PATCH person/settings` (several
+  keys at once, all or nothing), `PATCH person/sidebar` (`state_storage: person`), quick replies (`GET`, `POST`, `PATCH`,
+  `DELETE person/quick-replies…`), `POST conversations/close-read` (in the request's context), `POST
+  conversations/{uuid}/typing` (no `Idempotency-Key`; the dock's typing budget, shared, over it the ping is dropped with
+  `sent: false`; neither the action nor the write budget) and `POST conversations/{uuid}/buzz` (the dock's rules and
+  budgets). Every other write needs `chat:write`, `client_api.writes` and an `Idempotency-Key` scoped to token, context
+  and route. New `me.features` flags (`person`, `status`, `autoReply`, `settings`, `quickReplies`, `quickReplyWrite`,
+  `sidebarState`, `closeRead`, `typing`, `buzz`) and `me.limits` values; new `ChatClientApiWriteEvent` actions
+  (`status`, `auto_reply`, `settings`, `sidebar`, `quick_reply_add`, `quick_reply_edit`, `quick_reply_remove`,
+  `close_read`, `buzz`).
+- `ChatUserSettingsRepository::locked()`: a unit of work on the person's settings row read with a write lock (a first
+  row with the defaults is written before the unit); `mergeSidebarState()` takes an optional key claim and completion.
+  `ChatQuickReplyRepository::lockOwned()`, `insertInUnit()`, `removeInUnit()`. `ChatIdempotency::runRecorded()` (a key
+  that records strings instead of messages). `ChatService::buzzWith()` and `archiveWith()` (the key's claim and
+  completion in the unit).
+
+### Fixed
+
+- The sidebar state's first write for a person (`mergeSidebarState()`, used by the dock's sidebar route since 2.26)
+  could end in a database deadlock on MySQL and MariaDB when two first writes for the same person ran at once. The
+  person's row is now written with the defaults in its own short unit before the locked one, and the locked unit only
+  reads an existing row.
+
+### Tests
+
+- Functional: every person route, refusals (scopes, writes off, keys, bodies, the dock's values, another person's quick
+  replies, out-of-context conversations), replays, realtime recipients, the typing budget (shared with the dock, not
+  spending the write budgets), buzz budgets, typing on a read-only conversation, `403 insufficient_scope` for a
+  `chat:read`-only token. Integration: `locked()` first-write race and refusals, `runRecorded()`.
+  Database races: a double add under one key, the quick reply cap under two devices, settings from two devices.
+
 ## [2.33.0] - 2026-12-22
 
 ### Added
