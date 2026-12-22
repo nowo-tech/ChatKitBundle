@@ -264,14 +264,7 @@ final class ChatSearchController extends AbstractController
     private function queryFrom(Request $request, string $text, bool $all = false): ChatMessageSearchQuery
     {
         $string = static fn (string $key): ?string => is_string($value = $request->query->get($key)) ? $value : null;
-        $date   = static function (?string $value): ?DateTimeImmutable {
-            if ($value === null || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
-                return null;
-            }
-            $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
-
-            return $date === false ? null : $date;
-        };
+        $date   = static fn (?string $value): ?DateTimeImmutable => ChatMessageSearchQuery::day($value);
         $before = $date($string('before'));
 
         return $this->search->query(

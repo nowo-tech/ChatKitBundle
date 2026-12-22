@@ -11,6 +11,7 @@ use function array_map;
 use function count;
 use function is_string;
 use function mb_strlen;
+use function preg_match;
 use function preg_replace;
 use function trim;
 
@@ -60,6 +61,24 @@ final readonly class ChatMessageSearchQuery
         public ?array $conversationUuids = null,
     ) {
         $this->words = ChatSearchText::words($text);
+    }
+
+    /**
+     * 2.31: a date filter value (`Y-m-d`, the start of that day); null for anything else (the web search and the client
+     * API ignore such a value).
+     *
+     * @param string|null $value The raw value
+     *
+     * @return DateTimeImmutable|null The day
+     */
+    public static function day(?string $value): ?DateTimeImmutable
+    {
+        if ($value === null || preg_match('/^\d{4}-\d{2}-\d{2}$/D', $value) !== 1) {
+            return null;
+        }
+        $date = DateTimeImmutable::createFromFormat('!Y-m-d', $value);
+
+        return $date === false ? null : $date;
     }
 
     /**

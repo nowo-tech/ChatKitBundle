@@ -50,6 +50,7 @@ use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatParticipantRepository;
 use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
+use Nowo\ChatKitBundle\Search\ChatMessageSearch;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
 use Nowo\ChatKitBundle\Service\ChatChannelConversations;
@@ -96,6 +97,8 @@ use function is_string;
 use function json_decode;
 use function max;
 use function mb_check_encoding;
+use function mb_scrub;
+use function mb_strlen;
 use function mb_strtolower;
 use function mb_substr;
 use function min;
@@ -140,6 +143,9 @@ final readonly class ChatClientApiController
 
     /** Values of `mentionAll`. */
     public const array MENTION_ALL = ['channel', 'here'];
+
+    /** 2.31: longest `q` of the conversation list (characters). */
+    public const int LIST_SEARCH_MAX = 100;
 
     /** Conversations the first page reads to count `unreadTotal` (the most recent ones). */
     public const int UNREAD_SCAN = 200;
@@ -219,6 +225,7 @@ final readonly class ChatClientApiController
      * @param ChatMessageActions|null $menu 2.30: mark unread from a message (`message_menu.mark_unread`); null: 404
      * @param ChatClientCards|null $clientCards 2.30: card actions (`me.features.cardActions`); null: none, and no card
      *                                          lists a `post` / `select` action
+     * @param ChatMessageSearch|null $search 2.31: `me.features.search` (`GET search/messages` answers while search is on)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -269,6 +276,7 @@ final readonly class ChatClientApiController
         private ?ChatClientPeople $people = null,
         private ?ChatMessageActions $menu = null,
         private ?ChatClientCards $clientCards = null,
+        private ?ChatMessageSearch $search = null,
     ) {
     }
 
@@ -313,7 +321,10 @@ final readonly class ChatClientApiController
                 'reactions'   => $writes,
                 'editOwn'     => $writes,
                 'deleteOwn'   => $writes,
-                'search'      => false,
+                // 2.31: GET search/messages (the web's message search in the request's context; `search.enabled`).
+                'search' => $this->search?->enabled() === true,
+                // 2.31: GET conversations?q= narrows the list as the dock's search box does (title or subtitle).
+                'conversationSearch' => true,
                 // 2.7 (spec 259): uploads (chat:write), files in messages and signed downloads.
                 'attachments' => $this->attachments instanceof ChatAttachments,
                 // 2.15.2: a thread reply's `attachments` are accepted (attachments on and `threadReply` true; 2.14.0 ignored them).
@@ -392,7 +403,10 @@ final readonly class ChatClientApiController
      * the scanned rows were not visible). The first page (no cursor) also answers `unreadTotal`, muted conversations
      * excluded, counted over the {@see self::UNREAD_SCAN} most recent conversations; later pages answer null.
      *
-     * @param Request $request The request (query `archived`, `cursor`, `limit`)
+     * 2.31: `q` keeps only the rows whose title or subtitle holds the text (case-insensitive), the dock's search box rule;
+     * the pages, the cursor and `unreadTotal` are those of the list without it.
+     *
+     * @param Request $request The request (query `archived`, `cursor`, `limit`, `q`)
      *
      * @return JsonResponse `{conversations, nextCursor, unreadTotal, unreadTotalCapped}`
      */
@@ -404,6 +418,7 @@ final readonly class ChatClientApiController
         // 2.18: `closed=1` is the client name of `archived=1` (the caller's closed conversations).
         $archived = $request->query->getBoolean('archived') || $request->query->getBoolean('closed');
         $limit    = $this->limit($request, self::CONVERSATIONS_PAGE, self::CONVERSATIONS_PAGE_MAX);
+        $search   = $this->listSearch($request);
         $cursor   = $request->query->get('cursor');
         $position = null;
         if ($cursor !== null) {
@@ -443,8 +458,14 @@ final readonly class ChatClientApiController
             static fn (ChatConversation $conversation): bool => isset($pageIds[(int) $conversation->getId()]) && isset($closed[(int) $conversation->getId()]) === $archived,
         ));
 
+        $listed = $this->presentList($call, $rows, $unread, $muted, $archived);
+        if ($search !== null) {
+            // 2.31: the dock's search box: the title or the subtitle the person sees holds the text.
+            $listed = array_values(array_filter($listed, static fn (array $row): bool => str_contains(mb_strtolower((string) $row['title']), $search) || str_contains(mb_strtolower((string) $row['subtitle']), $search)));
+        }
+
         return $this->json([
-            'conversations' => $this->presentList($call, $rows, $unread, $muted, $archived),
+            'conversations' => $listed,
             'nextCursor'    => $nextCursor,
             // A muted conversation keeps its own unread count but leaves the total (as the web UI).
             'unreadTotal' => $position === null ? array_sum(array_diff_key($unread, $muted)) : null,
@@ -1849,6 +1870,22 @@ final readonly class ChatClientApiController
         }
 
         return [$closed, $muted];
+    }
+
+    /**
+     * 2.31: the `q` of the conversation list, trimmed and in lower case; null without one. Longer than
+     * {@see self::LIST_SEARCH_MAX} characters: 400 `query_too_long`.
+     */
+    private function listSearch(Request $request): ?string
+    {
+        $value = $request->query->all()['q'] ?? null;
+        $text  = is_string($value) ? trim(mb_scrub($value, 'UTF-8')) : '';
+        if ($text === '') {
+            return null;
+        }
+        $this->deny(mb_strlen($text) > self::LIST_SEARCH_MAX, 'query_too_long', Response::HTTP_BAD_REQUEST);
+
+        return mb_strtolower($text);
     }
 
     private function limit(Request $request, int $default, int $max): int

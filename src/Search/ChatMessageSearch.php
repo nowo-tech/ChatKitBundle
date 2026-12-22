@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Search;
 
+use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\Query\QueryBuilder;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
 use Nowo\ChatKitBundle\Controller\ChatApiController;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -150,11 +152,7 @@ final readonly class ChatMessageSearch
      */
     public function search(ChatUserInterface $viewer, ChatMessageSearchQuery $query, ?int $limit = null): ChatMessageSearchPage
     {
-        $limit = max(1, min(self::MAX_PAGE_SIZE, $limit ?? $this->runtimeSettings?->current()->limit(ChatKitSettings::SEARCH_PAGE_SIZE) ?? $this->pageSize));
         if (!$this->enabled || $query->words === [] || !$this->access->isReachable($viewer)) {
-            return ChatMessageSearchPage::empty();
-        }
-        if ($query->conversation !== null && preg_match('/^' . ChatApiController::UUID . '$/D', $query->conversation) !== 1) {
             return ChatMessageSearchPage::empty();
         }
         $scope  = $this->scope($viewer);
@@ -165,19 +163,59 @@ final readonly class ChatMessageSearch
                 return ChatMessageSearchPage::empty();
             }
         }
+
+        return $this->run($viewer, $scope, $query, $cursor, $limit, null)->page;
+    }
+
+    /**
+     * 2.31 (client API, CK-CLIENT-SEARCH): search() for a client API call — the same scope, SQL, per-row checks, text
+     * check, rounds and hits — narrowed by `$inScope` (the client API's rule: ChatVoter::VIEW for the token's person,
+     * then the host's context policy) and paged by message id instead of uuid. A row `$inScope` refuses is skipped like
+     * any row a per-row check drops: it never becomes a hit, so the page is a subset of what search() answers the same
+     * person. `$query->cursor` is ignored; `$beforeId` is the previous page's {@see ChatMessageSearchRun::$nextId}.
+     *
+     * @param ChatUserInterface $viewer The token's person
+     * @param ChatMessageSearchQuery $query Text and filters (its uuid cursor is not read)
+     * @param Closure(ChatConversation): bool $inScope Whether a conversation the viewer may read is in the call's scope
+     * @param int|null $beforeId Only messages with a smaller id (keyset), or null for the first page
+     * @param int|null $limit Rows of the page (null: `search.page_size`; at most {@see self::MAX_PAGE_SIZE})
+     *
+     * @return ChatMessageSearchRun The page and the id the next page starts before
+     */
+    public function searchWithin(ChatUserInterface $viewer, ChatMessageSearchQuery $query, Closure $inScope, ?int $beforeId = null, ?int $limit = null): ChatMessageSearchRun
+    {
+        if (!$this->enabled || $query->words === [] || !$this->access->isReachable($viewer)) {
+            return new ChatMessageSearchRun(ChatMessageSearchPage::empty(), null);
+        }
+
+        return $this->run($viewer, $this->scope($viewer), $query, $beforeId, $limit, $inScope);
+    }
+
+    /**
+     * The checks of the filters, then the rounds ({@see self::collect()}).
+     *
+     * @param Closure(ChatConversation): bool|null $inScope 2.31: the client API's narrowing (null: none)
+     */
+    private function run(ChatUserInterface $viewer, ChatSearchScope $scope, ChatMessageSearchQuery $query, ?int $cursor, ?int $limit, ?Closure $inScope): ChatMessageSearchRun
+    {
+        $limit = max(1, min(self::MAX_PAGE_SIZE, $limit ?? $this->runtimeSettings?->current()->limit(ChatKitSettings::SEARCH_PAGE_SIZE) ?? $this->pageSize));
+        $none  = new ChatMessageSearchRun(ChatMessageSearchPage::empty(), null);
+        if ($query->conversation !== null && preg_match('/^' . ChatApiController::UUID . '$/D', $query->conversation) !== 1) {
+            return $none;
+        }
         $author = null;
         if ($query->author !== null) {
             $author = $this->author($viewer, $query->author);
             if ($author === null) {
-                return ChatMessageSearchPage::empty();
+                return $none;
             }
         }
         $cutoff = $this->cutoff();
         if (!$cutoff instanceof DateTimeImmutable) {
-            return ChatMessageSearchPage::empty();
+            return $none;
         }
 
-        return $this->collect($viewer, $scope, $query, $author, $cutoff, $cursor, $limit);
+        return $this->collect($viewer, $scope, $query, $author, $cutoff, $cursor, $limit, $inScope);
     }
 
     /**
@@ -190,13 +228,16 @@ final readonly class ChatMessageSearch
      * at {@see self::MAX_ROUNDS} (five reads of candidates the per-row checks dropped) go on from the last readable row
      * read.
      */
-    private function collect(ChatUserInterface $viewer, ChatSearchScope $scope, ChatMessageSearchQuery $query, int|string|null $author, DateTimeImmutable $cutoff, ?int $cursor, int $limit): ChatMessageSearchPage
+    private function collect(ChatUserInterface $viewer, ChatSearchScope $scope, ChatMessageSearchQuery $query, int|string|null $author, DateTimeImmutable $cutoff, ?int $cursor, int $limit, ?Closure $inScope): ChatMessageSearchRun
     {
         $hits        = [];
         $lastScanned = null;
+        $lastId      = null;
         $agent       = $this->access->isSupportAgent($viewer);
         /** @var array<string, string> $titles */
         $titles = [];
+        /** @var array<int, bool> $inScopeOf 2.31: the narrowing's answer per conversation id, for this call only */
+        $inScopeOf = [];
         for ($round = 0; $round < self::MAX_ROUNDS; ++$round) {
             $ids  = $this->sql->candidateIds($scope, $query, $author, $cutoff, $cursor, $limit);
             $rows = $this->load($ids);
@@ -211,22 +252,27 @@ final readonly class ChatMessageSearch
                     continue; // @codeCoverageIgnore
                 }
                 $lastScanned = $message->getUuid();
-                $text        = $this->references->plainText($this->markdown, $message->getBody(), $viewer, self::PLAIN_LENGTH, null, $message->getConversation(), botKey: $message->getBotKey());
+                $lastId      = $cursor;
+                // 2.31: the client API's narrowing (its context), asked once per conversation of this call.
+                if ($inScope instanceof Closure && !($inScopeOf[(int) $conversation->getId()] ??= $inScope($conversation))) {
+                    continue;
+                }
+                $text = $this->references->plainText($this->markdown, $message->getBody(), $viewer, self::PLAIN_LENGTH, null, $message->getConversation(), botKey: $message->getBotKey());
                 if (!ChatSearchText::containsAll($query->words, $text)) {
                     continue;
                 }
                 $hits[] = $this->hit($message, $viewer, $text, $query->words, $agent, $titles);
                 if (count($hits) === $limit) {
-                    return new ChatMessageSearchPage($hits, $hits[$limit - 1]->messageUuid);
+                    return new ChatMessageSearchRun(new ChatMessageSearchPage($hits, $hits[$limit - 1]->messageUuid), $cursor);
                 }
             }
             if (count($ids) < $limit) {
-                return new ChatMessageSearchPage($hits, null);
+                return new ChatMessageSearchRun(new ChatMessageSearchPage($hits, null), null);
             }
         }
 
         // The reads stopped before the end: the next page goes on from the last row read, even when this one shows nothing.
-        return new ChatMessageSearchPage($hits, $lastScanned);
+        return new ChatMessageSearchRun(new ChatMessageSearchPage($hits, $lastScanned), $lastId);
     }
 
     /**
