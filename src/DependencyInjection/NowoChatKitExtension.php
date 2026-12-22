@@ -664,11 +664,12 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      *
      * 2.30: `client_api.card_actions` opens the card action routes, exposed as `nowo_chat_kit.client_api.card_actions`.
      *
-     * 2.35: `client_api.host_entries` opens the host entries route, exposed as `nowo_chat_kit.client_api.host_entries`.
+     * 2.35: `client_api.host_entries` opens the host entries route, exposed as `nowo_chat_kit.client_api.host_entries`;
+     * `client_api.link_previews` opens the link previews route, exposed as `nowo_chat_kit.client_api.link_previews`.
      *
      * 2.24: the host's web context resolver (`client_api.web_context_resolver`) and the context policy go on ChatWebContext.
      *
-     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, host_entries: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
+     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, host_entries: bool, link_previews: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
      * @param string $realtimeEvents The profile's `realtime_events`
      *
      * @throws InvalidConfigurationException When a context policy is configured with `realtime_events: full`
@@ -699,6 +700,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setParameter(Configuration::ALIAS . '.client_api.card_actions', $clientApi['principal_resolver'] !== null && $clientApi['card_actions']);
         // 2.35: the host's composer actions and menu entries through the client API, off until the host has checked its providers.
         $container->setParameter(Configuration::ALIAS . '.client_api.host_entries', $clientApi['principal_resolver'] !== null && $clientApi['host_entries']);
+        $container->setParameter(Configuration::ALIAS . '.client_api.link_previews', $clientApi['principal_resolver'] !== null && $clientApi['link_previews']);
     }
 
     /**

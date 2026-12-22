@@ -70,7 +70,7 @@ final class ChatClientApiLinksTest extends DatabaseTestCase
     protected function chatKitConfig(): array
     {
         return self::clientApiConfig([
-            'client_api' => ['writes' => true, 'host_entries' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
+            'client_api' => ['writes' => true, 'host_entries' => true, 'link_previews' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
         ]);
     }
 
@@ -126,7 +126,7 @@ final class ChatClientApiLinksTest extends DatabaseTestCase
         self::assertSame([$link['uuid']], array_column($body['links'], 'uuid'));
         self::assertSame([true, 20, false], [$body['canManage'], $body['max'], $body['replayed']]);
         self::assertSame(['links'], $realtime->types(), 'open docks and clients reload the links bar');
-        self::assertInstanceOf(ChatLinkAddedEvent::class, $this->linkEvents[0] ?? null);
+        self::assertInstanceOf(ChatLinkAddedEvent::class, $this->linkEvent(0));
         self::assertSame([[ChatClientApiWriteEvent::PINNED_LINK_ADD, $this->dm->getUuid(), null, false]], $this->writeEvents());
 
         // The same key and body: a replay (200), nothing written, the link of the first request.
@@ -141,7 +141,7 @@ final class ChatClientApiLinksTest extends DatabaseTestCase
         $changed = self::decode($this->write('PATCH', $base . '/' . $link['uuid'], 'luis', 'e1', ['url' => 'https://example.com/board', 'title' => null]));
         self::assertSame([null, 'example.com', null, false], [$changed['link']['title'], $changed['link']['label'], $changed['link']['provider'], $changed['replayed']]);
         self::assertNotNull($changed['link']['updatedAt']);
-        $updated = $this->linkEvents[1] ?? null;
+        $updated = $this->linkEvent(1);
         self::assertInstanceOf(ChatLinkUpdatedEvent::class, $updated);
         self::assertSame([self::TEAMS, 'Daily stand-up'], [$updated->previousUrl, $updated->previousTitle]);
         // The same values under a new key: nothing changes, no dock event; the key is still recorded.
@@ -152,7 +152,7 @@ final class ChatClientApiLinksTest extends DatabaseTestCase
         // Removal, its replay, and a removal of a link that is gone.
         $removed = self::decode($this->write('DELETE', $base . '/' . $link['uuid'], 'ana', 'd1', null));
         self::assertSame(['links' => [], 'canManage' => true, 'max' => 20, 'replayed' => false], $removed);
-        self::assertInstanceOf(ChatLinkRemovedEvent::class, $this->linkEvents[2] ?? null);
+        self::assertInstanceOf(ChatLinkRemovedEvent::class, $this->linkEvent(2));
         self::assertSame(['links' => [], 'canManage' => true, 'max' => 20, 'replayed' => true], self::decode($this->write('DELETE', $base . '/' . $link['uuid'], 'ana', 'd1', null)));
         $denied = count($this->denied);
         self::assertError($this->write('DELETE', $base . '/' . $link['uuid'], 'ana', 'd2', null), 404, 'not_found');
@@ -250,6 +250,14 @@ final class ChatClientApiLinksTest extends DatabaseTestCase
         $many = array_map(static fn (int $i): string => '/projects/acme/' . $i, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
         self::assertError($this->call('GET', self::API . '/link-previews?' . self::query('url', $many), 'ana'), 400, 'too_many_urls');
 
+        // 2.35: invalid UTF-8 never reaches the provider (nor a JSON key).
+        self::assertSame('{"previews":{}}', (string) $this->call('GET', self::API . '/link-previews?url=' . '/projects/acme/%FF', 'ana')->getContent());
+
+        // A provider that throws (one that needs the web session) answers no previews, not a 500.
+        $provider->fail = true;
+        self::assertSame('{"previews":{}}', (string) $this->call('GET', self::API . '/link-previews?url=' . rawurlencode('/projects/acme/7'), 'ana')->getContent());
+        $provider->fail = false;
+
         // The provider decides per viewer: a stranger sees nothing.
         $stranger = $this->user('Stranger Sam');
         $this->tokens()->grant('stranger', $stranger, self::RW, null, 'tok-stranger');
@@ -289,9 +297,17 @@ final class ChatClientApiLinksTest extends DatabaseTestCase
     {
         self::assertSame('/host/a?x=1&conversation=c', ChatClientLinksController::dialogPath('/host/a?x=1&conversation=old#frag', ['conversation' => 'c']));
         self::assertSame('/host/a?conversation=a%20b', ChatClientLinksController::dialogPath('/host/a', ['conversation' => 'a b']));
+        // The host's names are kept as written (no PHP renaming of `a.b`, no `flag=`), as the dock's URLSearchParams.
+        self::assertSame('/host/a?a.b=1&flag&x%20y=2&conversation=c', ChatClientLinksController::dialogPath('/host/a?a.b=1&conversation=x&flag&x%20y=2', ['conversation' => 'c']));
         foreach (['https://evil.test/x', '//evil.test/x', 'x/y', ''] as $bad) {
             self::assertNull(ChatClientLinksController::dialogPath($bad, ['conversation' => 'c']), $bad);
         }
+    }
+
+    /** The dock event at that position (none: null). */
+    private function linkEvent(int $index): ?object
+    {
+        return $this->linkEvents[$index] ?? null;
     }
 
     /**

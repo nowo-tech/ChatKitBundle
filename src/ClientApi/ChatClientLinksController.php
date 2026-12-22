@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Link\ChatLinks;
+use Nowo\ChatKitBundle\LinkPreview\ChatLinkPreviewUrls;
 use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
 use Nowo\ChatKitBundle\Model\ChatCardText;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
@@ -25,38 +26,40 @@ use Nowo\ChatKitBundle\Security\ChatVoter;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Psr\Clock\ClockInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\DependencyInjection\Attribute\Autowire;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\RateLimiter\RateLimit;
 use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 use Symfony\Component\Routing\Attribute\Route;
+use Throwable;
 
 use function array_filter;
 use function array_flip;
 use function array_intersect_key;
 use function array_is_list;
+use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function array_values;
 use function count;
 use function explode;
 use function hash;
-use function http_build_query;
+use function implode;
 use function in_array;
 use function is_array;
 use function is_string;
 use function json_decode;
 use function max;
-use function parse_str;
 use function parse_url;
-use function preg_match;
+use function rawurlencode;
 use function strlen;
 use function urldecode;
 
 use const JSON_THROW_ON_ERROR;
-use const PHP_QUERY_RFC3986;
 
 /**
  * 2.35 (client API v1, links and composer): what the web dock offers around links and the composer, under
@@ -67,8 +70,8 @@ use const PHP_QUERY_RFC3986;
  *   conversations/{uuid}/pinned-links/{linkUuid}` (`chat:write`, `Idempotency-Key`): the dock's ChatLinksController
  *   rules — the conversation visible in the request's context, ChatVoter::SEND and ChatAccess::canManageLinks() (403
  *   `links_forbidden`), ChatLinks' validation, limit, events and `links` signal;
- * - `GET link-previews?url=…` (`chat:read`): the host's ChatLinkPreviewProviderInterface for the token's person, the
- *   dock's URL rule and batch of 10 (no remote fetch: the provider resolves the host's own links);
+ * - `GET link-previews?url=…` (`chat:read`, `client_api.link_previews`): the host's ChatLinkPreviewProviderInterface for
+ *   the token's person, the shared URL rule (ChatLinkPreviewUrls) and batch of 10 (ChatKit fetches nothing);
  * - `GET conversations/{uuid}/host-entries` (`chat:read`, `client_api.host_entries`): the host's composer actions and
  *   message menu slots with the host page each one opens (`path`), asked with ChatComposerScope::$api true.
  *
@@ -85,10 +88,10 @@ final readonly class ChatClientLinksController
     public const array LINK_FIELDS = ['url', 'title'];
 
     /** Distinct URLs of one `GET link-previews` (the dock's batch). */
-    public const int PREVIEWS_MAX = 10;
+    public const int PREVIEWS_MAX = ChatLinkPreviewUrls::MAX_PER_REQUEST;
 
     /** Longest URL `GET link-previews` passes to the provider (bytes), as the dock. */
-    public const int PREVIEW_URL_MAX_LENGTH = 500;
+    public const int PREVIEW_URL_MAX_LENGTH = ChatLinkPreviewUrls::MAX_LENGTH;
 
     /** Query parameters `GET link-previews` reads at most before it refuses the request. */
     private const int PREVIEW_PARAMETERS_MAX = 50;
@@ -112,6 +115,8 @@ final readonly class ChatClientLinksController
      * @param RateLimiterFactoryInterface|null $slotsLimiter The dock's slots budget (the reference limiter, its own key)
      * @param bool $hostEntries `client_api.host_entries`
      * @param ClockInterface $clock The `Retry-After` seconds
+     * @param bool $linkPreviewsEnabled `client_api.link_previews`
+     * @param LoggerInterface|null $logger Where a failing link preview provider is reported
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -130,6 +135,8 @@ final readonly class ChatClientLinksController
         private ?RateLimiterFactoryInterface $slotsLimiter = null,
         private bool $hostEntries = false,
         private ClockInterface $clock = new Clock(),
+        private bool $linkPreviewsEnabled = false,
+        private ?LoggerInterface $logger = null,
     ) {
     }
 
@@ -142,10 +149,13 @@ final readonly class ChatClientLinksController
         return $this->hostEntries && $this->cards?->hasSlots() === true;
     }
 
-    /** Whether `GET link-previews` answers (`me.features.linkPreviews`): the host aliased a provider. */
+    /**
+     * Whether `GET link-previews` answers (`me.features.linkPreviews`): `client_api.link_previews` on and a provider
+     * aliased by the host.
+     */
     public function linkPreviewsOffered(): bool
     {
-        return !$this->linkPreviews instanceof NullLinkPreviewProvider;
+        return $this->linkPreviewsEnabled && !$this->linkPreviews instanceof NullLinkPreviewProvider;
     }
 
     /**
@@ -239,7 +249,7 @@ final readonly class ChatClientLinksController
         $scoped                     = self::scopedKey($call, $conversation, 'remove:' . $linkUuid, $key);
         $hash                       = ChatIdempotency::hash(['client:pinned-link:remove', $conversation->getUuid(), $linkUuid]);
         // A retry after the first removal committed replays; anything else must be a pinned link of this conversation now.
-        $link = $this->writing(static fn (): bool => $idempotency->hasRun($user, $scoped, $hash)) ? null : $this->pinnedLink($request, $call, $conversation, $linkUuid);
+        $link         = $this->writing(static fn (): bool => $idempotency->hasRun($user, $scoped, $hash)) ? null : $this->pinnedLink($request, $call, $conversation, $linkUuid);
         $links        = $this->links;
         [, $replayed] = $this->written($request, $call, fn (): array => $this->writing(static fn (): array => $idempotency->runRecorded($user, $scoped, $hash, static function (Closure $claim, Closure $complete) use ($links, $user, $link, $linkUuid): array {
             // Only reached without a recorded run, so the link was read above.
@@ -257,7 +267,9 @@ final readonly class ChatClientLinksController
      * The host's previews of up to 10 links for the token's person (the composer's links while writing, or any link the
      * client shows): `url` repeated (or `url[]`), each at most 500 bytes, `https?://` or root-relative, as the dock's
      * `GET link-previews`; other values are left out, more than 10 distinct values is 400 `too_many_urls`. Only the host's
-     * ChatLinkPreviewProviderInterface is asked (no remote fetch); keys it was not asked are dropped. 404 without one.
+     * ChatLinkPreviewProviderInterface is asked (ChatKit fetches nothing; what the provider does is the host's); keys it
+     * was not asked are dropped; a provider that throws answers no previews (logged). 404 unless
+     * `client_api.link_previews` is on and the host aliased a provider.
      *
      * @return JsonResponse `{previews: {url: {title, subtitle, badge}}}`
      */
@@ -272,7 +284,14 @@ final readonly class ChatClientLinksController
         if ($urls === []) {
             return $this->json(['previews' => (object) []]);
         }
-        $previews = array_intersect_key($this->linkPreviews->previews($call->principal->user, $urls), array_flip($urls));
+        try {
+            $previews = array_intersect_key($this->linkPreviews->previews($call->principal->user, $urls), array_flip($urls));
+        } catch (Throwable $exception) {
+            // A provider written for the web may need the web session (absent here). Class names only: a provider's
+            // message could hold ids or texts.
+            $this->logger?->error('Chat link preview provider {provider} failed on the client API ({exception}).', ['provider' => $this->linkPreviews::class, 'exception' => $exception::class]);
+            $previews = [];
+        }
 
         return $this->json(['previews' => (object) array_map(static fn (ChatLinkPreview $preview): array => $preview->toArray(), $previews)]);
     }
@@ -297,7 +316,7 @@ final readonly class ChatClientLinksController
         $user         = $call->principal->user;
         // The dock's budget of its slots route (audit ZCI-I3 / ZCI-v-I1: every provider is asked per request).
         $limit = $this->slotsLimiter?->create('nowo_chat_slots_' . $user->getChatPublicId())->consume();
-        if ($limit !== null && !$limit->isAccepted()) {
+        if ($limit instanceof RateLimit && !$limit->isAccepted()) {
             throw new ChatApiException('rate_limited', Response::HTTP_TOO_MANY_REQUESTS, headers: ['Retry-After' => (string) max(1, $limit->getRetryAfter()->getTimestamp() - $this->clock->now()->getTimestamp())]);
         }
         $canSend = $this->api->offersMessageWrites($call) && $this->voter->decide(ChatVoter::SEND, $conversation, $user);
@@ -323,7 +342,8 @@ final readonly class ChatClientLinksController
 
     /**
      * A host page path with the given query parameters set (the dock's dialogUrl()): null when it is not a same-origin
-     * path. The fragment is dropped, as the dock.
+     * path. The host's own query pairs are kept as written (names are not rewritten, as the dock's
+     * URLSearchParams); pairs named like a given parameter are replaced. The fragment is dropped.
      *
      * @param array<string, string> $params
      */
@@ -333,13 +353,17 @@ final readonly class ChatClientLinksController
         if (!is_array($parts) || !isset($parts['path']) || isset($parts['host']) || isset($parts['scheme'])) {
             return null;
         }
-        $query = [];
-        parse_str($parts['query'] ?? '', $query);
+        $pairs = [];
+        foreach (explode('&', $parts['query'] ?? '') as $pair) {
+            if ($pair !== '' && !array_key_exists(urldecode(explode('=', $pair, 2)[0]), $params)) {
+                $pairs[] = $pair;
+            }
+        }
         foreach ($params as $name => $value) {
-            $query[$name] = $value;
+            $pairs[] = rawurlencode($name) . '=' . rawurlencode($value);
         }
 
-        return $parts['path'] . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986);
+        return $parts['path'] . '?' . implode('&', $pairs);
     }
 
     /**
@@ -366,7 +390,7 @@ final readonly class ChatClientLinksController
             throw new ChatApiException('too_many_urls', Response::HTTP_BAD_REQUEST);
         }
 
-        return array_values(array_filter(array_map('strval', array_keys($given)), static fn (string $url): bool => $url !== '' && strlen($url) <= self::PREVIEW_URL_MAX_LENGTH && preg_match('~^(/(?![/\\\\])|https?://)~i', $url) === 1 && preg_match('/[\x00-\x1F\x7F]/', $url) !== 1));
+        return array_values(array_filter(array_map('strval', array_keys($given)), ChatLinkPreviewUrls::accepts(...)));
     }
 
     /**
@@ -512,9 +536,11 @@ final readonly class ChatClientLinksController
         } catch (InvalidArgumentException $refused) {
             $code = $refused->getMessage();
 
-            throw $code === 'not_found'
-                ? new ChatApiException('not_found', Response::HTTP_NOT_FOUND, $refused)
-                : new ChatApiException(in_array($code, ['invalid_link_url', 'invalid_link_title', 'too_many_links', 'idempotency_mismatch'], true) ? $code : 'invalid_request', Response::HTTP_UNPROCESSABLE_ENTITY, $refused);
+            if ($code === 'not_found') {
+                throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND, $refused);
+            }
+
+            throw new ChatApiException(in_array($code, ['invalid_link_url', 'invalid_link_title', 'too_many_links', 'idempotency_mismatch'], true) ? $code : 'invalid_request', Response::HTTP_UNPROCESSABLE_ENTITY, $refused);
         }
     }
 

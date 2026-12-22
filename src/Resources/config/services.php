@@ -218,7 +218,9 @@ return static function (ContainerConfigurator $container): void {
         // 2.34: `me.limits.typingPerMinute`.
         ->arg('$typingPerMinute', param('nowo_chat_kit.limits.typing_per_minute'))
         // 2.35: `me.features.hostEntries` (client_api.host_entries, off by default).
-        ->arg('$hostEntries', param('nowo_chat_kit.client_api.host_entries'));
+        ->arg('$hostEntries', param('nowo_chat_kit.client_api.host_entries'))
+        // `me.features.linkPreviews` (client_api.link_previews, off by default).
+        ->arg('$linkPreviewsEnabled', param('nowo_chat_kit.client_api.link_previews'));
     // 2.11: notification previews and the desktop heartbeat (same rule: routes only through the client API import).
     $services->set(ChatClientNotificationsController::class)
         ->autoconfigure(false)
@@ -287,11 +289,12 @@ return static function (ContainerConfigurator $container): void {
         ->autoconfigure(false)
         ->tag('controller.service_arguments');
     // 2.35: pinned links, link previews and the host's composer actions and menu entries (same rule; the host entries
-    // only with client_api.host_entries, off by default).
+    // only with client_api.host_entries, the link previews only with client_api.link_previews, both off by default).
     $services->set(ChatClientLinksController::class)
         ->autoconfigure(false)
         ->tag('controller.service_arguments')
-        ->arg('$hostEntries', param('nowo_chat_kit.client_api.host_entries'));
+        ->arg('$hostEntries', param('nowo_chat_kit.client_api.host_entries'))
+        ->arg('$linkPreviewsEnabled', param('nowo_chat_kit.client_api.link_previews'));
     $services->load('Nowo\\ChatKitBundle\\Repository\\', '../../Repository/')
         ->tag('doctrine.repository_service');
 

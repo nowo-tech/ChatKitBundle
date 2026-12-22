@@ -73,11 +73,13 @@ unfurl fetcher and its SSRF guard; no client API route reaches that fetcher.
   again under the lock (gone meanwhile: the audited `404`, nothing written). The same key twice writes once. Tested with
   concurrent writers (cap, double add, edit against removal).
 - **FR-CLK-005 Link previews**: `GET link-previews?url=<u>&url=<u>…` (also `url[]=`), `chat:read`, read budget (the
-  dock's `nowo_chat_read_<person>` budget, shared). The dock's URL rule: at most 500 bytes, `https?://` or a root-relative
-  path (`/…`, not `//…`), no control characters; the others are left out silently, as the dock. Duplicates count once;
+  dock's `nowo_chat_read_<person>` budget, shared), behind `client_api.link_previews` (off by default, see Q9). One URL
+  rule shared with the dock (`ChatLinkPreviewUrls::accepts()`): at most 500 bytes of valid UTF-8, `https?://` or a
+  root-relative path (`/…`, not `//…` or `/\…`), no control characters; the others are left out silently, as the dock. Duplicates count once;
   more than 10 distinct URLs: `400 too_many_urls` (the dock cuts at 10 silently). Only the host's provider is asked,
   with the token's person; keys the provider did not ask for are dropped. Answer `{previews: {<url>: {title, subtitle,
-  badge}}}` (an object, also when empty). `404` without a provider (NullLinkPreviewProvider). No remote fetch.
+  badge}}}` (an object, also when empty). `404` with the switch off or without a provider (NullLinkPreviewProvider). A
+  provider that throws answers no previews (logged with its class name). ChatKit fetches nothing.
 - **FR-CLK-006 Host entries**: `GET conversations/{uuid}/host-entries` (`chat:read`): `client_api.host_entries` on
   (`404` otherwise), the conversation visible in the context (audited `404`), the dock's slots budget (the reference
   limiter under the dock's key `nowo_chat_slots_<person>`, `429 rate_limited`). Answer `{composerActions, menuSlots}`
@@ -90,8 +92,9 @@ unfurl fetcher and its SSRF guard; no client API route reaches that fetcher.
 - **FR-CLK-007 Composer scope**: `ChatComposerScope` gains `$api` (false on the web, true through the client API, as
   ChatCardScope::$api since 2.6); `ChatCards::composerScope()` takes it. The 2.6 `composerActions` of `GET
   conversations/{uuid}` passes `api: true` too. Backwards compatible (a new optional constructor argument).
-- **FR-CLK-008**: no schema change, no new host interface; one new configuration option (`client_api.host_entries`,
-  default false). Stateless services (FrankenPHP worker mode, kernel reset false).
+- **FR-CLK-008**: no schema change, no new host interface; two new configuration options (`client_api.host_entries`,
+  `client_api.link_previews`, default false). The dock's pinned link change and removal use the same locked path as the
+  keyed writes (Q8); counts and reads under the lock are locking reads. Stateless services (FrankenPHP worker mode, kernel reset false).
 
 ## Out of scope
 
@@ -126,7 +129,12 @@ unfurl fetcher and its SSRF guard; no client API route reaches that fetcher.
   with a context-aware section provider interface (optional, the context and `api` flag), then a read-only client route.
 - **Q7 Keys on pinned link writes** (CLIENTS): required, as every client write since 2.5 (a double tap adds one link; a
   retry after a lost answer never re-adds a link removed meanwhile on another device).
-- **Q8 The dock's own pinned link writes** (owner): the dock's PATCH / DELETE keep their 1.19 behaviour (no conversation
-  row lock; an edit racing a removal changes nothing visible and a double removal dispatches ChatLinkRemovedEvent twice).
-  Recommended: move the dock's routes onto the locked path in a patch release (no GHSA: no access is widened, nothing
-  leaks).
+- **Q8 The dock's own pinned link writes** (owner): decided in this release (audit ZOX): the dock's PATCH / DELETE use the
+  same locked path as the client API (the link read again under the conversation's lock; gone meanwhile: `404`).
+- **Q9 Link previews switch** (owner, Beacon; audit ZOX): the host's link preview provider was written for the dock,
+  where it runs inside the web request; through the client API it runs in a stateless token request and gets only the
+  person and the URLs. Recommended (built): `client_api.link_previews`, **off by default**, as `client_api.host_entries`;
+  a provider that throws answers no previews instead of `500`. Alternative for later: an optional context-aware provider
+  interface (`previewsIn($viewer, $urls, $contextKey, $api)`) that would let the route turn itself on.
+- **Q10 PATCH without `title`** (CLIENTS): the dock's PATCH replaces both fields, so a `title` left out removes it.
+  Recommended (built): keep the dock's behaviour and document it (send the current title to keep it).

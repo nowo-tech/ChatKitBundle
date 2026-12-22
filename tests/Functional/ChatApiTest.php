@@ -232,6 +232,8 @@ final class ChatApiTest extends DatabaseTestCase
         self::assertSame([], $this->getJson('/chat/api/link-previews')['previews']);
         self::assertSame([], $this->getJson('/chat/api/link-previews?url=/projects/acme/issues/7')['previews'], 'url must be a list');
         self::assertSame([], $this->getJson('/chat/api/link-previews?url[]=' . str_repeat('a', 600))['previews']);
+        // 2.35: the shared rule refuses control characters, invalid UTF-8 and `/\host` (another host to a browser).
+        self::assertSame([], $this->getJson('/chat/api/link-previews?url[]=/projects/acme/7%0A&url[]=/projects/acme/%FF&url[]=/%5Cprojects/acme/7')['previews']);
 
         $this->login($stranger);
         self::assertSame([], $this->getJson('/chat/api/link-previews' . $query)['previews'], 'nothing the viewer cannot see');

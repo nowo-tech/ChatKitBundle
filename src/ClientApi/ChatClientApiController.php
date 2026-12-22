@@ -244,6 +244,7 @@ final readonly class ChatClientApiController
      * @param ChatQuickReplyRepository|null $quickReplies 2.34: `me.features.quickReplies`; null: no quick replies
      * @param int $typingPerMinute 2.34: `me.limits.typingPerMinute` (`limits.typing_per_minute`)
      * @param bool $hostEntries 2.35: `client_api.host_entries` (`me.features.hostEntries` with a card, action or slot provider)
+     * @param bool $linkPreviewsEnabled 2.35: `client_api.link_previews` (`me.features.linkPreviews` with a provider)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -300,6 +301,7 @@ final readonly class ChatClientApiController
         private ?ChatQuickReplyRepository $quickReplies = null,
         private int $typingPerMinute = 30,
         private bool $hostEntries = false,
+        private bool $linkPreviewsEnabled = false,
     ) {
     }
 
@@ -419,11 +421,11 @@ final readonly class ChatClientApiController
                 'buzz'            => $this->offersMessageWrites($call),
                 // 2.35 (links and composer): the pinned links (`links.enabled`) and their writes (writes on and
                 // chat:write; who may change them where: `canManage` of GET …/pinned-links), the host's link previews
-                // (a ChatLinkPreviewProviderInterface alias) and the host's composer actions and menu entries
+                // (`client_api.link_previews`, off by default, and a ChatLinkPreviewProviderInterface alias) and the host's composer actions and menu entries
                 // (`client_api.host_entries`, off by default, and a card, composer action or menu slot provider).
                 'pinnedLinks'     => $this->links?->isEnabled() === true,
                 'pinnedLinkWrite' => $this->links?->isEnabled() === true && $this->offersMessageWrites($call),
-                'linkPreviews'    => !$this->linkPreviews instanceof NullLinkPreviewProvider,
+                'linkPreviews'    => $this->linkPreviewsEnabled && !$this->linkPreviews instanceof NullLinkPreviewProvider,
                 'hostEntries'     => $this->hostEntries && $this->cards?->hasSlots() === true,
             ],
             'limits' => [

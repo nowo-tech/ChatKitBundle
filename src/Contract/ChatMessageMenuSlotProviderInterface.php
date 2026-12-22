@@ -12,6 +12,10 @@ use Nowo\ChatKitBundle\Model\ChatMenuSlot;
  * `nowo_chat_kit.message_menu_slot` (autoconfigured). Asked once when the person opens the conversation (not per
  * message): the dock offers each slot on the messages it fits (target, card types, own messages). The host dialog gets
  * `?conversation=&message=(&card=type:id)` and checks the person again; a selection reaches it in the browser only.
+ *
+ * Since 2.35 also asked through the client API's `GET conversations/{uuid}/host-entries` (`client_api.host_entries`,
+ * stateless token requests, no web session): there `$scope->api` is true and `$scope->contextKey` is the request's
+ * context (null without a context policy); refuse what needs the web.
  */
 interface ChatMessageMenuSlotProviderInterface
 {

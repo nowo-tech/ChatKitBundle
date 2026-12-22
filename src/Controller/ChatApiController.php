@@ -27,6 +27,7 @@ use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
 use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Http\ChatApiException;
+use Nowo\ChatKitBundle\LinkPreview\ChatLinkPreviewUrls;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatContact;
 use Nowo\ChatKitBundle\Model\ChatLinkPreview;
@@ -676,11 +677,12 @@ final class ChatApiController extends AbstractController
         $urls  = [];
         $given = $request->query->all()['url'] ?? [];
         foreach (is_array($given) ? $given : [] as $url) {
-            if (is_string($url) && strlen($url) <= 500 && preg_match('~^(/(?!/)|https?://)~i', $url) === 1) {
+            // 2.35: the shared rule (also no `/\host`, no control characters, valid UTF-8).
+            if (is_string($url) && ChatLinkPreviewUrls::accepts($url)) {
                 $urls[$url] = $url;
             }
         }
-        $urls     = array_slice(array_values($urls), 0, 10);
+        $urls     = array_slice(array_values($urls), 0, ChatLinkPreviewUrls::MAX_PER_REQUEST);
         $previews = $urls === [] ? [] : $this->linkPreviews->previews($user, $urls);
 
         return $this->json(['previews' => array_map(static fn (ChatLinkPreview $preview): array => $preview->toArray(), array_intersect_key($previews, array_flip($urls)))]);
