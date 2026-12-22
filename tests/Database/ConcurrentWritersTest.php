@@ -379,6 +379,22 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
+     * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
+     * copy is one 201 answer.
+     */
+    public function testClientApiForwardsAgainstDeletesOfTheSource(): void
+    {
+        $this->seed();
+        $this->moreMessages(self::CALLS);
+        [$a, $b] = $this->race('capifwd', 'capifwddel');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ? AND deleted_at IS NOT NULL', [false], [ParameterType::BOOLEAN]), 'every source was deleted');
+        self::assertSame((int) ($a['created'] ?? 0), (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ?', [true], [ParameterType::BOOLEAN]));
+        self::assertSame(0, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE forwarded = ? AND body NOT LIKE 'more %'", [true], [ParameterType::BOOLEAN]), 'no copy of a tombstone');
+    }
+
+    /**
      * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} ...$writers
      */
     private function assertClean(array ...$writers): void

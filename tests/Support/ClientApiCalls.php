@@ -117,7 +117,7 @@ trait ClientApiCalls
     }
 
     /**
-     * @param array<string, string> $extra More fields of the body (`message`, `module` of a `module_forbidden`)
+     * @param array<string, int|string> $extra More fields of the body (`message`, `module` of a `module_forbidden`, 2.33: `target` of a `forward_forbidden`)
      */
     protected static function assertError(Response $response, int $status, string $error, array $extra = []): void
     {

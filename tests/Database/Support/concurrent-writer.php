@@ -37,6 +37,9 @@ declare(strict_types=1);
  * Luis's read cursor of the first message's thread through the client API, worker a over the replies oldest first,
  * worker b newest first (the cursor ends on the newest reply).
  *
+ * 2.33: `capifwd` forwards each `more <n>` message into the conversation through the client API (404 accepted: deleted
+ * meanwhile) while `capifwddel` deletes the same messages one by one.
+ *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
  * `cardread` reads the newest messages as Luis with their cards rendered (a reader against the deletions).
@@ -73,7 +76,7 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
@@ -81,7 +84,7 @@ $kernel                         = new TestKernel(match (true) {
     in_array($mode, $clientModes, true) => ['profiles' => ['default' => [
         'client_api'   => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
         'limits'       => ['reads_per_minute' => 100_000, 'actions_per_minute' => 100_000, 'send_per_minute' => 100_000],
-        'message_menu' => ['threads' => ['enabled' => true], 'save' => ['enabled' => true]],
+        'message_menu' => ['threads' => ['enabled' => true], 'save' => ['enabled' => true], 'forward' => ['enabled' => true]],
         // 2.32: every message of the pin race may be pinned.
         'max_pins' => 1000,
     ]]],
@@ -111,11 +114,12 @@ $testServices = $container->get('test.service_container');
 assert($testServices instanceof ContainerInterface);
 $created = 0;
 // 2.5: one client API request of this worker (Bearer token, JSON body, Idempotency-Key); a 2xx is a success.
-$api = static function (string $method, string $uri, string $token, ?string $body, string $key) use ($http, &$created): void {
+// 2.33: `$gone` accepts a 404 (a forward of a message deleted meanwhile) as an answer.
+$api = static function (string $method, string $uri, string $token, ?string $body, string $key, bool $gone = false) use ($http, &$created): void {
     $request  = Request::create('/api/chat/v1' . $uri, $method, [], [], [], ['REMOTE_ADDR' => '203.0.113.9', 'HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'HTTP_IDEMPOTENCY_KEY' => $key, 'CONTENT_TYPE' => 'application/json'], $body);
     $response = $http->handle($request);
     $http->terminate($request, $response);
-    if ($response->getStatusCode() >= 300) {
+    if ($response->getStatusCode() >= 300 && !($gone && $response->getStatusCode() === 404)) {
         throw new RuntimeException('HTTP ' . $response->getStatusCode() . ' ' . $response->getContent());
     }
     $created += $response->getStatusCode() === 201 ? 1 : 0;
@@ -183,6 +187,9 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         // 2.32
         'capipin'  => 'capipin',
         'capisave' => 'capisave',
+        // 2.33
+        'capifwd'    => 'capifwd',
+        'capifwddel' => 'capifwddel',
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -228,6 +235,22 @@ for ($i = 0; $i < (int) $calls; ++$i) {
             // 2.32: both workers pin the same message under their own keys (one line per message), and save the same one.
             'capipin'  => $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . ($em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i]) ?? throw new RuntimeException('more ' . $i))->getUuid() . '/pin', 'ana', null, $tag . '-' . $i),
             'capisave' => $api($i % 3 === 2 ? 'DELETE' : 'PUT', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/save', 'luis', null, $tag . '-' . $i),
+            // 2.33: Ana forwards each `more <n>` message into the conversation through the client API while the other
+            // worker deletes it: a forward after the delete answers 404, never a copy of a tombstone.
+            'capifwd' => (static function () use ($api, $em, $dm, $tag, $i): void {
+                $source = $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i, 'forwarded' => false]);
+                if (!$source instanceof ChatMessage) {
+                    // Deleted before this worker read it (a tombstone has no body): nothing to forward.
+                    return;
+                }
+                $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . $source->getUuid() . '/forward', 'ana', json_encode(['targets' => [['conversationUuid' => $dm->getUuid()]]], \JSON_THROW_ON_ERROR), $tag . '-' . $i, true);
+            })(),
+            'capifwddel' => (static function () use ($chat, $em, $ana, $dm, $i): void {
+                $source = $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i, 'forwarded' => false]);
+                if ($source instanceof ChatMessage) {
+                    $chat->delete($ana, $source);
+                }
+            })(),
             'cardsend' => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
             'carddel'  => (static function () use ($em, $chat, $ana, $dm): void {
                 $carded = $em()->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')
