@@ -272,3 +272,13 @@ every answer follows its own request.
 without actions and an out-of-context request in turn on one kernel with no resetter, with the card changed between rounds:
 every answer follows its own request and the card is read fresh each time.
 
+## 2.31.0 additions: client search (2026-12-22)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatClientSearchController` | readonly; the call is a request attribute, the query, the cursor and the narrowing closure are locals | Safe |
+| `ChatMessageSearch::searchWithin()` | readonly, as `search()`; the per-conversation answers of the narrowing live in a local array of one `collect()` call, never in a property | Safe |
+| `ChatClientApiGuard` (`BUDGET_SEARCH`) | the limiter factory is a service; the bucket lives in the rate-limiter pool | Safe |
+
+`ChatClientApiSearchTest::testOneKernelServesEveryoneInTurn` serves two people and two contexts in turn on one kernel with
+no resetter, twenty rounds: every answer follows its own request and memory stays flat.

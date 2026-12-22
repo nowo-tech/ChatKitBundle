@@ -103,6 +103,10 @@ processes on MySQL 8.4, MariaDB 11.4 and PostgreSQL 16 in CI). A client card act
 the token and the conversation) in ChatKit's unit of work before the host's handler runs, as the dock's: a retry racing its
 first attempt waits on the key and answers `replayed: true` without a second run.
 
+2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
+edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row
+again).
+
 2.28 client API `POST direct`: the `Idempotency-Key` is claimed and the conversation found or created in one unit of work.
 The unique `direct_key` lets one of two racing requests create the pair's conversation (`201`); the other's unit is rolled
 back whole, its claim too, and runs again on the winner's row (`200`). A retry racing its first attempt waits on the key and

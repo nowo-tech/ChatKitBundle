@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatClientPrincipalResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatClientTokenRevokerInterface;
+use Nowo\ChatKitBundle\Controller\ChatSearchController;
 use Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Event\ChatClientLoggedOutEvent;
@@ -119,6 +120,13 @@ final readonly class ChatClientApiGuard
     public const string BUDGET_CONTACTS = 'contacts';
 
     /**
+     * 2.31: a message search: the person's search budget shared with the web search page and its JSON endpoint
+     * (`limits.searches_per_minute`, the same key) instead of the read budget, so no number of tokens searches faster
+     * than the person could on the web. The token's request budget applies as on every route.
+     */
+    public const string BUDGET_SEARCH = 'search';
+
+    /**
      * @param ChatAccess $access Reachability of the token's person
      * @param RateLimiterFactoryInterface $ipLimiter Per-IP budget of the client API
      * @param RateLimiterFactoryInterface $tokenLimiter Per-token budget of the client API
@@ -137,6 +145,7 @@ final readonly class ChatClientApiGuard
      * @param RateLimiterFactoryInterface|null $previewLimiter 2.11: the person's notification preview budget; null: none
      * @param RateLimiterFactoryInterface|null $presenceLimiter 2.11: the token's desktop heartbeat budget; null: none
      * @param RateLimiterFactoryInterface|null $contactsLimiter 2.28: the person's budget of people searches; null: none
+     * @param RateLimiterFactoryInterface|null $searchLimiter 2.31: the person's message search budget (shared with the web search); null: none
      */
     public function __construct(
         private ChatAccess $access,
@@ -156,6 +165,7 @@ final readonly class ChatClientApiGuard
         private ?RateLimiterFactoryInterface $previewLimiter = null,
         private ?RateLimiterFactoryInterface $presenceLimiter = null,
         private ?RateLimiterFactoryInterface $contactsLimiter = null,
+        private ?RateLimiterFactoryInterface $searchLimiter = null,
     ) {
     }
 
@@ -279,7 +289,7 @@ final readonly class ChatClientApiGuard
             $this->consume($this->writeLimiter, 'nowo_chat_client_write_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);
         }
         $person = $principal->user->getChatPublicId();
-        if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF, self::BUDGET_CONTACTS], true)) {
+        if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF, self::BUDGET_CONTACTS, self::BUDGET_SEARCH], true)) {
             // 2.11: budgets of their own, outside the person's read budget (a heartbeat `false` spends none).
             $this->ownBudget($budget, $principal, $ipPrefix);
         } elseif ($budget === self::BUDGET_READ) {
@@ -489,7 +499,8 @@ final readonly class ChatClientApiGuard
     }
 
     /**
-     * 2.11: the preview budget (per person) or the heartbeat budget (per token); nothing for a heartbeat `false`.
+     * 2.11: the preview budget (per person) or the heartbeat budget (per token); nothing for a heartbeat `false`. 2.28: the
+     * contacts budget (per person); 2.31: the search budget (per person, shared with the web search).
      */
     private function ownBudget(string $budget, ChatClientPrincipal $principal, ?string $ipPrefix): void
     {
@@ -498,6 +509,10 @@ final readonly class ChatClientApiGuard
         }
         if ($budget === self::BUDGET_CONTACTS && $this->contactsLimiter instanceof RateLimiterFactoryInterface) {
             $this->consume($this->contactsLimiter, 'nowo_chat_client_contacts_' . $principal->user->getChatPublicId(), $principal, $ipPrefix);
+        }
+        if ($budget === self::BUDGET_SEARCH && $this->searchLimiter instanceof RateLimiterFactoryInterface) {
+            // The web search's own key: the page, its JSON endpoint and every client of the person share one budget.
+            $this->consume($this->searchLimiter, ChatSearchController::LIMITER_KEY . $principal->user->getChatPublicId(), $principal, $ipPrefix);
         }
         if ($budget === self::BUDGET_PRESENCE && $this->presenceLimiter instanceof RateLimiterFactoryInterface) {
             $this->consume($this->presenceLimiter, 'nowo_chat_client_presence_' . hash('sha256', $principal->tokenId), $principal, $ipPrefix);

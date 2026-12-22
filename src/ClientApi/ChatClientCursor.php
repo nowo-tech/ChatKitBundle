@@ -19,7 +19,7 @@ use function strtr;
  * 2.4 (client API v1): the opaque cursor of the conversation list — the position after the last conversation a page
  * scanned (its last activity and id, newest first). Base64url of `v1.<Y-m-d\TH:i:s>.<id>`: the wall-clock time as the
  * database stores it, so the next query compares exactly what it reads. 2.13: the mentions feed has its own cursor
- * (`m1.`, a mention's time and id); neither is accepted for the other. Pure functions.
+ * (`m1.`, a mention's time and id); 2.31: message search too (`s1.`, a message id); none is accepted for another. Pure functions.
  *
  * @internal
  */
@@ -31,6 +31,9 @@ final class ChatClientCursor
     private const string PATTERN = '/^v1\.(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.([1-9]\d{0,18})$/D';
 
     /** 2.13: the decoded cursor of the mentions feed, `m1.<date>T<time>.<id>` (never read as a conversation cursor). */
+    /** 2.31: the decoded cursor of message search, `s1.<id>`. */
+    private const string SEARCH_PATTERN = '/^s1\.([1-9]\d{0,17})$/D';
+
     private const string MENTION_PATTERN = '/^m1\.(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.([1-9]\d{0,18})$/D';
 
     /**
@@ -67,6 +70,39 @@ final class ChatClientCursor
     public static function readMention(string $cursor): ?array
     {
         return self::decode($cursor, self::MENTION_PATTERN);
+    }
+
+    /**
+     * 2.31: the cursor of message search (`GET search/messages`): the id the next page starts before. Never read as a
+     * conversation or mentions cursor.
+     *
+     * @param int $id The message id (ChatMessageSearchRun::$nextId)
+     *
+     * @return string The cursor
+     */
+    public static function search(int $id): string
+    {
+        return rtrim(strtr(base64_encode('s1.' . $id), '+/', '-_'), '=');
+    }
+
+    /**
+     * 2.31: reads a cursor of message search.
+     *
+     * @param string $cursor A cursor from search()
+     *
+     * @return int|null The id; null when it is not a valid search cursor
+     */
+    public static function readSearch(string $cursor): ?int
+    {
+        if ($cursor === '' || strlen($cursor) > 64 || preg_match('/^[A-Za-z0-9_-]+$/D', $cursor) !== 1) {
+            return null;
+        }
+        $decoded = base64_decode(strtr($cursor, '-_', '+/'), true);
+        if ($decoded === false || preg_match(self::SEARCH_PATTERN, $decoded, $match) !== 1) {
+            return null;
+        }
+
+        return (int) $match[1];
     }
 
     /**

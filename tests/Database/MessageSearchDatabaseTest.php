@@ -11,6 +11,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Nowo\ChatKitBundle\Command\ChatSearchBackfillCommand;
 use Nowo\ChatKitBundle\Command\ChatSearchIndexCommand;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -28,6 +29,7 @@ use RuntimeException;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\Uid\Uuid;
 
+use function array_diff;
 use function array_filter;
 use function array_map;
 use function array_values;
@@ -172,6 +174,53 @@ final class MessageSearchDatabaseTest extends TestCase
         }
         self::assertSame([], $this->find($ana, 'invoice -march'), '"-march" is a word that is not there');
         self::assertSame([], $this->find($ana, 'hidden'));
+    }
+
+    /**
+     * 2.31 (client API, CK-CLIENT-SEARCH): searchWithin() on the real servers — the web's rows narrowed by the call's
+     * scope, never more; the id cursor goes past rows the scope leaves out, so the list never ends early; `%`, `_` and
+     * `!` stay plain text in the SQL of every engine (the shared text condition).
+     */
+    public function testClientSearchIsTheWebSearchNarrowed(): void
+    {
+        $ana     = $this->user('Ana');
+        $luis    = $this->user('Luis');
+        $chat    = $this->get(ChatService::class);
+        $search  = $this->get(ChatMessageSearch::class);
+        $dm      = $chat->openDirect($ana, $luis);
+        $channel = $chat->openChannel($ana, new ChatChannel(TestChannelProvider::KEY, 'Acme'));
+        $old     = $chat->send($luis, $dm, 'Lantern discount of 50% for March');
+        $five    = $chat->send($luis, $dm, 'Lantern discount of 500 for March');
+        $bang    = $chat->send($luis, $dm, 'Lantern discount of 50!x for March');
+        for ($i = 0; $i < ChatMessageSearch::MAX_ROUNDS * 2 + 1; ++$i) {
+            $chat->send($ana, $channel, 'Lantern in the channel ' . $i);
+        }
+        $new = $chat->send($luis, $dm, 'Lantern of today');
+
+        // The SQL text condition alone (no per-row check after it): the wildcards and the escape character are literal.
+        foreach ([['discount 50%', [$old]], ['discount 50!', [$bang]], ['discount 5_0', []]] as [$text, $expected]) {
+            $qb = $search->readableQuery($ana);
+            self::assertTrue($search->matchWords($qb, $search->query($text)->words));
+            $ids = array_map(intval(...), $qb->executeQuery()->fetchFirstColumn());
+            self::assertSame($this->sortedIds(array_map(static fn (ChatMessage $message): int => (int) $message->getId(), $expected)), $this->sortedIds($ids), $text);
+        }
+
+        // Narrowed to the direct conversation, two rows a page: the channel's rows never end the list.
+        $direct = static fn (ChatConversation $conversation): bool => $conversation->isDirect();
+        $found  = [];
+        $before = null;
+        $pages  = 0;
+        do {
+            $run    = $search->searchWithin($ana, $search->query('lantern'), $direct, null, $before, 2);
+            $found  = [...$found, ...array_map(static fn (ChatMessageSearchHit $hit): string => $hit->messageUuid, $run->page->hits)];
+            $before = $run->nextId;
+            ++$pages;
+        } while ($before !== null && $pages < 20);
+        sort($found);
+        self::assertSame($this->uuids([$old, $five, $bang, $new]), $found);
+        self::assertSame([], array_values(array_diff($found, $this->find($ana, 'lantern'))), 'a subset of the web');
+        self::assertCount(4 + ChatMessageSearch::MAX_ROUNDS * 2 + 1, $search->search($ana, $search->query('lantern'), 50)->hits);
+        self::assertGreaterThan(1, $pages);
     }
 
     /**

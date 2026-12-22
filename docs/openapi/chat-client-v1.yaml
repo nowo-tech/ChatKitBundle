@@ -7,7 +7,7 @@ info:
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker; (2.31) message search and the conversation list's `q`. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -62,6 +62,14 @@ paths:
           in: query
           required: false
           schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - name: q
+          in: query
+          required: false
+          description: >-
+            2.31: keeps the rows of the page whose title or subtitle holds the text, ignoring case (the dock's search box);
+            trimmed, plain text, at most 100 characters (400 query_too_long). Paging, nextCursor and unreadTotal stay those of
+            the list: a page may hold fewer rows, or none.
+          schema: { type: string, maxLength: 100 }
       responses:
         '200':
           description: OK
@@ -1481,6 +1489,43 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '422': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /search/messages:
+    get:
+      operationId: searchMessages
+      summary: The messages the caller finds in the request's context, newest first (2.31, chat:read; me.features.search)
+      description: >-
+        The web's message search (search.enabled; 404 while it is off) narrowed by the client API's rule for every
+        conversation (ChatVoter::VIEW for the token's person, then the host's context policy): a client never finds a
+        message the person cannot find on the web. Unknown, forbidden and out-of-context filters answer the same empty page
+        as a filter that matches nothing. No total and no count. A page may hold fewer rows than limit, or none, with a
+        nextCursor: follow it until it is null. The token's budget and the person's search budget shared with the web
+        search (limits.searches_per_minute) instead of the read budget.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: q, in: query, required: true, description: 'Every word must appear; search.min_query_length–search.max_query_length characters (400 query_too_short / query_too_long). %, _ and ! are plain text.', schema: { type: string } }
+        - { name: conversation, in: query, required: false, description: 'Only this conversation (uuid).', schema: { type: string } }
+        - { name: from, in: query, required: false, description: 'Only messages of this author: me or a public id.', schema: { type: string } }
+        - { name: after, in: query, required: false, description: 'Created on or after this day (YYYY-MM-DD; any other value is ignored).', schema: { type: string } }
+        - { name: before, in: query, required: false, description: 'Created on or before this day (YYYY-MM-DD, included; any other value is ignored).', schema: { type: string } }
+        - { name: link, in: query, required: false, description: 'Only messages with a link.', schema: { type: boolean, default: false } }
+        - { name: cursor, in: query, required: false, description: 'The nextCursor of the previous page (400 invalid_cursor otherwise).', schema: { type: string, maxLength: 64, pattern: '^[A-Za-z0-9_-]+$' } }
+        - { name: limit, in: query, required: false, description: 'Default search.page_size.', schema: { type: integer, minimum: 1, maximum: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [messages, nextCursor]
+                properties:
+                  messages: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/SearchHit' } }
+                  nextCursor: { type: [string, 'null'] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /contacts:
     get:
       operationId: contacts
@@ -1714,6 +1759,33 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    SearchHit:
+      type: object
+      description: 2.31 — one message search result; plain text only.
+      required: [uuid, threadRootUuid, conversation, author, createdAt, snippet, segments]
+      properties:
+        uuid: { type: string }
+        threadRootUuid: { type: [string, 'null'], description: 'The thread root when the message is a thread reply.' }
+        conversation:
+          type: object
+          required: [uuid, kind, title]
+          properties:
+            uuid: { type: string }
+            kind: { type: string, enum: [direct, channel, support] }
+            title: { type: string, description: 'As the caller''s list shows it.' }
+        author:
+          type: [object, 'null']
+          required: [name, publicId]
+          properties:
+            name: { type: string }
+            publicId: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
+        snippet: { type: string, description: 'A plain-text excerpt (at most 200 characters) of the text the caller sees.' }
+        segments:
+          type: array
+          description: The snippet split, with the searched words marked.
+          items: { type: object, required: [text, mark], properties: { text: { type: string }, mark: { type: boolean } } }
+        origin: { type: string, description: '2.20: only on a message written through an agent.' }
     ExploreChannel:
       type: object
       description: '2.21: a row of Explore channels. Every field is part of the contract and always present. For a ChatKit-owned channel uuid (lower-case) and conversationUuid are set, visibility is public or private and archived tells an archived channel of the caller. For a host channel (discovery port) uuid, conversationUuid and visibility are null and archived is false. canJoin is always false when joined is true (clients ignore it then).'
@@ -1857,7 +1929,8 @@ components:
             editOwn: { type: boolean, description: '2.5: PATCH of one''s own message is offered.' }
             deleteOwn: { type: boolean, description: '2.5: DELETE of one''s own message is offered.' }
             cards: { type: boolean, description: '2.6 (spec 259): true when the host has card providers — reference tokens may carry a `card` object and send / thread reply take `cards`; false in 2.5 (text only).' }
-            search: { type: boolean }
+            search: { type: boolean, description: '2.31: GET /search/messages is offered (search.enabled). false: the route answers 404.' }
+            conversationSearch: { type: boolean, description: '2.31: GET /conversations takes q (always true from 2.31).' }
             attachments: { type: boolean, description: '2.7 (spec 259): uploads, files in messages and signed downloads are offered.' }
             threadAttachments: { type: boolean, description: '2.15.2: a thread reply accepts `attachments` (attachments on and `threadReply` true: threads and client API writes on). false: the field is refused (422 unsupported_field) or the route answers 404.' }
             serverLogout:

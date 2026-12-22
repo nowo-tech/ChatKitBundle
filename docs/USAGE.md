@@ -1520,6 +1520,12 @@ nowo_chat_kit:
                 card_actions: true # 2.30, after checking your card action handlers
 ```
 
+Since 2.31 clients search too, with no new setting: `GET search/messages` is the web's message search (`search.enabled`,
+off by default) narrowed to the request's context, and `GET conversations?q=` filters the list as the dock's search box.
+People are found with `GET contacts` (2.28). A client never finds a message the person cannot find on the web, and the
+web search and every client of the person share one budget (`limits.searches_per_minute`). A host that wants no search in
+clients keeps `search.enabled` off. See [API.md, "Search"](API.md#search-231).
+
 ## Events
 
 | Event | When | Typical use |

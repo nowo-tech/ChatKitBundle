@@ -26,6 +26,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientNotificationsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientPeople;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
+use Nowo\ChatKitBundle\ClientApi\ChatClientSearchController;
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Contract\ChatAccessInterface;
@@ -186,11 +187,11 @@ return static function (ContainerConfigurator $container): void {
             '../../Doctrine/ChatKitRowLock.php',
             // 1.37: search value objects and pure helpers; the schema listener and the SearchKit provider are registered by
             // the extension only when their options are on (the provider also needs nowo-tech/search-kit-bundle).
-            '../../Search/{ChatSearchText,ChatMessageSearchQuery,ChatMessageSearchHit,ChatMessageSearchPage,ChatSearchScope,ChatSearchQueryException,ChatSearchSchemaListener}.php',
+            '../../Search/{ChatSearchText,ChatMessageSearchQuery,ChatMessageSearchHit,ChatMessageSearchPage,ChatMessageSearchRun,ChatSearchScope,ChatSearchQueryException,ChatSearchSchemaListener}.php',
             '../../SearchKit',
             '../../Doctrine/{ChatKitEntityManager,ChatKitManagerRegistry,ChatKitSavepoint,PrivateEntityManagerConnection,PrivateEntityManagerDriver,PrivateEntityManagerMiddleware,PrivateManagerRepositoryFactory}.php',
             // 2.4: the client API's controller and route loader are registered below; its call and cursor are values.
-            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientCardsController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
+            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientCardsController,ChatClientSearchController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
         ]);
     // REQ-SF-004 rule 7: controllers are NOT autoconfigured. On Symfony >= 7.3 autoconfiguration tags every #[Route]
     // class with routing.controller, and the host's default `routing.controllers` import would then register the chat
@@ -250,13 +251,19 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$previewLimiter', service('limiter.nowo_chat_client_preview'))
         ->arg('$presenceLimiter', service('limiter.nowo_chat_client_presence'))
         // 2.28: people searches (per person).
-        ->arg('$contactsLimiter', service('limiter.nowo_chat_client_contacts'));
+        ->arg('$contactsLimiter', service('limiter.nowo_chat_client_contacts'))
+        // 2.31: message searches (per person, the web search's own budget).
+        ->arg('$searchLimiter', service('limiter.nowo_chat_search'));
     $services->get(ChatClientPeople::class)
         ->arg('$enabled', param('nowo_chat_kit.client_api.contacts'));
     // 2.30: card actions through the client API (off by default: client_api.card_actions).
     $services->get(ChatClientCards::class)
         ->arg('$switch', param('nowo_chat_kit.client_api.card_actions'));
     $services->set(ChatClientCardsController::class)
+        ->autoconfigure(false)
+        ->tag('controller.service_arguments');
+    // 2.31: message search (same rule: routes only through the client API import; 404 while search.enabled is off).
+    $services->set(ChatClientSearchController::class)
         ->autoconfigure(false)
         ->tag('controller.service_arguments');
     $services->load('Nowo\\ChatKitBundle\\Repository\\', '../../Repository/')

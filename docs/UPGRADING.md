@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.31.0](#to-2310)
 - [To 2.30.0](#to-2300)
 - [To 2.29.0](#to-2290)
 - [To 2.28.0](#to-2280)
@@ -144,6 +145,21 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.31.0
+
+From **2.30.x**. A minor release: no schema change, no migration, no new option and nothing required. Clear the cache (a
+new route in the client API import).
+
+- **Client API: message search follows `search.enabled`.** With web search on, native clients can now search too
+  (`GET search/messages`, `me.features.search: true`): the web's search, narrowed to the request's context, never more
+  than the person finds on the web ([API.md](API.md#search-231)). There is no separate switch: keep `search.enabled` off
+  if you want no search in clients. The index, the backfill and the engine notes of 1.37 apply unchanged.
+- **One search budget per person.** Client searches spend `limits.searches_per_minute` under the same key as the web
+  search page and its JSON endpoint (default 30 per minute for all of them together), instead of the read budget. If your
+  people search a lot from several devices, raise it.
+- `GET conversations?q=` filters the list by title and subtitle (`me.features.conversationSearch`).
+- Code calling the internal `ChatMessageSearch` sees a new public method, `searchWithin()`; `search()` is unchanged.
 
 ## To 2.30.0
 
