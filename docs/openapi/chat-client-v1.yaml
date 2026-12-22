@@ -2279,6 +2279,171 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/WriteError' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/pinned-links:
+    get:
+      operationId: pinnedLinks
+      summary: 2.35 — the conversation's pinned links, oldest first (scope chat:read; me.features.pinnedLinks)
+      description: >-
+        The conversation must be visible in the request's context (the audited 404 otherwise, and while links.enabled is
+        off). canManage is the dock's rule (write access and ChatAccess::canManageLinks with links.channel_managers) and
+        false for a token that cannot write here (no chat:write, client_api.writes off).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PinnedLinks' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    post:
+      operationId: addPinnedLink
+      summary: 2.35 — pins a link (scope chat:write; me.features.pinnedLinkWrite)
+      description: >-
+        The dock's rules: 403 links_forbidden for whom may not manage the links here; 422 invalid_link_url (https only
+        unless links.allow_http; no credentials), invalid_link_title (at most 120 characters) or too_many_links
+        (links.max_pinned, counted again under the conversation's row lock). Nothing is fetched from the link.
+        Idempotency-Key required: a replay answers the link the first request added (null when removed since) with
+        status 200. 404 while client_api.writes or links.enabled is off.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PinnedLinkBody' }
+      responses:
+        '200': { description: 'A replay of the key.', content: { application/json: { schema: { $ref: '#/components/schemas/PinnedLinkWritten' } } } }
+        '201': { description: 'Pinned.', content: { application/json: { schema: { $ref: '#/components/schemas/PinnedLinkWritten' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/pinned-links/{linkUuid}:
+    patch:
+      operationId: editPinnedLink
+      summary: 2.35 — changes a pinned link (scope chat:write; me.features.pinnedLinkWrite)
+      description: >-
+        As POST. Another conversation's link, an unknown one or one removed meanwhile (read again under the
+        conversation's row lock) is the audited 404. Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/LinkUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PinnedLinkBody' }
+      responses:
+        '200': { description: OK, content: { application/json: { schema: { $ref: '#/components/schemas/PinnedLinkWritten' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+    delete:
+      operationId: removePinnedLink
+      summary: 2.35 — removes a pinned link (scope chat:write; me.features.pinnedLinkWrite)
+      description: >-
+        403 links_forbidden as POST; another conversation's or an unknown link is the audited 404. Idempotency-Key
+        required (a retry of a removal that committed replays).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/LinkUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [links, canManage, max, replayed]
+                properties:
+                  links: { type: array, items: { $ref: '#/components/schemas/PinnedLink' } }
+                  canManage: { type: boolean }
+                  max: { type: integer }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /link-previews:
+    get:
+      operationId: linkPreviews
+      summary: 2.35 — the host's previews of up to 10 links for the caller (scope chat:read; me.features.linkPreviews)
+      description: >-
+        The composer's links while writing, or any link the client shows. Only the host's ChatLinkPreviewProviderInterface
+        is asked, for the token's person (it leaves out what the person may not open); nothing is fetched from the
+        links. Each url at most 500 bytes, https?:// or root-relative (not // or /\), no control characters: other values
+        are left out, as the dock. More than 10 distinct values: 400 too_many_urls. 404 without a provider. Keep this
+        query string out of access logs.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - name: url
+          in: query
+          required: false
+          style: form
+          explode: true
+          schema: { type: array, maxItems: 10, items: { type: string, maxLength: 500 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [previews]
+                properties:
+                  previews: { type: object, additionalProperties: { $ref: '#/components/schemas/LinkPreview' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /conversations/{uuid}/host-entries:
+    get:
+      operationId: hostEntries
+      summary: 2.35 — the host's composer actions and message menu entries (scope chat:read; me.features.hostEntries)
+      description: >-
+        client_api.host_entries on (404 otherwise; off by default). The conversation must be visible in the request's
+        context (the audited 404). Composer actions only where the caller may write through this API; menu entries with
+        target selection are left out. path is the host page, root-relative, with conversation set; add message (and
+        card=type:id) for a menu entry. Open it on the host's web origin (a browser or an embedded web view with the
+        person's web session); the host page checks the person again. The dock's slots budget (429 rate_limited).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [composerActions, menuSlots]
+                properties:
+                  composerActions: { type: array, maxItems: 8, items: { $ref: '#/components/schemas/HostComposerAction' } }
+                  menuSlots: { type: array, maxItems: 8, items: { $ref: '#/components/schemas/HostMenuSlot' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -2321,6 +2486,11 @@ components:
       schema: { type: string, maxLength: 128, pattern: '^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$' }
     ConversationUuid:
       name: uuid
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LinkUuid:
+      name: linkUuid
       in: path
       required: true
       schema: { type: string, format: uuid }
@@ -2503,6 +2673,79 @@ components:
       properties:
         message: { oneOf: [{ $ref: '#/components/schemas/Message' }, { type: 'null' }] }
         replayed: { type: boolean }
+    PinnedLink:
+      type: object
+      required: [uuid, url, title, label, host, provider, createdBy, createdAt, updatedAt]
+      properties:
+        uuid: { type: string, format: uuid }
+        url: { type: string, maxLength: 2048 }
+        title: { type: [string, 'null'], maxLength: 120 }
+        label: { type: string, description: The title, else the host. }
+        host: { type: string }
+        provider:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [key, label, icon, fallbackIcon]
+              properties: { key: { type: string }, label: { type: string }, icon: { type: string }, fallbackIcon: { type: string } }
+        createdBy:
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [uuid, name]
+              properties: { uuid: { type: string }, name: { type: string } }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: [string, 'null'], format: date-time }
+    PinnedLinks:
+      type: object
+      required: [links, canManage, max]
+      properties:
+        links: { type: array, items: { $ref: '#/components/schemas/PinnedLink' } }
+        canManage: { type: boolean }
+        max: { type: integer }
+    PinnedLinkBody:
+      type: object
+      required: [url]
+      additionalProperties: false
+      properties:
+        url: { type: string, maxLength: 2048 }
+        title: { type: [string, 'null'], maxLength: 120 }
+    PinnedLinkWritten:
+      type: object
+      required: [link, links, canManage, max, replayed]
+      properties:
+        link: { oneOf: [{ $ref: '#/components/schemas/PinnedLink' }, { type: 'null' }] }
+        links: { type: array, items: { $ref: '#/components/schemas/PinnedLink' } }
+        canManage: { type: boolean }
+        max: { type: integer }
+        replayed: { type: boolean }
+    LinkPreview:
+      type: object
+      required: [title, subtitle, badge]
+      properties:
+        title: { type: string }
+        subtitle: { type: string }
+        badge: { type: string }
+    HostComposerAction:
+      type: object
+      required: [key, label, icon, slash, path]
+      properties:
+        key: { type: string }
+        label: { type: string, maxLength: 60 }
+        icon: { type: string }
+        slash: { type: [string, 'null'] }
+        path: { type: string, description: 'The host page, root-relative, with conversation=<uuid>.' }
+    HostMenuSlot:
+      type: object
+      required: [key, label, icon, target, cardTypes, ownOnly, path]
+      properties:
+        key: { type: string }
+        label: { type: string, maxLength: 60 }
+        icon: { type: string }
+        target: { type: string, enum: [message, card] }
+        cardTypes: { type: array, items: { type: string } }
+        ownOnly: { type: boolean }
+        path: { type: string, description: 'The host page, root-relative, with conversation=<uuid>; add message=<uuid> (and card=<type>:<id>).' }
     Forwarded:
       type: object
       description: 2.33 — the copies a forward wrote, one per target the caller may read, in the order of targets.
@@ -2724,6 +2967,10 @@ components:
             pin: { type: boolean, description: '2.32: POST|DELETE …/messages/{messageUuid}/pin is offered to this token (writes on, chat:write); canPin of GET …/pins tells per conversation.' }
             messageLinks: { type: boolean, description: '2.32: GET …/messages/{messageUuid}/link and GET /links/resolve are offered (always true; webUrl needs the host resolver).' }
             forward: { type: boolean, description: '2.33: GET /forward-targets and POST …/messages/{messageUuid}/forward are offered to this token (message_menu.forward, writes on, chat:write).' }
+            pinnedLinks: { type: boolean, description: '2.35: GET /conversations/{uuid}/pinned-links is offered (links.enabled).' }
+            pinnedLinkWrite: { type: boolean, description: '2.35: POST|PATCH|DELETE …/pinned-links are offered to this token (links.enabled, writes on, chat:write); canManage of GET …/pinned-links tells per conversation.' }
+            linkPreviews: { type: boolean, description: '2.35: GET /link-previews is offered (the host has a link preview provider).' }
+            hostEntries: { type: boolean, description: '2.35: GET /conversations/{uuid}/host-entries is offered (client_api.host_entries and a card, composer action or menu slot provider).' }
         limits:
           type: object
           properties:
@@ -2737,6 +2984,11 @@ components:
             mentionsPageMax: { type: integer, description: '2.13: the largest limit of GET /mentions.' }
             contactsMax: { type: integer, description: '2.28: the largest limit of GET /contacts.' }
             forwardMaxTargets: { type: integer, description: '2.33: the most targets of one forward; present while me.features.forward is true.' }
+            pinnedLinksMax: { type: integer, description: '2.35: the most pinned links of one conversation (links.max_pinned); present while links.enabled.' }
+            linkUrlMaxLength: { type: integer, description: '2.35: the longest pinned link URL (2048).' }
+            linkTitleMaxLength: { type: integer, description: '2.35: the longest pinned link title (120 characters).' }
+            linkPreviewsMax: { type: integer, description: '2.35: the most URLs of one GET /link-previews (10).' }
+            linkPreviewUrlMaxLength: { type: integer, description: '2.35: the longest URL GET /link-previews passes to the provider (500 bytes).' }
             attachments:
               type: object
               description: 2.7 — present while me.features.attachments is true.

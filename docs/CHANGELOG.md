@@ -401,6 +401,30 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Links and composer through the client API (spec 020).** The pinned links of a conversation: `GET
+  conversations/{uuid}/pinned-links` (`chat:read`), `POST conversations/{uuid}/pinned-links`, `PATCH|DELETE
+  conversations/{uuid}/pinned-links/{linkUuid}` (`chat:write`, `client_api.writes`, `Idempotency-Key`), with the dock's
+  rules (`403 links_forbidden`, `422 invalid_link_url`, `invalid_link_title`, `too_many_links`), events and `links`
+  signal, and `canManage`. `GET link-previews?url=` (`chat:read`): the host's `ChatLinkPreviewProviderInterface` for the
+  token's person, the dock's URL rule, at most 10 distinct URLs (`400 too_many_urls`); no remote fetch. `GET
+  conversations/{uuid}/host-entries` (`chat:read`): the host's composer actions and message menu entries with the host
+  page each one opens (`path`), behind the new `client_api.host_entries` (off by default); `selection` entries are left
+  out. Every conversation is checked in the request's context (audited `404`).
+- `me.features.pinnedLinks`, `pinnedLinkWrite`, `linkPreviews`, `hostEntries`; `me.limits.pinnedLinksMax`,
+  `linkUrlMaxLength`, `linkTitleMaxLength`, `linkPreviewsMax`, `linkPreviewUrlMaxLength`.
+- `ChatComposerScope::$api` (true through the client API, as `ChatCardScope::$api`); `ChatCards::composerScope()` takes it.
+- `ChatClientApiWriteEvent` actions `pinned_link_add`, `pinned_link_edit`, `pinned_link_remove`.
+- `ChatLinks::add()`, `update()`, `remove()`: optional `$before` / `$after` (the key's claim first and completion last in
+  the unit). Keyed changes and removals lock the conversation row and read the link again under the lock.
+
+### Tests
+
+- `ChatClientApiLinksTest` (every route, scopes, contexts, replays, validation, the dock's rules, previews, host entries),
+  `ChatClientApiLinksWritesOffTest` (and the host entries switch off), `ChatClientApiLinksDisabledTest`; `ConcurrentWritersTest`: pinned link cap under a
+  race, double adds under one key, changes against removals.
+
 ## [2.34.0] - 2026-12-22
 
 ### Added

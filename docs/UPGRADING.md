@@ -4,7 +4,8 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
-- [To 2.34.0 (unreleased)](#to-2340-unreleased)
+- [To 2.35.0 (unreleased)](#to-2350-unreleased)
+- [To 2.34.0](#to-2340)
 - [To 2.33.0](#to-2330)
 - [To 2.32.0](#to-2320)
 - [To 2.31.0](#to-2310)
@@ -149,7 +150,31 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
-## To 2.34.0 (unreleased)
+## To 2.35.0 (unreleased)
+
+From **2.34.x**. A minor release: **no schema change, no migration**, no new host interface and nothing required. One new
+option, off by default. Clear the cache (new routes in the client API import).
+
+- **Client API: links and composer** ([API.md](API.md#links-and-composer-235)). Native clients read and change the
+  pinned links of a conversation (the dock's rules, limit, events and `links` signal), ask the host's link previews for
+  the links of a draft, and (with the new switch) list the host's composer actions and message menu entries. Pinned link
+  writes need `client_api.writes` and a token holding `chat:write` (`404` with writes off, `403 insufficient_scope`
+  without the scope). Nothing new fetches a remote URL.
+- **`client_api.host_entries`** (new, `false` by default): turns on `GET conversations/{uuid}/host-entries`. Before
+  turning it on, check that every `ChatComposerActionProviderInterface` and `ChatMessageMenuSlotProviderInterface`
+  answers without the web session: through the client API `ChatComposerScope::$api` is `true` and `$contextKey` names
+  the request's context (`null` without a context policy and a token not bound to one: a tenant-scoped provider must then
+  offer nothing). The 2.6 `composerActions` of `GET conversations/{uuid}` are unchanged and now asked with `$api: true`.
+- `ChatComposerScope` has a new optional constructor argument `$api` (last, default `false`) and
+  `ChatCards::composerScope()` a new optional `$api`. Code that builds a scope keeps working.
+- `ChatLinks::add()`, `update()` and `remove()` take two new optional closures (an `Idempotency-Key`'s claim and
+  completion); callers are unchanged.
+- Code that listens to `ChatClientApiWriteEvent` sees new actions: `pinned_link_add`, `pinned_link_edit`,
+  `pinned_link_remove` (`messageUuid` is null).
+- **Hosts:** keep the query string of `GET <prefix>/chat/v1/link-previews` out of access logs (it carries the links of a
+  draft), as for `links/resolve`.
+
+## To 2.34.0
 
 From **2.33.x**. A minor release: **no schema change, no migration**, no new option, no new host interface and nothing
 required. Clear the cache (new routes in the client API import).
