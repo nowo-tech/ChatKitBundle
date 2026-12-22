@@ -61,8 +61,10 @@ final readonly class ChatClientSearchController
     #[Route('/search/messages', name: 'search_messages', methods: ['GET'])]
     public function messages(Request $request): JsonResponse
     {
-        $call = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_READ, ChatClientApiGuard::BUDGET_SEARCH);
-        if (!$this->search->enabled()) {
+        // Audit ZOS-I1: with search off the call spends the token's read budget, never the person's web search budget.
+        $enabled = $this->search->enabled();
+        $call    = $this->guard->authenticate($request, ChatClientPrincipal::SCOPE_READ, $enabled ? ChatClientApiGuard::BUDGET_SEARCH : ChatClientApiGuard::BUDGET_READ);
+        if (!$enabled) {
             $this->guard->notFound($request, $call);
         }
         $limit  = $this->limit($request);

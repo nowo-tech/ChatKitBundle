@@ -25,6 +25,7 @@ use function intval;
 use function mb_strlen;
 use function preg_match;
 use function strtr;
+use function substr;
 
 /**
  * 1.37: the SQL of message search (DBAL, one statement): the permission filter, the retention window and the text
@@ -224,20 +225,20 @@ final readonly class ChatMessageSearchSql
     {
         $messages      = $this->meta(ChatMessage::class);
         $conversations = $this->meta(ChatConversation::class);
-        $participants  = $this->meta(ChatParticipant::class);
         $kind          = 'c.' . $conversations->getColumnName('kind');
         $qb->from($messages->getTableName(), 'm')
             ->innerJoin('m', $conversations->getTableName(), 'c', 'c.' . $conversations->getSingleIdentifierColumnName() . ' = m.' . $messages->getSingleAssociationJoinColumnName('conversation'));
 
         $branches = [];
-        if ($scope->viewer !== null) {
-            // Direct conversations of the viewer (their participant row, and 1.38: the viewer is one of the pair, so a
-            // participant row that grants nothing never makes a candidate) and the viewer's own support tickets.
-            $branches[] = '(' . $kind . ' = :direct AND EXISTS (SELECT 1 FROM ' . $participants->getTableName() . ' p WHERE p.'
-                . $participants->getSingleAssociationJoinColumnName('conversation') . ' = c.' . $conversations->getSingleIdentifierColumnName()
-                . ' AND p.' . $this->userColumn($participants, 'user') . ' = :viewer) AND ' . $this->pairCondition($qb, $conversations, (string) $scope->viewer) . ')';
-            $branches[] = '(' . $kind . ' = :support AND c.' . $this->userColumn($conversations, 'supportOwner') . ' = :viewer)';
-            $qb->setParameter('viewer', $scope->viewer)->setParameter('direct', ConversationKind::Direct->value);
+        if ($scope->viewer !== null && $scope->ownConversationIds !== []) {
+            $own = $this->ownBranches($qb, $scope->viewer);
+            if ($scope->ownConversationIds !== null) {
+                // 2.31 (audit ZOS-L1): the client API's allow-list, ANDed onto each branch (it narrows, never widens).
+                $only = ' AND c.' . $conversations->getSingleIdentifierColumnName() . ' IN (:ownConversations))';
+                $own  = array_map(static fn (string $branch): string => substr($branch, 0, -1) . $only, $own);
+                $qb->setParameter('ownConversations', $scope->ownConversationIds, ArrayParameterType::INTEGER);
+            }
+            $branches = $own;
         }
         if ($scope->supportAgent) {
             $branches[] = '(' . $kind . ' = :support)';
@@ -255,6 +256,54 @@ final readonly class ChatMessageSearchSql
         $qb->where('(' . implode(' OR ', $branches) . ')');
 
         return true;
+    }
+
+    /**
+     * 2.31 (audit ZOS-L1): the ids of the viewer's direct conversations and own support tickets (the same conditions as
+     * the search's own branches), so the client API can narrow them before any message is read. Ticket access of a
+     * support agent is not listed (every ticket).
+     *
+     * @param int $max At most this many ids, the newest conversations first
+     *
+     * @return list<int> Conversation ids
+     */
+    public function ownConversationIds(ChatSearchScope $scope, int $max): array
+    {
+        if ($scope->viewer === null) {
+            return [];
+        }
+        $conversations = $this->meta(ChatConversation::class);
+        $qb            = new QueryBuilder($this->entityManager->getConnection());
+        $qb->select('c.' . $conversations->getSingleIdentifierColumnName())
+            ->from($conversations->getTableName(), 'c')
+            ->where('(' . implode(' OR ', $this->ownBranches($qb, $scope->viewer)) . ')')
+            ->setParameter('support', ConversationKind::Support->value)
+            ->orderBy('c.' . $conversations->getSingleIdentifierColumnName(), 'DESC')
+            ->setMaxResults($max);
+
+        return array_map(intval(...), $qb->executeQuery()->fetchFirstColumn());
+    }
+
+    /**
+     * Direct conversations of the viewer (their participant row, and 1.38: the viewer is one of the pair, so a
+     * participant row that grants nothing never makes a candidate) and the viewer's own support tickets; sets
+     * `:viewer` and `:direct` (the caller sets `:support`).
+     *
+     * @return list<string> The two SQL branches, each in parentheses
+     */
+    private function ownBranches(QueryBuilder $qb, int|string $viewer): array
+    {
+        $conversations = $this->meta(ChatConversation::class);
+        $participants  = $this->meta(ChatParticipant::class);
+        $kind          = 'c.' . $conversations->getColumnName('kind');
+        $qb->setParameter('viewer', $viewer)->setParameter('direct', ConversationKind::Direct->value);
+
+        return [
+            '(' . $kind . ' = :direct AND EXISTS (SELECT 1 FROM ' . $participants->getTableName() . ' p WHERE p.'
+            . $participants->getSingleAssociationJoinColumnName('conversation') . ' = c.' . $conversations->getSingleIdentifierColumnName()
+            . ' AND p.' . $this->userColumn($participants, 'user') . ' = :viewer) AND ' . $this->pairCondition($qb, $conversations, (string) $viewer) . ')',
+            '(' . $kind . ' = :support AND c.' . $this->userColumn($conversations, 'supportOwner') . ' = :viewer)',
+        ];
     }
 
     /**

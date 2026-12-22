@@ -30,10 +30,10 @@ final class ChatClientCursor
     /** The decoded cursor: `v1.<date>T<time>.<id>`. */
     private const string PATTERN = '/^v1\.(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.([1-9]\d{0,18})$/D';
 
-    /** 2.13: the decoded cursor of the mentions feed, `m1.<date>T<time>.<id>` (never read as a conversation cursor). */
     /** 2.31: the decoded cursor of message search, `s1.<id>`. */
     private const string SEARCH_PATTERN = '/^s1\.([1-9]\d{0,17})$/D';
 
+    /** 2.13: the decoded cursor of the mentions feed, `m1.<date>T<time>.<id>` (never read as a conversation cursor). */
     private const string MENTION_PATTERN = '/^m1\.(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.([1-9]\d{0,18})$/D';
 
     /**

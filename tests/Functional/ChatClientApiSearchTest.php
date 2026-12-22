@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
 use Nowo\ChatKitBundle\ClientApi\ChatClientCursor;
+use Nowo\ChatKitBundle\Controller\ChatSearchController;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
@@ -17,7 +18,9 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use Psr\Container\ContainerInterface;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
+use Symfony\Component\RateLimiter\RateLimiterFactoryInterface;
 
 use function array_column;
 use function array_diff;
@@ -84,6 +87,12 @@ final class ChatClientApiSearchTest extends DatabaseTestCase
         self::assertSame('not_found', $this->denied[0]->reason);
         // Anonymous: 401 first, whatever the switch says.
         self::assertError($this->call('GET', self::SEARCH . '?q=hello'), 401, 'invalid_token');
+        // Audit ZOS-I1: with search off no call spends the person's web search budget.
+        $container = $this->kernel->getContainer()->get('test.service_container');
+        self::assertInstanceOf(ContainerInterface::class, $container);
+        $limiter = $container->get('limiter.nowo_chat_search');
+        self::assertInstanceOf(RateLimiterFactoryInterface::class, $limiter);
+        self::assertSame(100_000, $limiter->create(ChatSearchController::LIMITER_KEY . $ana->getChatPublicId())->consume(0)->getRemainingTokens());
         // The service itself answers nothing while search is off.
         $search = $this->get(ChatMessageSearch::class);
         self::assertSame([], $search->searchWithin($ana, $search->query('hello'), static fn (): bool => true)->page->hits);

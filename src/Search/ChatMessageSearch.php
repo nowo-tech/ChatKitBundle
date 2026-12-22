@@ -32,6 +32,7 @@ use Psr\Log\NullLogger;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 
+use function array_chunk;
 use function array_keys;
 use function count;
 use function in_array;
@@ -39,6 +40,7 @@ use function max;
 use function mb_strlen;
 use function min;
 use function preg_match;
+use function sort;
 use function sprintf;
 use function usort;
 
@@ -57,6 +59,12 @@ final readonly class ChatMessageSearch
 {
     /** Reads of candidates per page at most (each reads one page plus one row). */
     public const int MAX_ROUNDS = 5;
+
+    /**
+     * 2.31 (audit ZOS-L1): the most direct conversations and own tickets one client API search narrows in SQL (the
+     * newest first; older ones are not searched through the client API).
+     */
+    public const int MAX_OWN_CONVERSATIONS = 2000;
 
     /** Largest page size accepted from a caller. */
     public const int MAX_PAGE_SIZE = 50;
@@ -216,34 +224,58 @@ final readonly class ChatMessageSearch
         if (preg_match('/^' . ChatApiController::UUID . '$/D', $uuid) !== 1) {
             return false;
         }
-        if (!$this->conversations instanceof ChatConversationRepository) {
-            return true; // @codeCoverageIgnore (the container always passes the repository; the rows are then narrowed one by one)
-        }
-        $conversation = $this->conversations->findOneByUuid($uuid);
+        // Without the repository (never in the container) the rows are narrowed one by one.
+        $conversation = $this->conversations?->findOneByUuid($uuid);
 
-        return $conversation instanceof ChatConversation && $conversation->getUuid() === $uuid && $this->access->canView($conversation, $viewer) && $inScope($conversation);
+        return !$this->conversations instanceof ChatConversationRepository
+            || ($conversation instanceof ChatConversation && $conversation->getUuid() === $uuid && $this->access->canView($conversation, $viewer) && $inScope($conversation));
     }
 
     /**
-     * 2.31: the scope with only the channels the narrowing keeps, so the SQL never reads a channel of another context
-     * (no read, no round, no cursor move for them). A channel without a conversation holds no message and is left out.
-     * Direct conversations and tickets are narrowed per row.
+     * 2.31: the scope with only the channels, direct conversations and own tickets the narrowing keeps, so the SQL never
+     * reads them in another context (no read, no round, no cursor move for them). A channel without a conversation holds
+     * no message and is left out. A support agent's tickets are narrowed per row.
      *
      * @param Closure(ChatConversation): bool $inScope
      */
     private function narrowed(ChatSearchScope $scope, Closure $inScope): ChatSearchScope
     {
-        if (!$this->conversations instanceof ChatConversationRepository || $scope->channelKeys === []) {
+        if (!$this->conversations instanceof ChatConversationRepository) {
             return $scope; // without the repository (never in the container) the rows are narrowed one by one
         }
         $keys = [];
-        foreach ($this->conversations->findChannels($scope->channelKeys) as $key => $conversation) {
+        foreach ($scope->channelKeys === [] ? [] : $this->conversations->findChannels($scope->channelKeys) as $key => $conversation) {
             if ($inScope($conversation)) {
                 $keys[] = $key;
             }
         }
 
-        return new ChatSearchScope($scope->viewer, $scope->supportAgent, $keys);
+        return new ChatSearchScope($scope->viewer, $scope->supportAgent, $keys, $this->ownInScope($scope, $inScope, $this->conversations));
+    }
+
+    /**
+     * 2.31 (audit ZOS-L1): the viewer's direct conversations and own tickets the narrowing keeps, as an SQL allow-list,
+     * so no message of another context is read: no cursor past one of them, no timing that grows with them. A support
+     * agent's access to every ticket is not listed (those rows are narrowed one by one). At most
+     * {@see self::MAX_OWN_CONVERSATIONS}, the newest first: older ones are not searched through the client API.
+     *
+     * @param Closure(ChatConversation): bool $inScope
+     *
+     * @return list<int> Conversation ids
+     */
+    private function ownInScope(ChatSearchScope $scope, Closure $inScope, ChatConversationRepository $conversations): array
+    {
+        $kept = [];
+        foreach (array_chunk($this->sql->ownConversationIds($scope, self::MAX_OWN_CONVERSATIONS), 500) as $chunk) {
+            foreach ($conversations->findBy(['id' => $chunk]) as $conversation) {
+                if ($inScope($conversation)) {
+                    $kept[] = (int) $conversation->getId();
+                }
+            }
+        }
+        sort($kept);
+
+        return $kept;
     }
 
     /**

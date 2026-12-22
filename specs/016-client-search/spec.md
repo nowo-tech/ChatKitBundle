@@ -22,7 +22,10 @@ the same person cannot find on the web; in a context it finds the web's rows tha
 - **US-03 (P1)**: deleted messages, the old text of an edited message, reference titles she may not open, system and bot
   lines and messages past the retention window are never found, as on the web.
 - **US-04 (P1)**: a client probing filters (a conversation of another tenant, a person outside the context, a guessed
-  cursor) gets the same bytes as for a filter that matches nothing; no count or total is ever answered.
+  cursor) or words found only in the person's other contexts gets the same bytes as for a filter that matches nothing;
+  no count or total is ever answered. Exception (audit ZOS-L1, documented): a support agent's tickets of other contexts
+  are narrowed row by row, so for an agent an empty page with a cursor, the cursor id and timing can show that such
+  tickets match.
 - **US-05 (P2)**: Ana filters her conversation list by name, as in the dock's search box.
 - **US-06 (P2)**: people: `GET contacts?q=` (2.28) is already the dock picker's search in the context; nothing new.
 
@@ -49,7 +52,10 @@ the same person cannot find on the web; in a context it finds the web's rows tha
   answered before any read; direct conversations and tickets are narrowed row by row. The cursor is
   base64url of `s1.<id>`; a conversation or mentions cursor is refused.
 - **FR-CS-005**: unknown, forbidden and out-of-context filter values (conversation, author) give the same answer as a
-  filter that matches nothing (`200`, empty page), not a 404, as on the web.
+  filter that matches nothing (`200`, empty page), not a 404, as on the web. Audit ZOS-L1: the SQL scope is narrowed to
+  the context before any read (channels by key; the person's newest `MAX_OWN_CONVERSATIONS` = 2,000 direct
+  conversations and own tickets as an id allow-list), so messages of other contexts are never read. Remains: a support
+  agent's tickets (row by row), and the cursor's id is the installation's message id.
 - **FR-CS-006**: budgets: the token's request budget (`client_api.limits.per_token_per_minute`) and the per-IP budget as
   every route, and instead of the read budget the person's search budget shared with the web search page and its JSON
   endpoint (`limits.searches_per_minute`, the same key): no number of tokens searches faster than the person on the web.
@@ -79,14 +85,16 @@ the same person cannot find on the web; in a context it finds the web's rows tha
 - **Q4 Budget**: the person's web search budget shared with the client, on top of the token and IP budgets, instead of a
   second per-token search bucket. Recommended: keep (tokens cannot multiply it; a busy client can make the web search
   wait, as the shared send budget does).
-- **Q5 Cursor**: an id cursor that may point past rows of another context of the same person (it carries a number
-  only, never a uuid, text or count). The web's uuid cursor would name such a row. Recommended: keep; documented.
+- **Q5 Cursor**: an id cursor. Since audit ZOS-L1 it can only point past rows read in the context (or, for a support
+  agent, past a ticket of another context). It is the installation's message id (ZOS-I2: two cursors show roughly how
+  many messages everyone wrote in between). Recommended: keep; documented. An HMAC of the id is possible later.
 - **Q6 Empty answer for filters outside the context**: `200` with an empty page, as the web (no audited 404). A 404 would
   tell an existing conversation of another context from an unknown uuid only if the two differed; they do not.
   Recommended: keep.
-- **Q7 Timing**: direct and ticket rows of other contexts cost reads (at most `MAX_ROUNDS` × page size rows per
-  request; channels of other contexts are never read), so a search whose candidates are mostly in other contexts can
-  take longer. Narrowing direct conversations in SQL too would need the host policy as SQL (a port change). Only the person's own readable rows are involved. Recommended:
-  accept; documented in SECURITY.
+- **Q7 Timing**: since audit ZOS-L1 no message of another context is read (channels by key, direct conversations and
+  own tickets by an id allow-list built with the host policy once per request), so timing does not grow with them;
+  narrowing costs time that grows with the person's number of conversations (at most 2,000 direct and ticket
+  conversations), not with the query. Remains: a support agent's tickets of other contexts (row by row). Recommended:
+  accept; documented in API.md and SECURITY.
 - **Q8 `webUrl`**: not on search rows (the client has the conversation and message uuids and the message route's
   `webUrl`). Recommended: keep out; add later if clients ask.
