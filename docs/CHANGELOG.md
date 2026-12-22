@@ -7,6 +7,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[2.31.0] - 2026-12-22](#2310---2026-12-22)
   - [Added](#added)
   - [Tests](#tests)
 - [[2.30.0] - 2026-12-22](#2300---2026-12-22)
@@ -387,6 +388,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Added](#added-72)
 
 ## [Unreleased]
+
+## [2.31.0] - 2026-12-22
 
 ### Added
 
@@ -4038,7 +4041,7 @@ Chat page on the UiKit 2.2 page contract (REQ-UI-003) and dock tokens from `--no
   Spec Kit baseline (100% code inventory), Symfony 8.1 FrankenPHP demo with seeded accounts, Playwright e2e and
   screenshot.
 
-[Unreleased]: https://github.com/nowo-tech/ChatKitBundle/compare/v2.30.0...HEAD
+[Unreleased]: https://github.com/nowo-tech/ChatKitBundle/compare/v2.31.0...HEAD
 [1.2.0]: https://github.com/nowo-tech/ChatKitBundle/compare/v1.1.1...v1.2.0
 [1.1.1]: https://github.com/nowo-tech/ChatKitBundle/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/nowo-tech/ChatKitBundle/compare/v1.0.0...v1.1.0
