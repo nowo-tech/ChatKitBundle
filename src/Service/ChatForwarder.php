@@ -7,14 +7,17 @@ namespace Nowo\ChatKitBundle\Service;
 use Closure;
 use InvalidArgumentException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentViews;
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
+use Nowo\ChatKitBundle\Entity\ChatChannel as ChannelRow;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Event\ChatMessageForwardedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageForwardingEvent;
 use Nowo\ChatKitBundle\Model\ChatForwardRequest;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
@@ -28,6 +31,7 @@ use function is_array;
 use function is_string;
 use function preg_replace;
 use function trim;
+use function usort;
 
 /**
  * 1.36 (Beacon, D-20261118-02): "Forward" (`message_menu.forward`) — copies a text message to up to `max_targets`
@@ -37,6 +41,12 @@ use function trim;
  * (each reader sees what they may open) and remembers its source, which a reader sees named only when they may read it.
  * One unit of work for every target, under an `Idempotency-Key`. Access to the source (ChatVoter::FORWARD) is the
  * caller's job. Stateless.
+ *
+ * 2.33 (races, dock and client API): in the unit, after the key's claim, the ChatKit-owned channel rows of the targets
+ * are locked (shared, in id order, before the conversation locks: the house order channel → conversation) and a channel
+ * archived meanwhile refuses the forward (ChatForwardRefused with its index); after the conversation locks the source is
+ * read again under a row lock and one deleted (or no longer a text message) meanwhile answers `not_found`. Nothing is
+ * written then. Rights the host decides are checked before the unit only (no host call under a lock).
  */
 final readonly class ChatForwarder
 {
@@ -48,6 +58,8 @@ final readonly class ChatForwarder
      * @param EventDispatcherInterface|null $events ChatMessageForwardingEvent (before) and ChatMessageForwardedEvent (after the commit)
      * @param ChatReferences|null $references Neutralizes the #references the forwarder may not open (audit UB-2)
      * @param ChatAttachmentViews|null $attachments 2.7: refuses a message with files (Q-259-8 A); null: attachments off
+     * @param ChatChannelRepository|null $channelRows 2.33: the owned target channels read again under a lock; null: not re-read
+     * @param ChatOwnedChannels|null $ownedChannels 2.33: which target channels ChatKit owns
      */
     public function __construct(
         private ChatService $chat,
@@ -61,6 +73,8 @@ final readonly class ChatForwarder
         private ?EventDispatcherInterface $events = null,
         private ?ChatReferences $references = null,
         private ?ChatAttachmentViews $attachments = null,
+        private ?ChatChannelRepository $channelRows = null,
+        private ?ChatOwnedChannels $ownedChannels = null,
     ) {
     }
 
@@ -70,6 +84,14 @@ final readonly class ChatForwarder
     public function enabled(): bool
     {
         return $this->options->forwardEnabled();
+    }
+
+    /**
+     * 2.33: the most targets of one forward (`message_menu.forward.max_targets`, asked on every use: runtime settings).
+     */
+    public function maxTargets(): int
+    {
+        return $this->options->maxForwardTargets();
     }
 
     /**
@@ -103,15 +125,18 @@ final readonly class ChatForwarder
      * @param list<mixed> $targets `{conversationUuid}` or `{contactUuid}` each
      * @param string|null $comment Posted first in each target as the actor's own message
      * @param string $key The `Idempotency-Key`
+     * @param string|null $context 2.33: the client API context the comment is written from (card `canShare()` scope)
+     * @param bool $api 2.33: written through the client API (card `canShare()` scope of the comment)
      *
-     * @throws InvalidArgumentException `invalid_targets` (none, too many, malformed), `not_found` (an unknown target),
+     * @throws InvalidArgumentException `invalid_targets` (none, too many, malformed), `not_found` (an unknown target;
+     *                                  2.33: the source deleted meanwhile),
      *                                  `empty`, `too_long`, `invalid_link`, `idempotency_mismatch`, (2.6) `card_not_allowed`
      * @throws ChatForwardRefused When a target is refused (nothing is written)
      *
      * @return array{list<ChatMessage>, bool} The forwarded copies (one per target, in order), and whether an earlier
      *                                        request with the key created them
      */
-    public function forward(ChatUserInterface $actor, ChatMessage $source, array $targets, ?string $comment, string $key): array
+    public function forward(ChatUserInterface $actor, ChatMessage $source, array $targets, ?string $comment, string $key, ?string $context = null, bool $api = false): array
     {
         if ($targets === [] || count($targets) > $this->options->maxForwardTargets()) {
             throw new InvalidArgumentException('invalid_targets');
@@ -137,13 +162,14 @@ final readonly class ChatForwarder
             }
             $keys[$id] = true;
             $this->veto($actor, $source, $conversation, $person, $index);
-            $resolved[] = [$conversation, $person];
+            $resolved[] = [$conversation, $person, $index];
         }
+        $channels = $this->ownedTargetChannels($resolved);
         // The request as sent (a person whose direct conversation the first forward opened is still the same request).
         $hash = ChatIdempotency::hash(['forward', $source->getUuid(), array_values($targets), $comment]);
 
         // @igor-ignore - The closure runs once, now, inside run(), and is kept nowhere (stateless, per call).
-        [$messages, $replayed] = $this->idempotency->run($actor, $key, $hash, function (Closure $before, Closure $after) use ($actor, $source, $resolved, $comment): array {
+        [$messages, $replayed] = $this->idempotency->run($actor, $key, $hash, function (Closure $before, Closure $after) use ($actor, $source, $resolved, $comment, $channels, $context, $api): array {
             $drafts = [];
             $opened = [];
             // Audit UB-2: a #reference the forwarder may not open is copied without its title.
@@ -154,12 +180,27 @@ final readonly class ChatForwarder
                     $opened[]     = $conversation;
                 }
                 if ($comment !== null) {
-                    $drafts[] = new ChatDraft($conversation, $comment);
+                    $drafts[] = new ChatDraft($conversation, $comment, null, null, $context, $api);
                 }
                 $drafts[] = new ChatDraft($conversation, $body, null, $source);
             }
+            // 2.33: the owned target channels after the key's claim (before the conversation locks), the source after them.
+            $claim = function () use ($before, $channels): bool {
+                if ($before() !== true) {
+                    return false;
+                }
+                $this->lockTargetChannels($channels);
+
+                return true;
+            };
+            $complete = function (array $messages) use ($after, $source): void {
+                if (!$this->chat->lockMessage($source)->isPinnable()) {
+                    throw new InvalidArgumentException('not_found');
+                }
+                $after(array_values($messages));
+            };
             try {
-                return $this->chat->post($actor, $drafts, $before, $after);
+                return $this->chat->post($actor, $drafts, $claim, $complete);
             } catch (Throwable $failure) {
                 // Audit UB-7: a direct conversation this forward opened goes again when the forward wrote nothing (not when
                 // another request with the key committed: that one wrote into it).
@@ -189,6 +230,48 @@ final readonly class ChatForwarder
     public static function plainText(string $body): string
     {
         return (string) preg_replace(ChatMentions::TOKEN, '@$1', $body);
+    }
+
+    /**
+     * 2.33: the ChatKit-owned channels among the targets, with their index, in channel id order (the lock order).
+     *
+     * @param list<array{ChatConversation|null, ChatUserInterface|null, int}> $resolved
+     *
+     * @return list<array{ChannelRow, int}>
+     */
+    private function ownedTargetChannels(array $resolved): array
+    {
+        if (!$this->channelRows instanceof ChatChannelRepository || $this->ownedChannels?->enabled() !== true) {
+            return [];
+        }
+        $rows = [];
+        foreach ($resolved as [$conversation, , $index]) {
+            $key = $conversation instanceof ChatConversation && $conversation->isChannel() ? (string) $conversation->getChannelKey() : null;
+            $row = $key !== null && $this->ownedChannels->owns($key) ? $this->channelRows->findOneByKey($key) : null;
+            if ($row instanceof ChannelRow && $row->getKey() === $key) {
+                $rows[] = [$row, $index];
+            }
+        }
+        usort($rows, static fn (array $a, array $b): int => $a[0]->getId() <=> $b[0]->getId());
+
+        return $rows;
+    }
+
+    /**
+     * 2.33: inside the unit, before the conversation locks: each owned target channel's row under a shared lock; one
+     * archived (or gone) meanwhile refuses the whole forward.
+     *
+     * @param list<array{ChannelRow, int}> $channels
+     *
+     * @throws ChatForwardRefused When a target channel was archived meanwhile
+     */
+    private function lockTargetChannels(array $channels): void
+    {
+        foreach ($channels as [$row, $index]) {
+            if ($this->channelRows?->lockSharedArchived($row) === true) {
+                throw new ChatForwardRefused($index);
+            }
+        }
     }
 
     /**

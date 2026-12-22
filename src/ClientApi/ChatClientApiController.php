@@ -55,6 +55,7 @@ use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
 use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatEditHistory;
+use Nowo\ChatKitBundle\Service\ChatForwarder;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
 use Nowo\ChatKitBundle\Service\ChatMessageActions;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
@@ -151,6 +152,9 @@ final readonly class ChatClientApiController
     /** Conversations the first page reads to count `unreadTotal` (the most recent ones). */
     public const int UNREAD_SCAN = 200;
 
+    /** 2.33: conversations the forward picker reads without a context (the dock's list limit). */
+    public const int FORWARD_SCAN = 50;
+
     /** Link previews per message (as the dock) and per response; the provider takes 10 URLs per call. */
     public const int PREVIEWS_PER_MESSAGE = 3;
     public const int PREVIEWS_MAX         = 30;
@@ -228,6 +232,7 @@ final readonly class ChatClientApiController
      *                                          lists a `post` / `select` action
      * @param ChatMessageSearch|null $search 2.31: `me.features.search` (`GET search/messages` answers while search is on)
      * @param ChatEditHistory|null $history 2.32: `me.features.editHistory` (`message_menu.edit_history`)
+     * @param ChatForwarder|null $forwarder 2.33: `me.features.forward` (`message_menu.forward`); null: no forward
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -280,6 +285,7 @@ final readonly class ChatClientApiController
         private ?ChatClientCards $clientCards = null,
         private ?ChatMessageSearch $search = null,
         private ?ChatEditHistory $history = null,
+        private ?ChatForwarder $forwarder = null,
     ) {
     }
 
@@ -383,6 +389,8 @@ final readonly class ChatClientApiController
                 'pins'         => true,
                 'pin'          => $this->offersMessageWrites($call),
                 'messageLinks' => true,
+                // 2.33: GET forward-targets and POST …/forward (`message_menu.forward`, writes on and chat:write).
+                'forward' => $this->offersForward($call),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -397,7 +405,10 @@ final readonly class ChatClientApiController
                 'mentionsPageMax' => self::MENTIONS_PAGE_MAX,
                 // 2.28: the most people GET contacts answers.
                 'contactsMax' => ChatClientPeople::CONTACTS_MAX,
-            ] + ($this->attachmentOptions instanceof ChatAttachmentOptions && $this->attachments instanceof ChatAttachments ? ['attachments' => [
+            ] + ($this->offersForward($call) && $this->forwarder instanceof ChatForwarder ? [
+                // 2.33: the most targets of one forward (`message_menu.forward.max_targets`, runtime settings).
+                'forwardMaxTargets' => $this->forwarder->maxTargets(),
+            ] : []) + ($this->attachmentOptions instanceof ChatAttachmentOptions && $this->attachments instanceof ChatAttachments ? ['attachments' => [
                 'maxBytes'      => $this->attachmentOptions->now()->effectiveMaxBytes(),
                 'maxPerMessage' => $this->attachmentOptions->now()->maxPerMessage,
                 'kinds'         => $this->attachmentTypes?->kinds() ?? [],
@@ -1478,8 +1489,19 @@ final readonly class ChatClientApiController
      */
     public function conversationRef(ChatClientCall $call, ChatConversation $conversation): array
     {
+        return ['uuid' => $conversation->getUuid(), 'kind' => $conversation->getKind()->value, 'title' => (string) $this->viewOf($call, $conversation)['title']];
+    }
+
+    /**
+     * The presenter's row of a conversation for the caller (title, initials, picture), with the request's context.
+     *
+     * @return array<string, mixed>
+     */
+    private function viewOf(ChatClientCall $call, ChatConversation $conversation): array
+    {
         $user = $call->principal->user;
-        $view = $this->presenter->conversation(
+
+        return $this->presenter->conversation(
             $conversation,
             $user,
             $conversation->isDirect() ? $this->access->directPeer($conversation, $user) : null,
@@ -1493,8 +1515,68 @@ final readonly class ChatClientApiController
             $call->contextKey,
             true,
         );
+    }
 
-        return ['uuid' => $conversation->getUuid(), 'kind' => $conversation->getKind()->value, 'title' => (string) $view['title']];
+    /**
+     * 2.33: whether the call may forward (`me.features.forward`): `message_menu.forward` on, the write routes offered and
+     * a token holding `chat:write`.
+     *
+     * @param ChatClientCall $call The call
+     *
+     * @return bool True when offered
+     *
+     * @internal
+     */
+    public function offersForward(ChatClientCall $call): bool
+    {
+        return $this->forwarder?->enabled() === true && $this->offersMessageWrites($call);
+    }
+
+    /**
+     * 2.33: the caller's most recent conversations visible in the request's context (the dock's forward picker reads 50;
+     * 500 are scanned while a context narrows them), newest activity first. Empty direct conversations are left out, as
+     * in the list.
+     *
+     * @param ChatClientCall $call The call
+     *
+     * @return list<ChatConversation> The conversations
+     *
+     * @internal
+     */
+    public function recentVisible(ChatClientCall $call): array
+    {
+        $user        = $call->principal->user;
+        $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
+        $narrowed    = $call->contextKey !== null && $this->guard->contexts() instanceof ChatClientContextPolicyInterface;
+        $scan        = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $narrowed ? ChatWebContext::SCAN_MAX : self::FORWARD_SCAN, null, null, false);
+        $this->ownedChannels?->owned()->primeKeys(array_map(static fn (ChatConversation $conversation): string => (string) $conversation->getChannelKey(), array_values(array_filter($scan, static fn (ChatConversation $conversation): bool => $conversation->isChannel()))));
+
+        return $this->visible($call, $scan);
+    }
+
+    /**
+     * 2.33: a row of the forward picker for a conversation the caller may read: `{conversationUuid, contactUuid: null,
+     * kind, title, initials, avatarUrl}`, the title and picture as the caller's list shows them.
+     *
+     * @param ChatClientCall $call The call
+     * @param ChatConversation $conversation The conversation
+     *
+     * @return array{conversationUuid: string, contactUuid: null, kind: string, title: string, initials: string, avatarUrl: string|null}
+     *
+     * @internal
+     */
+    public function forwardTarget(ChatClientCall $call, ChatConversation $conversation): array
+    {
+        $view = $this->viewOf($call, $conversation);
+
+        return [
+            'conversationUuid' => $conversation->getUuid(),
+            'contactUuid'      => null,
+            'kind'             => $conversation->getKind()->value,
+            'title'            => (string) $view['title'],
+            'initials'         => (string) ($view['initials'] ?? ''),
+            'avatarUrl'        => is_string($view['avatarUrl'] ?? null) ? $view['avatarUrl'] : null,
+        ];
     }
 
     /** 2.5: whether this server offers the write routes. */

@@ -817,6 +817,25 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     }
 
     /**
+     * 2.33: inside a unit of work (post()'s `$after`, a forward): the message read again under a row lock (`FOR UPDATE`),
+     * so a delete committed meanwhile is seen and a delete waiting on the lock comes after the unit. The caller has
+     * locked the conversations it writes to first (lock order: conversations, then this message).
+     *
+     * @param ChatMessage $message The message
+     *
+     * @return ChatMessage The managed message, as the database holds it now
+     *
+     * @internal
+     */
+    public function lockMessage(ChatMessage $message): ChatMessage
+    {
+        $message = ChatKitWrites::attach($this->entityManager, $message);
+        $this->entityManager->refresh($message, LockMode::PESSIMISTIC_WRITE);
+
+        return $message;
+    }
+
+    /**
      * 2.32: pin() with an `Idempotency-Key`'s claim and completion in the unit (the client API). When the state read
      * before the unit already is the target and no key is given, nothing runs. Under the conversation's row lock the
      * message is read again (`FOR UPDATE`): a pin or unpin committed meanwhile by another tab, device or person is seen,

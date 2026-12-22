@@ -48,6 +48,9 @@ final class ChatClientApiWriteEvent extends Event
     public const string PIN    = 'pin';
     public const string UNPIN  = 'unpin';
 
+    /** 2.33: one copy of a forward (the target conversation and the copy). */
+    public const string FORWARD = 'forward';
+
     /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)

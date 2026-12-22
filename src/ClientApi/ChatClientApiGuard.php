@@ -204,6 +204,24 @@ final readonly class ChatClientApiGuard
     }
 
     /**
+     * 2.33: the person's send budget (shared with the dock) once more per extra message of one request — a forward to
+     * several targets spends one send per target, as the dock's route. The first was spent by authenticate()
+     * ({@see self::BUDGET_SEND}). 429 `rate_limited` with `Retry-After` when it is spent; nothing is written then.
+     *
+     * @param Request $request The request
+     * @param ChatClientCall $call The call
+     * @param int $extra Sends beyond the first (0: nothing)
+     *
+     * @throws ChatApiException 429 when the budget is spent
+     */
+    public function spendSends(Request $request, ChatClientCall $call, int $extra): void
+    {
+        if ($extra > 0 && $this->sendLimiter instanceof RateLimiterFactoryInterface) {
+            $this->consume($this->sendLimiter, 'nowo_chat_send_' . $call->principal->user->getChatPublicId(), $call->principal, self::ipPrefix($request->getClientIp()), $extra);
+        }
+    }
+
+    /**
      * 2.4.1: whether logout revokes the token on the server (a revoker is configured).
      *
      * @return bool True when a revoker is configured
@@ -528,11 +546,11 @@ final readonly class ChatClientApiGuard
     }
 
     /**
-     * Consumes one token of a budget; 429 + Retry-After when it is spent.
+     * Consumes one token of a budget (2.33: or `$tokens`); 429 + Retry-After when it is spent.
      */
-    private function consume(RateLimiterFactoryInterface $factory, string $key, ChatClientPrincipal|ChatModuleForbiddenException|null $principal, ?string $ipPrefix): void
+    private function consume(RateLimiterFactoryInterface $factory, string $key, ChatClientPrincipal|ChatModuleForbiddenException|null $principal, ?string $ipPrefix, int $tokens = 1): void
     {
-        $limit = $factory->create($key)->consume();
+        $limit = $factory->create($key)->consume($tokens);
         if (!$limit->isAccepted()) {
             $retry = max(1, $limit->getRetryAfter()->getTimestamp() - $this->now()->getTimestamp());
             $this->deny('rate_limited', Response::HTTP_TOO_MANY_REQUESTS, $principal, $ipPrefix, ['Retry-After' => (string) $retry]);
