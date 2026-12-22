@@ -31,7 +31,7 @@ Every user action that writes runs as **one unit of work** through ChatKit's own
 | Path | Concurrency control (rule 4) | Retry |
 |------|-------------------------------|-------|
 | Send a message, buzz, system line | the conversation row is locked first (`lockActivity`, `SELECT … FOR UPDATE`), so lines of one conversation queue instead of deadlocking | the client resends a failed send |
-| Edit, delete, pin | the conversation row lock, then the message | idempotent target state |
+| Edit, delete, pin | the conversation row lock, then the message; 2.32: a pin or unpin reads the message again under it (`FOR UPDATE`), so two pins at once post one line and keep the first pin time, and a message deleted meanwhile is not pinned (`not_pinnable`) | idempotent target state |
 | React | conversation lock, then re-read under it; the insert goes through a savepoint on the unique `(message, user, emoji)` key | toggle re-read under the lock |
 | Read cursor (`POST …/read`) | shared conversation lock, then the reader's participant row `FOR UPDATE` (1.35, audit TK-7); the cursor only moves forward | forward-only |
 | 1.35 read times | inside the read / send unit, under the same locks; an advance within 60 s of the newest row's first time updates it | forward-only |
@@ -102,6 +102,14 @@ a thread cursor back (`testClientApiMarkUnreadAgainstReadsOnTwoDevices`, `testCl
 processes on MySQL 8.4, MariaDB 11.4 and PostgreSQL 16 in CI). A client card action claims its `Idempotency-Key` (scoped to
 the token and the conversation) in ChatKit's unit of work before the host's handler runs, as the dock's: a retry racing its
 first attempt waits on the key and answers `replayed: true` without a second run.
+
+2.32 client message tools: `PUT|DELETE …/save` and `POST|DELETE …/pin` claim the `Idempotency-Key` (scoped to the token and
+the conversation) as the first statement of the service's own unit (`ChatMessageActions::markSaved()`,
+`ChatService::pinWith()`); with a key the unit always runs, so a retry after a lost answer replays and never undoes a later
+change from another device. Save keeps the savepoint insert on the unique `(user, message)` key (never two rows); pin
+reads the message again under the conversation's row lock. `ConcurrentWritersTest::testClientApiPinsOfTheSameMessagesAtOnce`
+and `testClientApiSavesOfTheSameMessageAtOnce` race two workers on MySQL, MariaDB and PostgreSQL. Info, history, the
+Saved list, pins and links only read.
 
 2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
 edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row

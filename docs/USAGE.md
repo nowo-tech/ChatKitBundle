@@ -1526,6 +1526,11 @@ People are found with `GET contacts` (2.28). A client never finds a message the 
 web search and every client of the person share one budget (`limits.searches_per_minute`). A host that wants no search in
 clients keeps `search.enabled` off. See [API.md, "Search"](API.md#search-231).
 
+Since 2.32 clients have the message tools of the dock, with no new setting: message info (`message_menu.message_info`),
+edit history (`message_menu.edit_history`), save and the Saved list (`message_menu.save`), pins, a message's link and the
+resolution of a chat link. Each follows its web item and rule; save and pin also need `client_api.writes` and
+`chat:write`. See [API.md, "Message tools"](API.md#message-tools-232).
+
 ## Events
 
 | Event | When | Typical use |

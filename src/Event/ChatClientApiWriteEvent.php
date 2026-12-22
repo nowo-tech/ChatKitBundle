@@ -42,6 +42,12 @@ final class ChatClientApiWriteEvent extends Event
      */
     public const string CARD_ACTION = 'card_action';
 
+    /** 2.32: save / unsave a message for later, pin / unpin a message. */
+    public const string SAVE   = 'save';
+    public const string UNSAVE = 'unsave';
+    public const string PIN    = 'pin';
+    public const string UNPIN  = 'unpin';
+
     /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)

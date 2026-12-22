@@ -352,6 +352,33 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.32 (client API message tools): two workers pin the same messages at the same moment under their own
+     * `Idempotency-Key`s: every message is pinned once, with one "pinned a message" line each (the message is read
+     * again under the conversation's row lock).
+     */
+    public function testClientApiPinsOfTheSameMessagesAtOnce(): void
+    {
+        $this->seed();
+        $this->moreMessages(self::CALLS);
+        [$a, $b] = $this->race('capipin', 'capipin');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE kind = 'pin'"));
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE pinned_at IS NOT NULL'));
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_idempotency WHERE idempotency_key LIKE 'client:%'"));
+    }
+
+    /**
+     * 2.32: two workers save and unsave the same message for the same person: never two rows.
+     */
+    public function testClientApiSavesOfTheSameMessageAtOnce(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capisave', 'capisave');
+        $this->assertClean($a, $b);
+        self::assertLessThanOrEqual(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_saved_message'));
+    }
+
+    /**
      * @param array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int} ...$writers
      */
     private function assertClean(array ...$writers): void

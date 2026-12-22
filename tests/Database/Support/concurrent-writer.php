@@ -73,7 +73,7 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
@@ -81,7 +81,9 @@ $kernel                         = new TestKernel(match (true) {
     in_array($mode, $clientModes, true) => ['profiles' => ['default' => [
         'client_api'   => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
         'limits'       => ['reads_per_minute' => 100_000, 'actions_per_minute' => 100_000, 'send_per_minute' => 100_000],
-        'message_menu' => ['threads' => ['enabled' => true]],
+        'message_menu' => ['threads' => ['enabled' => true], 'save' => ['enabled' => true]],
+        // 2.32: every message of the pin race may be pinned.
+        'max_pins' => 1000,
     ]]],
     default => [],
 }, cardProviders: in_array($mode, $cardModes, true));
@@ -178,6 +180,9 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'capiunread' => $i % 2 === 0 ? 'capiunread' : 'capiread',
         'capiread'   => 'capiread',
         'capithread' => 'capithread',
+        // 2.32
+        'capipin'  => 'capipin',
+        'capisave' => 'capisave',
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -220,6 +225,9 @@ for ($i = 0; $i < (int) $calls; ++$i) {
                 $reply   = $replies[$tag === 'a' ? $i % count($replies) : count($replies) - 1 - ($i % count($replies))] ?? throw new RuntimeException('reply ' . $calls);
                 $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/thread/read', 'luis', json_encode(['messageId' => (int) $reply->getId()], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
             })(),
+            // 2.32: both workers pin the same message under their own keys (one line per message), and save the same one.
+            'capipin'  => $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . ($em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i]) ?? throw new RuntimeException('more ' . $i))->getUuid() . '/pin', 'ana', null, $tag . '-' . $i),
+            'capisave' => $api($i % 3 === 2 ? 'DELETE' : 'PUT', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/save', 'luis', null, $tag . '-' . $i),
             'cardsend' => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
             'carddel'  => (static function () use ($em, $chat, $ana, $dm): void {
                 $carded = $em()->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')

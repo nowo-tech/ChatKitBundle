@@ -140,6 +140,24 @@ final class ChatClientApiValuesTest extends TestCase
         }
     }
 
+    /**
+     * 2.32: the Saved list cursor round-trips and is never read as another kind of cursor (nor they as it).
+     */
+    public function testTheSavedCursor(): void
+    {
+        $encode = static fn (string $raw): string => rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+        $cursor = ChatClientCursor::saved(42);
+        self::assertMatchesRegularExpression('/^[A-Za-z0-9_-]+$/', $cursor);
+        self::assertSame(42, ChatClientCursor::readSaved($cursor));
+        self::assertNull(ChatClientCursor::readSearch($cursor));
+        self::assertNull(ChatClientCursor::read($cursor));
+        self::assertNull(ChatClientCursor::readMention($cursor));
+        self::assertNull(ChatClientCursor::readSaved(ChatClientCursor::search(42)));
+        foreach (['', str_repeat('a', 65), 'a+b/', $encode('b1.0'), $encode('b1.-1'), $encode('b1.1.2'), $encode('b2.1'), $encode('b1.' . str_repeat('9', 19)), $encode('s1.4'), $encode('v1.2026-11-25T10:11:12.4')] as $bad) {
+            self::assertNull(ChatClientCursor::readSaved($bad), $bad);
+        }
+    }
+
     public function testTheBearerReader(): void
     {
         $request = static fn (?string $header): Request => Request::create('/', 'GET', [], [], [], $header === null ? [] : ['HTTP_AUTHORIZATION' => $header]);

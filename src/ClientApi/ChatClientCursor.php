@@ -19,7 +19,7 @@ use function strtr;
  * 2.4 (client API v1): the opaque cursor of the conversation list — the position after the last conversation a page
  * scanned (its last activity and id, newest first). Base64url of `v1.<Y-m-d\TH:i:s>.<id>`: the wall-clock time as the
  * database stores it, so the next query compares exactly what it reads. 2.13: the mentions feed has its own cursor
- * (`m1.`, a mention's time and id); 2.31: message search too (`s1.`, a message id); none is accepted for another. Pure functions.
+ * (`m1.`, a mention's time and id); 2.31: message search too (`s1.`, a message id); 2.32: the Saved list (`b1.`, a saved row id); none is accepted for another. Pure functions.
  *
  * @internal
  */
@@ -32,6 +32,9 @@ final class ChatClientCursor
 
     /** 2.31: the decoded cursor of message search, `s1.<id>`. */
     private const string SEARCH_PATTERN = '/^s1\.([1-9]\d{0,17})$/D';
+
+    /** 2.32: the decoded cursor of the Saved list, `b1.<saved row id>`. */
+    private const string SAVED_PATTERN = '/^b1\.([1-9]\d{0,17})$/D';
 
     /** 2.13: the decoded cursor of the mentions feed, `m1.<date>T<time>.<id>` (never read as a conversation cursor). */
     private const string MENTION_PATTERN = '/^m1\.(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})\.([1-9]\d{0,18})$/D';
@@ -94,11 +97,41 @@ final class ChatClientCursor
      */
     public static function readSearch(string $cursor): ?int
     {
+        return self::decodeId($cursor, self::SEARCH_PATTERN);
+    }
+
+    /**
+     * 2.32: the cursor of the Saved list (`GET saved`): the saved row id the next page starts before. Never read as
+     * another list's cursor.
+     *
+     * @param int $id The saved row id (ChatMessageActions::savedPage()'s `next`)
+     *
+     * @return string The cursor
+     */
+    public static function saved(int $id): string
+    {
+        return rtrim(strtr(base64_encode('b1.' . $id), '+/', '-_'), '=');
+    }
+
+    /**
+     * 2.32: reads a cursor of the Saved list.
+     *
+     * @param string $cursor A cursor from saved()
+     *
+     * @return int|null The saved row id; null when it is not a valid Saved list cursor
+     */
+    public static function readSaved(string $cursor): ?int
+    {
+        return self::decodeId($cursor, self::SAVED_PATTERN);
+    }
+
+    private static function decodeId(string $cursor, string $pattern): ?int
+    {
         if ($cursor === '' || strlen($cursor) > 64 || preg_match('/^[A-Za-z0-9_-]+$/D', $cursor) !== 1) {
             return null;
         }
         $decoded = base64_decode(strtr($cursor, '-_', '+/'), true);
-        if ($decoded === false || preg_match(self::SEARCH_PATTERN, $decoded, $match) !== 1) {
+        if ($decoded === false || preg_match($pattern, $decoded, $match) !== 1) {
             return null;
         }
 

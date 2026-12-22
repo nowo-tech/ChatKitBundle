@@ -9,6 +9,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientDirectController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientDirectOpener;
+use Nowo\ChatKitBundle\ClientApi\ChatClientMessageToolsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientPeople;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -22,6 +23,8 @@ use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use ReflectionClass;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Routing\Exception\RouteNotFoundException;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
 
 use function array_key_exists;
 use function json_encode;
@@ -74,6 +77,28 @@ final class ChatClientApiWritesEdgeTest extends DatabaseTestCase
         // 2.28: nor POST direct.
         $direct = new ChatClientDirectController($this->get(ChatClientApiGuard::class), $this->get(ChatClientPeople::class), $this->get(ChatClientDirectOpener::class), $controller);
         $this->refused(404, 'not_found', fn () => $direct->openDirect($this->request('POST', '/direct', ['userUuid' => $this->luis->getChatPublicId()])));
+    }
+
+    /**
+     * 2.32: with a host chat service the pin routes are not offered (`me.features.pin` false, `canPin` false, 404); without
+     * ChatKit's page routes a message's link has no `path`.
+     */
+    public function testAHostChatServiceOffersNoPinAndNoPageRoutesNoPath(): void
+    {
+        $chat       = self::createStub(ChatServiceInterface::class);
+        $controller = $this->controller(['chat' => $chat]);
+        self::assertFalse(self::decode($controller->me($this->request('GET', '/me')))['features']['pin']);
+        $dm      = $this->dm();
+        $message = $this->get(ChatService::class)->send($this->luis, $dm, 'pin me');
+        $tools   = $this->tools(['chat' => $chat, 'api' => $controller]);
+        self::assertSame(['pins' => [], 'canPin' => false], self::decode($tools->pins($dm->getUuid(), $this->request('GET', '/pins'))));
+        $this->refused(404, 'not_found', fn () => $tools->pin($dm->getUuid(), $message->getUuid(), $this->request('POST', '/pin')));
+
+        $router = self::createStub(UrlGeneratorInterface::class);
+        $router->method('generate')->willThrowException(new RouteNotFoundException('no page routes'));
+        $tools = $this->tools(['router' => $router]);
+        self::assertNull(self::decode($tools->link($dm->getUuid(), $message->getUuid(), $this->request('GET', '/link')))['path']);
+        $this->refused(404, 'not_found', static fn () => $tools->resolve(Request::create(self::API . '/links/resolve', 'GET', ['url' => '/chat/' . $dm->getUuid() . '?message=' . $message->getUuid()], [], [], ['REMOTE_ADDR' => '203.0.113.9', 'HTTP_AUTHORIZATION' => 'Bearer ana', 'HTTP_X_BEACON_CONTEXT' => 'personal'])));
     }
 
     public function testRawBytesAsAnEmojiAreAnInvalidReaction(): void
@@ -163,6 +188,22 @@ final class ChatClientApiWritesEdgeTest extends DatabaseTestCase
     {
         $original   = $this->get(ChatClientApiController::class);
         $reflection = new ReflectionClass(ChatClientApiController::class);
+        $arguments  = [];
+        foreach ($reflection->getConstructor()?->getParameters() ?? [] as $parameter) {
+            $name             = $parameter->getName();
+            $arguments[$name] = array_key_exists($name, $replace) ? $replace[$name] : $reflection->getProperty($name)->getValue($original);
+        }
+
+        return $reflection->newInstanceArgs($arguments);
+    }
+
+    /**
+     * @param array<string, mixed> $replace
+     */
+    private function tools(array $replace): ChatClientMessageToolsController
+    {
+        $original   = $this->get(ChatClientMessageToolsController::class);
+        $reflection = new ReflectionClass(ChatClientMessageToolsController::class);
         $arguments  = [];
         foreach ($reflection->getConstructor()?->getParameters() ?? [] as $parameter) {
             $name             = $parameter->getName();

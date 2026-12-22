@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.32.0 (unreleased)](#to-2320-unreleased)
 - [To 2.31.0](#to-2310)
 - [To 2.30.0](#to-2300)
 - [To 2.29.0](#to-2290)
@@ -145,6 +146,26 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.32.0 (unreleased)
+
+From **2.31.x**. A minor release: **no schema change, no migration**, no new option, no new host interface and nothing
+required. Clear the cache (new routes in the client API import).
+
+- **Client API: message tools** ([API.md](API.md#message-tools-232)). Native clients get message info, edit history,
+  save and the Saved list, pins, a message's link and the resolution of a chat link. Each follows the web item it mirrors:
+  `message_menu.message_info`, `message_menu.edit_history` and `message_menu.save` stay off by default, and with them
+  off the routes answer `404` and `me.features` says `false`. Save and pin also need `client_api.writes` and a token
+  holding `chat:write`. Pins in channels need your `ChatPinPolicyInterface`, as on the web.
+- **Saved list and lost access.** Clients list only saved messages of conversations the person may see now, in the
+  request's context. Rows of a conversation the person left or lost stay in the database, hidden, and come back with the
+  access, as on the web. Nothing to migrate.
+- **Pin race fixed for the dock too.** A pin or unpin now reads the message again under the conversation's row lock; a
+  second pin at the same moment no longer posts a second "pinned a message" line. Nothing to change.
+- **`GET links/resolve` resolves only links that hold the message uuid**: the `webUrl` your `ChatWebUrlResolverInterface`
+  gives for that message (compared exactly), or ChatKit's page path with `?message=`. If your `webUrl` of a message does
+  not contain its uuid, clients fall back to opening the link in the browser.
+- Code that listens to `ChatClientApiWriteEvent` sees four new actions: `save`, `unsave`, `pin`, `unpin`.
 
 ## To 2.31.0
 
