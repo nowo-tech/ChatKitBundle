@@ -43,6 +43,9 @@ final class TestAlertStore
     /** 2.30: handle() asks isAllowed() again and refuses (throws) when it says no, as a host handler that checks twice. */
     public bool $recheck = false;
 
+    /** @var list<string> 2.30: values options() offers a second time (with another label), after the assignees */
+    public array $repeated = [];
+
     /** handle() throws. */
     public bool $fail = false;
 

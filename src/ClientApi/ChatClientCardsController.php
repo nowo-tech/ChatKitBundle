@@ -24,7 +24,6 @@ use Symfony\Component\Routing\Attribute\Route;
 use Throwable;
 
 use function array_is_list;
-use function array_key_exists;
 use function array_keys;
 use function array_map;
 use function hash;
@@ -239,7 +238,7 @@ final readonly class ChatClientCardsController
         if ($data !== [] && array_keys($data) !== ['value']) {
             throw new ChatApiException('unsupported_field', Response::HTTP_UNPROCESSABLE_ENTITY);
         }
-        $value = array_key_exists('value', $data) ? $data['value'] : null;
+        $value = $data['value'] ?? null;
         if ($value !== null && !is_string($value)) {
             throw new ChatApiException(ChatCardActions::INVALID_VALUE, Response::HTTP_UNPROCESSABLE_ENTITY);
         }

@@ -150,6 +150,11 @@ final class ChatClientApiCardActionsTest extends DatabaseTestCase
     {
         self::assertSame(['options' => [['value' => 'm-ana', 'label' => 'Ana'], ['value' => 'm-luis', 'label' => 'Luis']], 'truncated' => false], $this->ok('GET', $this->url('assign') . '/options', 'ana', self::ACME));
 
+        // A value offered twice keeps its first label and does not count twice.
+        $this->store()->repeated = ['m-ana'];
+        self::assertSame(['options' => [['value' => 'm-ana', 'label' => 'Ana'], ['value' => 'm-luis', 'label' => 'Luis']], 'truncated' => false], self::decode($this->call('GET', $this->url('assign') . '/options', 'ana', self::ACME)));
+        $this->store()->repeated = [];
+
         // More than 100 distinct values: the first 100 and `truncated`; a value past the cut is not offered.
         $many = [];
         foreach (range(0, 100) as $index) {

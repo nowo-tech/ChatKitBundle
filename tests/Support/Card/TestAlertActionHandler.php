@@ -41,6 +41,9 @@ final class TestAlertActionHandler implements ChatCardActionHandlerInterface
         foreach ($this->store->assignees as $value => $label) {
             yield new ChatCardActionOption($value, $label);
         }
+        foreach ($this->store->repeated as $value) {
+            yield new ChatCardActionOption($value, 'Again ' . $value);
+        }
     }
 
     public function handle(ChatCardScope $scope, string $id, string $action, ?string $value): ChatCardActionResult
