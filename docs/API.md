@@ -58,6 +58,9 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Agents' inbox (2.37)](#agents-inbox-237)
   - [`POST support` `{context?}`](#post-support-context)
   - [`POST support/{uuid}/topic` `{topic}`](#post-supportuuidtopic-topic)
+- [Client feature policy (2.38)](#client-feature-policy-238)
+  - [The support only mode](#the-support-only-mode)
+  - [Routes and features](#routes-and-features)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -503,7 +506,7 @@ Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every
 |---|---|
 | 400 | `invalid_context`, `context_required`, `invalid_cursor`, `invalid_limit`, `invalid_json`; 2.5 writes: `idempotency_key_required`, `idempotency_key_invalid`; 2.32: `invalid_url` |
 | 401 | `invalid_token` (with `WWW-Authenticate`) |
-| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden`; 2.32: `history_forbidden`, `pin_forbidden`; 2.33: `forward_forbidden` (with `target`, and `reason` when the host's veto gave one); 2.34: `read_only` (buzz) |
+| 403 | `insufficient_scope` (with `WWW-Authenticate`; writes name `chat:read chat:write`), `context_forbidden`; 2.9: `module_forbidden` (the resolver threw `ChatModuleForbiddenException`: valid token, chat closed to the person; `message`, `module: chat`, no `WWW-Authenticate`); 2.5 writes: `read_only`, `edit_forbidden`, `delete_forbidden`; 2.32: `history_forbidden`, `pin_forbidden`; 2.33: `forward_forbidden` (with `target`, and `reason` when the host's veto gave one); 2.34: `read_only` (buzz); 2.38: `feature_unavailable` (the host's client feature policy does not allow it here; `feature` names the feature when there is one, see [Client feature policy](#client-feature-policy-238)) |
 | 404 | `not_found` (2.5: also every write route while `client_api.writes` is off) |
 | 405 | a method the route does not take (for example `POST …/reactions/{emoji}`) |
 | 409 | `unavailable` / `conflict` with `code` `CONFLICT_001` / `CONFLICT_002` (lock conflicts, see [CONCURRENCY.md](CONCURRENCY.md)); a write answered `409` wrote nothing: retry with the same key |
@@ -512,7 +515,8 @@ Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every
 
 Every refusal from the second step onwards, 404s included (reason `not_found`, audit ZBW-I2), dispatches `Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent` for the host's
 audit log. The event carries the `reason` (the code; `account_inactive` for a disabled or anonymised account, answered 401;
-2.9: `module_forbidden` for a permission lost after pairing, answered 403), the `tokenId`, the
+2.9: `module_forbidden` for a permission lost after pairing, answered 403; 2.38: `feature_unavailable`, and
+`feature_policy_failed` when the host's client feature policy threw), the `tokenId`, the
 `userPublicId` and the client's `/24` or `/64` `ipPrefix`. The reason `context_unverifiable` marks a bound token
 refused for lack of a context policy. It never carries the token, the raw header or a full IP.
 
@@ -523,6 +527,8 @@ The API keeps no request, user, token or tenant data in services (FrankenPHP wor
 - the principal is resolved per request, and logout asks the host's revoker per request;
 - the call lives in the request attributes;
 - reference cards are memoised for the request only.
+- 2.38: the client feature policy's answer is kept for the request only (a map keyed by the Request object, emptied by
+  `kernel.reset` and at the request boundary) and travels on the call.
 
 `ChatClientApiWorkerTest` serves two people in two contexts for 500 rounds on one kernel. A reference grant flips every
 round, a token is signed out with `POST logout` half-way, and the test checks that memory stays flat. Read marks use the same locked,
@@ -1357,12 +1363,15 @@ everywhere, exactly as the web dock does.
   "sidebar": {"collapsed": {"recent": true}, "mode": "recent"},
   "options": {"statuses": ["available", "busy", "away", "dnd", "invisible"], "clearAfter": ["never", "30m", "1h", "2h", "4h", "today", "week"],
     "autoReplyWhen": ["status", "range"], "sounds": ["none", "pop", "…"], "sendKeys": ["enter", "ctrl_enter"],
-    "settingKeys": ["soundMessage", "…"], "sidebarModes": ["recent", "unread"]}
+    "settingKeys": ["soundMessage", "…"], "sidebarModes": ["recent", "unread"],
+    "sidebarKeys": ["recent", "conversations", "projects"]}
 }
 ```
 
 The caller's own state, as their dock shows it (a status that expired reads `available`, without text). `sidebar` is
-`null` unless `web_ui.sidebar.state_storage: person`. `chat:read`, the read budget.
+`null` unless `web_ui.sidebar.state_storage: person`. `chat:read`, the read budget. 2.38: `options.sidebarKeys` lists
+the section keys `PATCH person/sidebar` accepts for the person now (`recent`, `conversations` and the host's
+collapsible sections, as the host's section providers give them for this person; `[]` without the sidebar).
 
 ### `PUT person/status` `{status, text?, emoji?, clearAfter?}`
 
@@ -1397,7 +1406,9 @@ web, `presenceVisible: false` hides the person's online dot and, reciprocally, e
 The dock's sidebar state (`web_ui.sidebar.state_storage: person`; `404` otherwise): `collapsed` maps the key of a
 section the person may fold now (the bundle's `recent` / `conversations` and the host's collapsible sections) to `true`
 (folded) or `false` (open), at most 20 keys; `mode` is the list order, `recent` or `unread`. The keys sent are merged into
-the stored state (two devices keep each other's keys), as the dock. Answers `{sidebar: {collapsed, mode}, replayed}`.
+the stored state (two devices keep each other's keys), as the dock. 2.38: the stored folds of sections the person does
+not see now (a section the host shows in another context only) are kept, after the visible ones; at 20 keys the folds of
+hidden sections are dropped first. Answers `{sidebar: {collapsed, mode}, replayed}`.
 `422 invalid_sidebar_state` for an unknown key, a non-boolean, too many keys or another mode. The sections themselves
 (their items and host actions) are not part of this release. The order of the keys in `collapsed` is not part of the
 contract (the stored JSON may come back in another order). Event `sidebar`.
@@ -1874,6 +1885,96 @@ agents assigning one ticket assign it once, a close and a reopen at the same mom
 in the status of its last line), a status change never loses an assignment made a moment before, and a status, assignee
 or topic already set writes nothing. The bot line is inserted after the row lock; no other locking read runs before it.
 
+## Client feature policy (2.38)
+
+Since **2.38.0** a host can narrow, per person and per context, which client API features and which conversation kinds
+a person may use: `client_api.feature_policy` names a service implementing
+`Nowo\ChatKitBundle\Contract\ChatClientFeaturePolicyInterface`. Without it (the default,
+`AllowAllChatClientFeaturePolicy`) every feature and every kind is allowed, as before.
+
+```php
+interface ChatClientFeaturePolicyInterface
+{
+    public function featuresFor(ChatClientPrincipal $principal, ?string $contextKey): ChatClientFeatures;
+}
+```
+
+`ChatClientFeatures` holds the features allowed (a list of `me.features` names, `ChatClientFeatures::FEATURES`; null:
+every one) and the conversation kinds allowed (`direct`, `channel`, `support`; null: every one). `all()`, `none()` and
+`supportOnly()` build the usual answers. The policy only narrows: a switch that is off, a scope the token lacks, the
+web's access rules and the context policy still apply.
+
+- **When**: once per request, after the token, the account, the budgets, the scopes and the context (so `401`, `403
+  insufficient_scope` and the context errors come first). The answer is kept for that request only (cleared by
+  `kernel.reset` and at the request boundary; FrankenPHP worker mode).
+- **Fail closed**: when the policy throws, the request is refused with `403 feature_unavailable` (no `feature`), audit
+  reason `feature_policy_failed`, and the exception is logged. The next request asks again.
+- **Routes**: a route whose feature is not allowed answers `403 feature_unavailable` with `feature` (audited). While the
+  policy restricts anything, a route that has no feature in the bundle's map is refused the same way.
+- **Conversations**: a conversation whose kind is not allowed, and another person's support conversation while
+  `supportInbox` is not allowed, are left out of every list and count (conversations, mentions, saved, search, forward
+  targets, the support lists). A route naming one answers `403 feature_unavailable` when the caller could read it
+  without the policy; an unknown, foreign or out-of-context uuid stays the audited `404`.
+- **Bodies**: a send with `attachments` needs `attachments`, a thread reply with `attachments` needs
+  `threadAttachments`, a body with `cards` needs `cards`.
+- **Features tied to a kind**: `contacts` and `openDirect` need `direct`; `channelManagement`, `channelCreate` and
+  `channelExplore` need `channel`; the support features need `support`. `supportWrite` and `supportInbox` need
+  `support`, `supportInboxWrite` needs `supportInbox`, `threadAttachments` needs `attachments`. A name that is not a
+  feature or a kind grants nothing.
+- **`GET me`**: every flag is false when the policy does not allow it (`realtimeEvents` and `serverLogout` describe the
+  server and stay); `readMarks` and `threads` are flags since 2.38 so a policy can name those routes;
+  `conversationKinds` lists the kinds allowed.
+- **Realtime**: the hub topic is the person's, for every kind. While the kinds are narrowed and the profile uses
+  `realtime_events: full`, `me.features.realtime` is false and `GET realtime` answers `403 feature_unavailable`. With
+  `ids` (required with a context policy) realtime follows its feature; the client fetches through the API, which
+  applies the policy.
+- **Scope**: the client API only. The web dock, the PHP ports, the console and a host's own MCP tools are not concerned
+  (ChatKit has no MCP server of its own); a host that needs the same rule there asks its policy itself.
+
+### The support only mode
+
+`ChatClientFeatures::supportOnly()`: the features `support`, `supportWrite` and `send` on the `support` kind.
+
+- `GET me` answers 200 with `features.support`, `supportWrite` and `send` true (when the server offers them), every
+  other flag false, `conversationKinds: ["support"]`.
+- `GET conversations` lists the person's own tickets only (also for a support agent, also with `chat:support`).
+- `GET conversations/{uuid}`, `…/messages` and `…/messages/{messageUuid}` answer for those tickets.
+- `POST conversations/{uuid}/messages` sends in those tickets; anywhere else it answers `403 feature_unavailable` (the
+  flag `send` is true, the send is still refused outside the person's own tickets).
+- The support routes of the person's own tickets answer (`GET support/topics`, `GET support/tickets`, `POST support`,
+  `…/topic`, `…/resume`, `…/status`).
+- Every other route answers `403 feature_unavailable` with `feature`: thread replies (`threadReply`), attachments
+  (`attachments`), read marks (`readMarks`), realtime, `GET person`, search, the agents' inbox, and so on. A host that
+  wants one of them lists it in its own answer, for example `new ChatClientFeatures([...ChatClientFeatures::SUPPORT_ONLY,
+  'readMarks', 'attachments'], ['support'])`; it then works in the person's own tickets only.
+- Messages keep listing their files (name, size, kind); their download URLs answer `403 feature_unavailable` until the
+  host allows `attachments`.
+
+### Routes and features
+
+| Feature | Routes |
+|---|---|
+| (always) | `GET me`, `GET conversations` (`q` needs `conversationSearch`), `GET conversations/{uuid}`, `…/messages`, `…/messages/{messageUuid}`, `POST logout` |
+| `send` · `threadReply` · `reactions` · `editOwn` · `deleteOwn` | `POST …/messages` · `POST …/thread` · `PUT/DELETE …/reactions/{emoji}` · `PATCH …/messages/{messageUuid}` · `DELETE …/messages/{messageUuid}` |
+| `readMarks` · `markUnread` · `threadRead` · `threads` | `POST …/read` · `POST …/unread` · `POST …/thread/read` · `GET …/thread` |
+| `mute` · `close` · `members` · `references` · `mentions` · `realtime` | `…/mute` · `…/close` · `GET …/members` · `GET …/references` · `GET mentions` · `GET realtime` |
+| `attachments` | `POST …/attachments`, `GET …/attachments/drafts`, `GET/DELETE attachments/{uuid}`, `GET files/{uuid}/{variant}` |
+| `cards` · `cardActions` | `GET …/cards/{type}/{id}` · `…/actions/{action}` and `…/options` |
+| `channelCreate` · `channelExplore` · `channelManagement` | `GET channels/scopes`, `POST channels` · `GET channels`, `POST channels/{key}/join` · the other `channels/…` routes |
+| `contacts` · `openDirect` | `GET contacts` · `POST direct` |
+| `filesTab` · `links` · `unfurls` · `unfurlRemove` | `GET …/files` · `GET …/links` · `GET …/unfurls` · `DELETE …/messages/{messageUuid}/unfurls` |
+| `forward` | `GET forward-targets`, `POST …/forward` |
+| `pinnedLinks` · `pinnedLinkWrite` · `linkPreviews` · `hostEntries` | `GET …/pinned-links` · its writes · `GET link-previews` · `GET …/host-entries` |
+| `messageInfo` · `editHistory` · `save` · `saved` · `pins` · `pin` · `messageLinks` | `GET …/info` · `GET …/revisions` · `PUT/DELETE …/save` · `GET saved` · `GET …/pins` · `POST/DELETE …/pin` · `GET …/link`, `GET links/resolve` |
+| `notificationPreviews` · `desktopPresence` | `GET notifications/preview/{messageUuid}` · `POST presence/desktop` |
+| `person` · `status` · `autoReply` · `settings` · `sidebarState` · `quickReplies` · `quickReplyWrite` | `GET person` · `PUT person/status` · `PUT person/auto-reply` · `PATCH person/settings` · `PATCH person/sidebar` · `GET person/quick-replies` · its writes |
+| `closeRead` · `typing` · `buzz` | `POST conversations/close-read` · `POST …/typing` · `POST …/buzz` |
+| `search` | `GET search/messages` |
+| `support` · `supportWrite` | `GET support/topics`, `GET support/tickets` · `POST support`, `POST support/{uuid}/topic`, `/resume`, `/status` |
+| `supportInbox` · `supportInboxWrite` | `GET support/inbox`, `GET support/inbox/{uuid}`, `GET support/agents` · `POST support/inbox/{uuid}/status`, `/assign`, `/topic` |
+
+The map is `ChatClientFeatureGate::ROUTE_FEATURES`; a test checks that every client API route is in it.
+
 ## Implementing the ports (Beacon)
 
 ```php
@@ -1929,6 +2030,19 @@ final readonly class ClientTokenRevoker implements ChatClientTokenRevokerInterfa
 ```
 
 Configure `realtime_events: ids` together with the context policy.
+
+```php
+// 2.38: what a person may use in a context (client_api.feature_policy). Called once per request; throw = refused.
+final readonly class ClientFeatures implements ChatClientFeaturePolicyInterface
+{
+    public function featuresFor(ChatClientPrincipal $p, ?string $contextKey): ChatClientFeatures
+    {
+        return $this->permissions->onlySupport($p->user, $contextKey)
+            ? ChatClientFeatures::supportOnly()
+            : ChatClientFeatures::all();
+    }
+}
+```
 
 **2.5 writes (BD-3).** Set `client_api.writes: true`, and let the chat family's device approval grant `chat:write`
 (next to `chat:read`) only when the person approves writing; existing tokens keep their scopes and stay read-only until

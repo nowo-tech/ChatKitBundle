@@ -2006,7 +2006,7 @@ paths:
                   sidebar: { oneOf: [{ $ref: '#/components/schemas/SidebarState' }, { type: 'null' }] }
                   options:
                     type: object
-                    required: [statuses, clearAfter, autoReplyWhen, sounds, sendKeys, settingKeys, sidebarModes]
+                    required: [statuses, clearAfter, autoReplyWhen, sounds, sendKeys, settingKeys, sidebarModes, sidebarKeys]
                     properties:
                       statuses: { type: array, items: { type: string } }
                       clearAfter: { type: array, items: { type: string } }
@@ -2015,6 +2015,7 @@ paths:
                       sendKeys: { type: array, items: { type: string } }
                       settingKeys: { type: array, items: { type: string } }
                       sidebarModes: { type: array, items: { type: string } }
+                      sidebarKeys: { type: array, items: { type: string }, description: '2.38: the section keys PATCH /person/sidebar accepts for this person now (recent, conversations and the host''s collapsible sections; [] without the sidebar).' }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Error' }
@@ -2969,7 +2970,9 @@ components:
         token and active account, but the host's resolver says the chat is closed to the person, a permission lost after
         pairing: message and module=chat, no WWW-Authenticate; the client hides the chat and keeps its token), read_only, edit_forbidden,
         delete_forbidden (403, writes); not_found (404, audited; also every write route while client_api.writes is
-        off); invalid_message_id, 2.11 invalid_notifications, 2.13 invalid_mute and unsupported_field of a mute body (422).
+        off); invalid_message_id, 2.11 invalid_notifications, 2.13 invalid_mute and unsupported_field of a mute body (422);
+        2.38 feature_unavailable (403: the host's client feature policy does not allow the route, the conversation or a
+        part of the body here; feature names the feature when there is one; also every route while the policy throws).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -3415,9 +3418,10 @@ components:
         code: { type: string }
         message: { type: string, description: '2.9: module_forbidden only.' }
         module: { type: string, description: '2.9: module_forbidden only: chat.' }
+        feature: { type: string, description: '2.38: feature_unavailable only: the feature the route or the body needs (absent for a conversation the policy leaves out and when the policy failed).' }
     Me:
       type: object
-      required: [apiVersion, user, scopes, context, contexts, features, limits, reactions]
+      required: [apiVersion, user, scopes, context, contexts, conversationKinds, features, limits, reactions]
       properties:
         apiVersion: { type: integer, const: 1 }
         user: { $ref: '#/components/schemas/Person' }
@@ -3431,6 +3435,7 @@ components:
             properties:
               key: { type: string }
               label: { type: string }
+        conversationKinds: { type: array, items: { type: string, enum: [direct, channel, support] }, description: '2.38: the conversation kinds the host''s client feature policy allows in this context (every kind without a policy); lists hold no other.' }
         features:
           type: object
           properties:
@@ -3487,6 +3492,8 @@ components:
             supportWrite: { type: boolean, description: '2.36: POST /support, …/topic, …/resume and …/status are offered to this token (client_api.support, writes on, chat:write).' }
             supportInbox: { type: boolean, description: '2.37: GET /support/inbox, /support/inbox/{uuid} and /support/agents are offered to this token (client_api.support and client_api.support_agents, chat:support, the person is a support agent).' }
             supportInboxWrite: { type: boolean, description: '2.37: POST /support/inbox/{uuid}/status, …/assign and …/topic are offered to this token (supportInbox, writes on, chat:write).' }
+            readMarks: { type: boolean, description: '2.38: POST /conversations/{uuid}/read is offered (always, unless the host''s client feature policy leaves it out).' }
+            threads: { type: boolean, description: '2.38: GET /conversations/{uuid}/messages/{messageUuid}/thread is offered (threads on, and the client feature policy).' }
         limits:
           type: object
           properties:

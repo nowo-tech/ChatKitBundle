@@ -100,6 +100,7 @@ nowo_chat_kit:
 | `profiles.<name>.realtime_events` | `full` \| `ids` | `full` | 2.4 (Q-BD-13): what hub events carry. `ids`: new and changed messages as ids only (`conversationUuid`, `messageUuid`, `messageId`, `deleted`, plus `threadRootUuid`); `read` / `typing` without the display name; `status` without its text. Every client, the dock included, fetches through the API. `full`: the 2.3 payloads. **Required with `client_api.context_policy`** (the build fails otherwise). |
 | `profiles.<name>.client_api.principal_resolver` | ?string | `null` | 2.4: service id of your `ChatClientPrincipalResolverInterface`. `null`: the [client API](API.md) is off (no route). |
 | `profiles.<name>.client_api.context_policy` | ?string | `null` | 2.4: service id of your `ChatClientContextPolicyInterface` (tenant per request). Needs `principal_resolver`. |
+| `profiles.<name>.client_api.feature_policy` | ?string | `null` | 2.38: service id of your `ChatClientFeaturePolicyInterface`: the client API features and conversation kinds a person may use in a context, asked once per request (a feature it does not allow answers `403 feature_unavailable`, a kind it does not allow is left out of the lists; a policy that throws refuses the request). `null`: every feature and every kind (`AllowAllChatClientFeaturePolicy`). Needs `principal_resolver`. See [API.md](API.md#client-feature-policy-238). |
 | `profiles.<name>.client_api.web_context_resolver` | ?string | `null` | 2.24: service id of your `ChatWebContextResolverInterface`: the context the person chose in your header narrows the web chat lists (sidebar rows, conversation list, Explore, `channelRefsFor()`), placed by `context_policy`. Needs `context_policy`. See [USAGE.md](USAGE.md#chatwebcontextresolverinterface-optional-224). |
 | `profiles.<name>.client_api.token_revoker` | ?string | `null` | 2.4.1: service id of your `ChatClientTokenRevokerInterface`: `POST <prefix>/chat/v1/logout` revokes the presented token (only it). `null`: logout still answers 204 but only the client forgets the token (`me.features.serverLogout: false`). Needs `principal_resolver`. |
 | `profiles.<name>.client_api.writes` | bool | `false` | 2.5: the write routes (send, thread reply, reactions, edit and delete of one's own message) for tokens holding `chat:read` and `chat:write`. `false`: they answer 404 and `me.features.send` is `false`. Needs `principal_resolver`. |
@@ -494,6 +495,7 @@ default profile.
 | `channels.discovery_source` | string | `null` | no | yes | `profiles.*.channels.discovery_source` | wiring or display switch, read when the container is built |
 | `channels.max_rules_per_request` | int | `50` | no | yes | `profiles.*.channels.max_rules_per_request` | wiring or display switch, read when the container is built |
 | `client_api.context_policy` | string | `null` | no | yes | `profiles.*.client_api.context_policy` | security control |
+| `client_api.feature_policy` | string | `null` | no | yes | `profiles.*.client_api.feature_policy` | security control |
 | `client_api.web_context_resolver` | string | `null` | no | yes | `profiles.*.client_api.web_context_resolver` | wiring or display switch, read when the container is built |
 | `client_api.token_revoker` | string | `null` | no | yes | `profiles.*.client_api.token_revoker` | security control |
 | `client_api.writes` | bool | `false` | no | yes | `profiles.*.client_api.writes` | security control |
@@ -702,6 +704,7 @@ nowo_chat_kit:
             client_api:
                 principal_resolver: App\Chat\ClientTokens
                 context_policy: App\Chat\ClientContexts
+                feature_policy: App\Chat\ClientFeatures     # 2.38: features and conversation kinds per person and context (default: everything)
                 token_revoker: App\Chat\ClientTokenRevoker   # 2.4.1: POST logout revokes the token
                 writes: true                         # 2.5: send, thread reply, reactions, edit/delete own (chat:write)
                 contacts: ~                          # 2.28: search people, open direct conversations (true without context_policy)
