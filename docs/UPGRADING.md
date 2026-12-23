@@ -5,6 +5,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 ## Table of contents
 
 - [Unreleased (2.38.0)](#unreleased-2380)
+- [To 2.38.0](#to-2380)
 - [To 2.37.0 (unreleased)](#to-2370-unreleased)
 - [To 2.36.0 (unreleased)](#to-2360-unreleased)
 - [To 2.35.0 (unreleased)](#to-2350-unreleased)
@@ -154,6 +155,14 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
 ## Unreleased (2.38.0)
+
+## To 2.38.0
+
+From **2.37.0**:
+
+```bash
+composer update nowo-tech/chat-kit-bundle
+```
 
 From **2.37.x**. A minor release: **no schema change, no migration**, nothing required. One new optional host interface,
 one new option and one new error code; without the option every client API route answers as before.
