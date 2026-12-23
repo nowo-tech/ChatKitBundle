@@ -1467,7 +1467,9 @@ target: `new ChatImportChannel($key, $name, targetChannelUuid: $channelUuid)`. C
 channel and **keeps the channel as it is**: its name, description, visibility, admins and archive state never change,
 and a private channel never becomes public. The source's members join only with `addMembers: true`, always as
 `member` (never `admin`; existing rules never change; the run's actor is never added). The channel is hidden while it
-is imported, like a new one, and visible again at the seal or the discard. Its own lines ("created the channel" …)
+is imported, like a new one, and visible again at the seal or the discard; a run you abandon keeps it hidden, so
+finish or discard every run (`status()` lists its importing channels). A discard deletes only the rows its run wrote
+(a channel line or a host bot's card written meanwhile stays). Its own lines ("created the channel" …)
 stay first and read; the imported history follows them, in the source's time order. The seal posts the import line as
 usual. A later run of the same key, with or without a target, still keeps the channel as it is.
 

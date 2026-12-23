@@ -24,6 +24,7 @@ use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
 use ReflectionMethod;
 
 use function array_map;
+use function array_slice;
 use function count;
 use function sort;
 
@@ -37,18 +38,18 @@ final class ChatImporterTargetTest extends ImportTestCase
     private const string KEY = 'slack:T1:C1';
 
     /**
-     * The 2026-12-23 incident: a private channel exists with only its "created" line; an import of a public channel of
-     * the same name must never create a public copy (`cofundadores-2`).
+     * Regression: a private channel exists with only its "created" line; an import of a public channel of the same name
+     * must never create a public copy (`founders-2`).
      */
     public function testANameClashWithAPrivateChannelNeverCreatesAPublicCopy(): void
     {
         $ana     = $this->user('Ana');
-        $private = $this->createChannel($ana, 'cofundadores', ChatChannelVisibility::Private);
+        $private = $this->createChannel($ana, 'founders', ChatChannelVisibility::Private);
         $run     = $this->begin($ana);
 
         foreach ([false, true] as $allowSuffix) {
             try {
-                $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'cofundadores', null, ChatChannelVisibility::Public, allowSuffix: $allowSuffix));
+                $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'founders', null, ChatChannelVisibility::Public, allowSuffix: $allowSuffix));
                 self::fail('conflict');
             } catch (ChatImportException $refused) {
                 self::assertSame(ChatImportException::CHANNEL_CONFLICT, $refused->reason);
@@ -60,14 +61,14 @@ final class ChatImporterTargetTest extends ImportTestCase
         }
         $this->em->clear();
         $names = array_map(static fn (ChatChannel $channel): string => $channel->getName() . ':' . $channel->getVisibility()->value, $this->em->getRepository(ChatChannel::class)->findAll());
-        self::assertSame(['cofundadores:private'], $names);
+        self::assertSame(['founders:private'], $names);
         self::assertSame(0, $this->em->getRepository(ChatImportRef::class)->count([]));
 
         // A person who may not manage the private channel learns no uuid; an explicit new private channel is suffixed.
         $bob   = $this->user('Bob');
         $other = $this->begin($bob, 'job-2');
         try {
-            $this->importer()->upsertChannel($other, new ChatImportChannel(self::KEY, 'cofundadores', null, ChatChannelVisibility::Public));
+            $this->importer()->upsertChannel($other, new ChatImportChannel(self::KEY, 'founders', null, ChatChannelVisibility::Public));
             self::fail('conflict');
         } catch (ChatImportException $refused) {
             self::assertSame(ChatImportException::CHANNEL_CONFLICT, $refused->reason);
@@ -75,8 +76,8 @@ final class ChatImporterTargetTest extends ImportTestCase
             // Bob cannot see the private channel either: no `archived`, as for the uuid.
             self::assertSame(['reason' => 'channel_conflict', 'conflictReason' => 'name_taken'], $refused->details());
         }
-        $copy = $this->importer()->upsertChannel($other, new ChatImportChannel(self::KEY, 'cofundadores', null, ChatChannelVisibility::Private, allowSuffix: true));
-        self::assertSame('cofundadores-2', $copy->name);
+        $copy = $this->importer()->upsertChannel($other, new ChatImportChannel(self::KEY, 'founders', null, ChatChannelVisibility::Private, allowSuffix: true));
+        self::assertSame('founders-2', $copy->name);
         self::assertTrue($copy->renamed);
         self::assertSame(ChatImportChannelView::TARGET_CREATED, $copy->target);
         self::assertSame(ChatChannelVisibility::Private, $this->row($copy->channelKey)->getVisibility());
@@ -94,12 +95,12 @@ final class ChatImporterTargetTest extends ImportTestCase
     {
         $ana    = $this->user('Ana');
         $bob    = $this->user('Bob');
-        $target = $this->createChannel($ana, 'cofundadores', ChatChannelVisibility::Private, [], [], 'Our own');
+        $target = $this->createChannel($ana, 'founders', ChatChannelVisibility::Private, [], [], 'Our own');
         $lines  = count($this->messagesOf($target->getKey()));
         $run    = $this->begin($ana);
 
         $view = $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'Cofundadores', 'Slack topic', ChatChannelVisibility::Public, [new ChatImportMember($bob, ChatChannelRole::Admin)], archived: true, targetChannelUuid: $target->getUuid()));
-        self::assertSame([ChatImportChannelView::TARGET_EXISTING, $target->getUuid(), 'cofundadores', 0, 0], [$view->target, $view->channelUuid, $view->name, $view->count('membersAdded'), $view->count('membersSkipped')]);
+        self::assertSame([ChatImportChannelView::TARGET_EXISTING, $target->getUuid(), 'founders', 0, 0], [$view->target, $view->channelUuid, $view->name, $view->count('membersAdded'), $view->count('membersSkipped')]);
         self::assertTrue($view->renamed, 'the stored name is not the source name');
         self::assertTrue($this->row($target->getKey())->isImporting(), 'hidden while importing');
 
@@ -108,7 +109,7 @@ final class ChatImporterTargetTest extends ImportTestCase
         $this->importer()->sealChannel($run, self::KEY);
 
         $row = $this->row($target->getKey());
-        self::assertSame(['cofundadores', 'Our own', ChatChannelVisibility::Private, false, false], [$row->getName(), $row->getDescription(), $row->getVisibility(), $row->isArchived(), $row->isImporting()]);
+        self::assertSame(['founders', 'Our own', ChatChannelVisibility::Private, false, false], [$row->getName(), $row->getDescription(), $row->getVisibility(), $row->isArchived(), $row->isImporting()]);
         $rules = $this->em->getRepository(ChatChannelRule::class)->findBy(['channel' => $row]);
         self::assertSame(['admin'], array_map(static fn (ChatChannelRule $rule): string => $rule->getRole()->value, $rules), 'only Ana, admin; Bob was not added');
         $messages = $this->messagesOf($target->getKey());
@@ -292,6 +293,92 @@ final class ChatImporterTargetTest extends ImportTestCase
         self::assertSame(ChatChannelVisibility::Private, $this->row($target->getKey())->getVisibility());
     }
 
+    /**
+     * Audit ZPE-L2: a discard of a later run deletes only the rows that run mapped: the channel lines written since the
+     * earlier floor and another writer's rows that landed while the channel was hidden stay.
+     */
+    public function testADiscardDeletesOnlyWhatItsRunWrote(): void
+    {
+        $ana    = $this->user('Ana');
+        $target = $this->createChannel($ana, 'ops', ChatChannelVisibility::Private);
+        $run    = $this->begin($ana);
+        $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'ops', targetChannelUuid: $target->getUuid()));
+        $this->importer()->importMessages($run, self::KEY, [self::text('m1', $ana, 'One', 1)]);
+        $this->importer()->sealChannel($run, self::KEY);
+        $this->importer()->finish($run);
+        // Channel lines above the floor of the first import (a rename, a visibility change).
+        $this->get(ChatChannelManager::class)->update($ana, $this->row($target->getKey()), 'ops-team', false, ChatChannelVisibility::Public, null, ChatChannelOrigin::Web);
+        $before = self::ids($this->messagesOf($target->getKey()));
+
+        $delta = $this->begin($ana, 'job-2');
+        $this->importer()->upsertChannel($delta, new ChatImportChannel(self::KEY, 'ops'));
+        $this->importer()->importMessages($delta, self::KEY, [self::text('m2', $ana, 'Two', 2), self::text('m3', $ana, 'Three', 3, 'm9')]);
+        // Another writer while the channel is hidden (a host's bot, a line): not the run's rows.
+        $conversation = $this->row($target->getKey())->getConversation();
+        $foreign      = [ChatMessage::buzz($conversation, $ana), ChatMessage::channelLine($conversation, null, 'chat.channel_line_renamed', 'NowoChatKitBundle')];
+        foreach ($foreign as $row) {
+            $this->em->persist($row);
+        }
+        $this->em->flush();
+        $kept = [...$before, ...self::ids($foreign)];
+        $this->importer()->discardChannel($delta, self::KEY);
+
+        self::assertSame($kept, self::ids($this->messagesOf($target->getKey())), 'm2, m3 and the placeholder root go; nothing else');
+        self::assertSame(1, $this->em->getRepository(ChatImportRef::class)->count(['kind' => ChatImportRef::MESSAGE]), 'm1 only');
+        self::assertFalse($this->row($target->getKey())->isImporting());
+    }
+
+    /**
+     * Audit ZPE-L3: after a key moved, a parent the previous channel held only as an empty placeholder is written into
+     * the new target; a root the previous channel holds is never copied in (its replies here keep a placeholder).
+     */
+    public function testAMovedKeyWritesAPlaceholderParentAndNeverCopiesARoot(): void
+    {
+        $ana  = $this->user('Ana');
+        $run  = $this->begin($ana);
+        $copy = $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'general', null, ChatChannelVisibility::Public, [new ChatImportMember($ana)]));
+        // p1 never arrives (a placeholder root takes r1); p2 is a real message there.
+        $this->importer()->importMessages($run, self::KEY, [self::text('r1', $ana, 'Reply one', 2, 'p1'), self::text('p2', $ana, 'Root two', 3)]);
+        $this->importer()->sealChannel($run, self::KEY);
+        $this->importer()->finish($run);
+        $previous = count($this->messagesOf($copy->channelKey));
+
+        $target = $this->createChannel($ana, 'general-team', ChatChannelVisibility::Private);
+        $lines  = count($this->messagesOf($target->getKey()));
+        $moved  = $this->begin($ana, 'job-2');
+        $this->importer()->upsertChannel($moved, new ChatImportChannel(self::KEY, 'general', targetChannelUuid: $target->getUuid()));
+        $chunk = $this->importer()->importMessages($moved, self::KEY, [self::text('p1', $ana, 'Root one', 1), self::text('r2', $ana, 'Reply two', 4, 'p2'), self::text('p2', $ana, 'Root two', 3)]);
+        self::assertSame([2, 1], [$chunk->imported, $chunk->duplicatesElsewhere], 'p1 and r2 written, p2 held elsewhere');
+        $this->importer()->sealChannel($moved, self::KEY);
+
+        $bodies = array_map(static fn (ChatMessage $message): string => ($message->isImportPlaceholder() ? 'placeholder:' : '') . $message->getBody(), array_slice($this->messagesOf($target->getKey()), $lines));
+        self::assertSame(['Root one', 'placeholder:', 'Reply two'], array_slice($bodies, 0, 3), 'p2 is not copied: r2 answers a placeholder');
+        self::assertCount($previous, $this->messagesOf($copy->channelKey), 'the previous channel keeps what it holds');
+    }
+
+    /**
+     * Audit ZPE-L4: discarding the target of a run that moved the key points the key back at the channel it left.
+     */
+    public function testADiscardOfAMoveRestoresThePreviousMapping(): void
+    {
+        $ana  = $this->user('Ana');
+        $run  = $this->begin($ana);
+        $copy = $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'general', null, ChatChannelVisibility::Public, [new ChatImportMember($ana)]));
+        $this->importer()->sealChannel($run, self::KEY);
+        $this->importer()->finish($run);
+        $target = $this->createChannel($ana, 'general-team', ChatChannelVisibility::Private);
+
+        $moved = $this->begin($ana, 'job-2');
+        $this->importer()->upsertChannel($moved, new ChatImportChannel(self::KEY, 'general', targetChannelUuid: $target->getUuid()));
+        $this->importer()->discardChannel($moved, self::KEY);
+
+        $this->em->clear();
+        $refs = $this->em->getRepository(ChatImportRef::class)->findBy([]);
+        self::assertSame([[ChatImportRef::CHANNEL, self::KEY, (int) $this->row($copy->channelKey)->getId()]], array_map(static fn (ChatImportRef $ref): array => [$ref->getKind(), $ref->getExternalId(), $ref->getTargetId()], $refs));
+        $delta = $this->begin($ana, 'job-3');
+        self::assertSame($copy->channelUuid, $this->importer()->upsertChannel($delta, new ChatImportChannel(self::KEY, 'general', null, ChatChannelVisibility::Public))->channelUuid);
+    }
+
     public function testAKeyBeingImportedElsewhereCannotMove(): void
     {
         $ana    = $this->user('Ana');
@@ -359,6 +446,16 @@ final class ChatImporterTargetTest extends ImportTestCase
             self::assertSame(ChatImportException::CONFLICT, $refused->reason);
             self::assertSame(1, $refused->retryAfterSeconds);
         }
+    }
+
+    /**
+     * @param list<ChatMessage> $messages
+     *
+     * @return list<int>
+     */
+    private static function ids(array $messages): array
+    {
+        return array_map(static fn (ChatMessage $message): int => (int) $message->getId(), $messages);
     }
 
     public function testChannelLinesHaveNoAuthorName(): void

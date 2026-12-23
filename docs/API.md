@@ -304,8 +304,8 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
   imported"). The key is absent on every other message. Imported guests also have `author.uuid` null, with the source
   in `author.name` ("Ana (Other chat)"): when grouping consecutive messages, compare `author.name` when `uuid` is null.
   `readUpTo` is never below the imported history (all of it is read).
-- 2.39: a channel or system line (`kind: system`: "created the channel", a rename, a visibility change …) has
-  `author.name: null`; its text says who did it, if anyone. Show no author name, initials or avatar for it. The same
+- 2.39 (**`author.name` is now nullable** in v1): a channel or system line (`kind: system`: "created the channel", a
+  rename, a visibility change …) has `author.name: null`; its text says who did it, if anyone. Show no author name, initials or avatar for it. The same
   holds for `lastMessage.authorName` of a conversation, which also adds `system: true` for such a line.
 - `previews` lists the reader's link previews: at most 3 per message and 30 per response. The host's
   `ChatLinkPreviewProviderInterface` is asked 10 URLs at a time, and anything it answers that was not asked is dropped.
@@ -1997,8 +1997,10 @@ The map is `ChatClientFeatureGate::ROUTE_FEATURES`; a test checks that every cli
 - `PATCH channels/{uuid}` and `POST channels`: `409 name_taken` has `details.archived` next to `details.similarTo`
   when the actor can see the channel holding the name (true: an archived channel holds it; ask to pick another name or
   to unarchive that channel). Neither appears when that channel is hidden from the actor.
+- `author.name` of a message is `string | null` from 2.39: `null` on channel and system lines. Decode it as nullable.
 - An import into an existing channel (host code, `ChatImportInterface`, see USAGE) leaves the channel as it is; during
-  the import the channel is hidden from every route (`404`) like a new one, and comes back at the seal or the discard.
+  the import the channel is hidden from every route (`404`) like a new one, and comes back at the seal or the discard
+  (a run the host abandons keeps it hidden until the host discards it).
   Its own lines stay first and read. Its refusals are PHP exceptions, not HTTP answers: a host that relays them in its
   own API can use `ChatImportException::details()`, `{reason, conflictReason?, channelUuid?, archived?,
   retryAfterSeconds?}`. For `channel_conflict`, `conflictReason` is `name_taken` (another channel of the scope holds

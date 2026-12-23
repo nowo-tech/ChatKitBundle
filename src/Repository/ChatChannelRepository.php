@@ -24,6 +24,7 @@ use function array_unique;
 use function array_values;
 use function implode;
 use function in_array;
+use function sort;
 use function sprintf;
 
 /**
@@ -269,6 +270,35 @@ class ChatChannelRepository extends ServiceEntityRepository
         $channels = $this->findBy($this->refs->criteria('createdBy', $user), ['id' => 'ASC']);
 
         return $channels;
+    }
+
+    /**
+     * 2.39 (spec 024, audit ZPE-L1): exclusive locks on channel rows by id, ascending, without reading the rows. The
+     * first statements of an import unit, so that every plain read after them (MySQL / MariaDB REPEATABLE READ take
+     * the snapshot at the first plain read) sees what committed while the unit waited.
+     *
+     * @param list<int> $ids Channel ids
+     *
+     * @return list<int> The ids whose row exists (and is now locked)
+     */
+    public function lockIds(array $ids): array
+    {
+        sort($ids);
+        $metadata   = $this->getClassMetadata();
+        $connection = $this->getEntityManager()->getConnection();
+        $locked     = [];
+        foreach (array_values(array_unique($ids)) as $id) {
+            $found = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
+                ->select($metadata->getSingleIdentifierColumnName())
+                ->from($metadata->getTableName())
+                ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
+                ->setParameter('id', $id, ParameterType::INTEGER));
+            if ($found !== false) {
+                $locked[] = $id;
+            }
+        }
+
+        return $locked;
     }
 
     /**

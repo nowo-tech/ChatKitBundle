@@ -39,6 +39,7 @@ use Psr\Log\NullLogger;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 
+use function array_merge;
 use function array_slice;
 use function array_values;
 use function count;
@@ -224,15 +225,27 @@ final readonly class ChatImportChunkWriter
         // 2.39 (spec 024): one lookup over this conversation and the channels the key pointed at before; a message mapped
         // in one of those is not written again.
         $mapped    = [];
+        $other     = [];
         $elsewhere = [];
         foreach ($this->refs->targetsIn($scope, ChatImportRef::MESSAGE, [$conversationId, ...$this->previousConversations($scope, $channel)], $wanted) as $external => $containers) {
-            if (isset($containers[$conversationId])) {
-                $mapped[(string) $external] = $containers[$conversationId];
-            } else {
-                $elsewhere[(string) $external] = true;
+            foreach ($containers as $container => $target) {
+                if ($container === $conversationId) {
+                    $mapped[(string) $external] = $target;
+                } else {
+                    $other[(string) $external][] = $target;
+                }
             }
         }
-        $rows = $this->messagesById(array_values($mapped));
+        $rows = $this->messagesById([...array_values($mapped), ...array_merge(...array_values($other))]);
+        foreach ($other as $external => $targets) {
+            foreach ($targets as $target) {
+                // Audit ZPE-L3: held elsewhere means a real message there; an empty placeholder root there (its parent
+                // never arrived) does not hold it, so the message is written here.
+                if (isset($rows[$target]) && !$rows[$target]->isImportPlaceholder()) {
+                    $elsewhere[$external] = true;
+                }
+            }
+        }
         /** @var array<string, ChatMessage> $byExternal */
         $byExternal = [];
         foreach ($mapped as $external => $id) {
@@ -262,8 +275,9 @@ final readonly class ChatImportChunkWriter
 
                 continue;
             }
-            if (!$existing instanceof ChatMessage && isset($elsewhere[$message->externalId])) {
-                // Imported into another channel of the scope already: never moved nor copied.
+            if (isset($elsewhere[$message->externalId])) {
+                // Imported into another channel of the scope already: never moved nor copied. Audit ZPE-L3: a placeholder
+                // root here (a reply of this channel answers it) stays a placeholder: the root is not copied in.
                 ++$foreign;
 
                 continue;
@@ -368,7 +382,7 @@ final readonly class ChatImportChunkWriter
             $refused = ChatKitRows::insert($this->entityManager, new ChatReaction($row, $user, $emoji, $at));
             $this->add($counts, $refused instanceof UniqueConstraintViolationException ? 'reactionsDropped' : 'reactions');
         }
-        $released = [...array_values($byExternal), ...array_values($guestRows)];
+        $released = [...array_values($byExternal), ...array_values($rows), ...array_values($guestRows)];
         foreach ($newRefs as $external => $row) {
             $ref = new ChatImportRef($run, $scope, ChatImportRef::MESSAGE, $conversationId, (string) $external, (int) $row->getId(), $now);
             $this->entityManager->persist($ref);

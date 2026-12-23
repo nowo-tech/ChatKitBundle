@@ -9,12 +9,14 @@ use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
+use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatImportRef;
 
 use function array_chunk;
 use function array_keys;
 use function array_map;
 use function array_values;
+use function intval;
 
 /**
  * 2.25 (spec 011, Q-I-1): the external id mappings. One batched lookup per chunk; every row is re-checked byte for
@@ -130,6 +132,42 @@ class ChatImportRefRepository extends ServiceEntityRepository
         }
 
         return $ids;
+    }
+
+    /**
+     * 2.39 (spec 024, audit ZPE-L4): the `channel_was` row a run wrote when it moved the key away from a channel (the
+     * channel to point the key back at when that run's target is discarded); null when the run moved nothing.
+     *
+     * @param string $scopeKey The scope
+     * @param string $externalKey The channel key
+     * @param ChatImport $run The run
+     */
+    public function movedBy(string $scopeKey, string $externalKey, ChatImport $run): ?ChatImportRef
+    {
+        return $this->findOneBy(['scopeKey' => $scopeKey, 'kind' => ChatImportRef::CHANNEL_WAS, 'externalId' => $externalKey, 'import' => $run]);
+    }
+
+    /**
+     * 2.39 (spec 024, audit ZPE-L2): the message rows a run wrote into a conversation (its own mappings, placeholders
+     * included), the only rows a discard of a delta deletes.
+     *
+     * @param ChatImport $run The run
+     * @param int $containerId The conversation id
+     *
+     * @return list<int>
+     */
+    public function messagesWrittenBy(ChatImport $run, int $containerId): array
+    {
+        /** @var list<int|string> $ids */
+        $ids = $this->createQueryBuilder('r')->select('r.targetId')
+            ->where('r.kind = :kind AND r.containerId = :container AND r.import = :run')
+            ->setParameter('kind', ChatImportRef::MESSAGE)
+            ->setParameter('container', $containerId)
+            ->setParameter('run', $run)
+            ->getQuery()
+            ->getSingleColumnResult();
+
+        return array_map(intval(...), $ids);
     }
 
     /**

@@ -129,10 +129,10 @@ class ChatImportRef
      * 2.39 (spec 024): points a channel mapping at another channel (a later run chose another target); the run that did
      * it becomes the mapping's run.
      *
-     * @param ChatImport $run The run
+     * @param ChatImport|null $run The run (null when a discard points the key back at its previous channel)
      * @param int $targetId The channel row id
      */
-    public function repoint(ChatImport $run, int $targetId): void
+    public function repoint(?ChatImport $run, int $targetId): void
     {
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->import = $run;

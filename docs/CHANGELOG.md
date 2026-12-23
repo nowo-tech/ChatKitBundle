@@ -10,6 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Added](#added)
   - [Changed](#changed)
   - [Fixed](#fixed)
+  - [Security](#security)
   - [Tests](#tests)
 - [[2.38.0] - 2026-12-23](#2380---2026-12-23)
   - [Added](#added-1)
@@ -92,7 +93,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Fixed](#fixed-11)
 - [[2.20.0] - 2026-12-15](#2200---2026-12-15)
   - [Added](#added-19)
-  - [Security](#security)
+  - [Security](#security-1)
   - [Documentation](#documentation-6)
   - [Tests](#tests-15)
 - [[2.19.1] - 2026-12-15](#2191---2026-12-15)
@@ -103,7 +104,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[2.19.0] - 2026-12-15](#2190---2026-12-15)
   - [Added](#added-20)
   - [Fixed](#fixed-13)
-  - [Security](#security-1)
+  - [Security](#security-2)
   - [Documentation](#documentation-8)
   - [Tests](#tests-17)
 - [[2.18.0] - 2026-12-15](#2180---2026-12-15)
@@ -165,7 +166,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[2.6.0] - 2026-11-26](#260---2026-11-26)
   - [Added](#added-32)
   - [Changed](#changed-19)
-  - [Security](#security-2)
+  - [Security](#security-3)
   - [Tests](#tests-26)
 - [[2.5.0] - 2026-11-26](#250---2026-11-26)
   - [Added](#added-33)
@@ -204,7 +205,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Added](#added-38)
   - [Removed](#removed)
   - [Changed](#changed-25)
-  - [Security](#security-3)
+  - [Security](#security-4)
 - [[1.40.2] - 2026-11-21](#1402---2026-11-21)
   - [Fixed](#fixed-27)
 - [[1.40.1] - 2026-11-20](#1401---2026-11-20)
@@ -226,7 +227,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Deprecated](#deprecated-1)
 - [[1.37.0] - 2026-11-19](#1370---2026-11-19)
   - [Added](#added-42)
-  - [Security](#security-4)
+  - [Security](#security-5)
   - [Changed](#changed-29)
 - [[1.36.1] - 2026-11-19](#1361---2026-11-19)
   - [Fixed](#fixed-31)
@@ -243,7 +244,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Added](#added-45)
 - [[1.33.0] - 2026-11-17](#1330---2026-11-17)
   - [Added](#added-46)
-  - [Security](#security-5)
+  - [Security](#security-6)
   - [Changed](#changed-33)
   - [Documentation](#documentation-16)
   - [Demo](#demo)
@@ -265,7 +266,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[1.28.0] - 2026-11-14](#1280---2026-11-14)
   - [Added](#added-51)
   - [Changed](#changed-36)
-  - [Security](#security-6)
+  - [Security](#security-7)
 - [[1.27.1] - 2026-11-13](#1271---2026-11-13)
   - [Fixed](#fixed-36)
 - [[1.27.0] - 2026-11-13](#1270---2026-11-13)
@@ -273,9 +274,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - [Deprecated](#deprecated-2)
   - [Tests](#tests-32)
 - [[1.26.4] - 2026-11-13](#1264---2026-11-13)
-  - [Security](#security-7)
-- [[1.26.3] - 2026-11-11](#1263---2026-11-11)
   - [Security](#security-8)
+- [[1.26.3] - 2026-11-11](#1263---2026-11-11)
+  - [Security](#security-9)
 - [[1.26.2] - 2026-11-11](#1262---2026-11-11)
   - [Fixed](#fixed-37)
   - [Tests](#tests-33)
@@ -329,7 +330,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[1.15.3] - 2026-11-04](#1153---2026-11-04)
   - [Fixed](#fixed-45)
 - [[1.15.2] - 2026-11-03](#1152---2026-11-03)
-  - [Security](#security-9)
+  - [Security](#security-10)
 - [[1.15.1] - 2026-11-03](#1151---2026-11-03)
   - [Fixed](#fixed-46)
   - [Changed](#changed-44)
@@ -458,12 +459,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - An import of a channel whose name a private channel of the scope already held created a separate channel with the
   source's visibility and a suffixed name next to it.
+- A discard of a delta import deleted every row above the read floor, including a row a host writer (a bot card)
+  added while the channel was hidden; it deletes only the rows the run wrote.
 - The conversation list showed "Deleted user:" before a moderator's channel line ("A moderator made the channel
   private") until the next listing; the no-JS page showed it above channel lines.
 - *Channel settings*: a refused save (a name an archived channel holds, an invalid name, a long description, a
   visibility the host refuses, a stale version) showed its message only at the bottom of the dialog, so it looked
   saved; the error now shows on the field it concerns (or above Save), says when an archived channel holds the name, and
   keeps what was typed.
+
+### Security
+
+- The import facade's default channel visibility was `public` in 2.25.0 to 2.38.0; it is `private` now. A name clash no
+  longer creates a suffixed copy next to an existing channel of the scope (it is `channel_conflict`, and a public copy
+  next to a private channel is never created).
 
 ### Tests
 

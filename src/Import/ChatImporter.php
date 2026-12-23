@@ -62,11 +62,10 @@ use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Uid\Uuid;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 
-use function array_map;
 use function array_slice;
 use function bin2hex;
 use function count;
-use function intval;
+use function in_array;
 use function ksort;
 use function mb_strlen;
 use function mb_substr;
@@ -190,7 +189,12 @@ final readonly class ChatImporter implements ChatImportInterface
         }
 
         return $this->leased($runUuid, function (ChatImport $run) use ($channel): ChatImportChannelView {
-            $runChannel = $this->retrying(fn (): ChatImportChannel => $this->write(fn (): ChatImportChannel => $this->upsertUnit($run, $channel)));
+            $runChannel = $this->retrying(function () use ($run, $channel): ChatImportChannel {
+                // Audit ZPE-L1: the rows are found before the transaction; the unit starts with their locks.
+                [$target, $ref, $mapped, $kept] = $this->resolve($run, $channel);
+
+                return $this->write(fn (): ChatImportChannel => $this->upsertUnit($run, $channel, $target, $ref, $mapped, $kept));
+            });
             $this->rowMap->reset();
 
             return $this->view($runChannel, $channel->externalKey);
@@ -450,34 +454,51 @@ final readonly class ChatImporter implements ChatImportInterface
      *
      * @throws ChatImportException
      */
-    private function upsertUnit(ChatImport $run, ChannelInput $input): ChatImportChannel
+    private function upsertUnit(ChatImport $run, ChannelInput $input, ?ChatChannel $target, ?ChatImportRef $ref, ?ChatChannel $mapped, bool $kept): ChatImportChannel
     {
-        $run    = ChatKitWrites::attach($this->entityManager, $run);
-        $now    = $this->clock->now();
-        $scope  = $run->getScopeKey();
-        $ref    = $this->refs->channelRef($scope, ['externalId' => $input->externalKey]);
-        $mapped = $ref instanceof ChatImportRef ? $this->channels->find($ref->getTargetId()) : null;
-        if ($input->targetChannelUuid !== null) {
-            $target = $this->channels->findOneBy(['uuid' => $input->targetChannelUuid]);
-            // A direct, support or project conversation has no channel row: not found, like another scope's channel.
-            if (!$target instanceof ChatChannel || $target->getUuid() !== $input->targetChannelUuid || $target->getScopeKey() !== $scope || !$this->owned->owns($target->getKey())) {
-                throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
+        // Audit ZPE-L1: the first statements are the locks (channel rows in id order, then the conversation written
+        // into), so every read below sees what committed while the unit waited (MySQL / MariaDB REPEATABLE READ take
+        // their snapshot at the first plain read); the rows found before the transaction are read again under them.
+        $rows = [];
+        foreach ([$target, $mapped] as $row) {
+            if ($row instanceof ChatChannel) {
+                $rows[(int) $row->getId()] = $row;
             }
-
+        }
+        $locked = $this->channels->lockIds(array_keys($rows));
+        if (count($locked) !== count($rows)) {
+            // Deleted since it was found: the target is gone; a mapped channel gone meanwhile is found again on retry.
+            throw $target instanceof ChatChannel && !in_array((int) $target->getId(), $locked, true) ? new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND) : new ChatImportException(ChatImportException::CONFLICT, 1);
+        }
+        $main = $target ?? $mapped;
+        if ($main instanceof ChatChannel) {
+            $this->conversations->lockActivity($main->getConversation());
+        }
+        ksort($rows);
+        foreach ($rows as $row) {
+            $this->entityManager->refresh($row);
+        }
+        if ($main instanceof ChatChannel) {
+            $this->entityManager->refresh($main->getConversation());
+        }
+        $this->assertMapped($ref, $mapped);
+        if ($ref instanceof ChatImportRef) {
+            $this->entityManager->refresh($ref);
+        }
+        $run   = ChatKitWrites::attach($this->entityManager, $run);
+        $now   = $this->clock->now();
+        $scope = $run->getScopeKey();
+        if ($target instanceof ChatChannel) {
             return $this->keptUnit($run, $input, $target, $ref, $mapped, $now);
         }
-        if ($mapped instanceof ChatChannel && !$this->runChannels->wasCreatedByImport($mapped)) {
+        if ($mapped instanceof ChatChannel && $kept) {
             // The key was imported into an existing channel before: it stays as it is, whoever asks again.
             return $this->keptUnit($run, $input, $mapped, $ref, $mapped, $now);
         }
         $base = $this->baseName($input);
         if ($mapped instanceof ChatChannel) {
-            $this->channels->lock($mapped);
-            $this->conversations->lockActivity($mapped->getConversation());
-            $this->entityManager->refresh($mapped);
-            $this->assertMapped($ref, $mapped);
             $row        = $mapped;
-            $runChannel = $this->runChannels->findFor($run, $row);
+            $runChannel = $this->fresh($this->runChannels->findFor($run, $row));
             if ($runChannel instanceof ChatImportChannel && !$runChannel->isImporting()) {
                 throw new ChatImportException($runChannel->getState() === ChatImportChannel::SEALED ? ChatImportException::CHANNEL_SEALED : ChatImportException::CHANNEL_NOT_FOUND);
             }
@@ -490,6 +511,9 @@ final readonly class ChatImporter implements ChatImportInterface
                 if ($this->hasNativeMessages($row->getConversation())) {
                     throw new ChatImportException(ChatImportException::CHANNEL_HAS_NATIVE_MESSAGES);
                 }
+                // Audit ZPE-L2: the floor moves above every row there now (channel lines included), on the run's
+                // first upsert; a discard deletes only the rows this run mapped.
+                $row->getConversation()->raiseImportFloor($this->newestMessageId($row->getConversation()));
                 $runChannel = new ChatImportChannel($run, $row, ChatImportChannel::TARGET_EXISTING);
                 $this->entityManager->persist($runChannel);
             }
@@ -560,20 +584,10 @@ final readonly class ChatImporter implements ChatImportInterface
     private function keptUnit(ChatImport $run, ChannelInput $input, ChatChannel $target, ?ChatImportRef $ref, ?ChatChannel $mapped, DateTimeImmutable $now): ChatImportChannel
     {
         $scope = $run->getScopeKey();
-        // Every channel row the call touches is locked in id order, then the target's conversation; the mapping after.
-        $locked = [(int) $target->getId() => $target];
-        if ($mapped instanceof ChatChannel) {
-            $locked[(int) $mapped->getId()] = $mapped;
-        }
-        ksort($locked);
-        foreach ($locked as $row) {
-            $this->channels->lock($row);
-        }
-        $this->conversations->lockActivity($target->getConversation());
-        $this->entityManager->refresh($target->getConversation());
-        $this->assertMapped($ref, $mapped);
+        // The caller holds the locks (the channels, then the target's conversation) and read the rows again under them.
+        $this->rules->freshRulesOf($target);
         $this->assertMayTarget($run, $target);
-        $runChannel = $this->runChannels->findFor($run, $target);
+        $runChannel = $this->fresh($this->runChannels->findFor($run, $target));
         if (!$runChannel instanceof ChatImportChannel && $target->isImporting()) {
             // Audit ZMP-L4: another run is importing this channel; one run at a time.
             throw new ChatImportException(ChatImportException::CHANNEL_BUSY);
@@ -595,10 +609,9 @@ final readonly class ChatImporter implements ChatImportInterface
             if ($this->hasNativeMessages($conversation)) {
                 throw new ChatImportException(ChatImportException::CHANNEL_HAS_NATIVE_MESSAGES);
             }
-            if ($conversation->getImportFloorMessageId() === null) {
-                // The channel's own lines ("created the channel" …) stay below the imported history and read.
-                $conversation->raiseImportFloor($this->newestMessageId($conversation));
-            }
+            // The channel's own lines ("created the channel" …) stay below the imported history and read; audit ZPE-L2:
+            // on every run's first upsert, not only the first import.
+            $conversation->raiseImportFloor($this->newestMessageId($conversation));
             $runChannel = new ChatImportChannel($run, $target, ChatImportChannel::TARGET_EXISTING);
             $this->entityManager->persist($runChannel);
         }
@@ -608,14 +621,58 @@ final readonly class ChatImporter implements ChatImportInterface
         } elseif ($ref->getTargetId() !== (int) $target->getId()) {
             // Q-024-5: the key moves to the new target; the previous channel keeps what it holds, and its messages are
             // never written again into the new one (`duplicatesElsewhere`).
-            if ($mapped instanceof ChatChannel && !$this->refs->findOneBy(['scopeKey' => $scope, 'kind' => ChatImportRef::CHANNEL_WAS, 'containerId' => (int) $mapped->getId(), 'externalId' => $input->externalKey]) instanceof ChatImportRef) {
-                $this->entityManager->persist(new ChatImportRef($run, $scope, ChatImportRef::CHANNEL_WAS, (int) $mapped->getId(), $input->externalKey, (int) $mapped->getId(), $now));
+            // Audit ZPE-L4: the `channel_was` row names this run, so discarding the new target points the key back.
+            if ($mapped instanceof ChatChannel) {
+                $was = $this->refs->findOneBy(['scopeKey' => $scope, 'kind' => ChatImportRef::CHANNEL_WAS, 'containerId' => (int) $mapped->getId(), 'externalId' => $input->externalKey]);
+                if ($was instanceof ChatImportRef) {
+                    $was->repoint($run, (int) $mapped->getId());
+                } else {
+                    $this->entityManager->persist(new ChatImportRef($run, $scope, ChatImportRef::CHANNEL_WAS, (int) $mapped->getId(), $input->externalKey, (int) $mapped->getId(), $now));
+                }
             }
             $ref->repoint($run, (int) $target->getId());
         }
         [$added, $skipped] = $input->addMembers ? $this->members($target, $input, $scope, $now, $run->getStartedBy()) : [0, 0];
         $runChannel->count(['membersAdded' => $added, 'membersSkipped' => $skipped]);
         $runChannel->renamed($target->getName() !== $input->name);
+
+        return $runChannel;
+    }
+
+    /**
+     * 2.39 (spec 024, audit ZPE-L1): before the transaction, the rows the upsert works on: the target (checked to be a
+     * ChatKit-owned channel of the run's scope), the key's mapping and the channel it points at, and whether that
+     * channel is kept as it is (an import did not create it). The unit locks them first and reads them again.
+     *
+     * @throws ChatImportException `channel_not_found`
+     *
+     * @return array{ChatChannel|null, ChatImportRef|null, ChatChannel|null, bool}
+     */
+    private function resolve(ChatImport $run, ChannelInput $input): array
+    {
+        $scope  = $run->getScopeKey();
+        $ref    = $this->refs->channelRef($scope, ['externalId' => $input->externalKey]);
+        $mapped = $ref instanceof ChatImportRef ? $this->channels->find($ref->getTargetId()) : null;
+        $target = null;
+        if ($input->targetChannelUuid !== null) {
+            $target = $this->channels->findOneBy(['uuid' => $input->targetChannelUuid]);
+            // A direct, support or project conversation has no channel row: not found, like another scope's channel.
+            if (!$target instanceof ChatChannel || $target->getUuid() !== $input->targetChannelUuid || $target->getScopeKey() !== $scope || !$this->owned->owns($target->getKey())) {
+                throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
+            }
+        }
+
+        return [$target, $ref, $mapped, $mapped instanceof ChatChannel && !$this->runChannels->wasCreatedByImport($mapped)];
+    }
+
+    /**
+     * A run's channel row read again (under the caller's locks), or null.
+     */
+    private function fresh(?ChatImportChannel $runChannel): ?ChatImportChannel
+    {
+        if ($runChannel instanceof ChatImportChannel) {
+            $this->entityManager->refresh($runChannel);
+        }
 
         return $runChannel;
     }
@@ -890,11 +947,9 @@ final readonly class ChatImporter implements ChatImportInterface
 
             return $conversation->getUuid();
         }
-        // A delta: only the rows above the floor (all written by this import) go.
-        $ids = $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.conversation = :c AND m.id > :floor')
-            ->setParameter('c', $conversation)->setParameter('floor', $floor)->getQuery()->getSingleColumnResult();
-        /** @var list<int> $ids */
-        $ids = array_map(intval(...), $ids);
+        // A delta (audit ZPE-L2): only the rows this run wrote go (its own mappings, placeholders included); a channel
+        // line or another writer's message stays, wherever it is.
+        $ids = $this->refs->messagesWrittenBy($runChannel->getImport(), $id);
         if ($ids !== []) {
             $this->refs->deleteTargets(ChatImportRef::MESSAGE, $ids);
             foreach ([ChatReaction::class, ChatMessageLink::class] as $class) {
@@ -906,7 +961,14 @@ final readonly class ChatImporter implements ChatImportInterface
         }
         $ref = $this->refs->channelRef($row->getScopeKey(), ['targetId' => (int) $row->getId()]);
         if ($ref instanceof ChatImportRef && $ref->getImport() === $runChannel->getImport() && $runChannel->getTarget() === ChatImportChannel::TARGET_EXISTING) {
-            $this->entityManager->remove($ref);
+            // Audit ZPE-L4: a key this run moved here points back at the channel it left; a key it mapped first goes.
+            $was = $this->refs->movedBy($row->getScopeKey(), $ref->getExternalId(), $runChannel->getImport());
+            if ($was instanceof ChatImportRef) {
+                $ref->repoint(null, $was->getTargetId());
+                $this->entityManager->remove($was);
+            } else {
+                $this->entityManager->remove($ref);
+            }
         }
         $runChannel->discard();
         $row->importing(false);

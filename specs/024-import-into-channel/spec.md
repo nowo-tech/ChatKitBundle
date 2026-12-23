@@ -21,9 +21,9 @@
 
 The import facade of spec 011 found a channel only through the mapping of its external key. A source channel whose name
 another channel of the scope already held got a new channel with a numeric suffix (`name-2`) and the source's
-visibility. So an organisation with a private channel `cofundadores` (created by hand, holding only its "created the
-channel" line) that imported a public source channel `cofundadores` got a new **public** channel `cofundadores-2` next to
-the private one, and the host had no way to fill the existing channel instead.
+visibility. For example, an organisation with a private channel `founders` (created by hand, holding only its
+"created the channel" line) that imports a public source channel `founders` would get a new **public** channel
+`founders-2` next to the private one, and the host had no way to fill the existing channel instead.
 
 2.39.0 lets the host name an existing channel as the target of a source channel. The target is kept exactly as it is.
 Without a target, a name clash is refused (`channel_conflict`) and the host picks a target or asks for a new channel
@@ -37,18 +37,18 @@ archived channel holds) and asks every confirmation in the house modal instead o
 
 ## User scenarios
 
-- **US-01 (P1)**: The organisation has a private channel `cofundadores` (Ana, admin) holding only its "created the
-  channel" line. Ana imports a source export whose channel `cofundadores` is public. Without a target the call is
-  refused with `channel_conflict` and the uuid of `cofundadores` (Ana may choose it); nothing is written. With
-  `targetChannelUuid` = that uuid, the history is imported into `cofundadores`, which stays private, keeps its name,
+- **US-01 (P1)**: The organisation has a private channel `founders` (Ana, admin) holding only its "created the
+  channel" line. Ana imports a source export whose channel `founders` is public. Without a target the call is
+  refused with `channel_conflict` and the uuid of `founders` (Ana may choose it); nothing is written. With
+  `targetChannelUuid` = that uuid, the history is imported into `founders`, which stays private, keeps its name,
   description and admins, and gets no new member.
 - **US-02 (P1)**: Same as US-01 with `addMembers: true`: the mapped people of the source channel who are in the scope
   and reachable become `member` (never `admin`); Ana herself is not added; the others are counted as skipped.
-- **US-03 (P1)**: Bob is an importer of the organisation but not a member of the private `cofundadores`. His target is
+- **US-03 (P1)**: Bob is an importer of the organisation but not a member of the private `founders`. His target is
   refused (`target_forbidden`); his no-target import is refused with `channel_conflict` without the uuid.
-- **US-04 (P1)**: A previous run created `cofundadores-2` for the key. A new run targets `cofundadores` for the same key:
-  the key moves, `cofundadores-2` keeps its messages, and the messages it holds are counted `duplicatesElsewhere` and
-  not written into `cofundadores`; newer messages are.
+- **US-04 (P1)**: A previous run created `founders-2` for the key. A new run targets `founders` for the same key:
+  the key moves, `founders-2` keeps its messages, and the messages it holds are counted `duplicatesElsewhere` and
+  not written into `founders`; newer messages are.
 - **US-05 (P2)**: A moderator's channel line ("A moderator made the channel private") shows in the list without an
   author prefix, live and after a reload.
 - **US-06 (P2)**: Ana renames a channel to a name an archived channel holds: the dialog keeps her text, marks the name
@@ -136,12 +136,24 @@ Schema: `nowo_chat_import_channel.target VARCHAR(8) NULL`.
 
 ## Concurrency
 
-Every unit locks existing rows only, never a range before an insert (MySQL / MariaDB): the channel rows involved
-(target and previous channel, in id order), then the target's conversation row, then the key's mapping row
-(`FOR UPDATE` by id; its target is read by the locking query itself). The checks (actor rights, archived, importing, the
-holder of the target, native messages) are read after those locks. A mapping that moved between the first read and the
-lock is `conflict` (retried by the host). Two runs targeting the same channel: the second waits for the lock and gets
-`channel_busy`. Two runs creating the key's mapping at once: the unique key refuses one; the retry reads the mapping.
+Every unit locks existing rows only, never a range before an insert (MySQL / MariaDB). Audit ZPE-L1: the rows are
+found **before** the transaction (the target by uuid, the key's mapping and its channel); the unit's **first
+statements are the locks** — the channel rows involved (target and previous channel, in id order, by id without
+reading them), then the conversation written into — and only then are the rows read again (channels, conversation,
+mapping `FOR UPDATE` by id, the run's row, the target's rules with a refresh). MySQL / MariaDB REPEATABLE READ take
+their snapshot at the first plain read, so every check (actor rights and role, archived, importing, the holder of the
+target, native messages) sees what committed while the unit waited. A mapping that moved between the first read and
+the lock is `conflict` (retried by the host; the retry finds the rows again). Two runs of different actors targeting
+the same channel: the second waits for the lock and gets `channel_busy`; a demotion or a person's message committed
+during the wait gives `target_forbidden` or `channel_has_native_messages`
+(`ChatImporterTargetRaceTest`, two processes, on the server databases). Two runs creating the key's mapping at once:
+the unique key refuses one; the retry reads the mapping.
+
+Hidden while importing: a channel being imported (new or kept) is hidden from people until its seal or discard, so no
+person writes into it; a host writer that ignores the state (a bot card) may still add a row. A discard deletes only
+the rows its run mapped (audit ZPE-L2), so such a row, and the channel lines written since an earlier import, stay. An
+abandoned run keeps its channel hidden until the host discards or seals it (no expiry: runs do not expire in spec 011
+either; `status()` lists the run's importing channels).
 
 ## Out of scope
 
@@ -171,6 +183,9 @@ lock is `conflict` (retried by the host). Two runs targeting the same channel: t
 | Q-024-17 | Which confirmations become modals? | Every native one of the bundle's UI: "Archive for everyone" and "Leave channel" (the only two). |
 | Q-024-18 | Expose `archived` of the name holder? | Only with `similarTo`, so only when the actor can see the holder. |
 | Q-024-19 | A stable reason for every `channel_conflict`? (Beacon review) | `conflictReason`: `name_taken` / `key_in_use` / `key_importing`; `name_taken` adds `archived` only for a holder the actor can see or choose (null for a console run), like `details.archived` of the settings; `details()` for the host's JSON. |
+| Q-024-20 | What does a discard of a later run delete? (audit ZPE-L2) | Only the rows its run mapped (placeholders included); the floor moves above every existing row on the run's first upsert. |
+| Q-024-21 | A moved key's parent that the previous channel held only as a placeholder? A root held there? (ZPE-L3) | The placeholder does not hold it: the parent is written into the target. A real root held there is never copied: replies here keep a placeholder root. |
+| Q-024-22 | Discard of the run that moved a key? (ZPE-L4) | The key points back at the channel it left (its `channel_was` row names the moving run). |
 
 ## Tests plan
 
