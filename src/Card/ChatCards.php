@@ -256,10 +256,11 @@ final class ChatCards
      * @param ChatConversation $conversation The conversation
      * @param bool $canSend Whether the person may write in it
      * @param string|null $contextKey The client API context (null on the web)
+     * @param bool $api 2.35: whether the request comes through the client API
      */
-    public static function composerScope(ChatUserInterface $user, ChatConversation $conversation, bool $canSend, ?string $contextKey = null): ChatComposerScope
+    public static function composerScope(ChatUserInterface $user, ChatConversation $conversation, bool $canSend, ?string $contextKey = null, bool $api = false): ChatComposerScope
     {
-        return new ChatComposerScope($user->getChatPublicId(), $conversation->getUuid(), $conversation->getKind()->value, $conversation->isChannel() ? $conversation->getChannelKey() : null, $contextKey, $canSend);
+        return new ChatComposerScope($user->getChatPublicId(), $conversation->getUuid(), $conversation->getKind()->value, $conversation->isChannel() ? $conversation->getChannelKey() : null, $contextKey, $canSend, $api);
     }
 
     /**

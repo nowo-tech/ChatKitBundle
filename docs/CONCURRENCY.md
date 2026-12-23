@@ -141,6 +141,23 @@ conversation back as usual). Buzz claims its key in the dock's buzz unit. Typing
 `ConcurrentWritersTest::testClientApiDoubleAddsOfAQuickReply`, `testClientApiQuickRepliesKeepTheCapUnderARace` and
 `testClientApiSettingsFromTwoDevicesLoseNothing` race two workers on MySQL, MariaDB and PostgreSQL.
 
+2.35 pinned links: every add, change and removal (dock and client API) runs in one unit — the `Idempotency-Key` claim
+first when keyed, then the conversation row locked `FOR UPDATE` (as the dock's add since audit FZ-L2), then the add
+counts the links again (the cap of `links.max_pinned` holds between every adding writer) or the change / removal reads
+the link again with a write lock (removed meanwhile: `404`, nothing written, no event). That read is a locking read of an
+existing row under the conversation's lock, in a unit that inserts nothing. The count is a plain read on purpose: a
+locking count takes shared gap locks on MySQL/MariaDB, and two first adds in neighbouring empty ranges (different
+conversations, or different people for the quick reply cap) then deadlock on their inserts (audit ZOX-v-M1). The same
+key twice writes once.
+**Known limit (cap only).** On MySQL/MariaDB (REPEATABLE READ) a plain count sees the snapshot of the unit's first plain
+read. The units lock first, so the count is current, except when the host's user class is mapped with inheritance: the
+key claim then reads the user before the lock, and the cap of `links.max_pinned` (or of the quick replies) may be passed
+by at most the number of concurrent writers. Nothing else is affected; PostgreSQL (READ COMMITTED) is not.
+`ConcurrentWritersTest::testClientApiPinnedLinksKeepTheCapUnderARace`, `testClientApiDoubleAddsOfAPinnedLink`,
+`testClientApiPinnedLinkChangesAgainstRemovals`, `testDockAndClientApiRemovalsOfAPinnedLink`,
+`testClientApiFirstPinnedLinksOfDifferentConversations` and `testClientApiFirstQuickRepliesOfDifferentPeople` race two
+workers on MySQL, MariaDB and PostgreSQL.
+
 2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
 edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row
 again).

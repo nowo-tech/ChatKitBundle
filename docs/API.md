@@ -50,6 +50,10 @@ CSRF, it is unversioned, and native clients must not use it.
   - [`GET person`](#get-person)
   - [Quick replies](#quick-replies)
   - [`POST conversations/{uuid}/typing`](#post-conversationsuuidtyping)
+- [Links and composer (2.35)](#links-and-composer-235)
+  - [Pinned links](#pinned-links)
+  - [Link previews while writing](#link-previews-while-writing)
+  - [Composer actions and menu entries](#composer-actions-and-menu-entries)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -209,6 +213,11 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `POST conversations/close-read` (2.34, `chat:write`) | `{closed, replayed}` |
 | `POST conversations/{uuid}/typing` (2.34, `chat:write`, no key) | `{ok, sent}` |
 | `POST conversations/{uuid}/buzz` (2.34, `chat:write`) | `201 {message, replayed}` |
+| `GET conversations/{uuid}/pinned-links` (2.35) | `{links, canManage, max}`. See [Links and composer](#links-and-composer-235) |
+| `POST conversations/{uuid}/pinned-links` `{url, title?}` (2.35, `chat:write`) | `201 {link, links, canManage, max, replayed}` |
+| `PATCH` / `DELETE conversations/{uuid}/pinned-links/{linkUuid}` (2.35, `chat:write`) | `{link, links, canManage, max, replayed}` / `{links, canManage, max, replayed}` |
+| `GET link-previews?url=&url=` (2.35) | `{previews: {url: {title, subtitle, badge}}}` |
+| `GET conversations/{uuid}/host-entries` (2.35, `client_api.host_entries`) | `{composerActions, menuSlots}` |
 
 How the routes behave:
 
@@ -1431,6 +1440,126 @@ defaults first, in its own short unit **before** the locked one; when another re
 The locked unit itself only ever locks an existing row (a locking read of a missing key followed by an insert deadlocks
 two first writes on MySQL/MariaDB). So two devices changing different settings at once never lose either change. Quick replies lock the same row (above).
 Every key is claimed as the first statement of the write's unit. See [CONCURRENCY.md](CONCURRENCY.md).
+
+## Links and composer (2.35)
+
+What the web dock offers around links and the composer: the pinned links of a conversation, the host's link previews
+while writing, and the host's composer actions and message menu entries. Every route calls the dock's own service and
+check for the token's person (the conversation through `ChatVoter::VIEW` and the host's context policy; unknown,
+foreign and out-of-context ids are one audited `404 not_found`). Reads need `chat:read` and spend the read budget;
+writes need `chat:write`, `client_api.writes` on (`404` otherwise), an `Idempotency-Key`, and spend the person's action
+budget (shared with the dock) and the token's write budget. **ChatKit fetches no remote URL here**: pinned links are
+validated and stored as typed, link previews come from the host's own provider (what it does is the host's); remote pages are only read by link
+cards ([unfurls](#files-previews-and-link-cards-212)) after a message is sent.
+
+| `me.features` | `true` when |
+|---|---|
+| `pinnedLinks` | `links.enabled` (`GET conversations/{uuid}/pinned-links`) |
+| `pinnedLinkWrite` | `pinnedLinks`, `client_api.writes` on and the token holds `chat:write`; who may change them where: `canManage` |
+| `linkPreviews` | `client_api.link_previews` on (off by default) and the host aliased a `ChatLinkPreviewProviderInterface` (`GET link-previews`) |
+| `hostEntries` | `client_api.host_entries` on (off by default) and the host has a card type, composer action or menu slot provider (`GET conversations/{uuid}/host-entries`) |
+
+`me.limits` (always): `linkUrlMaxLength` (2048), `linkTitleMaxLength` (120), `linkPreviewsMax` (10),
+`linkPreviewUrlMaxLength` (500); with `links.enabled`: `pinnedLinksMax` (`links.max_pinned`, 20 by default).
+
+### Pinned links
+
+- `GET conversations/{uuid}/pinned-links` answers the dock's list, oldest first:
+
+  ```json
+  {
+    "links": [{"uuid": "…", "url": "https://teams.microsoft.com/l/meetup-join/…", "title": "Daily stand-up",
+      "label": "Daily stand-up", "host": "teams.microsoft.com",
+      "provider": {"key": "teams", "label": "Microsoft Teams", "icon": "provider_teams", "fallbackIcon": "video"},
+      "createdBy": {"uuid": "u-12", "name": "Ana"}, "createdAt": "2026-12-23T09:00:00+00:00", "updatedAt": null}],
+    "canManage": true,
+    "max": 20
+  }
+  ```
+
+  `canManage` is the dock's rule — both people of a direct conversation, the agents in a ticket, in a channel every
+  member who may write there (`links.channel_managers: members`) or whom the host's `ChatLinkPolicyInterface` allows
+  (`admins`; else `ChatPinPolicyInterface`; else nobody) — and `false` for a token without `chat:write` or while writes
+  are off. `404` while `links.enabled` is off.
+- `POST conversations/{uuid}/pinned-links` `{url, title?}` pins a link: `201 {link, links, canManage, max, replayed}`
+  (`200` for a replay). `PATCH conversations/{uuid}/pinned-links/{linkUuid}` `{url, title?}` changes one:
+  `{link, links, canManage, max, replayed}`. A `PATCH` replaces both fields, as the dock: a `title` left out or `null`
+  removes the title (send the current title to keep it). `DELETE …/{linkUuid}` removes one: `{links, canManage, max, replayed}`.
+- **The dock's rules.** `403 links_forbidden` where the person may not manage the links; `422 invalid_link_url`
+  (`https` only unless `links.allow_http`, no credentials in the URL, at most 2048 characters; `url` must be a string),
+  `422 invalid_link_title` (at most 120 characters; a string or `null`), `422 too_many_links` over `links.max_pinned`.
+  Another conversation's link or an unknown one is the audited `404`. Bodies are JSON objects of at most 16 KB (`400
+  invalid_json`); any other field is `422 unsupported_field`.
+- **Keys.** The key is scoped to the token, the request's context, the conversation and the route (and the link for
+  `PATCH` / `DELETE`); the request hash covers the body. A retry with the same key and body writes nothing and answers the
+  state **now** with `replayed: true` (an add: the link it created, `link: null` when removed since; a removal: replays
+  even though the link is gone). `422 idempotency_mismatch` for a key reused with another body. A replay of a change whose
+  link was removed since answers `404`.
+- **Signals and events.** The dock's events (`ChatLinkAddedEvent`, `ChatLinkUpdatedEvent` when something changed,
+  `ChatLinkRemovedEvent`) and its `links` realtime signal follow unchanged, so every open dock and client reloads the
+  bar. Each write also dispatches `ChatClientApiWriteEvent` `pinned_link_add`, `pinned_link_edit` or `pinned_link_remove`
+  (the conversation; never the URL or the title), after a run and after a replay.
+- **Races.** Every keyed write claims its key as the first statement of its unit of work and then locks the
+  conversation row, as the dock's writes do: an add counts the links again under the lock (the cap holds between every
+  writer that adds, the dock included), a change or a removal reads the link again under the lock (removed meanwhile:
+  `404`, nothing written, no event). See [CONCURRENCY.md](CONCURRENCY.md).
+
+### Link previews while writing
+
+`GET link-previews?url=<link>&url=<link>` (`url[]=` works too) answers the host's previews for the token's person:
+
+```json
+{"previews": {"https://beacon.test/projects/acme/issues/42": {"title": "Acme · 42", "subtitle": "Issue", "badge": "open"}}}
+```
+
+- **Turning it on.** `client_api.link_previews` is **off by default** (`404`, `me.features.linkPreviews: false`), and
+  the route also answers `404` without a provider. The provider was written for the dock, where it runs inside the web
+  request; here it runs in a stateless token request and gets only the person and the URLs (no context, no web session).
+  Turn the route on after checking that it answers there. A provider that throws answers `{"previews": {}}` (logged
+  with its class name), not `500`.
+- Only the host's `ChatLinkPreviewProviderInterface` is asked, with the token's person: it resolves the host's own links
+  and leaves out what the person may not open (the dock's per-viewer rule). ChatKit fetches nothing from the link.
+- The shared URL rule (`ChatLinkPreviewUrls::accepts()`, the same for the dock): each value at most 500 bytes of valid
+  UTF-8, `http(s)://…` or a root-relative path (`/…`, not `//…` or `/\…`), no control characters; other values are left
+  out silently, as the dock. Duplicates count once. More than 10
+  distinct values: `400 too_many_urls` (the dock cuts at 10). `previews` is always an object; a link without a preview is
+  not in it.
+- The provider receives the person, not the request's context: a link the person may open is previewed in every
+  context, as in the 2.4 message rows.
+- **Clients:** debounce while the person types and send only the links of the draft, at most 10; the URLs travel in the
+  query string. **Hosts:** keep the `link-previews` query string out of access logs (log the path only).
+
+### Composer actions and menu entries
+
+`GET conversations/{uuid}/host-entries` answers what the host adds to this conversation for the caller:
+
+```json
+{
+  "composerActions": [{"key": "secret", "label": "One-time secret", "icon": "lock", "slash": "secret",
+    "path": "/host/secret?conversation=0193…"}],
+  "menuSlots": [{"key": "report", "label": "Report", "icon": "flag", "target": "message", "cardTypes": [],
+    "ownOnly": true, "path": "/host/report?conversation=0193…"}]
+}
+```
+
+- **Turning it on.** `client_api.host_entries` is **off by default** (`404`, `me.features.hostEntries: false`).
+  Providers written for the web may rely on the web session; the host turns the route on after checking its
+  `ChatComposerActionProviderInterface` and `ChatMessageMenuSlotProviderInterface` services: through the client API
+  `ChatComposerScope::$api` is `true` (new in 2.35) and `$contextKey` names the request's context (`null` without a
+  context policy and a token not bound to one: a tenant-scoped provider must then offer nothing). The 2.6
+  `composerActions` of `GET conversations/{uuid}` (key, label, icon, slash) do not depend on the switch.
+- **The dock's lists.** The same providers, order, deduplication, limits (8 actions, 8 entries) and slash rules as the
+  dock's `GET conversations/{uuid}/slots`. Composer actions only where the caller may write through this API (writes
+  on, `chat:write`, `ChatVoter::SEND`). Menu entries with target `selection` are left out: the selected text reaches the
+  host page only inside the browser (`nowo-chat:slot-payload`), never in a URL. The dock's slots budget applies (the
+  person's reference budget under its own key, shared with the dock; `429 rate_limited`).
+- **Opening an entry.** `path` is the host page, root-relative, with `conversation` set as the dock sets it. For a menu
+  entry, add `message=<uuid>` (and `card=<type>:<id>` on a card). Open it on the host's web origin (for example the
+  origin of the conversation's `webUrl`) in a browser or an embedded web view with the person's web session; the host
+  page checks the person again, as on the web. A composer action page reports the chosen card by dispatching
+  `nowo-chat:insert-card` `{type, id}` in the page: a client that embeds the page and receives that event adds the card
+  to its draft and sends it with the `cards` write field (2.6); a client that cannot should hide composer actions.
+  ChatKit answers no absolute URL: it does not know the web origin when the API has another host.
 
 ## Implementing the ports (Beacon)
 

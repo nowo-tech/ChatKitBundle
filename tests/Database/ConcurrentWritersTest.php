@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Database;
 use Doctrine\DBAL\ParameterType;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
+use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
@@ -418,6 +419,86 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.35 (pinned links): two devices pin links past `links.max_pinned` at the same moment, each with its own keys: the
+     * count runs again under the conversation's row lock, so the cap of 20 holds.
+     */
+    public function testClientApiPinnedLinksKeepTheCapUnderARace(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capilinkcap', 'capilinkcap');
+        $this->assertClean($a, $b);
+        self::assertSame(20, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+    }
+
+    /**
+     * 2.35 (pinned links): both workers pin the same links under the same keys at the same moment (a double tap, a retry
+     * racing its first attempt): one link per key, one 201 per key.
+     */
+    public function testClientApiDoubleAddsOfAPinnedLink(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('capilinkkey', 'capilinkkey');
+        $this->assertClean($a, $b);
+        self::assertSame(15, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM (SELECT url FROM nowo_chat_conversation_link GROUP BY url HAVING COUNT(*) > 1) d'));
+        self::assertSame(15, (int) ($a['created'] ?? 0) + (int) ($b['created'] ?? 0), 'one 201 per key');
+    }
+
+    /**
+     * 2.35 (pinned links): one device changes the pinned links while another removes them: every call answers (a change
+     * after the removal is a 404, read again under the conversation's row lock), and every link ends removed.
+     */
+    public function testClientApiPinnedLinkChangesAgainstRemovals(): void
+    {
+        $this->seed();
+        $this->pinnedLinks(20);
+        [$a, $b] = $this->race('capilinkedit', 'capilinkdel');
+        $this->assertClean($a, $b);
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+    }
+
+    /**
+     * 2.35 (audit ZOX-v-M1): two workers pin the first link of different new conversations at the same moment (their
+     * index ranges are neighbours): no deadlock, every call answers 201.
+     */
+    public function testClientApiFirstPinnedLinksOfDifferentConversations(): void
+    {
+        $this->seedFresh(true);
+        [$a, $b] = $this->race('capilinkfirst', 'capilinkfirst');
+        $this->assertClean($a, $b);
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+        self::assertSame(2 * self::CALLS, ($a['created'] ?? 0) + ($b['created'] ?? 0));
+    }
+
+    /**
+     * 2.35 (audit ZOX-v-M1): two new people add their first quick reply at the same moment: no deadlock, every call
+     * answers 201.
+     */
+    public function testClientApiFirstQuickRepliesOfDifferentPeople(): void
+    {
+        $this->seedFresh(false);
+        [$a, $b] = $this->race('capiqrfirst', 'capiqrfirst');
+        $this->assertClean($a, $b);
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_quick_reply'));
+        self::assertSame(2 * self::CALLS, ($a['created'] ?? 0) + ($b['created'] ?? 0));
+    }
+
+    /**
+     * 2.35 (audit ZOX-L3): the dock removes the pinned links while a device removes the same links through the client
+     * API: both paths read the link again under the conversation's row lock, so every link is removed once (the loser
+     * gets the 404) and every call answers.
+     */
+    public function testDockAndClientApiRemovalsOfAPinnedLink(): void
+    {
+        $this->seed();
+        $this->pinnedLinks(20);
+        [$a, $b] = $this->race('linkdockdel', 'capilinkdel');
+        $this->assertClean($a, $b);
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+        self::assertLessThanOrEqual(20, (int) ($a['created'] ?? 0), 'the dock removed each link at most once');
+    }
+
+    /**
      * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
      * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
      * copy is one 201 answer.
@@ -473,6 +554,19 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         }
     }
 
+    /** Pinned links `seed <n>` of the seeded direct conversation. */
+    private function pinnedLinks(int $count): void
+    {
+        $users = $this->em->getRepository(TestUser::class);
+        $ana   = $users->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        $luis  = $users->findOneBy(['name' => 'luis']) ?? self::fail('luis');
+        $dm    = $this->get(ChatService::class)->openDirect($ana, $luis);
+        $links = $this->get(ChatLinks::class);
+        for ($i = 0; $i < $count; ++$i) {
+            $links->add($ana, $dm, 'https://example.com/seed/' . $i, 'seed ' . $i);
+        }
+    }
+
     private function replies(int $count): void
     {
         $users   = $this->em->getRepository(TestUser::class);
@@ -519,6 +613,23 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         $this->seed();
         for ($i = 0; $i < self::CALLS; ++$i) {
             $this->user('person' . $i);
+        }
+    }
+
+    /**
+     * 2.35 (audit ZOX-v-M1): people `fresh<n>` (two per call) and, with `$conversations`, Ana's direct conversation with
+     * each one, in order.
+     */
+    private function seedFresh(bool $conversations): void
+    {
+        $this->seed();
+        $chat = $this->get(ChatService::class);
+        $ana  = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        for ($i = 0; $i < 2 * self::CALLS; ++$i) {
+            $fresh = $this->user('fresh' . $i);
+            if ($conversations) {
+                $chat->openDirect($ana, $fresh);
+            }
         }
     }
 

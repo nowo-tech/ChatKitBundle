@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Link;
 
+use Closure;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
@@ -18,6 +19,7 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
 use Nowo\ChatKitBundle\Repository\ChatConversationLinkRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageLinkRepository;
+use Nowo\ChatKitBundle\Service\ChatIdempotencyConflict;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitSettings;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
@@ -134,12 +136,15 @@ final readonly class ChatLinks
      * @param ChatConversation $conversation The conversation
      * @param string $url The link as typed
      * @param string|null $title Optional title
+     * @param (Closure(): bool)|null $before 2.35: an `Idempotency-Key`'s claim, first statement of the unit; false aborts it (ChatIdempotencyConflict)
+     * @param (Closure(list<string>): void)|null $after 2.35: the key's completion, last statement of the unit (the link's uuid)
      *
      * @throws InvalidArgumentException `invalid_link_url`, `invalid_link_title` or `too_many_links`
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @return ChatConversationLink The new link
      */
-    public function add(ChatUserInterface $by, ChatConversation $conversation, string $url, ?string $title): ChatConversationLink
+    public function add(ChatUserInterface $by, ChatConversation $conversation, string $url, ?string $title, ?Closure $before = null, ?Closure $after = null): ChatConversationLink
     {
         $url   = $this->urls->normalize($url);
         $title = $this->urls->title($title);
@@ -153,11 +158,18 @@ final readonly class ChatLinks
         // Audit FZ-L2: the limit holds under concurrent adds — the conversation row is locked (SELECT … FOR UPDATE where
         // the platform has it) and the count is checked again after the insert, inside one unit of work (1.30: run
         // through the transaction runner; a refusal there rolls it back and discards the manager's pending changes).
-        $link = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $conversation, $url, $host, $title, $now, $max): ChatConversationLink {
+        $link = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $conversation, $url, $host, $title, $now, $max, $before, $after): ChatConversationLink {
+            if ($before instanceof Closure && $before() !== true) {
+                throw new ChatIdempotencyConflict();
+            }
             // The row to lock must be managed: the same instance normally, loaded again after a failed earlier write of
             // this request (the runner detached the chat rows).
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
             $this->entityManager->lock($conversation, LockMode::PESSIMISTIC_WRITE);
+            // A plain count (audit ZOX-v-M1: a locking count takes shared gap locks on MySQL/MariaDB, and two first adds
+            // in different conversations then deadlock on their inserts). Known limit (ZOX-L4): with an
+            // inheritance-mapped user the unit may read before the lock, and the cap may then be passed by at most the
+            // number of concurrent writers.
             if ($this->pinned->countFor($conversation) >= $max) {
                 throw new InvalidArgumentException('too_many_links');
             }
@@ -166,6 +178,9 @@ final readonly class ChatLinks
             $this->entityManager->flush();
             if ($this->pinned->countFor($conversation) > $max) {
                 throw new InvalidArgumentException('too_many_links');
+            }
+            if ($after instanceof Closure) {
+                $after([$link->getUuid()]);
             }
 
             return $link;
@@ -179,48 +194,99 @@ final readonly class ChatLinks
     /**
      * Changes a pinned link; dispatches ChatLinkUpdatedEvent and broadcasts `links` when something changed.
      *
+     * 2.35 (audit ZOX-L3): one unit locks the conversation row and reads the link again with a write lock (removed
+     * meanwhile: `not_found`, nothing written, no event); "nothing changed" is decided on that row. With `$before` /
+     * `$after` (a keyed client API write) the key is claimed first and completed last, also when nothing changes. A
+     * `title` of null removes the title (the dock and the client API alike).
+     *
      * @param ChatUserInterface $by Who changes it
      * @param ChatConversationLink $link The pinned link
      * @param string $url The link as typed
-     * @param string|null $title Optional title
+     * @param string|null $title Optional title (null: none)
+     * @param (Closure(): bool)|null $before 2.35: an `Idempotency-Key`'s claim, first statement of the unit
+     * @param (Closure(list<string>): void)|null $after 2.35: the key's completion, last statement of the unit
      *
-     * @throws InvalidArgumentException `invalid_link_url` or `invalid_link_title`
+     * @throws InvalidArgumentException `invalid_link_url`, `invalid_link_title` or `not_found`
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      */
-    public function update(ChatUserInterface $by, ChatConversationLink $link, string $url, ?string $title): void
+    public function update(ChatUserInterface $by, ChatConversationLink $link, string $url, ?string $title, ?Closure $before = null, ?Closure $after = null): void
     {
         $url   = $this->urls->normalize($url);
         $title = $this->urls->title($title);
-        if ($url === $link->getUrl() && $title === $link->getTitle()) {
-            return;
-        }
-        $previousUrl   = $link->getUrl();
-        $previousTitle = $link->getTitle();
-        $host          = $this->urls->host($url);
-        $now           = $this->clock->now();
-        $link          = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($link, $url, $host, $title, $now): ChatConversationLink {
-            $link = ChatKitWrites::attach($this->entityManager, $link);
-            $link->change($url, $host, $title, $now);
+        $host  = $this->urls->host($url);
+        $now   = $this->clock->now();
+        $uuid  = $link->getUuid();
+        /** @var array{ChatConversationLink, string, string|null, bool} $result */
+        $result = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($link, $url, $host, $title, $now, $uuid, $before, $after): array {
+            $current       = $this->lockedLink($link, $before);
+            $previousUrl   = $current->getUrl();
+            $previousTitle = $current->getTitle();
+            $changed       = $url !== $previousUrl || $title !== $previousTitle;
+            if ($changed) {
+                $current->change($url, $host, $title, $now);
+            }
+            if ($after instanceof Closure) {
+                $after([$uuid]);
+            }
 
-            return $link;
+            return [$current, $previousUrl, $previousTitle, $changed];
         });
-        $this->events?->dispatch(new ChatLinkUpdatedEvent($link, $by, $previousUrl, $previousTitle));
-        $this->notifier->linksChanged($link->getConversation());
+        [$current, $previousUrl, $previousTitle, $changed] = $result;
+        if ($changed) {
+            $this->events?->dispatch(new ChatLinkUpdatedEvent($current, $by, $previousUrl, $previousTitle));
+            $this->notifier->linksChanged($current->getConversation());
+        }
     }
 
     /**
      * Removes a pinned link, dispatches ChatLinkRemovedEvent and broadcasts `links`.
      *
+     * 2.35 (audit ZOX-L3): one unit locks the conversation row and reads the link again with a write lock (removed
+     * meanwhile: `not_found`, nothing written, no event). With `$before` / `$after` (a keyed client API write) the key is
+     * claimed first and completed last.
+     *
      * @param ChatUserInterface $by Who removes it
      * @param ChatConversationLink $link The pinned link
+     * @param (Closure(): bool)|null $before 2.35: an `Idempotency-Key`'s claim, first statement of the unit
+     * @param (Closure(list<string>): void)|null $after 2.35: the key's completion, last statement of the unit
+     *
+     * @throws InvalidArgumentException `not_found`
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      */
-    public function remove(ChatUserInterface $by, ChatConversationLink $link): void
+    public function remove(ChatUserInterface $by, ChatConversationLink $link, ?Closure $before = null, ?Closure $after = null): void
     {
-        $event = new ChatLinkRemovedEvent($link->getConversation(), $link->getUuid(), $link->getUrl(), $link->getTitle(), $by);
-        ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($link): void {
-            $this->entityManager->remove(ChatKitWrites::attach($this->entityManager, $link));
+        $uuid  = $link->getUuid();
+        $event = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($by, $link, $uuid, $before, $after): ChatLinkRemovedEvent {
+            $current = $this->lockedLink($link, $before);
+            $event   = new ChatLinkRemovedEvent($current->getConversation(), $current->getUuid(), $current->getUrl(), $current->getTitle(), $by);
+            $this->entityManager->remove($current);
+            if ($after instanceof Closure) {
+                $after([$uuid]);
+            }
+
+            return $event;
         });
         $this->events?->dispatch($event);
         $this->notifier->linksChanged($event->conversation);
+    }
+
+    /**
+     * 2.35: inside a unit — the key's claim first (when keyed), then the conversation row locked, then the pinned link
+     * read again with a write lock (`not_found` when it was removed meanwhile). The locking read sees the latest committed
+     * row whatever the transaction's snapshot; it only runs under the conversation's lock and the unit inserts nothing.
+     *
+     * @param (Closure(): bool)|null $before
+     */
+    private function lockedLink(ChatConversationLink $link, ?Closure $before): ChatConversationLink
+    {
+        if ($before instanceof Closure && $before() !== true) {
+            throw new ChatIdempotencyConflict();
+        }
+        $uuid         = $link->getUuid();
+        $conversation = ChatKitWrites::attach($this->entityManager, $link->getConversation());
+        $this->entityManager->lock($conversation, LockMode::PESSIMISTIC_WRITE);
+
+        return $this->pinned->lockOneInConversation($conversation, $uuid) ?? throw new InvalidArgumentException('not_found');
     }
 
     /**

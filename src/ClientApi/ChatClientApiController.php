@@ -32,6 +32,8 @@ use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Link\ChatLinks;
+use Nowo\ChatKitBundle\Link\ChatLinkUrls;
+use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
 use Nowo\ChatKitBundle\Model\ChatAttachmentUrl;
 use Nowo\ChatKitBundle\Model\ChatAttachmentView;
 use Nowo\ChatKitBundle\Model\ChatChannel;
@@ -241,6 +243,8 @@ final readonly class ChatClientApiController
      * @param ChatForwarder|null $forwarder 2.33: `me.features.forward` (`message_menu.forward`); null: no forward
      * @param ChatQuickReplyRepository|null $quickReplies 2.34: `me.features.quickReplies`; null: no quick replies
      * @param int $typingPerMinute 2.34: `me.limits.typingPerMinute` (`limits.typing_per_minute`)
+     * @param bool $hostEntries 2.35: `client_api.host_entries` (`me.features.hostEntries` with a card, action or slot provider)
+     * @param bool $linkPreviewsEnabled 2.35: `client_api.link_previews` (`me.features.linkPreviews` with a provider)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -296,6 +300,8 @@ final readonly class ChatClientApiController
         private ?ChatForwarder $forwarder = null,
         private ?ChatQuickReplyRepository $quickReplies = null,
         private int $typingPerMinute = 30,
+        private bool $hostEntries = false,
+        private bool $linkPreviewsEnabled = false,
     ) {
     }
 
@@ -413,6 +419,14 @@ final readonly class ChatClientApiController
                 'closeRead'       => $this->offersMessageWrites($call),
                 'typing'          => $this->offersMessageWrites($call),
                 'buzz'            => $this->offersMessageWrites($call),
+                // 2.35 (links and composer): the pinned links (`links.enabled`) and their writes (writes on and
+                // chat:write; who may change them where: `canManage` of GET …/pinned-links), the host's link previews
+                // (`client_api.link_previews`, off by default, and a ChatLinkPreviewProviderInterface alias) and the host's composer actions and menu entries
+                // (`client_api.host_entries`, off by default, and a card, composer action or menu slot provider).
+                'pinnedLinks'     => $this->links?->isEnabled() === true,
+                'pinnedLinkWrite' => $this->links?->isEnabled() === true && $this->offersMessageWrites($call),
+                'linkPreviews'    => $this->linkPreviewsEnabled && !$this->linkPreviews instanceof NullLinkPreviewProvider,
+                'hostEntries'     => $this->hostEntries && $this->cards?->hasSlots() === true,
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -436,7 +450,15 @@ final readonly class ChatClientApiController
                 'quickReplyBodyMaxLength'  => ChatQuickReply::BODY_MAX,
                 'sidebarStateMaxKeys'      => ChatUserSettings::SIDEBAR_STATE_MAX_KEYS,
                 'typingPerMinute'          => $this->typingPerMinute,
-            ] + ($this->offersForward($call) && $this->forwarder instanceof ChatForwarder ? [
+                // 2.35 (links and composer): the dock's pinned link lengths and the link preview batch.
+                'linkUrlMaxLength'        => ChatLinkUrls::URL_MAX_LENGTH,
+                'linkTitleMaxLength'      => ChatLinkUrls::TITLE_MAX_LENGTH,
+                'linkPreviewsMax'         => ChatClientLinksController::PREVIEWS_MAX,
+                'linkPreviewUrlMaxLength' => ChatClientLinksController::PREVIEW_URL_MAX_LENGTH,
+            ] + ($this->links instanceof ChatLinks && $this->links->isEnabled() ? [
+                // 2.35: the most pinned links of one conversation (`links.max_pinned`, runtime settings).
+                'pinnedLinksMax' => $this->links->maxPinned(),
+            ] : []) + ($this->offersForward($call) && $this->forwarder instanceof ChatForwarder ? [
                 // 2.33: the most targets of one forward (`message_menu.forward.max_targets`, runtime settings).
                 'forwardMaxTargets' => $this->forwarder->maxTargets(),
             ] : []) + ($this->attachmentOptions instanceof ChatAttachmentOptions && $this->attachments instanceof ChatAttachments ? ['attachments' => [
@@ -1754,7 +1776,7 @@ final readonly class ChatClientApiController
         if (!$this->cards instanceof ChatCards || !$this->writable()) {
             return [];
         }
-        $actions = $this->cards->composerActions(ChatCards::composerScope($user, $conversation, $canSend, $contextKey), $this->references?->typeKeys() ?? []);
+        $actions = $this->cards->composerActions(ChatCards::composerScope($user, $conversation, $canSend, $contextKey, true), $this->references?->typeKeys() ?? []);
 
         return array_map(static fn (array $action): array => ['key' => $action['key'], 'label' => $action['label'], 'icon' => $action['icon'], 'slash' => $action['slash']], $actions);
     }

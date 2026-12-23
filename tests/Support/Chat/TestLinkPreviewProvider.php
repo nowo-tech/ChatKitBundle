@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Support\Chat;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Model\ChatLinkPreview;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use RuntimeException;
 
 use function count;
 
@@ -19,9 +20,15 @@ final class TestLinkPreviewProvider implements ChatLinkPreviewProviderInterface
     /** @var list<int> */
     public array $calls = [];
 
+    /** 2.35: throw, as a provider that needs the web session does in a token request. */
+    public bool $fail = false;
+
     public function previews(ChatUserInterface $viewer, array $urls): array
     {
         $this->calls[] = count($urls);
+        if ($this->fail) {
+            throw new RuntimeException('no web session');
+        }
         if (str_starts_with($viewer->getChatDisplayName(), 'Stranger')) {
             return [];
         }

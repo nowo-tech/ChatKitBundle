@@ -6,6 +6,8 @@ namespace Nowo\ChatKitBundle\Repository;
 
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\LockMode;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
@@ -71,6 +73,23 @@ class ChatConversationLinkRepository extends ServiceEntityRepository
             ->setParameter('conversation', $conversation)
             ->getQuery()
             ->getSingleScalarResult();
+    }
+
+    /**
+     * 2.35 (audit ZOX-L4): one pinned link of the conversation read with a write lock and refreshed (the row as committed
+     * now), inside a transaction that holds the conversation's row lock.
+     *
+     * @param ChatConversation $conversation The conversation (locked by the caller)
+     * @param string $uuid The link's public id
+     *
+     * @return ChatConversationLink|null The link, or null when it is gone or not one of the conversation's
+     */
+    public function lockOneInConversation(ChatConversation $conversation, string $uuid): ?ChatConversationLink
+    {
+        $row = $this->getEntityManager()->getUnitOfWork()->getEntityPersister(ChatConversationLink::class)
+            ->load(['conversation' => $conversation, 'uuid' => $uuid], null, null, [Query::HINT_REFRESH => true], LockMode::PESSIMISTIC_WRITE, 1);
+
+        return $row instanceof ChatConversationLink && $row->getUuid() === $uuid ? $row : null;
     }
 
     /**
