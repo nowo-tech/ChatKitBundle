@@ -426,7 +426,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   only narrows. A route whose feature is not allowed answers `403 feature_unavailable` with `feature`; a conversation
   whose kind is not allowed, and another person's ticket without `supportInbox`, are left out of every list and answer
   `403 feature_unavailable` by uuid (unknown and foreign uuids stay `404`); files and typed cards in a body need their
-  features; realtime is off with narrowed kinds and `realtime_events: full`. Fail closed: a policy that throws refuses
+  features (an inline card token in `text` counts as a typed card, on send, thread reply and edit); realtime is off
+  while the policy restricts anything and the profile uses `realtime_events: full`. Fail closed: a policy that throws refuses
   the request (audit reason `feature_policy_failed`, logged), and a route without a feature is refused while the policy
   restricts anything. Asked once per request and kept for it only (`kernel.reset`).
 - **Support only mode.** `ChatClientFeatures::supportOnly()`: `GET me` answers 200 with `support`, `supportWrite` and

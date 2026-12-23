@@ -1916,7 +1916,9 @@ web's access rules and the context policy still apply.
   targets, the support lists). A route naming one answers `403 feature_unavailable` when the caller could read it
   without the policy; an unknown, foreign or out-of-context uuid stays the audited `404`.
 - **Bodies**: a send with `attachments` needs `attachments`, a thread reply with `attachments` needs
-  `threadAttachments`, a body with `cards` needs `cards`.
+  `threadAttachments`, a body with `cards` needs `cards`. An inline card token in `text` (`#[label](type:id)` of a
+  card type) is a typed card too: a send, a thread reply or an edit (`PATCH`) whose text holds one needs `cards`
+  (`403 feature_unavailable`, nothing written).
 - **Features tied to a kind**: `contacts` and `openDirect` need `direct`; `channelManagement`, `channelCreate` and
   `channelExplore` need `channel`; the support features need `support`. `supportWrite` and `supportInbox` need
   `support`, `supportInboxWrite` needs `supportInbox`, `threadAttachments` needs `attachments`. A name that is not a
@@ -1924,10 +1926,17 @@ web's access rules and the context policy still apply.
 - **`GET me`**: every flag is false when the policy does not allow it (`realtimeEvents` and `serverLogout` describe the
   server and stay); `readMarks` and `threads` are flags since 2.38 so a policy can name those routes;
   `conversationKinds` lists the kinds allowed.
-- **Realtime**: the hub topic is the person's, for every kind. While the kinds are narrowed and the profile uses
+- **Realtime**: the hub topic is the person's, for every kind (an agent's carries every ticket). While the policy
+  restricts anything (narrowed kinds or any feature denied, for example `supportInbox`) and the profile uses
   `realtime_events: full`, `me.features.realtime` is false and `GET realtime` answers `403 feature_unavailable`. With
   `ids` (required with a context policy) realtime follows its feature; the client fetches through the API, which
   applies the policy.
+- **Pages with narrowed kinds**: the list reads a window of rows and leaves out the kinds not allowed, so a page can be
+  empty while `nextCursor` is set (keep paging until it is null), and `unreadTotal` counts the allowed conversations of
+  that window (at most 200 rows), not every conversation.
+- **Inside a message**: link previews and unfurls are part of the message row and follow the conversation, not the
+  `linkPreviews` and `unfurls` flags: a client the policy denies them can still receive the previews stored on
+  a message it may read (the flags gate their routes only).
 - **Scope**: the client API only. The web dock, the PHP ports, the console and a host's own MCP tools are not concerned
   (ChatKit has no MCP server of its own); a host that needs the same rule there asks its policy itself.
 

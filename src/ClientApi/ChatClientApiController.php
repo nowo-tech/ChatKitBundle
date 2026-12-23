@@ -1130,7 +1130,7 @@ final readonly class ChatClientApiController
         $files                = $this->attachmentField($request);
         $user                 = $call->principal->user;
         $conversation         = $this->find($request, $call, $uuid);
-        $this->bodyFeatures($request, $call, $files, 'attachments');
+        $this->bodyFeatures($request, $call, $files, 'attachments', $text);
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $context               = $call->contextKey;
         $attachments           = $this->attachments;
@@ -1175,7 +1175,7 @@ final readonly class ChatClientApiController
         $files        = $this->attachmentField($request);
         $user         = $call->principal->user;
         $conversation = $this->find($request, $call, $uuid);
-        $this->bodyFeatures($request, $call, $files, 'threadAttachments');
+        $this->bodyFeatures($request, $call, $files, 'threadAttachments', $text);
         $message = $this->findMessage($request, $call, $conversation, $messageUuid);
         // Audit ZCG-I4 (defence in depth): the reply goes to its root's conversation, which must be the authorised one.
         if (ChatThreads::rootOf($message)->getConversation()->getId() !== $conversation->getId()) {
@@ -1255,6 +1255,7 @@ final readonly class ChatClientApiController
         $user                 = $call->principal->user;
         $conversation         = $this->find($request, $call, $uuid);
         $message              = $this->findMessage($request, $call, $conversation, $messageUuid);
+        $this->bodyFeatures($request, $call, [], 'attachments', $text);
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $this->deny(!$this->voter->decide(ChatVoter::EDIT, $message, $user), 'edit_forbidden', Response::HTTP_FORBIDDEN);
         [, $replayed] = $this->writing(static fn (): array => $idempotency->run(
@@ -1438,17 +1439,19 @@ final readonly class ChatClientApiController
     }
 
     /**
-     * 2.38 (spec 023): the files and the typed cards of a send or a thread reply need their features (`attachments` or
-     * `threadAttachments`, `cards`): 403 `feature_unavailable` otherwise, before anything is written.
+     * 2.38 (spec 023): the files and the typed cards of a send, a thread reply or an edit need their features
+     * (`attachments` or `threadAttachments`, `cards`): 403 `feature_unavailable` otherwise, before anything is written.
+     * A typed card is the `cards` field or an inline card token (`#[label](type:id)`) in the text.
      *
      * @param list<string> $files The `attachments` field
      */
-    private function bodyFeatures(Request $request, ChatClientCall $call, array $files, string $filesFeature): void
+    private function bodyFeatures(Request $request, ChatClientCall $call, array $files, string $filesFeature, string $text): void
     {
         if ($files !== []) {
             $this->guard->requireFeature($request, $call, $filesFeature);
         }
-        if (array_key_exists(self::CARDS_FIELD, $this->payload($request, self::MAX_WRITE_BODY_BYTES))) {
+        if (array_key_exists(self::CARDS_FIELD, $this->payload($request, self::MAX_WRITE_BODY_BYTES))
+            || ($this->references instanceof ChatReferences && $this->references->cardTokens($text) !== [])) {
             $this->guard->requireFeature($request, $call, 'cards');
         }
     }
@@ -1885,10 +1888,10 @@ final readonly class ChatClientApiController
         return $features;
     }
 
-    /** 2.38 (spec 023): realtime with narrowed kinds needs `realtime_events: ids` (the hub topic is the person's). */
+    /** 2.38 (spec 023): realtime under a restricted policy (narrowed kinds or any feature denied) needs `realtime_events: ids` (the hub topic is the person's, an agent's carries every ticket). */
     private function realtimeOffered(ChatClientCall $call): bool
     {
-        return !$call->features->kindsRestricted() || $this->realtimeEvents === 'ids';
+        return !$call->features->restricted() || $this->realtimeEvents === 'ids';
     }
 
     /** 2.6: whether typed cards are offered (`me.features.cards`, the `cards` write field). */

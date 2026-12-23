@@ -168,7 +168,10 @@ one new option and one new error code; without the option every client API route
   send and the support routes). A feature you add on top of `supportOnly()` (for example `attachments` or `readMarks`:
   `new ChatClientFeatures([...ChatClientFeatures::SUPPORT_ONLY, 'attachments'], ['support'])`) stays limited to the
   support kind, because the kinds are still `[support]`: `attachments` never opens uploads or downloads in a direct or
-  channel conversation (`403 feature_unavailable`; a signed download answers the empty `404`).
+  channel conversation (`403 feature_unavailable`; a signed download answers the empty `404`). An inline card token
+  in `text` (`#[label](type:id)`) needs `cards` like the `cards` field. With `realtime_events: full`, realtime is off
+  while the policy restricts anything (narrowed kinds or any feature denied, such as `supportInbox`); use
+  `realtime_events: ids` to keep it.
 - **`GET me`** gains `conversationKinds` and the flags `features.readMarks` and `features.threads`. Clients that compare
   the whole `features` object need the two new keys.
 - **Clients**: treat `403 feature_unavailable` as "not offered here" (hide the action), not as a sign-out or a missing

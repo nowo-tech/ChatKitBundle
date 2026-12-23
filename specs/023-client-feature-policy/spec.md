@@ -73,15 +73,17 @@ Two sidebar items ship with it: `GET person` answers the section keys the sideba
   ChatClientVisibility::isVisible() / refuse()); otherwise the audited `404`. The agent branch of the lists
   (ChatClientVisibility::listsAsAgent()) needs `supportInbox` too.
 - **FR-CFP-007 Message bodies**: a send with `attachments` needs `attachments`, a thread reply with `attachments` needs
-  `threadAttachments`, a body with `cards` needs `cards`: `403 feature_unavailable` with `feature`, before anything is
+  `threadAttachments`, a body with `cards` needs `cards`, and so does a send, thread reply or edit whose `text` holds an
+  inline card token (`#[label](type:id)`, audit ZPC-L1): `403 feature_unavailable` with `feature`, before anything is
   written.
 - **FR-CFP-008 `GET me`**: every `me.features` flag is also false when the policy does not allow it (`realtimeEvents`
   and `serverLogout` describe the server and stay); `readMarks` (POST …/read) and `threads` (GET …/thread) are new flags
   so a policy can name those routes; `conversationKinds` lists the kinds allowed. `cardActions` is false without the
   feature, and no message then lists a `post` or `select` card action.
 - **FR-CFP-009 Search box**: `GET conversations?q=` needs `conversationSearch` while the policy restricts anything.
-- **FR-CFP-010 Realtime**: the hub topic is the person's, whatever the kind of the conversation. While the policy narrows
-  the kinds and the profile uses `realtime_events: full`, `me.features.realtime` is false and `GET realtime` answers
+- **FR-CFP-010 Realtime**: the hub topic is the person's, whatever the kind of the conversation (an agent's carries
+  every ticket). While the policy restricts anything (narrowed kinds or any feature denied; audit ZPC-L2) and the
+  profile uses `realtime_events: full`, `me.features.realtime` is false and `GET realtime` answers
   `403 feature_unavailable` (`feature: realtime`). With `ids` (required with a context policy) realtime follows the
   `realtime` feature.
 - **FR-CFP-011 Support only**: `ChatClientFeatures::supportOnly()` = features `support`, `supportWrite`, `send`, kind
@@ -141,8 +143,9 @@ Two sidebar items ship with it: `GET person` answers the section keys the sideba
   insufficient_scope` comes before `feature_unavailable`). Nothing is read from the database before it.
 - **Q9 Routes the map does not know** (security): recommended (built): refused while the policy restricts anything (a
   route added in a later minor is closed to narrowed people until it is mapped); a test fails when a route is not mapped.
-- **Q10 Realtime and narrowed kinds** (owner, clients): recommended (built): off with `realtime_events: full` (the
-  person's hub topic would carry the bodies of every kind); with `ids` (the host team's setting, required with a
+- **Q10 Realtime and narrowed kinds** (owner, clients): recommended (built): off with `realtime_events: full` while the
+  policy restricts anything (the person's hub topic would carry the bodies of every kind and, for an agent, of every
+  ticket; audit ZPC-L2); with `ids` (the host team's setting, required with a
   context policy) realtime follows its feature, and the client fetches through the API (which applies the policy).
 - **Q11 MCP and other entry points** (owner, host team): ChatKit has no MCP server and no client API entry outside its
   routes; every client API route goes through the guard (the policy) and every conversation through ChatClientVisibility.
