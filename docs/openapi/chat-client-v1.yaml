@@ -2502,7 +2502,7 @@ paths:
         The dock's rule: the latest ticket while it is active and recent, otherwise the person's intake draft (created
         on first use). The conversation it would open must be shown in the request's context (checked before anything
         is written), else the audited 404. context records the page the request comes from (the ticket keeps a
-        root-relative path of at most 500 characters and a label of at most 120; 422 invalid_context when it is not an
+        root-relative path of at most 500 characters and a label of at most 120; 422 invalid_page_context when it is not an
         object of strings). Idempotency-Key required. 404 while client_api.support or client_api.writes is off.
       parameters:
         - $ref: '#/components/parameters/Context'
@@ -2538,8 +2538,9 @@ paths:
       description: >-
         The person's own draft only (a ticket, another person's or an unknown uuid is the audited 404). The dock's
         ticket opening: number, default assignee, "ticket opened" line, the topic's automatic reply. 422 topic for a
-        missing or unknown key. Two requests at once open the draft once (the second answers messages []).
-        Idempotency-Key required.
+        missing or unknown key. Two requests at once open the draft once; the second one (another key) answers,
+        depending on timing, the audited 404 not_found (the first had committed before it was checked) or 200 with
+        messages [] and the ticket the first one opened. Treat both as "already opened". Idempotency-Key required.
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -2780,7 +2781,10 @@ components:
       description: >-
         2.5 write refusals (422): unsupported_field (a body field other than text, e.g. 2.6 cards on a 2.5 server),
         invalid_text, empty_text, text_too_long, invalid_link, invalid_reaction, not_threadable, not_reactable,
-        idempotency_mismatch (the key was used for another write); invalid_message_id (read).
+        idempotency_mismatch (the key was used for another write); invalid_message_id (read). 2.36 support writes: topic
+        (missing or unknown topic key), status (a requester may only send open), read_only (the ticket is closed or
+        resolved too long ago), invalid_draft (draftUuid is not a uuid), invalid_page_context (the body's context, not
+        the 400 invalid_context of the context header).
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }

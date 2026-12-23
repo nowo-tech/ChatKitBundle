@@ -492,7 +492,7 @@ Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every
 | 404 | `not_found` (2.5: also every write route while `client_api.writes` is off) |
 | 405 | a method the route does not take (for example `POST …/reactions/{emoji}`) |
 | 409 | `unavailable` / `conflict` with `code` `CONFLICT_001` / `CONFLICT_002` (lock conflicts, see [CONCURRENCY.md](CONCURRENCY.md)); a write answered `409` wrote nothing: retry with the same key |
-| 422 | `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins`; 2.33: `invalid_targets`, `invalid_comment`, `has_attachments`; 2.34: `invalid_status`, `invalid_auto_reply`, `invalid_setting`, `invalid_sidebar_state`, `invalid_quick_reply`, `too_many_quick_replies`, `buzz_direct_only` |
+| 422 | 2.36: `topic`, `status`, `read_only`, `invalid_draft`, `invalid_page_context`; `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins`; 2.33: `invalid_targets`, `invalid_comment`, `has_attachments`; 2.34: `invalid_status`, `invalid_auto_reply`, `invalid_setting`, `invalid_sidebar_state`, `invalid_quick_reply`, `too_many_quick_replies`, `buzz_direct_only` |
 | 429 | `rate_limited` (with `Retry-After`); 2.34: `buzz_too_soon` |
 
 Every refusal from the second step onwards, 404s included (reason `not_found`, audit ZBW-I2), dispatches `Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent` for the host's
@@ -1582,9 +1582,11 @@ the web session.
 
 **Only the person's own tickets.** A route by uuid needs a support conversation whose requester is the token's person,
 shown in the request's context (`ChatVoter::VIEW`, then the host's context policy with `kind: support`); another
-person's ticket, an unknown or an out-of-context uuid is one audited `404 not_found`. Being a support agent grants
-nothing here: an agent's token is a requester like any other (the agents' inbox, assignment and the other statuses are
-2.37). Reads need `chat:read` and spend the read budget; writes need `chat:write` (`403 insufficient_scope`),
+person's ticket, an unknown or an out-of-context uuid is one audited `404 not_found`. These routes give a support agent
+nothing more than any requester: through them an agent's token acts on the agent's own tickets only. The general
+conversation routes keep the access agents have on the web: an agent's token lists and reads every ticket, and every
+intake draft that holds a message (since 2.4), and writes in them (since 2.5). The agents' inbox, assignment and the
+other statuses come in 2.37. Reads need `chat:read` and spend the read budget; writes need `chat:write` (`403 insufficient_scope`),
 `client_api.writes` on (`404` otherwise), an `Idempotency-Key` (scoped to the token, the request's context, the route and
 the conversation; the request hash covers the body), and spend the person's action budget (shared with the dock) and the
 token's write budget. Bodies are a JSON object of at most 4 KB (`400 invalid_json`), unknown fields `422
@@ -1624,13 +1626,19 @@ requester cannot reopen or continue it. `canReopen`: not open, not read-only, an
 ### `GET support/tickets`
 
 `{tickets}`: the person's own tickets shown in the request's context, newest activity first, at most 10 (no cursor, as
-the dock's list). There is no `owner` parameter.
+the dock's list). There is no `owner` parameter. The context filters the person's 50 newest tickets before the cap, so
+a context that shows only some of them still lists up to 10 of its own; older ones are not listed. The intake's
+`tickets` follow the same rule. "Continue" (`prompt: resume`) and the ticket `POST support` opens are decided on the
+person's newest ticket overall, as in the dock: when that ticket is not shown in the request's context, `POST support`
+answers the audited `404` until it is resolved or idle. A host whose context policy splits support by context should
+keep that in mind (Beacon shows support in every context).
 
 ### `POST support` `{context?}`
 
 Opens support, as the dock: the person's latest ticket while it is active and has had a message in the last
 `resume_after_days`, otherwise the intake draft (created on first use, one per person). `context` `{url?, label?}`
-(strings or null; `422 invalid_context` otherwise) records the page the request comes from, as the dock: the ticket keeps
+(strings or null; `422 invalid_page_context` otherwise, not to be confused with the `400 invalid_context` of the context
+header) records the page the request comes from, as the dock: the ticket keeps
 a root-relative path (`/…`, at most 500 characters) and a label (at most 120); anything else is dropped. Without
 `context` the stored one is kept. The conversation it would open must be shown in the request's context (checked before
 anything is written; a new draft is checked as a support conversation), else the audited `404`.
@@ -1663,7 +1671,10 @@ Chooses the topic of the person's draft: it becomes a ticket with the next numbe
 on the web. `422 topic` for a missing or unknown key; a ticket (its topic is changed by agents) is the audited `404`.
 Answers `{conversation, messages, replayed}`: `messages` are the lines this request posted, as the client API presents
 messages (a replay: those of the first request that still exist). Two requests choosing a topic of one draft at once
-open it once: the second writes nothing and answers the ticket the first one opened (`messages: []`).
+open it once. The second one (with another key) gets one of two answers, depending on timing: the audited `404
+not_found` when the first one had committed before the second one was checked (the draft is a ticket now: its topic is
+the agents'), or `200` with `messages: []` and the ticket the first one opened when both were checked while it was still
+a draft. Treat both as "already opened": read the conversation again.
 
 ### `POST support/{uuid}/resume` `{draftUuid?}`
 
@@ -1679,12 +1690,20 @@ SupportTicketReopenedEvent, ChatSupportStatusChangedEvent). A requester may only
 is `422 status`, the dock's code. `422 read_only` when the ticket is read-only. Already open: nothing is written,
 `changed: false`. Answers `{conversation, changed, replayed}`.
 
+**Host ports.** The topic provider (`ChatSupportTopicProviderInterface::topics()`), the directory that resolves a topic's
+default assignee (`ChatDirectoryInterface::findByPublicId()`) and the ticket event listeners get no API marker and no
+request context, unlike the 2.30 card and 2.35 composer scopes: here they run in a stateless token request with no web
+session. They must not read the web session or "the current organisation" from it (see UPGRADING). A scope for them
+may come in a later minor.
+
 ### Concurrency
 
 Every write claims its key as the first statement of its unit of work; ChatSupportTickets then locks the ticket's row,
 reads it again under the lock (a locking read) and decides on that row, for the dock's routes too: a draft opened
 meanwhile is not opened twice, a ticket an agent closed meanwhile is not reopened or continued (`422 read_only`), a
-status already set is not set again. A new draft and its participant row are plain inserts with no locking read before
+status already set is not set again. "Continue" then reads the draft again under a shared lock (ticket first, then
+draft): a draft another request opened as a ticket meanwhile keeps its messages, and the ticket is continued as with no
+draft. A new draft and its participant row are plain inserts with no locking read before
 them. Two opens racing with different keys may each create a draft (the dock has no unique draft per person; the newest
 one is used).
 

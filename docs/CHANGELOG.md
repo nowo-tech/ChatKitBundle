@@ -422,19 +422,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   conversation). Only the token's person's own support conversations: another person's, an unknown or an out-of-context
   uuid is the audited `404`, also for an agent's token (the agents' inbox is a later release). `me.features.support` /
   `supportWrite`, `me.limits.supportTicketsMax`, `supportContextUrlMaxLength`, `supportContextLabelMaxLength`,
-  `supportTopicKeyMaxLength`; `ChatClientApiWriteEvent` actions `support_open`, `support_topic`, `support_resume`,
+  `supportTopicKeyMaxLength`; a bad body `context` is `422 invalid_page_context` (the context header's code stays
+  `400 invalid_context`); `ChatClientApiWriteEvent` actions `support_open`, `support_topic`, `support_resume`,
   `support_status`.
 - `ChatSupportTickets::openKeyed()` and `peek()`; `chooseTopic()`, `resume()` and `changeStatus()` take an optional
   `Idempotency-Key` claim and completion (`$before`, `$after`).
 
 ### Fixed
 
-- **Support writes decide on the row read under the lock** (dock and client API). Every ticket change locks the ticket's
-  row and reads it again with a locking read before deciding: two topic choices of one draft at once (two devices, the
-  dock and a client) opened the ticket twice (a second "ticket opened" line, the automatic reply twice, a second
-  `SupportTicketCreatedEvent`); a requester's reopen or "continue" racing an agent's close could reopen the closed ticket;
-  a status or assignee set meanwhile was set again with a second line. Now the second request writes nothing (or answers
-  `422 read_only`). A change that posts nothing no longer moves the ticket's activity time. A new intake draft and its
+- **Support writes decide on the row read under the lock** (dock and client API; since 1.8.0). Every ticket change locks
+  the ticket's row and reads it again with a locking read before deciding:
+  - two topic choices of one draft at once (two devices, the dock and a client) opened the ticket twice: a second
+    "ticket opened" line with the same number, the automatic reply twice, a second `SupportTicketCreatedEvent` and
+    `SupportTicketAssignedEvent`, and the second choice's topic and default assignee overwrote the first's;
+  - a requester's reopen or "continue" racing an agent's close could reopen the closed ticket;
+  - "continue" with a draft that another request opened as a ticket at the same moment moved that new ticket's messages
+    into the continued one; the draft is now read again under a shared lock after the ticket's, and its messages move
+    only while it is still the person's draft;
+  - a status or assignee set meanwhile was set again with a second line.
+
+  Now the second request writes nothing (or answers `422 read_only`). A change that posts nothing no longer moves the ticket's activity time. A new intake draft and its
   participant row are now written inside the opening unit of work (before, the runner's flush of pending work wrote
   them on their own just before it).
 
@@ -443,7 +450,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Functional: every own-ticket route (scopes, writes off, the switch off, the request's context, keys and replays,
   validation, another person's and an agent's token), stale-row integration tests of the locked decisions, and database
   races (first tickets of different people, one ticket per key, the client's topic against the dock's, a reopen against
-  an agent's close).
+  an agent's close, "continue" against a topic choice of the same draft, and continues of different people whose drafts
+  hold messages).
 
 ## [2.35.0] - 2026-12-23
 

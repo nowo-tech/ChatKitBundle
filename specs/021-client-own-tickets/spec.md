@@ -52,7 +52,7 @@ routes, and may only do what a requester may do.
 - **FR-CST-005 Open support**: `POST support` `{context?: {url?, label?}}` (`chat:write`, writes on, action budget,
   `Idempotency-Key`): ChatSupportTickets' rule — the latest ticket while active and recent, otherwise the intake draft
   (created on first use). `context` is the dock's page context (the entity keeps a root-relative path of at most 500
-  characters and a label of at most 120; anything else is dropped); `422 invalid_context` when it is not an object of
+  characters and a label of at most 120; anything else is dropped); `422 invalid_page_context` when it is not an object of
   strings. Before anything is written, the conversation it would open must be shown in the request's context (the
   existing one, or a new support conversation: ChatClientVisibility's rule), else the audited `404`. Answer `{conversation,
   intake, replayed}`: the `conversation` object of `GET conversations/{uuid}`; `intake` for a draft (`prompt` `topic` or
@@ -128,4 +128,13 @@ routes, and may only do what a requester may do.
 - **Q8 Status route shape** (CLIENTS): the dock's `POST support/{uuid}/status {status}`, where a requester may only send
   `open`. Recommended (built): the same route and codes, so 2.37 can open more statuses to agents without a new route.
 - **Q9 The draft in resume** (CLIENTS): the dock ignores a `draft` that is not the person's own draft. Recommended (built):
-  the same (a malformed value is `422 invalid_draft`).
+  the same (a malformed value is `422 invalid_draft`). Audit ZOY-L1: the draft is read again under a shared lock after
+  the ticket's, and its messages move only while it is still the owner's draft.
+- **Q10 Scope for the host ports** (OWNER; audit ZOY-I1): the topic provider, the default-assignee directory and the
+  ticket event listeners get no API marker or request context (2.30 / 2.35 gave card and composer providers one).
+  Adding one changes `ChatSupportTopicProviderInterface::topics()` (no argument today) and the directory call.
+  Recommended (built): no interface change in 2.36; the switch stays off by default, and UPGRADING / API.md say these
+  ports run without the web session. A `ChatSupportScope` argument can come in a later minor.
+- **Q11 Context filter and the 10-ticket cap** (CLIENTS; audit ZOY-I4): the host's context policy is PHP, not SQL.
+  Recommended (built): filter the person's 50 newest tickets, then cap at 10; "continue" and `POST support` stay on
+  the newest ticket overall, as in the dock (documented).

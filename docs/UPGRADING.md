@@ -170,10 +170,15 @@ option, off by default. Clear the cache (new routes in the client API import).
   API they run in a stateless token request. Your context policy's `includes()` is asked about support conversations
   (`kind: support`), as for the list since 2.4: answer `true` where support belongs to the context.
 - **The dock's support writes** now decide on the ticket's row read again under its lock: two topic choices of one draft at
-  once open it once (the second answers the ticket with no new lines; 2.35 opened it twice, with a second "ticket opened"
-  line, automatic reply and `SupportTicketCreatedEvent`), a requester's reopen or "continue" of a ticket an agent closed a
-  moment before answers `422 read_only` (2.35 could reopen it), and a status or assignee already set meanwhile writes
-  nothing. Nothing to change.
+  once open it once (the second answers the ticket with no new lines; before, it posted a second "ticket opened" line
+  and automatic reply, dispatched `SupportTicketCreatedEvent` and `SupportTicketAssignedEvent` again and overwrote the
+  topic and assignee), a requester's reopen or "continue" of a ticket an agent closed a moment before answers
+  `422 read_only`, "continue" moves the draft's messages only while it is still a draft, and a status or assignee
+  already set meanwhile writes nothing. Nothing to change.
+- **No web session for the support ports.** Through the client API, `ChatSupportTopicProviderInterface::topics()`,
+  `ChatDirectoryInterface::findByPublicId()` (a topic's default assignee) and your ticket event listeners get no API
+  marker and no request context: a provider that reads "the current organisation" from the session sees none. Make
+  them answer without it before turning `client_api.support` on.
 
 ## To 2.35.0 (unreleased)
 

@@ -165,10 +165,13 @@ deadlock on neighbouring index ranges). Every ticket change locks the ticket's r
 locking read (`refresh(PESSIMISTIC_READ)`: never an older snapshot) and decides on that row: a draft another request opened
 meanwhile is not opened twice (the ticket counter row is only locked by the unit that opens it, always after the draft's
 row), a ticket an agent closed meanwhile is not reopened or continued (`422 read_only`), a status or assignee already set
-writes nothing. Two opens racing with different keys may each create a draft (no unique draft per person; the newest is
-used). `ConcurrentWritersTest::testClientApiFirstTicketsOfDifferentPeople`, `testClientApiTicketsUnderOneKey`,
-`testClientApiAndDockTopicsOfOneDraft` and `testClientApiReopensAgainstAnAgentsClose` race two workers on MySQL, MariaDB
-and PostgreSQL.
+writes nothing. "Continue" then reads the draft again under a shared lock (ticket first, then draft; a topic choice
+locks the draft and then the ticket counter, never a ticket, so there is no cycle) and moves its messages only while it
+is still the owner's draft. Two opens racing with different keys may each create a draft (no unique draft per person;
+the newest is used). `ConcurrentWritersTest::testClientApiFirstTicketsOfDifferentPeople`,
+`testClientApiTicketsUnderOneKey`, `testClientApiAndDockTopicsOfOneDraft`, `testClientApiReopensAgainstAnAgentsClose`,
+`testClientApiResumesAgainstATopicChoiceOfTheDraft` and `testClientApiResumesOfDifferentPeople` race two workers on
+MySQL, MariaDB and PostgreSQL.
 
 2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
 edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row
