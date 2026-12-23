@@ -159,7 +159,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## To 2.40.0 (unreleased)
 
-From **2.39.x**. A minor release (spec 025: delete a channel into a restorable trash). The schema gains **one nullable
+From **2.39.x**. A minor release (spec 025: delete a channel into a restorable trash). The schema gains **two nullable
 columns and one index** on `nowo_chat_channel`; apply them before deploying (Doctrine's schema tool or
 `doctrine:migrations:diff` produce the same DDL; with a `doctrine.table_name_prefix` the names change like every other
 ChatKit name):
