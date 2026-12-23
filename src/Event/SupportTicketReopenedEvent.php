@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Event;
 
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Model\ChatConversationView;
+use Nowo\ChatKitBundle\Model\ChatSupportScope;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
 /**
@@ -19,12 +20,15 @@ final readonly class SupportTicketReopenedEvent
      *
      * @param ChatConversation $ticket The reopened ticket
      * @param ChatUserInterface $by Who reopened it (the requester or an agent)
+     * @param ChatSupportScope|null $scope 2.37 (spec 022): where the change came from (the client API: `api` true and the
+     *                                     request's context); null from the web
      */
     public function __construct(
         /** @deprecated since 2.0, use the id getters (a private entity manager does not manage this entity); removed in 3.0 */
         public ChatConversation $ticket,
         /** @deprecated since 2.0, use the id getters (a private entity manager does not manage this user); removed in 3.0 */
         public ChatUserInterface $by,
+        public ?ChatSupportScope $scope = null,
     ) {
     }
 

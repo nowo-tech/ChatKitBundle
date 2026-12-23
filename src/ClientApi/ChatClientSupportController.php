@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
+use Nowo\ChatKitBundle\Model\ChatSupportScope;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
@@ -221,6 +222,7 @@ final readonly class ChatClientSupportController
             $scoped,
             $hash,
             static function (Closure $claim, Closure $complete) use ($tickets, $guard, $request, $call, $user, $draft, $topic): array {
+                $scope = new ChatSupportScope(true, $call->contextKey);
                 // 2.36 (audit ZOY-I3): only a draft's topic here, even when the key was purged between hasRun() and
                 // this run: a ticket's topic is the agents' (ChatSupportTickets' other branch).
                 if (!$draft->isSupportDraft()) {
@@ -228,7 +230,7 @@ final readonly class ChatClientSupportController
                 }
 
                 // @igor-ignore - a database write through a stateless service, not worker state.
-                return array_map(static fn (ChatMessage $line): string => $line->getUuid(), $tickets->chooseTopic($user, $draft, $topic, $claim, $complete));
+                return array_map(static fn (ChatMessage $line): string => $line->getUuid(), $tickets->chooseTopic($user, $draft, $topic, $claim, $complete, $scope));
             },
         ));
         $view = $this->api->conversationView($request, $call, $uuid);
@@ -258,17 +260,18 @@ final readonly class ChatClientSupportController
         $draft        = is_string($draftUuid) ? $this->conversations->findOneByUuid($draftUuid) : null;
         $draft        = $draft instanceof ChatConversation && $draft->getUuid() === $draftUuid && $draft->isSupportDraft() && self::owns($draft, $user) && $this->visibility->isVisible($call, $draft) ? $draft : null;
         $tickets      = $this->tickets;
+        $scope        = new ChatSupportScope(true, $call->contextKey);
         [, $replayed] = $this->writing(static fn (): array => $idempotency->runRecorded(
             $user,
             self::scopedKey($call, 'resume', $uuid, $key),
             ChatIdempotency::hash(['client:support:resume', $uuid, $data]),
-            static function (Closure $claim, Closure $complete) use ($tickets, $user, $ticket, $draft): array {
+            static function (Closure $claim, Closure $complete) use ($tickets, $user, $ticket, $draft, $scope): array {
                 $recorded = [];
                 // @igor-ignore - a database write through a stateless service, not worker state.
                 $tickets->resume($user, $ticket, $draft, $claim, static function (array $values) use ($complete, &$recorded): void {
                     $recorded = $values;
                     $complete($values);
-                });
+                }, $scope);
 
                 return $recorded;
             },
@@ -297,18 +300,19 @@ final readonly class ChatClientSupportController
         }
         $user                = $call->principal->user;
         $tickets             = $this->tickets;
+        $scope               = new ChatSupportScope(true, $call->contextKey);
         [$values, $replayed] = $this->writing(static fn (): array => $idempotency->runRecorded(
             $user,
             self::scopedKey($call, 'status', $uuid, $key),
             ChatIdempotency::hash(['client:support:status', $uuid, $data]),
-            static function (Closure $claim, Closure $complete) use ($tickets, $user, $ticket): array {
+            static function (Closure $claim, Closure $complete) use ($tickets, $user, $ticket, $scope): array {
                 $recorded = [];
-                // A requester only reopens (never as an agent through this API: the inbox is 2.37).
+                // A requester only reopens (never as an agent here: the agents' inbox has routes of its own, 2.37).
                 // @igor-ignore - a database write through a stateless service, not worker state.
                 $tickets->changeStatus($user, $ticket, SupportStatus::Open, false, $claim, static function (array $values) use ($complete, &$recorded): void {
                     $recorded = $values;
                     $complete($values);
-                });
+                }, $scope);
 
                 return $recorded;
             },

@@ -124,8 +124,20 @@ final readonly class ChatSupportInbox
      */
     public function countByTopic(): array
     {
-        $counts = $this->conversations->countActiveByTopic();
-        $rows   = [];
+        return $this->topicRows($this->conversations->countActiveByTopic());
+    }
+
+    /**
+     * 2.37: per-topic counts as countByTopic() shapes them (every topic in display order, with or without tickets; keys
+     * of topics no longer configured after them).
+     *
+     * @param array<string, int> $counts topic key (`none` for threads without a topic) => count
+     *
+     * @return list<array{key: string, label: string, icon: string|null, emoji: string, count: int}> The topics in display order
+     */
+    public function topicRows(array $counts): array
+    {
+        $rows = [];
         foreach ($this->topics->options() as $option) {
             $rows[] = $option + ['count' => $counts[$option['key']] ?? 0];
             unset($counts[$option['key']]);
