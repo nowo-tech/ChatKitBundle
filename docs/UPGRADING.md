@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.41.0 (unreleased)](#to-2410-unreleased)
 - [To 2.40.0 (unreleased)](#to-2400-unreleased)
 - [To 2.39.1 (unreleased)](#to-2391-unreleased)
 - [To 2.39.0 (unreleased)](#to-2390-unreleased)
@@ -156,6 +157,32 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.41.0 (unreleased)
+
+From **2.40.x**. A minor release (spec 026: the thread pane); no schema, configuration, API or template change. The
+committed `js/nowo-chat.js` and `css/nowo-chat.css` change (run `assets:install` as usual):
+
+- **The thread is no longer a modal `<dialog>`.** It was `body > dialog.nowo-chat-thread-panel` (opened with
+  `showModal()`, with a `::backdrop`). It is now `aside.nowo-chat-thread-panel` inside the conversation window
+  (`.nowo-chat-window`, which gets `has-thread-pane`): docked next to the conversation in the full-page chat, over the
+  window in the floating dock and on narrow screens. Host CSS that targeted it as a dialog — `dialog.nowo-chat-thread-panel`,
+  `.nowo-chat-thread-panel[open]`, `.nowo-chat-thread-panel::backdrop`, or its width / max-height / margin as a centred
+  box — no longer applies: remove it and use the `--nowo-chat-thread-pane-*` tokens (see USAGE, *Thread pane (2.41)*).
+  A host script or test that looked for `role="dialog"` named "Thread" should look for the complementary landmark
+  named "Thread in #channel" (`chat.thread_in`) or `[data-part="thread-panel"]`.
+- **Its lines are the channel's.** Replies are `li[data-part="thread-reply"]` holding the usual
+  `article.nowo-chat-msg` (`data-thread-role="reply"`); the root is an `article.nowo-chat-msg.nowo-chat-msg--thread-root`.
+  The old `.nowo-chat-thread-panel__author` line and the bare `textarea` + "Send" pill are gone from the pane: a
+  redefined `nowo_chat_template_messages` or `nowo_chat_template_window` block now shapes the pane too.
+- **Its reply box is a copy of the composer** of the `window` template; its `input`, `send`, `emoji-toggle`, `counter`
+  and `counter-announce` parts are renamed `thread-input`, `thread-send` … (so a script that selects the conversation's
+  composer by `data-part` keeps finding only that one). Extra fields an application adds to the composer form are left
+  out of it.
+- **The conversation window handles its Escape first**: inside the pane Escape closes the pane only (the window is not
+  minimised).
+- New translation keys `chat.thread_in`, `thread_close`, `thread_back`, `thread_resize`, `thread_show_in` and
+  `thread_reply_placeholder` (seven languages shipped); a new `localStorage` key `nowo-chat-thread-pane-width`.
 
 ## To 2.40.0 (unreleased)
 

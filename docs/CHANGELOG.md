@@ -455,8 +455,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   purge also dispatches `ChatConversationDeletedEvent`. New `ChatChannelOrigin::System`.
 - `confirmDialog()` takes `typeToConfirm` (a labelled field that enables the action once the text matches).
 - Translations in the seven languages.
+- **The thread pane (spec 026, 2.41).** A thread opens in a non-modal pane instead of a modal dialog: in the full-page
+  chat it docks next to the conversation, which narrows and stays readable and usable (default width
+  `min(440px, 40vw)`, resizable with the pointer or the arrow keys and remembered in the browser); in the floating dock
+  and on narrow screens it slides over the window with a back arrow. The header shows "Thread", the conversation's name
+  as a link to the root, and a labelled close button. The root shows in full, then a "N replies" line; the replies are
+  the channel's own message lines (avatars, names, grouping, hover actions, menu, reactions, files, code, mentions) and
+  the reply box is the channel's composer (format toolbar, emoji, @mentions, #references, send key and hint). Escape
+  closes it and focus returns to "N replies"; a copied link of a reply opens the pane at the reply. New tokens
+  `--nowo-chat-thread-pane-width`, `-min-width`, `-channel-min-width`, `-divider`, `-divider-active`, `-divider-hit`;
+  new translation keys `chat.thread_in`, `thread_close`, `thread_back`, `thread_resize`, `thread_show_in`,
+  `thread_reply_placeholder` in the seven languages.
 
 ### Changed
+
+- The thread panel is no longer `body > dialog.nowo-chat-thread-panel`: it is `aside.nowo-chat-thread-panel` inside the
+  conversation window (see UPGRADING, *To 2.41.0*). Reply and Quote from a line of the pane write into the pane's reply
+  box.
 
 - A message, thread reply or buzz into a ChatKit-owned channel takes a shared lock on the channel row before the
   conversation's lock (the order of every channel writer), so a delete is seen whether it commits before or after it.
@@ -474,6 +489,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   during the wait, a restore whose name was taken, a lost unique race, restore against restore and against the purge,
   imports into a channel deleted meanwhile. TypeScript: the typed-name modal, **Delete channel**, **Deleted channels**,
   the realtime hint.
+- Thread pane (2.41): Vitest for the pane (landmark, Escape and focus, divider and storage, grouping, deep-linked reply)
+  and for the conversation window (its lines and menus in the pane, Reply / Quote, the copied composer, reply links);
+  Playwright: the docked pane next to a usable conversation, the kept width, the dock slide-over, the phone layout.
 
 ## [2.39.1] - 2026-12-23
 
