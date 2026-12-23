@@ -47,6 +47,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelImportSource;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientContextPolicy;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientFeaturePolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientPrincipalResolver;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientTokenRevoker;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestContextDirectory;
@@ -301,7 +302,7 @@ final class TestKernel extends Kernel
         ));
 
         $services = $container->services()->defaults()->autowire()->public();
-        foreach ([TestDirectory::class, TestAccessPolicy::class, TestChannelProvider::class, RecordingRealtime::class, RecordingPushSender::class, TestLinkPreviewProvider::class, CountingAvatarResolver::class, TestClientPrincipalResolver::class, TestClientContextPolicy::class, TestClientTokenRevoker::class, TestPreviewPolicy::class, TestConversationContext::class, TestChannelPolicy::class, TestGroupSource::class, TestChannelImportSource::class, TestWebContextResolver::class, TestImportPolicy::class] as $class) {
+        foreach ([TestDirectory::class, TestAccessPolicy::class, TestChannelProvider::class, RecordingRealtime::class, RecordingPushSender::class, TestLinkPreviewProvider::class, CountingAvatarResolver::class, TestClientPrincipalResolver::class, TestClientContextPolicy::class, TestClientFeaturePolicy::class, TestClientTokenRevoker::class, TestPreviewPolicy::class, TestConversationContext::class, TestChannelPolicy::class, TestGroupSource::class, TestChannelImportSource::class, TestWebContextResolver::class, TestImportPolicy::class] as $class) {
             $services->set($class);
         }
         // #references: one provider, autoconfigured through the interface's tag.

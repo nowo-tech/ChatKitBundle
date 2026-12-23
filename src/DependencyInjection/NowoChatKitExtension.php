@@ -27,8 +27,10 @@ use Nowo\ChatKitBundle\Channel\ChatChannelManager;
 use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
 use Nowo\ChatKitBundle\Channel\ChatChannelResolver;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\ClientApi\AllowAllChatClientFeaturePolicy;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiRouteLoader;
+use Nowo\ChatKitBundle\ClientApi\ChatClientFeatureGate;
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentsInterface;
 use Nowo\ChatKitBundle\Contract\ChatAttachmentStorageInterface;
@@ -680,7 +682,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      *
      * 2.24: the host's web context resolver (`client_api.web_context_resolver`) and the context policy go on ChatWebContext.
      *
-     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, host_entries: bool, link_previews: bool, support: bool, support_agents: bool, agent_tickets_need_support: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
+     * 2.38: `client_api.feature_policy` (default AllowAllChatClientFeaturePolicy) goes on ChatClientFeatureGate.
+     *
+     * @param array{principal_resolver: string|null, context_policy: string|null, feature_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, host_entries: bool, link_previews: bool, support: bool, support_agents: bool, agent_tickets_need_support: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
      * @param string $realtimeEvents The profile's `realtime_events`
      *
      * @throws InvalidConfigurationException When a context policy, or 2.37 `agent_tickets_need_support`, is configured with `realtime_events: full`
@@ -701,6 +705,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $guard->setArgument('$resolver', $clientApi['principal_resolver'] === null ? null : new Reference($clientApi['principal_resolver']));
         $guard->setArgument('$contexts', $clientApi['context_policy'] === null ? null : new Reference($clientApi['context_policy']));
         $guard->setArgument('$revoker', $clientApi['token_revoker'] === null ? null : new Reference($clientApi['token_revoker']));
+        // 2.38 (spec 023): the host's client feature policy; the default allows every feature and every kind.
+        $container->getDefinition(ChatClientFeatureGate::class)
+            ->setArgument('$policy', new Reference($clientApi['feature_policy'] ?? AllowAllChatClientFeaturePolicy::class));
         // 2.24: the web lists narrowed to the host's context, placed by the same context policy.
         $webContext = $container->getDefinition(ChatWebContext::class);
         $webContext->setArgument('$resolver', $clientApi['web_context_resolver'] === null ? null : new Reference($clientApi['web_context_resolver']));
