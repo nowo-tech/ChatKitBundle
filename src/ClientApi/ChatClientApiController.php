@@ -245,6 +245,7 @@ final readonly class ChatClientApiController
      * @param int $typingPerMinute 2.34: `me.limits.typingPerMinute` (`limits.typing_per_minute`)
      * @param bool $hostEntries 2.35: `client_api.host_entries` (`me.features.hostEntries` with a card, action or slot provider)
      * @param bool $linkPreviewsEnabled 2.35: `client_api.link_previews` (`me.features.linkPreviews` with a provider)
+     * @param bool $support 2.36: `client_api.support` (`me.features.support`)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -302,6 +303,7 @@ final readonly class ChatClientApiController
         private int $typingPerMinute = 30,
         private bool $hostEntries = false,
         private bool $linkPreviewsEnabled = false,
+        private bool $support = false,
     ) {
     }
 
@@ -427,6 +429,10 @@ final readonly class ChatClientApiController
                 'pinnedLinkWrite' => $this->links?->isEnabled() === true && $this->offersMessageWrites($call),
                 'linkPreviews'    => $this->linkPreviewsEnabled && !$this->linkPreviews instanceof NullLinkPreviewProvider,
                 'hostEntries'     => $this->hostEntries && $this->cards?->hasSlots() === true,
+                // 2.36 (own support tickets): the topics and the person's tickets (`client_api.support`, off by default) and
+                // the person's support writes (open, topic, resume, reopen: writes on and chat:write).
+                'support'      => $this->support,
+                'supportWrite' => $this->support && $this->offersMessageWrites($call),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -455,6 +461,11 @@ final readonly class ChatClientApiController
                 'linkTitleMaxLength'      => ChatLinkUrls::TITLE_MAX_LENGTH,
                 'linkPreviewsMax'         => ChatClientLinksController::PREVIEWS_MAX,
                 'linkPreviewUrlMaxLength' => ChatClientLinksController::PREVIEW_URL_MAX_LENGTH,
+                // 2.36 (own support tickets): the dock's ticket list, the page context the ticket keeps, the topic key.
+                'supportTicketsMax'            => ChatClientSupportController::TICKETS_MAX,
+                'supportContextUrlMaxLength'   => ChatClientSupportController::CONTEXT_URL_MAX_LENGTH,
+                'supportContextLabelMaxLength' => ChatClientSupportController::CONTEXT_LABEL_MAX_LENGTH,
+                'supportTopicKeyMaxLength'     => ChatClientSupportController::TOPIC_KEY_MAX_LENGTH,
             ] + ($this->links instanceof ChatLinks && $this->links->isEnabled() ? [
                 // 2.35: the most pinned links of one conversation (`links.max_pinned`, runtime settings).
                 'pinnedLinksMax' => $this->links->maxPinned(),

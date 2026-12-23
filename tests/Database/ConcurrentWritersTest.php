@@ -7,10 +7,12 @@ namespace Nowo\ChatKitBundle\Tests\Database;
 use Doctrine\DBAL\ParameterType;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
+use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
+use Nowo\ChatKitBundle\Support\ChatSupportTickets;
 use Nowo\ChatKitBundle\Tests\Database\Support\LoadDatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use RuntimeException;
@@ -499,6 +501,87 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.36 (own support tickets): two workers open support and choose the topic for different new people at the same
+     * moment (first drafts, participant rows and tickets into neighbouring index ranges, one ticket counter): no
+     * deadlock, every call answers, every ticket has its own number and one "ticket opened" line.
+     */
+    public function testClientApiFirstTicketsOfDifferentPeople(): void
+    {
+        $this->seedFresh(false);
+        [$a, $b] = $this->race('capisupfirst', 'capisupfirst');
+        $this->assertClean($a, $b);
+        $this->assertTickets(2 * self::CALLS);
+        self::assertSame(2 * self::CALLS, ($a['created'] ?? 0) + ($b['created'] ?? 0), 'one new draft per person');
+    }
+
+    /**
+     * 2.36: both workers open support and choose the topic for the same people under the same keys (a double tap, a
+     * retry racing its first attempt): one draft and one ticket per person, one 201 per key.
+     */
+    public function testClientApiTicketsUnderOneKey(): void
+    {
+        $this->seedPeople();
+        [$a, $b] = $this->race('capisupkey', 'capisupkey');
+        $this->assertClean($a, $b);
+        $this->assertTickets(self::CALLS);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support'"), 'one draft per person');
+        self::assertSame(self::CALLS, ($a['created'] ?? 0) + ($b['created'] ?? 0), 'one 201 per key');
+    }
+
+    /**
+     * 2.36 (Q4): a client chooses the topic of each person's draft while the dock chooses another one at the same moment:
+     * the row is read again under its lock, so every draft is opened once (one number, one "ticket opened" line).
+     */
+    public function testClientApiAndDockTopicsOfOneDraft(): void
+    {
+        $this->seedSupport(false);
+        [$a, $b] = $this->race('capisuptopic', 'supdocktopic');
+        $this->assertClean($a, $b);
+        $this->assertTickets(self::CALLS);
+    }
+
+    /**
+     * 2.36 (Q5): each person reopens their resolved ticket from a client while an agent closes it: the read-only rule
+     * runs again under the ticket's row lock, so every ticket ends closed (a reopen after the close is `422 read_only`).
+     */
+    public function testClientApiReopensAgainstAnAgentsClose(): void
+    {
+        $this->seedSupport(true);
+        [$a, $b] = $this->race('capisupreopen', 'supclose');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND support_status = 'closed'"), 'no ticket reopened after its close');
+    }
+
+    /**
+     * 2.36 (audit ZOY-L1): each person continues their resolved ticket from a client with their draft (which holds a
+     * message) while the dock chooses a topic of that draft: the draft is read again under a shared lock after the
+     * ticket's, so a draft opened meanwhile keeps its lines; every ticket holds exactly one "ticket opened" line.
+     */
+    public function testClientApiResumesAgainstATopicChoiceOfTheDraft(): void
+    {
+        $this->seedSupport(true, true);
+        [$a, $b] = $this->race('capisupresume', 'supdocktopic');
+        $this->assertClean($a, $b);
+        $this->assertTickets(2 * self::CALLS);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE body LIKE 'typed %'"), 'every typed message is kept');
+    }
+
+    /**
+     * 2.36 (audit ZOY-L1): people continue their tickets at once, each with a draft that holds a message (the move is
+     * an UPDATE of message rows in neighbouring index ranges; worker a even, worker b odd people): no deadlock, every
+     * draft emptied into its own ticket, every ticket open.
+     */
+    public function testClientApiResumesOfDifferentPeople(): void
+    {
+        $this->seedSupport(true, true);
+        [$a, $b] = $this->race('capisupresumeab', 'capisupresumeab');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND ticket_number IS NOT NULL AND support_status = 'open'"), 'every ticket continued');
+        self::assertSame(0, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message m JOIN nowo_chat_conversation c ON c.id = m.conversation_id WHERE c.kind = 'support' AND c.ticket_number IS NULL"), 'every draft emptied');
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message m JOIN nowo_chat_conversation c ON c.id = m.conversation_id WHERE m.body LIKE 'typed %' AND c.ticket_number IS NOT NULL"), 'each typed message in a ticket');
+    }
+
+    /**
      * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
      * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
      * copy is one 201 answer.
@@ -614,6 +697,38 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         for ($i = 0; $i < self::CALLS; ++$i) {
             $this->user('person' . $i);
         }
+    }
+
+    /**
+     * 2.36: `person<n>` with a support draft each (`$resolved`: a billing ticket an agent resolved; `$draft`: and then
+     * a new draft holding the message `typed <n>`), and the agent.
+     */
+    private function seedSupport(bool $resolved, bool $withDraft = false): void
+    {
+        $this->seedPeople();
+        $agent   = $this->user('Agent Zed');
+        $tickets = $this->get(ChatSupportTickets::class);
+        $chat    = $this->get(ChatService::class);
+        for ($i = 0; $i < self::CALLS; ++$i) {
+            $person = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'person' . $i]) ?? self::fail('person' . $i);
+            $draft  = $tickets->open($person);
+            if ($resolved) {
+                $tickets->chooseTopic($person, $draft, 'billing');
+                $tickets->changeStatus($agent, $draft, SupportStatus::Resolved, true);
+            }
+            if ($withDraft) {
+                $chat->send($person, $tickets->open($person), 'typed ' . $i);
+            }
+        }
+    }
+
+    /** `$count` numbered tickets, each with its own number and exactly one "ticket opened" line. */
+    private function assertTickets(int $count): void
+    {
+        self::assertSame($count, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND ticket_number IS NOT NULL"));
+        self::assertSame($count, (int) $this->connection()->fetchOne("SELECT COUNT(DISTINCT ticket_number) FROM nowo_chat_conversation WHERE kind = 'support'"));
+        self::assertSame($count, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE body = 'support.bot.ticket_opened'"), 'one "ticket opened" line per ticket');
+        self::assertSame(0, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM (SELECT conversation_id FROM nowo_chat_message WHERE body = 'support.bot.ticket_opened' GROUP BY conversation_id HAVING COUNT(*) > 1) d"));
     }
 
     /**

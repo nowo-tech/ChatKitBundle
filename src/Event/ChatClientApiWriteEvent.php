@@ -77,6 +77,15 @@ final class ChatClientApiWriteEvent extends Event
     public const string PINNED_LINK_REMOVE = 'pinned_link_remove';
 
     /**
+     * 2.36 (own support tickets): support opened (the ticket or the draft it answered), the draft's topic chosen, a
+     * ticket continued, a ticket reopened (`messageUuid` is null; never the page context or the topic's text).
+     */
+    public const string SUPPORT_OPEN   = 'support_open';
+    public const string SUPPORT_TOPIC  = 'support_topic';
+    public const string SUPPORT_RESUME = 'support_resume';
+    public const string SUPPORT_STATUS = 'support_status';
+
+    /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)
      * @param string $userPublicId The public id of the token's person

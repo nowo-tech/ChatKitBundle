@@ -55,6 +55,13 @@ declare(strict_types=1);
  * first link of Ana's direct conversation with `fresh<n>` (worker a even, worker b odd n), `capiqrfirst` adds the first
  * quick reply of `fresh<n>`: first writes of different conversations / people into neighbouring index ranges.
  *
+ * 2.36 (own support tickets, REQ-RUNTIME-003): `capisupfirst` opens support and chooses the topic of `fresh<n>` through the
+ * client API (worker a even, worker b odd n; first drafts and tickets of different people); `capisupkey` does it for
+ * `person<n>` with the keys `open-<n>` / `topic-<n>` in both workers (one draft, one ticket per key); `capisuptopic`
+ * chooses the topic of `person<n>`'s seeded draft through the client API (404 accepted: opened meanwhile) while
+ * `supdocktopic` chooses another topic of the same draft through the dock's path; `capisupreopen` reopens
+ * `person<n>`'s resolved ticket through the client API (422 `read_only` accepted) while `supclose` has an agent close it.
+ *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
  * `cardread` reads the newest messages as Luis with their cards rendered (a reader against the deletions).
@@ -67,6 +74,7 @@ use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
@@ -77,6 +85,7 @@ use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
+use Nowo\ChatKitBundle\Support\ChatSupportTickets;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientPrincipalResolver;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Tests\Support\TestKernel;
@@ -93,13 +102,13 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst', 'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
     in_array($mode, $threadModes, true) => ['profiles' => ['default' => ['message_menu' => ['forward' => ['enabled' => true], 'threads' => ['enabled' => true], 'edit_history' => ['enabled' => true, 'max_revisions' => 200]]]]],
     in_array($mode, $clientModes, true) => ['profiles' => ['default' => [
-        'client_api'   => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
+        'client_api'   => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'support' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
         'limits'       => ['reads_per_minute' => 100_000, 'actions_per_minute' => 100_000, 'send_per_minute' => 100_000],
         'message_menu' => ['threads' => ['enabled' => true], 'save' => ['enabled' => true], 'forward' => ['enabled' => true]],
         // 2.32: every message of the pin race may be pinned.
@@ -132,7 +141,7 @@ assert($testServices instanceof ContainerInterface);
 $created = 0;
 // 2.5: one client API request of this worker (Bearer token, JSON body, Idempotency-Key); a 2xx is a success.
 // 2.33: `$gone` accepts a 404 (a forward of a message deleted meanwhile) as an answer.
-$api = static function (string $method, string $uri, string $token, ?string $body, string $key, bool $gone = false, int $accept = 0) use ($http, &$created): void {
+$api = static function (string $method, string $uri, string $token, ?string $body, string $key, bool $gone = false, int $accept = 0) use ($http, &$created): array {
     $request  = Request::create('/api/chat/v1' . $uri, $method, [], [], [], ['REMOTE_ADDR' => '203.0.113.9', 'HTTP_AUTHORIZATION' => 'Bearer ' . $token, 'HTTP_IDEMPOTENCY_KEY' => $key, 'CONTENT_TYPE' => 'application/json'], $body);
     $response = $http->handle($request);
     $http->terminate($request, $response);
@@ -140,6 +149,10 @@ $api = static function (string $method, string $uri, string $token, ?string $bod
         throw new RuntimeException('HTTP ' . $response->getStatusCode() . ' ' . $response->getContent());
     }
     $created += $response->getStatusCode() === 201 ? 1 : 0;
+    // 2.36: the answer, for a write that follows from it.
+    $decoded = json_decode((string) $response->getContent(), true);
+
+    return is_array($decoded) ? $decoded : [];
 };
 $em = static function () use ($registry): EntityManagerInterface {
     $manager = $registry->getManager();
@@ -220,6 +233,8 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'linkdockdel'  => $i < 20 ? 'linkdockdel' : 'idle',
         // 2.35 (audit ZOX-v-M1)
         'capilinkfirst', 'capiqrfirst' => $mode,
+        // 2.36
+        'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab' => $mode,
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -338,6 +353,56 @@ for ($i = 0; $i < (int) $calls; ++$i) {
                         throw $gone;
                     }
                 }
+            })(),
+            // 2.36: first tickets of different people, one ticket per key, the client's topic against the dock's, a
+            // reopen against an agent's close.
+            'capisupfirst', 'capisupkey' => (static function () use ($api, $em, $testServices, $mode, $tag, $i): void {
+                $name   = $mode === 'capisupkey' ? 'person' . $i : 'fresh' . (2 * $i + ($tag === 'b' ? 1 : 0));
+                $tokens = $testServices->get(TestClientPrincipalResolver::class);
+                assert($tokens instanceof TestClientPrincipalResolver);
+                $tokens->grant($name, $em()->getRepository(TestUser::class)->findOneBy(['name' => $name]) ?? throw new RuntimeException($name), [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-' . $name);
+                $key  = $mode === 'capisupkey' ? (string) $i : $tag . '-' . $i;
+                $uuid = $api('POST', '/support', $name, '{}', 'open-' . $key)['conversation']['uuid'] ?? throw new RuntimeException('no conversation');
+                $api('POST', '/support/' . $uuid . '/topic', $name, '{"topic":"billing"}', 'topic-' . $key);
+            })(),
+            'capisuptopic', 'capisupreopen' => (static function () use ($api, $em, $testServices, $mode, $tag, $i): void {
+                $name   = 'person' . $i;
+                $person = $em()->getRepository(TestUser::class)->findOneBy(['name' => $name]) ?? throw new RuntimeException($name);
+                $tokens = $testServices->get(TestClientPrincipalResolver::class);
+                assert($tokens instanceof TestClientPrincipalResolver);
+                $tokens->grant($name, $person, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-' . $name);
+                $support = $em()->getRepository(ChatConversation::class)->findOneBy(['kind' => 'support', 'supportOwner' => $person]) ?? throw new RuntimeException('support ' . $name);
+                $mode === 'capisuptopic'
+                    ? $api('POST', '/support/' . $support->getUuid() . '/topic', $name, '{"topic":"billing"}', $tag . '-' . $i, true)
+                    : $api('POST', '/support/' . $support->getUuid() . '/status', $name, '{"status":"open"}', $tag . '-' . $i, false, 422);
+            })(),
+            // Audit ZOY-L1: "continue" with the person's draft against a topic choice of that draft (`capisupresume`), and
+            // continues of different people whose drafts hold messages (`capisupresumeab`: worker a even, b odd people).
+            'capisupresume', 'capisupresumeab' => (static function () use ($api, $em, $testServices, $mode, $tag, $i, $calls): void {
+                if ($mode === 'capisupresumeab' && $i >= intdiv((int) $calls, 2)) {
+                    return;
+                }
+                $name   = 'person' . ($mode === 'capisupresume' ? $i : 2 * $i + ($tag === 'b' ? 1 : 0));
+                $person = $em()->getRepository(TestUser::class)->findOneBy(['name' => $name]) ?? throw new RuntimeException($name);
+                $tokens = $testServices->get(TestClientPrincipalResolver::class);
+                assert($tokens instanceof TestClientPrincipalResolver);
+                $tokens->grant($name, $person, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-' . $name);
+                $rows   = $em()->getRepository(ChatConversation::class)->findBy(['kind' => 'support', 'supportOwner' => $person], ['id' => 'ASC']);
+                $ticket = $rows[0] ?? throw new RuntimeException('ticket ' . $name);
+                $draft  = $rows[1] ?? throw new RuntimeException('draft ' . $name);
+                $api('POST', '/support/' . $ticket->getUuid() . '/resume', $name, json_encode(['draftUuid' => $draft->getUuid()], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
+            })(),
+            'supdocktopic', 'supclose' => (static function () use ($em, $testServices, $mode, $i): void {
+                $person = $em()->getRepository(TestUser::class)->findOneBy(['name' => 'person' . $i]) ?? throw new RuntimeException('person ' . $i);
+                // The person's draft (the newest support conversation) for a topic choice, their ticket for a close.
+                $rows    = $em()->getRepository(ChatConversation::class)->findBy(['kind' => 'support', 'supportOwner' => $person], ['id' => 'DESC'], 1);
+                $support = $rows[0] ?? throw new RuntimeException('support ' . $i);
+                $tickets = $testServices->get(ChatSupportTickets::class);
+                assert($tickets instanceof ChatSupportTickets);
+                // The dock's topic route only lets the requester choose the topic of a draft.
+                $mode === 'supdocktopic'
+                    ? ($support->isSupportDraft() ? $tickets->chooseTopic($person, $support, 'incident') : null)
+                    : $tickets->changeStatus($em()->getRepository(TestUser::class)->findOneBy(['name' => 'Agent Zed']) ?? throw new RuntimeException('agent'), $support, SupportStatus::Closed, true);
             })(),
             'cardsend' => $chat->send($ana, $dm, 'card ' . $i . "\n\n#[…](note:n" . $i . ')'),
             'carddel'  => (static function () use ($em, $chat, $ana, $dm): void {

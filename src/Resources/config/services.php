@@ -31,6 +31,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientPeople;
 use Nowo\ChatKitBundle\ClientApi\ChatClientPersonController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
 use Nowo\ChatKitBundle\ClientApi\ChatClientSearchController;
+use Nowo\ChatKitBundle\ClientApi\ChatClientSupportController;
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Contract\ChatAccessInterface;
@@ -195,7 +196,7 @@ return static function (ContainerConfigurator $container): void {
             '../../SearchKit',
             '../../Doctrine/{ChatKitEntityManager,ChatKitManagerRegistry,ChatKitSavepoint,PrivateEntityManagerConnection,PrivateEntityManagerDriver,PrivateEntityManagerMiddleware,PrivateManagerRepositoryFactory}.php',
             // 2.4: the client API's controller and route loader are registered below; its call and cursor are values.
-            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientCardsController,ChatClientSearchController,ChatClientMessageToolsController,ChatClientForwardController,ChatClientPersonController,ChatClientLinksController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
+            '../../ClientApi/{ChatClientApiController,ChatClientNotificationsController,ChatClientFilesController,ChatClientChannelsController,ChatClientDirectController,ChatClientCardsController,ChatClientSearchController,ChatClientMessageToolsController,ChatClientForwardController,ChatClientPersonController,ChatClientLinksController,ChatClientSupportController,ChatClientApiRouteLoader,ChatClientCall,ChatClientCursor}.php',
         ]);
     // REQ-SF-004 rule 7: controllers are NOT autoconfigured. On Symfony >= 7.3 autoconfiguration tags every #[Route]
     // class with routing.controller, and the host's default `routing.controllers` import would then register the chat
@@ -220,7 +221,9 @@ return static function (ContainerConfigurator $container): void {
         // 2.35: `me.features.hostEntries` (client_api.host_entries, off by default).
         ->arg('$hostEntries', param('nowo_chat_kit.client_api.host_entries'))
         // `me.features.linkPreviews` (client_api.link_previews, off by default).
-        ->arg('$linkPreviewsEnabled', param('nowo_chat_kit.client_api.link_previews'));
+        ->arg('$linkPreviewsEnabled', param('nowo_chat_kit.client_api.link_previews'))
+        // 2.36: `me.features.support` (client_api.support, off by default).
+        ->arg('$support', param('nowo_chat_kit.client_api.support'));
     // 2.11: notification previews and the desktop heartbeat (same rule: routes only through the client API import).
     $services->set(ChatClientNotificationsController::class)
         ->autoconfigure(false)
@@ -295,6 +298,11 @@ return static function (ContainerConfigurator $container): void {
         ->tag('controller.service_arguments')
         ->arg('$hostEntries', param('nowo_chat_kit.client_api.host_entries'))
         ->arg('$linkPreviewsEnabled', param('nowo_chat_kit.client_api.link_previews'));
+    // 2.36 (spec 021): the person's own support tickets (same rule; only with client_api.support, off by default).
+    $services->set(ChatClientSupportController::class)
+        ->autoconfigure(false)
+        ->tag('controller.service_arguments')
+        ->arg('$enabled', param('nowo_chat_kit.client_api.support'));
     $services->load('Nowo\\ChatKitBundle\\Repository\\', '../../Repository/')
         ->tag('doctrine.repository_service');
 

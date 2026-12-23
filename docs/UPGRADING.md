@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.36.0 (unreleased)](#to-2360-unreleased)
 - [To 2.35.0 (unreleased)](#to-2350-unreleased)
 - [To 2.34.0](#to-2340)
 - [To 2.33.0](#to-2330)
@@ -149,6 +150,35 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.36.0 (unreleased)
+
+From **2.35.x**. A minor release: **no schema change, no migration**, no new host interface and nothing required. One new
+option, off by default. Clear the cache (new routes in the client API import).
+
+- **Client API: own support tickets** ([API.md](API.md#own-tickets-236)). Native clients open support (the active ticket
+  or the intake draft), list the topics and the person's own tickets, choose the draft's topic, continue an earlier ticket
+  and reopen a ticket, with the dock's rules, lines, events and realtime updates. Only the token's person's own tickets,
+  in the request's context; an agent's token is a requester like any other (the agents' inbox is a later release). Writes
+  need `client_api.writes` and a token holding `chat:write` (`404` with writes off, `403 insufficient_scope` without the
+  scope).
+- **`client_api.support`** (new, `false` by default): turns those routes on. Before turning it on, check that your
+  `ChatSupportTopicProviderInterface`, the directory that resolves a topic's default assignee
+  (`ChatDirectoryInterface::findByPublicId()`) and your listeners of `SupportTicketCreatedEvent`,
+  `SupportTicketAssignedEvent`, `SupportTicketStatusChangedEvent`, `SupportTicketReopenedEvent` and
+  `ChatSupportStatusChangedEvent` work without the web session (no organisation open in a browser): through the client
+  API they run in a stateless token request. Your context policy's `includes()` is asked about support conversations
+  (`kind: support`), as for the list since 2.4: answer `true` where support belongs to the context.
+- **The dock's support writes** now decide on the ticket's row read again under its lock: two topic choices of one draft at
+  once open it once (the second answers the ticket with no new lines; before, it posted a second "ticket opened" line
+  and automatic reply, dispatched `SupportTicketCreatedEvent` and `SupportTicketAssignedEvent` again and overwrote the
+  topic and assignee), a requester's reopen or "continue" of a ticket an agent closed a moment before answers
+  `422 read_only`, "continue" moves the draft's messages only while it is still a draft, and a status or assignee
+  already set meanwhile writes nothing. Nothing to change.
+- **No web session for the support ports.** Through the client API, `ChatSupportTopicProviderInterface::topics()`,
+  `ChatDirectoryInterface::findByPublicId()` (a topic's default assignee) and your ticket event listeners get no API
+  marker and no request context: a provider that reads "the current organisation" from the session sees none. Make
+  them answer without it before turning `client_api.support` on.
 
 ## To 2.35.0 (unreleased)
 
