@@ -35,7 +35,7 @@ free `name-2`, `name-3` …, and binds the import keys again only where nobody t
 
 | # | Decision |
 | --- | --- |
-| D1 | Only the channel's admins and the moderators of its scope may delete it; deny by default, through the channel voter. |
+| D1 | Only the channel's admins and the moderators of its scope may delete it; deny by default, through the channel voter. For a private channel, a moderator must be a member of it (2026-12-23, Q-025-14). |
 | D2 | The house modal confirms it; the person types the channel's name to enable **Delete**. |
 | D3 | The channel and its messages go to a trash for 30 days, then they are purged. The same people may restore it. |
 | D4 | The name and the import keys are freed at delete. A restore takes a new free name when the old one is taken and binds the keys again only where they are still free. |
@@ -96,7 +96,8 @@ compared as look-alikes).
 `ChatConversationDeletedEvent`. Realtime: `channel_deleted` `{conversationUuid, channelUuid}` and `list` to everyone
 the channel reached; a restore sends `list` and `conversation`.
 
-**Schema**: `nowo_chat_channel.deleted_at` (nullable datetime) and the index `idx_nowo_chat_channel_deleted`. A
+**Schema**: `nowo_chat_channel.deleted_at` and `purge_started_at` (nullable datetimes) and the index
+`idx_nowo_chat_channel_deleted`. A
 channel in the trash keeps its name; its `name_key` becomes `-deleted-<uuid>` (no skeleton starts with `-`), which
 frees the name in the unique key. Import mappings of a channel in the trash are parked under the kinds `trash_channel`
 and `trash_was` (no schema change).
@@ -104,7 +105,7 @@ and `trash_was` (no schema change).
 ## Functional requirements
 
 - **FR-CD-001 Who**: `ChatChannelVoter::DELETE` grants the channel's admins (a person rule with the admin role) and
-  the scope's moderators, never for an importing or an undeletable channel; `ChatChannelVoter::RESTORE` grants the same
+  the scope's moderators (of a private channel: only those who are members of it; anyone else gets `404`), never for an importing or an undeletable channel; `ChatChannelVoter::RESTORE` grants the same
   people for a channel in the trash. A channel in the trash grants nothing else (no `SEE`, no `MANAGE`).
 - **FR-CD-002 Confirmation**: the server compares the typed name, normalised like a channel name (trimmed, a leading
   `#` dropped), with the channel's name (case-sensitive); a mismatch is `422 name_mismatch`.
@@ -126,7 +127,9 @@ and `trash_was` (no schema change).
   `--max-batches` (one unit per 500 messages, thread replies first, then one unit for the channel and the rows that
   hang on it). Each unit locks the channel row again and stops when the channel was restored. Files are marked deleted
   in the unit; their StorageKit objects are removed after the commit (`nowo:chat:attachments:sweep` is the backstop).
-  Idempotent: a run cut short continues where it stopped.
+  Idempotent: a run cut short continues where it stopped. The first unit marks the channel (`purge_started_at`):
+  from then on it is never restorable and never listed, and the purge finishes it even if `channels.trash_days` was
+  raised since.
 - **FR-CD-009 Personal data**: the export reads messages by author regardless of the channel's state, so a channel in
   the trash is included until the purge; the erasure works on its rows. No new personal data is stored (who deleted
   the channel travels only in the event).
@@ -143,14 +146,16 @@ Every unit locks existing rows only, by primary key, in the house order: **the c
 row**; after the locks it reads again (rights, the import state, the undeletable mark). MySQL / MariaDB REPEATABLE READ
 take their snapshot at the first plain read; every check that decides depends on a locking read or runs after the locks.
 
-- **Delete vs send**: a message or a buzz takes a shared lock on its channel row (`lockSharedTrashed()`, like a forward
-  since 2.33) before the conversation's lock, and the lock reads `deleted_at` as committed now. A delete that committed
+- **Delete vs send**: a message, a thread reply, a buzz or a bot card takes a shared lock on its channel row
+  (`lockSharedTrashed()`, like a forward since 2.33) before the conversation's lock; the channel row is found before
+  the unit, so the unit's first reads are its locks and its snapshot starts after them, and the lock reads `deleted_at` as committed now. A delete that committed
   first refuses the message (`404 not_found`, nothing written); a delete that comes later waits for the message and
   counts it. Senders of one channel share the lock.
 - **Delete vs settings, membership, archive, join, leave**: the manager locks the channel row, then finds it deleted:
   `404 not_found`.
 - **Delete vs delete**: the second waits and gets `404 not_found`.
-- **Delete vs rights**: a demotion committed during the wait is `403 manage_forbidden`; a mark set meanwhile is
+- **Rights under the lock**: delete, restore and every manager action read the channel's rules again under the lock
+  (`freshRulesOf()`), so a demotion committed during the wait is `403 manage_forbidden` (restore: `404`); a mark set meanwhile is
   `409 channel_undeletable`.
 - **Delete vs import**: before the lock an importing channel is hidden (`404`); an import that began during the wait is
   `409 channel_busy`. An import that waits for a delete finds the target deleted under its own lock
@@ -188,7 +193,7 @@ recipient cache are dropped under the locks and after every commit.
 | Q-025-11 | Which realtime hints? | `channel_deleted` (ids only) and `list` to everyone the channel reached; `list` and `conversation` after a restore; never a notification. |
 | Q-025-12 | Which audit events? | `ChatChannelChangedEvent` `deleted` / `restored` / `purged` with counts and flags only; the purge also sends `ChatConversationDeletedEvent`; new `ChatChannelOrigin::System` for the purge. |
 | Q-025-13 | How does a message that races a delete behave? | A shared lock on the channel row before the conversation lock (the forward's order since 2.33); refused with `404` when the delete committed first, counted when it came later. |
-| Q-025-14 | What may a moderator see in *Deleted channels*? | The channels of the scopes they moderate (private ones too, as for archive), plus the channels they administer. |
+| Q-025-14 | What may a moderator see in *Deleted channels*? | Changed by the owner on 2026-12-23: the public channels of the scopes they moderate and the private ones they are a member of (the import target rule), plus the channels they administer. The same condition decides delete and restore; anything else answers `404 not_found`. A moderator outside a private channel may still archive or manage it. |
 | Q-025-15 | Can a channel be deleted while an import writes it? | No: `409 channel_busy` (it is hidden before the lock, so usually `404`). |
 | Q-025-16 | Who may restore an archived channel that was deleted? | The same people; it comes back archived. |
 | Q-025-17 | Does a restore notify? | No; a channel line in the channel says who restored it (a moderator is not named). |
