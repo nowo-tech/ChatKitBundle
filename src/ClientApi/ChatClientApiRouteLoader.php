@@ -54,8 +54,8 @@ final class ChatClientApiRouteLoader extends Loader
             return $routes;
         }
         // 2.11: the notification previews and the desktop heartbeat have a controller of their own.
-        // 2.12: the files, links and link cards too. 2.28: people and direct conversations. 2.30: card actions. 2.31: message search. 2.32: message tools. 2.33: forward. 2.34: the person. 2.35: links and composer.
-        foreach ([ChatClientApiController::class, ChatClientNotificationsController::class, ChatClientFilesController::class, ChatClientChannelsController::class, ChatClientDirectController::class, ChatClientCardsController::class, ChatClientSearchController::class, ChatClientMessageToolsController::class, ChatClientForwardController::class, ChatClientPersonController::class, ChatClientLinksController::class] as $controller) {
+        // 2.12: the files, links and link cards too. 2.28: people and direct conversations. 2.30: card actions. 2.31: message search. 2.32: message tools. 2.33: forward. 2.34: the person. 2.35: links and composer. 2.36: own support tickets.
+        foreach ([ChatClientApiController::class, ChatClientNotificationsController::class, ChatClientFilesController::class, ChatClientChannelsController::class, ChatClientDirectController::class, ChatClientCardsController::class, ChatClientSearchController::class, ChatClientMessageToolsController::class, ChatClientForwardController::class, ChatClientPersonController::class, ChatClientLinksController::class, ChatClientSupportController::class] as $controller) {
             $imported = $this->import($controller, 'attribute');
             assert($imported instanceof RouteCollection);
             // @igor-ignore - a new RouteCollection of this import (built while the router cache is built), not shared state.

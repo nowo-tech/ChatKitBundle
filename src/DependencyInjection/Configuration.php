@@ -944,6 +944,10 @@ final class Configuration implements ConfigurationInterface
                     ->info('2.35: GET <prefix>/chat/v1/link-previews asks the host\'s ChatLinkPreviewProviderInterface about up to 10 URLs a client names (the composer\'s links while writing). Off by default: turn it on once the provider answers without the web session (it gets the person and the URLs only: no context, no organisation open in a browser). A provider that throws there answers no previews (logged). Off: the route answers 404 and me.features.linkPreviews is false. The dock and the 2.4 message previews do not depend on it.')
                     ->defaultFalse()
                 ->end()
+                ->booleanNode('support')
+                    ->info('2.36: the person\'s own support tickets through the client API (GET support/topics, GET support/tickets, POST support, POST support/{uuid}/topic, /resume, /status: open support, choose the draft\'s topic, continue or reopen one\'s own ticket). Off by default: turn it on once the support topic provider (ChatSupportTopicProviderInterface), the directory resolving a topic\'s default assignee and your listeners of the ticket events (SupportTicketCreatedEvent, SupportTicketAssignedEvent, SupportTicketStatusChangedEvent, SupportTicketReopenedEvent, ChatSupportStatusChangedEvent) work without the web session. Off: the routes answer 404 and me.features.support is false. The agents\' inbox is not part of it.')
+                    ->defaultFalse()
+                ->end()
                 ->scalarNode('prefix')
                     ->info('Path the API is mounted under (the API answers at <prefix>/chat/v1). Exposed as %nowo_chat_kit.client_api.v1_path_prefix% for security.yaml.')
                     ->defaultValue('/api')
@@ -1004,6 +1008,10 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['link_previews'] === true && $config['principal_resolver'] === null)
                 ->thenInvalid('client_api.link_previews needs client_api.principal_resolver (the API is off without it).')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['support'] === true && $config['principal_resolver'] === null)
+                ->thenInvalid('client_api.support needs client_api.principal_resolver (the API is off without it).')
             ->end();
 
         return $node;
