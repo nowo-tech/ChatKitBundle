@@ -33,6 +33,7 @@ use function array_filter;
 use function array_is_list;
 use function array_keys;
 use function array_map;
+use function array_slice;
 use function array_values;
 use function hash;
 use function in_array;
@@ -68,6 +69,12 @@ final readonly class ChatClientSupportController
 
     /** Tickets of `GET support/tickets` and of an intake (the dock's list). */
     public const int TICKETS_MAX = ChatSupportTickets::TICKETS_LIMIT;
+
+    /**
+     * 2.36 (audit ZOY-I4): the person's newest tickets read before the request's context filters them (then capped at
+     * TICKETS_MAX), so a context that shows only some of them still lists up to 10 of its own.
+     */
+    public const int TICKETS_SCAN = 50;
 
     /** Longest page path and label of `context` the ticket keeps (ChatConversation::setSupportContext()). */
     public const int CONTEXT_URL_MAX_LENGTH = 500;
@@ -134,7 +141,7 @@ final readonly class ChatClientSupportController
     {
         $call = $this->reader($request);
 
-        return $this->json(['tickets' => $this->rows($call, $this->shown($call, $this->conversations->findTickets($call->principal->user, self::TICKETS_MAX)))]);
+        return $this->json(['tickets' => $this->rows($call, array_slice($this->shown($call, $this->conversations->findTickets($call->principal->user, self::TICKETS_SCAN)), 0, self::TICKETS_MAX))]);
     }
 
     /**
@@ -151,18 +158,25 @@ final readonly class ChatClientSupportController
         $data                       = $this->body($request, ['context']);
         $context                    = self::context($data['context'] ?? null);
         $user                       = $call->principal->user;
-        $target                     = $this->tickets->peek($user);
-        if ($target instanceof ChatConversation ? !$this->visibility->isVisible($call, $target) : !$this->newSupportShown($call)) {
+        $target                     = $this->tickets->peek($user) ?? ChatConversation::support($user);
+        if (!$this->opensHere($call, $target)) {
             $this->guard->notFound($request, $call);
         }
+        // 2.36 (audit ZOY-I2): checked again on the conversation openKeyed() writes on (it may differ from the one above
+        // when the person's tickets changed meanwhile), before anything is written.
+        $shown = function (ChatConversation $conversation) use ($request, $call): void {
+            if (!$this->opensHere($call, $conversation)) {
+                $this->guard->notFound($request, $call);
+            }
+        };
         $tickets             = $this->tickets;
         [$values, $replayed] = $this->writing(static fn (): array => $idempotency->runRecorded(
             $user,
             self::scopedKey($call, 'open', '', $key),
             ChatIdempotency::hash(['client:support:open', $data]),
-            static function (Closure $claim, Closure $complete) use ($tickets, $user, $context): array {
+            static function (Closure $claim, Closure $complete) use ($tickets, $user, $context, $shown): array {
                 // @igor-ignore - a database write through a stateless service, not worker state.
-                [$conversation, $created] = $tickets->openKeyed($user, $context, $claim, $complete);
+                [$conversation, $created] = $tickets->openKeyed($user, $context, $claim, $complete, $shown);
 
                 return [$conversation->getUuid(), $created ? self::CREATED : 'existing'];
             },
@@ -201,12 +215,21 @@ final readonly class ChatClientSupportController
             $this->guard->notFound($request, $call);
         }
         $tickets             = $this->tickets;
+        $guard               = $this->guard;
         [$values, $replayed] = $this->writing(static fn (): array => $idempotency->runRecorded(
             $user,
             $scoped,
             $hash,
-            // @igor-ignore - a database write through a stateless service, not worker state.
-            static fn (Closure $claim, Closure $complete): array => array_map(static fn (ChatMessage $line): string => $line->getUuid(), $tickets->chooseTopic($user, $draft, $topic, $claim, $complete)),
+            static function (Closure $claim, Closure $complete) use ($tickets, $guard, $request, $call, $user, $draft, $topic): array {
+                // 2.36 (audit ZOY-I3): only a draft's topic here, even when the key was purged between hasRun() and
+                // this run: a ticket's topic is the agents' (ChatSupportTickets' other branch).
+                if (!$draft->isSupportDraft()) {
+                    $guard->notFound($request, $call);
+                }
+
+                // @igor-ignore - a database write through a stateless service, not worker state.
+                return array_map(static fn (ChatMessage $line): string => $line->getUuid(), $tickets->chooseTopic($user, $draft, $topic, $claim, $complete));
+            },
         ));
         $view = $this->api->conversationView($request, $call, $uuid);
         $this->guard->written($request, $call, ChatClientApiWriteEvent::SUPPORT_TOPIC, $uuid, null, $replayed);
@@ -304,9 +327,9 @@ final readonly class ChatClientSupportController
      */
     private function intake(ChatClientCall $call): array
     {
-        $tickets = $this->conversations->findTickets($call->principal->user, self::TICKETS_MAX);
+        $tickets = $this->conversations->findTickets($call->principal->user, self::TICKETS_SCAN);
         $latest  = $tickets[0] ?? null;
-        $shown   = $this->shown($call, $tickets);
+        $shown   = array_slice($this->shown($call, $tickets), 0, self::TICKETS_MAX);
         $resume  = $latest instanceof ChatConversation && ($shown[0] ?? null) === $latest && !$this->policy->isReadOnly($latest) ? $this->row($call, $latest) : null;
 
         return [
@@ -352,6 +375,12 @@ final readonly class ChatClientSupportController
         $status = $ticket->getSupportStatus() ?? SupportStatus::Open;
 
         return $row + ['canReopen' => $this->api->offersMessageWrites($call) && $status !== SupportStatus::Open && !$this->policy->isReadOnly($ticket)];
+    }
+
+    /** The conversation `POST support` would open is shown in the request's context (a new draft: as unsaved). */
+    private function opensHere(ChatClientCall $call, ChatConversation $conversation): bool
+    {
+        return $conversation->getId() === null ? $this->newSupportShown($call) : $this->visibility->isVisible($call, $conversation);
     }
 
     /**
@@ -459,7 +488,7 @@ final readonly class ChatClientSupportController
 
     /**
      * `context` of `POST support`: null, or an object with an optional `url` and `label`, each a string or null (422
-     * `invalid_context` otherwise). The ticket keeps a root-relative path and a short label only (the dock's rule).
+     * `invalid_page_context` otherwise). The ticket keeps a root-relative path and a short label only (the dock's rule).
      *
      * @return array{url?: string|null, label?: string|null}|null
      */
@@ -469,11 +498,11 @@ final readonly class ChatClientSupportController
             return null;
         }
         if (!is_array($context) || ($context !== [] && array_is_list($context))) {
-            throw new ChatApiException('invalid_context', Response::HTTP_UNPROCESSABLE_ENTITY);
+            throw new ChatApiException('invalid_page_context', Response::HTTP_UNPROCESSABLE_ENTITY);
         }
         foreach ($context as $field => $value) {
             if (!in_array($field, ['url', 'label'], true) || ($value !== null && !is_string($value))) {
-                throw new ChatApiException('invalid_context', Response::HTTP_UNPROCESSABLE_ENTITY);
+                throw new ChatApiException('invalid_page_context', Response::HTTP_UNPROCESSABLE_ENTITY);
             }
         }
 

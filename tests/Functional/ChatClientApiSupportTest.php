@@ -105,9 +105,9 @@ final class ChatClientApiSupportTest extends DatabaseTestCase
         // Open support: the intake draft, created once per key.
         self::assertError($this->call('POST', self::API . '/support', 'ana', 'personal', '{}'), 400, 'idempotency_key_required');
         self::assertError($this->write('POST', self::API . '/support', 'ana', 'bad key', []), 400, 'idempotency_key_invalid');
-        self::assertError($this->write('POST', self::API . '/support', 'ana', 'o1', ['context' => 'billing']), 422, 'invalid_context');
-        self::assertError($this->write('POST', self::API . '/support', 'ana', 'o1', ['context' => ['url' => 5]]), 422, 'invalid_context');
-        self::assertError($this->write('POST', self::API . '/support', 'ana', 'o1', ['context' => ['path' => '/x']]), 422, 'invalid_context');
+        self::assertError($this->write('POST', self::API . '/support', 'ana', 'o1', ['context' => 'billing']), 422, 'invalid_page_context');
+        self::assertError($this->write('POST', self::API . '/support', 'ana', 'o1', ['context' => ['url' => 5]]), 422, 'invalid_page_context');
+        self::assertError($this->write('POST', self::API . '/support', 'ana', 'o1', ['context' => ['path' => '/x']]), 422, 'invalid_page_context');
         self::assertError($this->write('POST', self::API . '/support', 'ana', 'o1', ['topic' => 'billing']), 422, 'unsupported_field');
         self::assertError($this->call('POST', self::API . '/support', 'ana', 'personal', '[1]', ['Idempotency-Key' => 'o1']), 400, 'invalid_json');
         self::assertError($this->call('POST', self::API . '/support', 'ana', 'personal', str_repeat(' ', 4097), ['Idempotency-Key' => 'o1']), 400, 'invalid_json');
