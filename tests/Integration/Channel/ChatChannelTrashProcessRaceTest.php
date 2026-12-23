@@ -70,7 +70,44 @@ final class ChatChannelTrashProcessRaceTest extends TestCase
     }
 
     /**
-     * Fresh schema, Ana (admin) and Bob (member) of the public channel `ops`; the channel's uuid.
+     * Audit ZPG-M1: the channel-row lookup of a write happens before its unit, so the unit's snapshot starts after the
+     * conversation's lock: a thread reply that waited for its root's delete sees the root deleted (as before 2.40).
+     */
+    public function testAThreadReplyThatWaitsForItsRootsDeleteIsNotThreadable(): void
+    {
+        for ($round = 1; $round <= self::ROUNDS; ++$round) {
+            $uuid   = $this->setupDatabase();
+            $root   = $this->printed(['root', 'ana@example.test', $uuid]);
+            $lines  = $this->rows('nowo_chat_message');
+            $start  = microtime(true) + 1.5;
+            $delete = $this->start(['unroot', 'ana@example.test', $uuid, (string) $start, '600', $root]);
+            $reply  = $this->start(['reply', 'bob@example.test', $uuid, (string) ($start + 0.2), '0', $root]);
+
+            self::assertSame('deleted', $this->finish($delete)['result'], "round {$round}");
+            self::assertSame('not_threadable', $this->finish($reply)['result'], "round {$round}");
+            self::assertSame($lines, $this->rows('nowo_chat_message'), "round {$round}: no reply under the deleted root");
+        }
+    }
+
+    /**
+     * Audit ZPG-L3: a settings change by an admin demoted while it waited for the channel's lock is refused (the rules
+     * are read again under the lock).
+     */
+    public function testARenameByAnAdminDemotedWhileItWaitedIsRefused(): void
+    {
+        for ($round = 1; $round <= self::ROUNDS; ++$round) {
+            $uuid   = $this->setupDatabase();
+            $start  = microtime(true) + 1.5;
+            $demote = $this->start(['demote', 'ana@example.test', $uuid, (string) $start, '600', 'bob@example.test']);
+            $rename = $this->start(['rename', 'bob@example.test', $uuid, (string) ($start + 0.2)]);
+
+            self::assertSame('demoted', $this->finish($demote)['result'], "round {$round}");
+            self::assertSame('manage_forbidden', $this->finish($rename)['result'], "round {$round}");
+        }
+    }
+
+    /**
+     * Fresh schema, Ana and Bob (both admins) of the public channel `ops`; the channel's uuid.
      */
     private function setupDatabase(): string
     {
@@ -80,6 +117,19 @@ final class ChatChannelTrashProcessRaceTest extends TestCase
         self::assertSame(0, proc_close($process['handle']), 'setup failed');
 
         return $uuid;
+    }
+
+    /**
+     * @param list<string> $arguments
+     */
+    private function printed(array $arguments): string
+    {
+        $process = $this->start($arguments);
+        $output  = (string) stream_get_contents($process['stdout']);
+        fclose($process['stdout']);
+        self::assertSame(0, proc_close($process['handle']), 'the script failed');
+
+        return $output;
     }
 
     private function rows(string $table): int

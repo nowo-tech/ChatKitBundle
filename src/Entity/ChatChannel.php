@@ -100,6 +100,13 @@ class ChatChannel
     #[ORM\Column(name: 'deleted_at', nullable: true)]
     private ?DateTimeImmutable $deletedAt = null;
 
+    /**
+     * 2.40 (spec 025): when the purge began deleting the channel's messages; from then on it is never restorable (part
+     * of it may be gone already), whatever `channels.trash_days` says later. Null otherwise.
+     */
+    #[ORM\Column(name: 'purge_started_at', nullable: true)]
+    private ?DateTimeImmutable $purgeStartedAt = null;
+
     /** Bumped by every settings change (`expectedVersion` of the edits). */
     #[ORM\Column(options: ['default' => 1])]
     private int $version = 1;
@@ -349,6 +356,25 @@ class ChatChannel
     public function isDeleted(): bool
     {
         return $this->deletedAt instanceof DateTimeImmutable;
+    }
+
+    /**
+     * 2.40 (spec 025): whether the purge began deleting the channel (it is then never restorable).
+     */
+    public function isPurging(): bool
+    {
+        return $this->purgeStartedAt instanceof DateTimeImmutable;
+    }
+
+    /**
+     * 2.40 (spec 025): marks the start of the purge (the first time only).
+     *
+     * @param DateTimeImmutable $now When
+     */
+    public function startPurge(DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->purgeStartedAt ??= $now;
     }
 
     /**

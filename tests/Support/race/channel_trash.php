@@ -9,19 +9,30 @@ declare(strict_types=1);
  *
  *     channel_trash.php setup                                     prints the channel's uuid
  *     channel_trash.php count <table>
+ *     channel_trash.php root <email> <channel uuid>                prints the uuid of a new message
  *     channel_trash.php delete <email> <channel uuid> <start timestamp> [hold ms]
  *     channel_trash.php send <email> <channel uuid> <start timestamp> [hold ms]
+ *     channel_trash.php unroot <email> <channel uuid> <start timestamp> <hold ms> <message uuid>
+ *     channel_trash.php reply <email> <channel uuid> <start timestamp> 0 <message uuid>
+ *     channel_trash.php demote <email> <channel uuid> <start timestamp> <hold ms> <demoted email>
+ *     channel_trash.php rename <email> <channel uuid> <start timestamp>
  *
- * `delete` puts the channel in the trash and prints the message count of its `deleted` event; `send` writes a message.
- * With a hold, the call runs inside an outer transaction kept open that long, so its locks stay taken.
+ * `delete` puts the channel in the trash and prints the message count of its `deleted` event; `send` writes a message;
+ * `unroot` deletes the message, `reply` answers in its thread; `demote` makes the person a member (locking the channel
+ * and its conversation like ChatKit's writers), `rename` renames the channel. With a hold, the call runs inside an outer
+ * transaction kept open that long, so its locks stay taken. Ana and Bob are admins of the public channel `ops`.
  */
 
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
 use Nowo\ChatKitBundle\Channel\ChatChannelManager;
 use Nowo\ChatKitBundle\Channel\ChatChannelTrash;
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatChannelRule;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
@@ -29,6 +40,7 @@ use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatService;
+use Nowo\ChatKitBundle\Service\ChatThreads;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestGroupSource;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
@@ -44,7 +56,8 @@ if (preg_match('/(?:^|_)(?:test|race|throwaway)(?:_|$)/', $database) !== 1) {
 }
 
 $kernel = new TestKernel(['profiles' => ['default' => [
-    'channels' => ['enabled' => true, 'key_prefix' => 'chatkit:', 'policy' => TestChannelPolicy::class, 'group_source' => TestGroupSource::class],
+    'channels'     => ['enabled' => true, 'key_prefix' => 'chatkit:', 'policy' => TestChannelPolicy::class, 'group_source' => TestGroupSource::class],
+    'message_menu' => ['threads' => ['enabled' => true]],
 ]]]);
 $kernel->boot();
 $container = $kernel->getContainer();
@@ -73,7 +86,7 @@ if ($command === 'setup') {
     $manager = $services->get(ChatChannelManager::class);
     assert($manager instanceof ChatChannelManager);
     $bob     = $user('bob@example.test');
-    $channel = $manager->create($user('ana@example.test'), new ChatChannelDraft('ops', null, ChatChannelVisibility::Public, null, [$bob->getChatPublicId() => ChatChannelRole::Member], []), ChatChannelOrigin::Web)[0];
+    $channel = $manager->create($user('ana@example.test'), new ChatChannelDraft('ops', null, ChatChannelVisibility::Public, null, [$bob->getChatPublicId() => ChatChannelRole::Admin], []), ChatChannelOrigin::Web)[0];
     echo $channel->getUuid();
 
     return;
@@ -84,8 +97,18 @@ if ($command === 'count') {
     return;
 }
 
+if ($command === 'root') {
+    $channel = $em->getRepository(ChatChannel::class)->findOneBy(['uuid' => $argv[3] ?? '']);
+    assert($channel instanceof ChatChannel);
+    $chat = $services->get(ChatService::class);
+    assert($chat instanceof ChatService);
+    echo $chat->send($user($argv[2] ?? ''), $channel->getConversation(), 'the root')->getUuid();
+
+    return;
+}
+
 [, , $email, $uuid, $start] = $argv;
-$hold                       = (int) ($argv[6] ?? 0);
+$hold                       = (int) ($argv[5] ?? 0);
 $person                     = $user($email);
 $channel                    = $em->getRepository(ChatChannel::class)->findOneBy(['uuid' => $uuid]);
 assert($channel instanceof ChatChannel);
@@ -107,6 +130,37 @@ try {
         assert($trash instanceof ChatChannelTrash);
         $trash->delete($person, $channel, 'ops', ChatChannelOrigin::Web);
         $answer['result'] = 'deleted';
+    } elseif ($command === 'unroot' || $command === 'reply') {
+        $root = $em->getRepository(ChatMessage::class)->findOneBy(['uuid' => $argv[6] ?? '']);
+        assert($root instanceof ChatMessage);
+        if ($command === 'unroot') {
+            $chat = $services->get(ChatService::class);
+            assert($chat instanceof ChatService);
+            $chat->delete($person, $root);
+            $answer['result'] = 'deleted';
+        } else {
+            $threads = $services->get(ChatThreads::class);
+            assert($threads instanceof ChatThreads);
+            $threads->reply($person, $root, 'too late', 'reply-' . $email);
+            $answer['result'] = 'replied';
+        }
+    } elseif ($command === 'demote') {
+        $demoted = $user($argv[6] ?? '');
+        $rule    = $em->getRepository(ChatChannelRule::class)->findOneBy(['channel' => $channel, 'user' => $demoted]);
+        assert($rule instanceof ChatChannelRule);
+        $connection->fetchOne('SELECT id FROM nowo_chat_channel WHERE id = ? FOR UPDATE', [$channel->getId()], [ParameterType::INTEGER]);
+        $connection->fetchOne('SELECT id FROM nowo_chat_conversation WHERE id = ? FOR UPDATE', [$conversation->getId()], [ParameterType::INTEGER]);
+        $connection->executeStatement('UPDATE nowo_chat_channel_rule SET role = ? WHERE id = ?', [ChatChannelRole::Member->value, $rule->getId()], [ParameterType::STRING, ParameterType::INTEGER]);
+        $answer['result'] = 'demoted';
+    } elseif ($command === 'rename') {
+        // The request read the channel and its rules while the person was still an admin.
+        $owned = $services->get(ChatOwnedChannels::class);
+        assert($owned instanceof ChatOwnedChannels);
+        $owned->isAdmin($person, $channel);
+        $manager = $services->get(ChatChannelManager::class);
+        assert($manager instanceof ChatChannelManager);
+        $manager->update($person, $channel, 'ops-renamed', null, null, null, ChatChannelOrigin::Web);
+        $answer['result'] = 'renamed';
     } else {
         $chat = $services->get(ChatService::class);
         assert($chat instanceof ChatService);
@@ -117,6 +171,8 @@ try {
     $answer['result'] = $refused->error;
 } catch (ChatNotFoundException) {
     $answer['result'] = 'not_found';
+} catch (InvalidArgumentException $refused) {
+    $answer['result'] = $refused->getMessage();
 } catch (Throwable $thrown) {
     $answer['result'] = $thrown::class . ': ' . $thrown->getMessage();
 }

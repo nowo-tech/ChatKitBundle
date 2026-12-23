@@ -25,6 +25,7 @@ use function array_filter;
 use function array_map;
 use function array_unique;
 use function array_values;
+use function asort;
 use function implode;
 use function in_array;
 use function sort;
@@ -281,6 +282,7 @@ class ChatChannelRepository extends ServiceEntityRepository
             ->innerJoin('ch.conversation', 'c')->addSelect('c')
             ->where('ch.scopeKey IN (:scopes)')
             ->andWhere('ch.deletedAt IS NOT NULL')
+            ->andWhere('ch.purgeStartedAt IS NULL')
             ->setParameter('scopes', $scopes)
             ->orderBy('ch.deletedAt', 'DESC')
             ->addOrderBy('ch.id', 'DESC')
@@ -292,7 +294,8 @@ class ChatChannelRepository extends ServiceEntityRepository
     }
 
     /**
-     * 2.40 (spec 025): the ids of channels in the trash since before the cutoff (the purge), oldest first.
+     * 2.40 (spec 025): the ids of channels in the trash since before the cutoff, or whose purge began (the purge),
+     * oldest first.
      *
      * @param DateTimeImmutable $cutoff Deleted before this
      * @param int $limit At most this many
@@ -304,7 +307,8 @@ class ChatChannelRepository extends ServiceEntityRepository
         return array_values(array_map(intval(...), $this->createQueryBuilder('ch')
             ->select('ch.id')
             ->where('ch.deletedAt IS NOT NULL')
-            ->andWhere('ch.deletedAt <= :cutoff')
+            // A purge begun earlier is finished even when `channels.trash_days` was raised since.
+            ->andWhere('(ch.deletedAt <= :cutoff OR ch.purgeStartedAt IS NOT NULL)')
             ->setParameter('cutoff', $cutoff)
             ->orderBy('ch.deletedAt', 'ASC')
             ->addOrderBy('ch.id', 'ASC')
@@ -314,46 +318,65 @@ class ChatChannelRepository extends ServiceEntityRepository
     }
 
     /**
-     * 2.40 (spec 025): for a writer into channel conversations (a message, a buzz): a shared lock on each of their
-     * ChatKit-owned channel rows (by id, ascending), and the conversations whose channel the lock reads as deleted (the
-     * latest committed state, never an older snapshot). Taken before the conversation's lock, as every channel writer
-     * does (channel row first, then the conversation; ChatChannelRepository::lockSharedArchived() for a forward), so it
-     * never forms a cycle with a delete, the settings or the import: a delete that commits first is seen, one that comes
-     * later waits for the message and counts it. A shared lock on existing rows by primary key: no gap, and writers of
-     * the same channel share it. Conversations without a channel row (direct, support, host channels) take nothing.
+     * 2.40 (spec 025): the channel rows of these conversations, by conversation id. Read it before a write's unit of
+     * work, never inside it: which row belongs to which conversation never changes, and a plain read as the first read
+     * of a unit would fix the MySQL / MariaDB snapshot before the unit's row locks (its later plain reads would miss
+     * what the requests it waited for committed). Conversations without a channel row (direct, support, host channels)
+     * are left out.
      *
      * @param list<int> $conversationIds Channel conversations
      *
-     * @return list<int> The conversations whose channel is in the trash
+     * @return array<int, int> Channel row id by conversation id
      */
-    public function lockSharedTrashed(array $conversationIds): array
+    public function rowIdsOf(array $conversationIds): array
     {
         if ($conversationIds === []) {
             return [];
         }
+        $metadata = $this->getClassMetadata();
+        $idColumn = $metadata->getSingleIdentifierColumnName();
+        $join     = $metadata->getSingleAssociationJoinColumnName('conversation');
+        $rows     = [];
+        foreach ($this->getEntityManager()->getConnection()->createQueryBuilder()
+            ->select($idColumn . ' AS id', $join . ' AS conversation_id')
+            ->from($metadata->getTableName())
+            ->where($join . ' IN (:c)')
+            ->setParameter('c', array_values(array_unique($conversationIds)), ArrayParameterType::INTEGER)
+            ->executeQuery()
+            ->fetchAllAssociative() as $row) {
+            $rows[(int) $row['conversation_id']] = (int) $row['id'];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * 2.40 (spec 025): inside a write's unit of work, before the conversations' locks: a shared lock on these channel
+     * rows (rowIdsOf(), read before the unit) and whether each is in the trash, as committed now. The order of every
+     * channel writer (channel row, then conversation; lockSharedArchived() for a forward), so it never forms a cycle
+     * with a delete, the settings or the import: a delete that commits first is seen, one that comes later waits for
+     * the message and counts it. Only locking reads by primary key: no gap lock, writers of one channel share the lock,
+     * and the unit's snapshot is not fixed before its other locks.
+     *
+     * @param array<int, int> $rowIds Channel row id by conversation id
+     *
+     * @return list<int> The conversations whose channel is in the trash
+     */
+    public function lockSharedTrashed(array $rowIds): array
+    {
         $metadata   = $this->getClassMetadata();
         $connection = $this->getEntityManager()->getConnection();
         $idColumn   = $metadata->getSingleIdentifierColumnName();
-        $joinColumn = $metadata->getSingleAssociationJoinColumnName('conversation');
-        // Which channel row belongs to which conversation never changes: a plain read is enough to find the rows.
-        /** @var list<array{id: int|string, conversation_id: int|string}> $rows */
-        $rows = $connection->createQueryBuilder()
-            ->select($idColumn . ' AS id', $joinColumn . ' AS conversation_id')
-            ->from($metadata->getTableName())
-            ->where($joinColumn . ' IN (:c)')
-            ->setParameter('c', array_values(array_unique($conversationIds)), ArrayParameterType::INTEGER)
-            ->orderBy($idColumn, 'ASC')
-            ->executeQuery()
-            ->fetchAllAssociative();
+        asort($rowIds);
         $trashed = [];
-        foreach ($rows as $row) {
+        foreach ($rowIds as $conversationId => $rowId) {
             $deleted = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
                 ->select('CASE WHEN ' . $metadata->getColumnName('deletedAt') . ' IS NULL THEN 0 ELSE 1 END')
                 ->from($metadata->getTableName())
                 ->where($idColumn . ' = :id')
-                ->setParameter('id', (int) $row['id'], ParameterType::INTEGER), true);
+                ->setParameter('id', $rowId, ParameterType::INTEGER), true);
             if ((int) $deleted !== 0) {
-                $trashed[] = (int) $row['conversation_id'];
+                $trashed[] = $conversationId;
             }
         }
 

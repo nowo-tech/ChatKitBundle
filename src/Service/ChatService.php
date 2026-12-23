@@ -389,11 +389,12 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         // 1.28 (audit PV-L7): a look-alike refusal comes before any write, so nothing stays pending.
         $this->checkMember($conversation, $author);
         $now     = $this->clock->now();
-        $message = $this->write(function () use ($author, $conversation, $now, $before, $after): ChatMessage {
+        $channel = $this->channelRowsOf([$conversation]);
+        $message = $this->write(function () use ($author, $conversation, $now, $before, $after, $channel): ChatMessage {
             if ($before instanceof Closure && $before() !== true) {
                 throw new ChatIdempotencyConflict();
             }
-            $this->assertNotTrashed([$conversation]);
+            $this->assertNotTrashed($channel);
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
             $this->bump($conversation, $now);
             $participant = $this->participants->claim($conversation, $author, $now);
@@ -1028,7 +1029,10 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     {
         $html    = $this->markdown->render($body);
         $now     = $this->clock->now();
-        $message = $this->write(function () use ($conversation, $bot, $body, $html, $root, $now): ChatMessage {
+        $channel = $this->channelRowsOf([$conversation]);
+        $message = $this->write(function () use ($conversation, $bot, $body, $html, $root, $now, $channel): ChatMessage {
+            // 2.40 (spec 025): a channel in the trash takes no card either (the same shared lock as a message).
+            $this->assertNotTrashed($channel);
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
             $root instanceof ChatMessage ? $this->conversations->lockActivity($conversation) : $this->bump($conversation, $now);
             $message = ChatMessage::botCard($conversation, $body, $html, $bot, $now);
@@ -1202,8 +1206,10 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $prepared[] = [$draft, $body, $this->markdown->render($body), $mentioned, $group];
         }
         $now = $this->clock->now();
+        // 2.40 (spec 025): the channel rows are found before the unit (its first reads are its locks).
+        $channels = $this->channelRowsOf(array_map(static fn (array $entry): ChatConversation => $entry[0]->conversation, $prepared));
         // 1.30: one unit of work (messages, mentions, links, activity, support status, read cursors, reopened lists).
-        $written = $this->write(function () use ($author, $prepared, $now, $before, $after): array {
+        $written = $this->write(function () use ($author, $prepared, $now, $before, $after, $channels): array {
             if ($before instanceof Closure && $before() !== true) {
                 throw new ChatIdempotencyConflict();
             }
@@ -1216,7 +1222,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             }
             ksort($locks);
             // 2.40 (spec 025): the channel rows first (shared), then the conversations: a channel deleted meanwhile takes nothing.
-            $this->assertNotTrashed(array_map(static fn (array $entry): ChatConversation => $entry[0]->conversation, $prepared));
+            $this->assertNotTrashed($channels);
             $attached = [];
             foreach ($locks as $id => $main) {
                 $conversation = null;
@@ -1418,26 +1424,46 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * committed a later time is never set back.
      */
     /**
-     * 2.40 (spec 025): inside the unit, before the conversations' locks: a shared lock on the channel rows of the channel
-     * conversations written to (ChatChannelRepository::lockSharedTrashed()); one in the trash refuses the whole write
-     * (nothing is pending yet). The order of every channel writer (channel row, then conversation), so a delete is seen
-     * whether it commits before this unit or waits for it.
+     * 2.40 (spec 025): the channel rows of the channel conversations a write goes to, read before its unit of work
+     * (ChatChannelRepository::rowIdsOf()); empty without the channel rows (a host that builds the service itself).
      *
      * @param list<ChatConversation> $conversations The conversations written to
      *
-     * @throws ChatNotFoundException When a conversation's channel is in the trash
+     * @return array<int, array{int, string}> Channel row id and conversation uuid, by conversation id
      */
-    private function assertNotTrashed(array $conversations): void
+    private function channelRowsOf(array $conversations): array
     {
-        $ids = [];
+        $uuids = [];
         foreach ($conversations as $conversation) {
             if ($conversation->isChannel()) {
-                $ids[(int) $conversation->getId()] = $conversation;
+                $uuids[(int) $conversation->getId()] = $conversation->getUuid();
             }
         }
-        // Without the channel rows (a host that builds the service itself) there is nothing to check.
-        foreach ($this->channelRows?->lockSharedTrashed(array_keys($ids)) ?? [] as $gone) {
-            throw new ChatNotFoundException('conversation', $ids[$gone]->getUuid());
+        $rows = [];
+        foreach ($this->channelRows?->rowIdsOf(array_keys($uuids)) ?? [] as $conversationId => $rowId) {
+            $rows[$conversationId] = [$rowId, $uuids[$conversationId]];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * 2.40 (spec 025): inside the unit, before the conversations' locks: a shared lock on the channel rows found by
+     * channelRowsOf() (ChatChannelRepository::lockSharedTrashed()); one in the trash refuses the whole write (nothing
+     * is pending yet). The order of every channel writer (channel row, then conversation), so a delete is seen whether
+     * it commits before this unit or waits for it.
+     *
+     * @param array<int, array{int, string}> $channels Channel row id and conversation uuid, by conversation id
+     *
+     * @throws ChatNotFoundException When a conversation's channel is in the trash
+     */
+    private function assertNotTrashed(array $channels): void
+    {
+        if ($channels === []) {
+            return;
+        }
+        foreach ($this->channelRows?->lockSharedTrashed(array_map(static fn (array $channel): int => $channel[0], $channels)) ?? [] as $gone) {
+            throw new ChatNotFoundException('conversation', $channels[$gone][1]);
         }
     }
 
