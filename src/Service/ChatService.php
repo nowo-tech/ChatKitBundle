@@ -527,8 +527,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     {
         // A deleted message leaves the pinned bar.
         $wasPinned                   = $message->getPinnedAt() instanceof DateTimeImmutable;
-        $now                         = $this->clock->now();
-        [$message, $deleted, $files] = $this->write(function () use ($by, $message, $now, $before, $after): array {
+        [$message, $deleted, $files] = $this->write(function () use ($by, $message, $before, $after): array {
             if ($before instanceof Closure && $before() !== true) {
                 throw new ChatIdempotencyConflict();
             }
@@ -544,6 +543,9 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
 
                 return [$message, false, false];
             }
+            // 2.37.1: the deletion time is read under the lock, after every reply this unit waited for: a reply that
+            // committed first is never newer than its root's deletion (the time read before the wait could be older).
+            $now = $this->clock->now();
             $message->delete($by, $now);
             $message->pin(null, null);
             foreach ($this->reactionRepository->findBy(['message' => $message]) as $reaction) {

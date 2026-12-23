@@ -474,7 +474,9 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         // 1.36: `not_threadable`: a reply to a root deleted meanwhile is refused, as it should.
         in_array($refused->getMessage(), ['too_many_saved', 'not_threadable'], true) ? ++$ok : $failures[$op . ': ' . $refused->getMessage()] = ($failures[$op . ': ' . $refused->getMessage()] ?? 0) + 1;
     } catch (Throwable $failure) {
-        $failures[$op . ': ' . $failure::class] = ($failures[$op . ': ' . $failure::class] ?? 0) + 1;
+        // 2.37.1: an API answer keeps its status (`HTTP 409`: a lock conflict reported, `HTTP 500`: a failure), not only the class.
+        $label            = $op . ': ' . $failure::class . (str_starts_with($failure->getMessage(), 'HTTP ') ? ' ' . substr($failure->getMessage(), 0, 8) : '');
+        $failures[$label] = ($failures[$label] ?? 0) + 1;
     }
     // What the next request of this worker finds.
     if ($em()->getConnection()->getTransactionNestingLevel() > 0) {

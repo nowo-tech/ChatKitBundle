@@ -157,6 +157,11 @@ final readonly class ChatMessageActions
             if ($before instanceof Closure && $before() !== true) {
                 throw new ChatIdempotencyConflict();
             }
+            // 2.37.1: the conversation's row first (one lock order, as every unit that writes its rows): two saves of one
+            // message queue here. Without it, on MySQL / MariaDB both duplicate checks of the unique (user, message) key
+            // took shared locks on the rows earlier unsaves left (not purged yet) and both inserts then waited for the
+            // other's: a deadlock, answered 409 instead of saved.
+            $this->conversations->lockActivity($message->getConversation());
             if ($saved) {
                 // A save of the same message by another request at the same moment is kept (savepoint insert on the
                 // unique (user, message) key: never two rows).
