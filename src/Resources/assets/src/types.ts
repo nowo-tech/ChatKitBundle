@@ -67,7 +67,8 @@ export interface ConversationSummary {
   lastMessageAt: string | null;
   /** 1.26.1: id of the newest message (null without one; absent from older servers): an open window that lacks it catches up. */
   lastMessageId?: number | null;
-  lastMessage: { preview: string; deleted: boolean; moderated?: boolean; buzz?: boolean; pin?: boolean; mine: boolean; authorName: string | null } | null;
+  /** 2.39: `system` marks a channel or system line (no author prefix in the list). */
+  lastMessage: { preview: string; deleted: boolean; moderated?: boolean; buzz?: boolean; pin?: boolean; system?: boolean; mine: boolean; authorName: string | null } | null;
   /** 1.10: the viewer may pin and unpin messages here. */
   canPin?: boolean;
   /** 1.24: muted for the viewer until then (ISO 8601); null or absent: not muted. */
@@ -94,7 +95,8 @@ export interface ChatMessage {
   id: number;
   uuid: string;
   authorUuid: string | null;
-  authorName: string;
+  /** 2.39: null on a channel or system line (`kind: system`). */
+  authorName: string | null;
   authorInitials: string;
   /** 1.16: the author's picture; null: the initials. */
   authorAvatarUrl?: string | null;

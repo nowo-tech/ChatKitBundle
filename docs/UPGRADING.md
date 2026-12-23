@@ -4,7 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
-- [Unreleased (2.38.0)](#unreleased-2380)
+- [To 2.39.0 (unreleased)](#to-2390-unreleased)
 - [To 2.38.1](#to-2381)
 - [To 2.38.0](#to-2380)
 - [To 2.37.0 (unreleased)](#to-2370-unreleased)
@@ -155,7 +155,56 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
-## Unreleased (2.38.0)
+## To 2.39.0 (unreleased)
+
+From **2.38.x**. A minor release (spec 024). The schema gains **one nullable column**; apply it before deploying
+(Doctrine's schema tool or `doctrine:migrations:diff` produce the same DDL; with a `doctrine.table_name_prefix` the
+name changes like every other ChatKit name):
+
+```sql
+-- MySQL / MariaDB / PostgreSQL / SQLite
+ALTER TABLE nowo_chat_import_channel ADD target VARCHAR(8) DEFAULT NULL;
+```
+
+Rows written before 2.39 keep `NULL` and read as `created`.
+
+What changes for hosts of the import facade (`ChatImportInterface`, see USAGE, "Importing into an existing channel"):
+
+- **A name clash is refused.** `upsertChannel()` without a target now throws `channel_conflict` when another channel
+  of the scope holds the source name (archived ones too) instead of creating `name-2`. Offer the holder as the target
+  (`ChatImportException::$channelUuid`, set when the run's actor may choose it) or pass `allowSuffix: true` to get the
+  suffix as before. A public channel is never created next to a private channel of the same name.
+- **A re-run can now refuse.** A later run of a key whose source channel was renamed to a name another channel of the
+  scope holds throws `channel_conflict` (`name_taken`) where 2.38 renamed the channel to `name-2`; pass
+  `allowSuffix: true` to keep the old behaviour.
+- **Hidden while importing.** A channel being imported, a kept existing channel included, is hidden from its members
+  (lists, Explore, search, client API, writes) from the run's first `upsertChannel()` until `sealChannel()` or
+  `discardChannel()`. An abandoned run keeps it hidden: finish or discard every run you start (`status()` lists a run's
+  importing channels). A discard deletes only the rows that run wrote.
+- **Private by default.** `ChatImportChannel::$visibility` defaults to `private`. Pass the source's visibility
+  explicitly (`ChatChannelVisibility::Public` for a public source channel).
+- **New refusals** to handle: `target_forbidden` and `channel_conflict` (`ChatImportException::TARGET_FORBIDDEN`,
+  `CHANNEL_CONFLICT`). A console run (no actor) cannot use a target. A `channel_conflict` always has
+  `$conflictReason`: `name_taken`, `key_in_use` or `key_importing` (`CONFLICT_*` constants); `name_taken` adds
+  `$archived` (and `$channelUuid`) only for a holder the actor can see (choose). `details()` returns them as an array
+  for your own API.
+- **Channel lines are not native messages**: a channel holding only its "created the channel" line, a rename or a
+  visibility change now accepts an import instead of `channel_has_native_messages`.
+- New optional fields: `ChatImportChannel::$targetChannelUuid`, `$addMembers`, `$allowSuffix`;
+  `ChatImportChannelView::$target`, count `membersAdded`; `ChatImportChunkView::$duplicatesElsewhere`. They are
+  appended constructor arguments; named arguments keep working. If you implement `ChatImportInterface` yourself (a test
+  double), accept the new fields.
+
+What changes for clients and templates:
+
+- **Client API v1: `author.name` is now nullable.** It is `null` on channel and system lines (`kind: system`), as is
+  `authorName` of a message in the web API and realtime payloads; show no author for them. Native clients that decode
+  it as a non-null string must accept `null` (the OpenAPI document says `[string, 'null']`). Conversation rows' `lastMessage` adds `system` (true for
+  those lines) and `authorName: null`. A template that prints `message.authorName` should skip `null`.
+- The channel error `name_taken` adds `archived` (with `similarTo`, only when the actor can see that channel).
+- *Channel settings* asks "Archive for everyone" and "Leave channel" in a modal `<dialog>` (`data-part="confirm-dialog"`,
+  `confirm-accept`, `dialog-cancel`); end-to-end tests that accepted `window.confirm()` must click `confirm-accept`.
+  New translation key `chat.channel_error_name_taken_archived` (seven languages shipped).
 
 ## To 2.38.1
 

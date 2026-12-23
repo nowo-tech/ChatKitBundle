@@ -1126,7 +1126,7 @@ export class ChatDock implements ThreadHost {
       const counted = summary.lastMessageId ?? 0;
       summary.lastMessageAt = last.createdAt;
       summary.lastMessageId = Math.max(counted, last.id);
-      summary.lastMessage = { preview: plain(last.html, false, t(this.config.i18n, 'card_secret')).slice(0, 90), deleted: last.deleted, moderated: last.moderated, buzz: last.kind === 'buzz', pin: last.kind === 'pin', mine: last.mine, authorName: last.authorName };
+      summary.lastMessage = { preview: plain(last.html, false, t(this.config.i18n, 'card_secret')).slice(0, 90), deleted: last.deleted, moderated: last.moderated, buzz: last.kind === 'buzz', pin: last.kind === 'pin', system: last.kind === 'system', mine: last.mine, authorName: last.kind === 'system' ? null : last.authorName };
       const view = this.windows.get(uuid);
       if (view !== undefined && view.isMinimised) {
         summary.unread += fresh.filter((message) => !message.mine && message.id > counted).length;
@@ -1715,7 +1715,7 @@ export class ChatDock implements ThreadHost {
         void this.refreshList();
       } else {
         summary.lastMessageAt = message.createdAt;
-        summary.lastMessage = { preview: plain(message.html, false, t(this.config.i18n, 'card_secret')).slice(0, 90), deleted: false, buzz: message.kind === 'buzz', pin: message.kind === 'pin', mine: message.mine, authorName: message.authorName };
+        summary.lastMessage = { preview: plain(message.html, false, t(this.config.i18n, 'card_secret')).slice(0, 90), deleted: false, buzz: message.kind === 'buzz', pin: message.kind === 'pin', system: message.kind === 'system', mine: message.mine, authorName: message.kind === 'system' ? null : message.authorName };
         summary.unread += message.mine ? 0 : 1;
         if (mentioned && summary.mentions !== undefined) {
           // 2.26: the Mentions filter and the section counts follow live.
@@ -2318,7 +2318,10 @@ export class ChatDock implements ThreadHost {
     if (last.deleted) {
       return t(i18n, last.moderated === true ? 'moderated_message' : 'deleted_message');
     }
-    const author = last.mine
+    // 2.39 (spec 024): a channel or system line names who did it in its own text: no author prefix.
+    const author = last.system === true
+      ? ''
+      : last.mine
       ? `${t(i18n, 'you')}: `
       : summary.kind !== 'direct' && last.authorName !== null && last.authorName !== summary.title
         ? `${last.authorName}: `

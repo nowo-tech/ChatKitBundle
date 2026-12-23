@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Repository;
 
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
@@ -47,6 +48,26 @@ class ChatChannelRuleRepository extends ServiceEntityRepository
     {
         /** @var list<ChatChannelRule> $rules */
         $rules = $this->findBy(['channel' => $channel], ['id' => 'ASC']);
+
+        return $rules;
+    }
+
+    /**
+     * 2.39 (spec 024, audit ZPE-L1): the channel's rules read again from the database (a role or membership changed by
+     * another request since this manager loaded them), oldest first. Call it under the channel's lock.
+     *
+     * @return list<ChatChannelRule>
+     */
+    public function freshRulesOf(ChatChannel $channel): array
+    {
+        /** @var list<ChatChannelRule> $rules */
+        $rules = $this->createQueryBuilder('r')
+            ->where('r.channel = :channel')
+            ->setParameter('channel', $channel)
+            ->orderBy('r.id', 'ASC')
+            ->getQuery()
+            ->setHint(Query::HINT_REFRESH, true)
+            ->getResult();
 
         return $rules;
     }

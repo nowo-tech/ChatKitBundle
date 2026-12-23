@@ -222,7 +222,7 @@ export class ThreadPanel {
       h(
         'p',
         { class: 'nowo-chat-thread-panel__author' },
-        h('span', { text: message.authorName }),
+        h('span', { text: message.authorName ?? '' }),
         // 2.20 (CK-MCP-ORIGIN): "via agent" next to the name.
         ...(origin === null ? [] : [' ', originBadge(origin, i18n, this.options.originLabels)]),
         ' · ',

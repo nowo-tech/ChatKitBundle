@@ -170,6 +170,14 @@ dependencies current. Security fixes are released as patch versions of the suppo
   as `mentionable` and ChatKit finds in the scope and reachable). Map authors and reactors to users yourself: an author you
   map is shown as that person. Guest authors are personal data: use `ChatGuestAuthorsInterface::find()`,
   `ChatPersonalData::exportGuest()` and `eraseGuest()` for their requests.
+  2.39: a target channel (`targetChannelUuid`) is authorised by ChatKit on every call, under the channel's lock, for
+  the run's actor (never for a console run without one): in the scope and reachable, an admin of the channel or the
+  scope's moderator, the channel not archived, and a member when it is private (a moderator who is not a member of a
+  private channel is refused, the same as a non-member). The target keeps its name, description, visibility, admins
+  and archive state; members join only with `addMembers`, as `member`. Without a target, a name another channel of
+  the scope holds is refused (`channel_conflict`, the holder's uuid only when the actor may choose it), and a public
+  channel is never created next to a private one of the same name. Your `mayImport()` still decides whether the run may
+  import at all.
 
 - **2.38 client feature policy and sidebar sections.** Your `ChatClientFeaturePolicyInterface` decides from current
   data per request (a permission removed a second ago is refused now) and must not read the security token: the client

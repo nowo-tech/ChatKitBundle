@@ -234,7 +234,7 @@ export interface GroupedMessage {
   authorBot?: string;
   /** 2.25: an imported guest author (no uuid). */
   authorGuest?: { id: string; source: string };
-  authorName?: string;
+  authorName?: string | null;
 }
 
 /**

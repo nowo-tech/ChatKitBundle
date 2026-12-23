@@ -917,8 +917,8 @@ final readonly class ChatChannelManager
     }
 
     /**
-     * 409 `name_taken` when another channel of the scope holds the name's skeleton (`details.similarTo` only when the
-     * actor can see it); a look-alike (another spelling) also dispatches ChatChannelDeniedEvent.
+     * 409 `name_taken` when another channel of the scope holds the name's skeleton (`details.similarTo` and, 2.39,
+     * `details.archived` only when the actor can see it); a look-alike (another spelling) also dispatches ChatChannelDeniedEvent.
      *
      * @throws ChatChannelActionException
      */
@@ -932,7 +932,8 @@ final readonly class ChatChannelManager
             $this->denied('name_taken', $actor, $except?->getUuid(), $scope, $origin);
         }
 
-        throw new ChatChannelActionException('name_taken', 409, $this->voter->decide(ChatChannelVoter::SEE, $holder, $actor) ? ['similarTo' => $holder->getName()] : []);
+        // 2.39 (spec 024): `archived` says an archived channel holds the name (with `similarTo`, only when visible).
+        throw new ChatChannelActionException('name_taken', 409, $this->voter->decide(ChatChannelVoter::SEE, $holder, $actor) ? ['similarTo' => $holder->getName(), 'archived' => $holder->isArchived()] : []);
     }
 
     /**

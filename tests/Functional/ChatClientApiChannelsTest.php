@@ -59,7 +59,7 @@ final class ChatClientApiChannelsTest extends ChannelTestCase
         $again   = $this->call('POST', self::CREATE, 'ana-rw', 'org:acme', $body, ['Idempotency-Key' => 'k-1']);
         self::assertSame(200, $again->getStatusCode());
         self::assertSame($channel['uuid'], self::decode($again)['channel']['uuid']);
-        self::assertError($this->call('POST', self::CREATE, 'ana-rw', 'org:acme', json_encode(['name' => 'ops'], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'k-2']), 409, 'name_taken', ['similarTo' => 'Ops']);
+        self::assertError($this->call('POST', self::CREATE, 'ana-rw', 'org:acme', json_encode(['name' => 'ops'], JSON_THROW_ON_ERROR), ['Idempotency-Key' => 'k-2']), 409, 'name_taken', ['similarTo' => 'Ops', 'archived' => false]);
 
         $base = '/api/chat/v1/channels/' . $channel['uuid'];
         self::assertSame('admin', $this->ok('GET', $base, 'ana-rw', 'org:acme')['channel']['myRole']);

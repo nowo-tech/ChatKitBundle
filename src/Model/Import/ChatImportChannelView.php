@@ -14,6 +14,12 @@ final readonly class ChatImportChannelView
     public const string SEALED    = 'sealed';
     public const string DISCARDED = 'discarded';
 
+    /** 2.39 (spec 024): the run created the channel. */
+    public const string TARGET_CREATED = 'created';
+
+    /** 2.39 (spec 024): the run imports into a channel that existed before it. */
+    public const string TARGET_EXISTING = 'existing';
+
     /**
      * @param string $channelKey The ChatKit channel key
      * @param string $externalKey The source's channel key
@@ -23,7 +29,8 @@ final readonly class ChatImportChannelView
      * @param string $state `importing`, `sealed` or `discarded`
      * @param bool $renamed Whether the stored name differs from the source's (this upsert)
      * @param string|null $lastExternalId The last message stored (the resume point)
-     * @param array<string, int> $counts The counts so far
+     * @param array<string, int> $counts The counts so far (2.39: `membersAdded`, `membersSkipped` among them)
+     * @param string $target 2.39: `created` (this run created the channel) or `existing` (it existed before the run)
      */
     public function __construct(
         public string $channelKey,
@@ -35,6 +42,7 @@ final readonly class ChatImportChannelView
         public bool $renamed = false,
         public ?string $lastExternalId = null,
         public array $counts = [],
+        public string $target = self::TARGET_CREATED,
     ) {
     }
 

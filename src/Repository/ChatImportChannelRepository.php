@@ -56,4 +56,22 @@ class ChatImportChannelRepository extends ServiceEntityRepository
             ->getQuery()
             ->getResult();
     }
+
+    /**
+     * 2.39 (spec 024): whether an import created the channel (a run row `created`, or one written before 2.39); false
+     * for a channel that only ever received imports as a target (it is kept as it is).
+     *
+     * @param ChatChannel $channel The channel
+     */
+    public function wasCreatedByImport(ChatChannel $channel): bool
+    {
+        return $this->createQueryBuilder('ic')
+            ->select('ic.id')
+            ->where('ic.channel = :channel AND (ic.target IS NULL OR ic.target = :created)')
+            ->setParameter('channel', $channel)
+            ->setParameter('created', ChatImportChannel::TARGET_CREATED)
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult() !== null;
+    }
 }
