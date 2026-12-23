@@ -166,15 +166,17 @@ final readonly class ChatLinks
             // this request (the runner detached the chat rows).
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
             $this->entityManager->lock($conversation, LockMode::PESSIMISTIC_WRITE);
-            // 2.35 (audit ZOX-L4): locking reads under the lock, so a snapshot taken earlier in the unit cannot hide a
-            // link another request committed meanwhile.
-            if ($this->pinned->countLocked($conversation) >= $max) {
+            // A plain count (audit ZOX-v-M1: a locking count takes shared gap locks on MySQL/MariaDB, and two first adds
+            // in different conversations then deadlock on their inserts). Known limit (ZOX-L4): with an
+            // inheritance-mapped user the unit may read before the lock, and the cap may then be passed by at most the
+            // number of concurrent writers.
+            if ($this->pinned->countFor($conversation) >= $max) {
                 throw new InvalidArgumentException('too_many_links');
             }
             $link = new ChatConversationLink($conversation, $by, $url, $host, $title, $now);
             $this->entityManager->persist($link);
             $this->entityManager->flush();
-            if ($this->pinned->countLocked($conversation) > $max) {
+            if ($this->pinned->countFor($conversation) > $max) {
                 throw new InvalidArgumentException('too_many_links');
             }
             if ($after instanceof Closure) {
@@ -270,8 +272,8 @@ final readonly class ChatLinks
 
     /**
      * 2.35: inside a unit — the key's claim first (when keyed), then the conversation row locked, then the pinned link
-     * read again with a write lock (`not_found` when it was removed meanwhile). Locking reads see the latest committed
-     * rows whatever the transaction's snapshot (audit ZOX-L4).
+     * read again with a write lock (`not_found` when it was removed meanwhile). The locking read sees the latest committed
+     * row whatever the transaction's snapshot; it only runs under the conversation's lock and the unit inserts nothing.
      *
      * @param (Closure(): bool)|null $before
      */

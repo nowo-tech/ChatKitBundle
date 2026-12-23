@@ -39,26 +39,21 @@ class ChatQuickReplyRepository extends ServiceEntityRepository
      * The user's quick replies, by title.
      *
      * @param ChatUserInterface $user The owner
-     * @param bool $lock 2.35 (audit ZOX-L4): a locking read (shared row locks, inside a transaction that holds the
-     *                   person's settings row lock), which sees the latest committed rows whatever the snapshot
      *
      * @return list<ChatQuickReply> The snippets
      */
-    public function forUser(ChatUserInterface $user, bool $lock = false): array
+    public function forUser(ChatUserInterface $user): array
     {
-        $query = $this->createQueryBuilder('q')
+        /** @var list<ChatQuickReply> $rows */
+        $rows = $this->createQueryBuilder('q')
             ->where($this->refs->field('q', 'user') . ' = :user')
             ->setParameter('user', $this->refs->value($user))
             ->orderBy('q.title', 'ASC')
             ->addOrderBy('q.id', 'ASC')
             // 1.30 (Beacon spec 239): bounded read; the API keeps a person at MAX_PER_USER snippets.
             ->setMaxResults(ChatQuickReply::MAX_PER_USER)
-            ->getQuery();
-        if ($lock) {
-            $query->setLockMode(LockMode::PESSIMISTIC_READ);
-        }
-        /** @var list<ChatQuickReply> $rows */
-        $rows = $query->getResult();
+            ->getQuery()
+            ->getResult();
 
         // REQ-SEC-006 item 2: exactly this user's rows (a folding collation may return a look-alike's).
         return array_values(array_filter($rows, static fn (ChatQuickReply $row): bool => ChatUserReferences::same($row->getUser(), $user)));

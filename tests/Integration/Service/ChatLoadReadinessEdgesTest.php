@@ -93,11 +93,9 @@ final class ChatLoadReadinessEdgesTest extends DatabaseTestCase
     {
         $ana = $this->user('Ana');
         $dm  = $this->get(ChatService::class)->openDirect($ana, $this->user('Luis'));
-        // The first count (before the unit of work) still sees room; the count under the row lock (2.35: a locking
-        // read) does not.
+        // The first count (before the unit of work) still sees room; the count under the row lock does not.
         $pinned = $this->createStub(ChatConversationLinkRepository::class);
-        $pinned->method('countFor')->willReturn(0);
-        $pinned->method('countLocked')->willReturn(1);
+        $pinned->method('countFor')->willReturnOnConsecutiveCalls(0, 1);
         $links = new ChatLinks($this->em, $this->get(ChatLinkUrls::class), $pinned, $this->get(ChatMessageLinkRepository::class), $this->get(ChatNotifier::class), maxPinned: 1);
 
         try {

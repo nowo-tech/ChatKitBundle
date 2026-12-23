@@ -425,7 +425,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Pinned links: changing or removing a link reads it again under the conversation's lock; a link removed meanwhile
-  answers `404`. Counts under a lock use locking reads (pinned links and the client API's quick reply cap).
+  answers `404`.
 - Link previews: the dock and the client API pass URLs to the host's provider under one shared, stricter rule
   (`ChatLinkPreviewUrls`).
 
@@ -434,7 +434,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ChatClientApiLinksTest` (every route, scopes, contexts, replays, validation, the dock's rules, previews, host entries),
   `ChatClientApiLinksWritesOffTest` (and the host entries and link previews switches off),
   `ChatClientApiLinksDisabledTest`; `ConcurrentWritersTest`: pinned link cap under a race, double adds under one key,
-  changes against removals, dock removals against client API removals.
+  changes against removals, dock removals against client API removals, first pinned links of different
+  conversations and first quick replies of different people.
 
 ## [2.34.0] - 2026-12-22
 

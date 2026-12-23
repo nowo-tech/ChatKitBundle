@@ -356,9 +356,10 @@ final readonly class ChatClientPersonController
         $now                        = $this->clock->now();
         $settings                   = $this->settings;
         [$ids, $replayed]           = $this->recorded($idempotency, $call, $key, 'quick-reply-add', $data, static fn (Closure $claim, Closure $complete): array => $settings->locked($user, static function () use ($replies, $user, $title, $body, $now, $complete): array {
-            // Under the person's row lock: two adds at once are counted one after the other (2.35: a locking read, so a
-            // snapshot taken earlier in the unit cannot hide a snippet committed meanwhile).
-            if (count($replies->forUser($user, true)) >= ChatQuickReply::MAX_PER_USER) {
+            // Under the person's row lock: two adds at once are counted one after the other. A plain read (audit
+            // ZOX-v-M1: a locking read takes shared gap locks on MySQL/MariaDB and two first adds of different people
+            // deadlock on their inserts).
+            if (count($replies->forUser($user)) >= ChatQuickReply::MAX_PER_USER) {
                 throw new InvalidArgumentException('too_many_quick_replies');
             }
             $ids = [(string) $replies->insertInUnit(new ChatQuickReply($user, $title, $body, $now))];

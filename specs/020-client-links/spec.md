@@ -94,7 +94,9 @@ unfurl fetcher and its SSRF guard; no client API route reaches that fetcher.
   conversations/{uuid}` passes `api: true` too. Backwards compatible (a new optional constructor argument).
 - **FR-CLK-008**: no schema change, no new host interface; two new configuration options (`client_api.host_entries`,
   `client_api.link_previews`, default false). The dock's pinned link change and removal use the same locked path as the
-  keyed writes (Q8); counts and reads under the lock are locking reads. Stateless services (FrankenPHP worker mode, kernel reset false).
+  keyed writes (Q8); the link is read again with a locking read under the lock. Counts stay plain reads (a locking count
+  deadlocks first adds in neighbouring empty index ranges on MySQL/MariaDB, audit ZOX-v-M1); known cap-only limit: with
+  an inheritance-mapped user the cap may be passed by at most the number of concurrent writers (see CONCURRENCY.md). Stateless services (FrankenPHP worker mode, kernel reset false).
 
 ## Out of scope
 

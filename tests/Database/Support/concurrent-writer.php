@@ -51,7 +51,9 @@ declare(strict_types=1);
  * `link-<n>` in both workers for the first 15 calls (a double add: one link per key); `capilinkedit` (worker a) changes
  * the seeded links `seed <n>` in turn while `capilinkdel` (worker b) removes them one by one (a change after the removal
  * answers 404); `linkdockdel` removes the same links through the dock's path (ChatLinks without a key; `not_found` when
- * the other worker removed it first) and counts its removals in `created`.
+ * the other worker removed it first) and counts its removals in `created`. Audit ZOX-v-M1: `capilinkfirst` pins the
+ * first link of Ana's direct conversation with `fresh<n>` (worker a even, worker b odd n), `capiqrfirst` adds the first
+ * quick reply of `fresh<n>`: first writes of different conversations / people into neighbouring index ranges.
  *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
@@ -91,7 +93,7 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
@@ -216,6 +218,8 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'capilinkedit' => 'capilinkedit',
         'capilinkdel'  => $i < 20 ? 'capilinkdel' : 'idle',
         'linkdockdel'  => $i < 20 ? 'linkdockdel' : 'idle',
+        // 2.35 (audit ZOX-v-M1)
+        'capilinkfirst', 'capiqrfirst' => $mode,
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -301,6 +305,21 @@ for ($i = 0; $i < (int) $calls; ++$i) {
                 $op === 'capilinkdel'
                     ? $api('DELETE', $path, 'luis', null, $tag . '-' . $i, true)
                     : $api('PATCH', $path, 'ana', json_encode(['url' => 'https://example.com/edited/' . $i, 'title' => 'seed ' . ($i % 20)], \JSON_THROW_ON_ERROR), $tag . '-' . $i, true);
+            })(),
+            // Audit ZOX-v-M1: first writes into neighbouring empty index ranges (worker a the even, worker b the odd
+            // `fresh<n>`): the first pinned link of Ana's direct conversation with that person, the person's first quick
+            // reply. No 1213 / 503.
+            'capilinkfirst' => (static function () use ($api, $em, $tag, $i): void {
+                $index = 2 * $i + ($tag === 'b' ? 1 : 0);
+                $fresh = $em()->getRepository(ChatConversation::class)->findBy(['kind' => 'direct'], ['id' => 'ASC'], 1, 1 + $index)[0] ?? throw new RuntimeException('fresh conversation ' . $index);
+                $api('POST', '/conversations/' . $fresh->getUuid() . '/pinned-links', 'ana', json_encode(['url' => 'https://example.com/first/' . $index], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
+            })(),
+            'capiqrfirst' => (static function () use ($api, $em, $testServices, $tag, $i): void {
+                $name   = 'fresh' . (2 * $i + ($tag === 'b' ? 1 : 0));
+                $tokens = $testServices->get(TestClientPrincipalResolver::class);
+                assert($tokens instanceof TestClientPrincipalResolver);
+                $tokens->grant($name, $em()->getRepository(TestUser::class)->findOneBy(['name' => $name]) ?? throw new RuntimeException($name), [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], null, 'tok-' . $name);
+                $api('POST', '/person/quick-replies', $name, json_encode(['title' => 'first', 'body' => 'x'], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
             })(),
             // The dock's removal (ChatLinks without a key) against the client API's: a link gone meanwhile is the
             // dock's 404 (`not_found`), never a second removal.

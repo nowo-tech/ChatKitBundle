@@ -1502,7 +1502,7 @@ cards ([unfurls](#files-previews-and-link-cards-212)) after a message is sent.
 - **Races.** Every keyed write claims its key as the first statement of its unit of work and then locks the
   conversation row, as the dock's writes do: an add counts the links again under the lock (the cap holds between every
   writer that adds, the dock included), a change or a removal reads the link again under the lock (removed meanwhile:
-  `404`, nothing written, no event), with locking reads. See [CONCURRENCY.md](CONCURRENCY.md).
+  `404`, nothing written, no event). See [CONCURRENCY.md](CONCURRENCY.md).
 
 ### Link previews while writing
 

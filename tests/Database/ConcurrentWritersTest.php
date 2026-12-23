@@ -458,6 +458,32 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.35 (audit ZOX-v-M1): two workers pin the first link of different new conversations at the same moment (their
+     * index ranges are neighbours): no deadlock, every call answers 201.
+     */
+    public function testClientApiFirstPinnedLinksOfDifferentConversations(): void
+    {
+        $this->seedFresh(true);
+        [$a, $b] = $this->race('capilinkfirst', 'capilinkfirst');
+        $this->assertClean($a, $b);
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation_link'));
+        self::assertSame(2 * self::CALLS, ($a['created'] ?? 0) + ($b['created'] ?? 0));
+    }
+
+    /**
+     * 2.35 (audit ZOX-v-M1): two new people add their first quick reply at the same moment: no deadlock, every call
+     * answers 201.
+     */
+    public function testClientApiFirstQuickRepliesOfDifferentPeople(): void
+    {
+        $this->seedFresh(false);
+        [$a, $b] = $this->race('capiqrfirst', 'capiqrfirst');
+        $this->assertClean($a, $b);
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_quick_reply'));
+        self::assertSame(2 * self::CALLS, ($a['created'] ?? 0) + ($b['created'] ?? 0));
+    }
+
+    /**
      * 2.35 (audit ZOX-L3): the dock removes the pinned links while a device removes the same links through the client
      * API: both paths read the link again under the conversation's row lock, so every link is removed once (the loser
      * gets the 404) and every call answers.
@@ -587,6 +613,23 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         $this->seed();
         for ($i = 0; $i < self::CALLS; ++$i) {
             $this->user('person' . $i);
+        }
+    }
+
+    /**
+     * 2.35 (audit ZOX-v-M1): people `fresh<n>` (two per call) and, with `$conversations`, Ana's direct conversation with
+     * each one, in order.
+     */
+    private function seedFresh(bool $conversations): void
+    {
+        $this->seed();
+        $chat = $this->get(ChatService::class);
+        $ana  = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        for ($i = 0; $i < 2 * self::CALLS; ++$i) {
+            $fresh = $this->user('fresh' . $i);
+            if ($conversations) {
+                $chat->openDirect($ana, $fresh);
+            }
         }
     }
 

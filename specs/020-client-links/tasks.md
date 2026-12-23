@@ -6,4 +6,4 @@
 - [x] T004 `me.features` / `me.limits`, write event actions, ChatComposerScope::$api
 - [x] T005 Tests: functional (ChatClientApiLinksTest, ChatClientApiLinksWritesOffTest, ChatClientApiLinksDisabledTest), database races (ConcurrentWritersTest); run in CI
 - [x] T006 Docs: OpenAPI, USAGE, SECURITY, CONCURRENCY, UPGRADING, CHANGELOG
-- [x] T007 Audit ZOX: `client_api.link_previews` (Q9), shared preview URL rule, the dock's change and removal on the locked path (Q8), locking reads under the lock (links and the quick reply cap), `dialogPath()` keeps the host's query, PATCH title documented (Q10)
+- [x] T007 Audit ZOX: `client_api.link_previews` (Q9), shared preview URL rule, the dock's change and removal on the locked path (Q8), the link read again with a locking read; counts stay plain (ZOX-v-M1, known cap-only limit), `dialogPath()` keeps the host's query, PATCH title documented (Q10)

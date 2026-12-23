@@ -15,8 +15,6 @@ use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 
-use function count;
-
 /**
  * 1.19: the pinned links of a conversation.
  *
@@ -75,28 +73,6 @@ class ChatConversationLinkRepository extends ServiceEntityRepository
             ->setParameter('conversation', $conversation)
             ->getQuery()
             ->getSingleScalarResult();
-    }
-
-    /**
-     * 2.35 (audit ZOX-L4): the number of pinned links of a conversation read with a shared row lock, inside a transaction
-     * that holds the conversation's row lock. A locking read sees the latest committed rows whatever the transaction's
-     * snapshot (MySQL/MariaDB REPEATABLE READ take it at the first plain read). The ids are read (PostgreSQL refuses
-     * `FOR SHARE` with an aggregate), at most MAX_PINNED + 1.
-     *
-     * @param ChatConversation $conversation The conversation (locked by the caller)
-     *
-     * @return int The count
-     */
-    public function countLocked(ChatConversation $conversation): int
-    {
-        return count($this->createQueryBuilder('l')
-            ->select('l.id')
-            ->where('l.conversation = :conversation')
-            ->setParameter('conversation', $conversation)
-            ->setMaxResults(self::MAX_PINNED + 1)
-            ->getQuery()
-            ->setLockMode(LockMode::PESSIMISTIC_READ)
-            ->getSingleColumnResult());
     }
 
     /**
