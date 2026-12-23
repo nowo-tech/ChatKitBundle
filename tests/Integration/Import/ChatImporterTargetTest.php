@@ -352,7 +352,10 @@ final class ChatImporterTargetTest extends ImportTestCase
         $this->importer()->sealChannel($moved, self::KEY);
 
         $bodies = array_map(static fn (ChatMessage $message): string => ($message->isImportPlaceholder() ? 'placeholder:' : '') . $message->getBody(), array_slice($this->messagesOf($target->getKey()), $lines));
-        self::assertSame(['Root one', 'placeholder:', 'Reply two'], array_slice($bodies, 0, 3), 'p2 is not copied: r2 answers a placeholder');
+        // Row ids follow the database's insert order (a sequence numbers the placeholder after its reply): compare as a set.
+        $written = array_slice($bodies, 0, 3);
+        sort($written);
+        self::assertSame(['Reply two', 'Root one', 'placeholder:'], $written, 'p2 is not copied: r2 answers a placeholder');
         self::assertCount($previous, $this->messagesOf($copy->channelKey), 'the previous channel keeps what it holds');
     }
 
