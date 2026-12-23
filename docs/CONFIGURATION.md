@@ -118,6 +118,8 @@ nowo_chat_kit:
 | `profiles.<name>.channels.import_source` | ?string | `null` | 2.19: service id of your `ChatChannelImportSourceInterface` (`nowo:chat:channels:import`). |
 | `profiles.<name>.channels.discovery_source` | ?string | `null` | 2.21: service id of your optional `ChatChannelDiscoveryInterface`: your own channels listed in *Explore channels* after ChatKit's, read only (joining them happens in your application). `null`: Explore lists ChatKit's channels only. |
 | `profiles.<name>.channels.max_rules_per_request` | int 1–500 | `50` | 2.19: most people and groups added in one request. |
+| `profiles.<name>.channels.trash_days` | int 1–365 | `30` | 2.40 (spec 025): days a deleted channel stays in the trash, restorable by its admins and the scope's moderators, before `nowo:chat:purge` deletes it for good with its messages and files. Read when the container is built. |
+| `profiles.<name>.channels.undeletable_names` | list | `[]` | 2.40 (spec 025): channel names that can never be deleted (compared as look-alikes, so `General` also covers `general`), in every scope, such as a default or general channel. A delete answers `409 channel_undeletable` and the settings show no *Delete channel*. For channels picked by your own rules (a project's alert channel), implement `ChatChannelDeletePolicyInterface` on `channels.policy`. Archiving is not affected. |
 | `profiles.<name>.client_api.prefix` | string | `/api` | 2.4: the API answers at `<prefix>/chat/v1`. Empty or a lowercase path without a trailing slash. |
 | `profiles.<name>.client_api.context_header` | string | `X-Chat-Context` | 2.4: header naming the tenant (Beacon: `X-Beacon-Context`). |
 | `profiles.<name>.client_api.limits.per_ip_per_minute` | int ≥ 1 | `300` | 2.4: client API requests per IP (IPv6: per /64). |
@@ -494,6 +496,8 @@ default profile.
 | `channels.import_source` | string | `null` | no | yes | `profiles.*.channels.import_source` | wiring or display switch, read when the container is built |
 | `channels.discovery_source` | string | `null` | no | yes | `profiles.*.channels.discovery_source` | wiring or display switch, read when the container is built |
 | `channels.max_rules_per_request` | int | `50` | no | yes | `profiles.*.channels.max_rules_per_request` | wiring or display switch, read when the container is built |
+| `channels.trash_days` | int | `30` | no | yes | `profiles.*.channels.trash_days` | wiring or display switch, read when the container is built |
+| `channels.undeletable_names` | list | `[]` | no | yes | `profiles.*.channels.undeletable_names` | security control |
 | `client_api.context_policy` | string | `null` | no | yes | `profiles.*.client_api.context_policy` | security control |
 | `client_api.feature_policy` | string | `null` | no | yes | `profiles.*.client_api.feature_policy` | security control |
 | `client_api.web_context_resolver` | string | `null` | no | yes | `profiles.*.client_api.web_context_resolver` | wiring or display switch, read when the container is built |

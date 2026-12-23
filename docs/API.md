@@ -62,6 +62,7 @@ CSRF, it is unversioned, and native clients must not use it.
   - [The support only mode](#the-support-only-mode)
   - [Routes and features](#routes-and-features)
 - [Channel errors and imports (2.39)](#channel-errors-and-imports-239)
+- [Channel delete and trash (2.40)](#channel-delete-and-trash-240)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -463,6 +464,7 @@ Since 2.4.1, `POST <prefix>/chat/v1/logout` signs the client out. Only `POST` is
   - `thread`: `{conversationUuid, rootUuid, replyCount, lastReplyAt}`.
   - `read`: `{conversationUuid, userUuid, messageId}`; `typing`: `{conversationUuid, userUuid}` (no display name).
   - `status`: `{userUuid, status}` (no status text or emoji).
+  - `channel_deleted` (2.40): `{conversationUuid, channelUuid}`, then `list`: the channel was deleted (spec 025).
   - The person's own `my_status` and `prefs`, which go to their own topic only.
 
   No message body, reference, author, display name or status text of **another** person reaches the hub (audit
@@ -2007,6 +2009,37 @@ The map is `ChatClientFeatureGate::ROUTE_FEATURES`; a test checks that every cli
   the name; `archived` and `channelUuid` follow the rule of `details.archived` above: only when the actor can see,
   respectively choose, that channel), `key_in_use` (another external key imports into the target) or `key_importing`
   (this key is being imported into another channel now).
+
+## Channel delete and trash (2.40)
+
+Spec 025. **Web routes only** (the dock, under the bundle's web prefix, with the session and the CSRF header like the
+other channel routes); the client API has no delete route yet. Host code and MCP tools use
+`ChatChannelsInterface::deleteChannel()`, `restoreChannel()` and `trashedChannels()`, with the same rules and codes.
+
+| Route | Body / query | Answer | Errors (besides `401`, `429`) |
+| --- | --- | --- | --- |
+| `DELETE channels/{uuid}` | `{name}`: the channel's name typed again | `{deleted: {uuid, deletedAt, purgeAt}}` | `403 manage_forbidden`, `404 not_found`, `409 channel_undeletable` / `channel_busy` (an import is writing it), `422 name_mismatch` |
+| `GET channels/trash` | `?scope=&limit=` (1–100, default 50) | `{channels: [{uuid, name, visibility, scope, deletedAt, purgeAt}]}`, newest deletion first | — |
+| `POST channels/{uuid}/restore` | — | `{channel, renamed}` | `404 not_found`, `409 channel_conflict` |
+
+- **Who.** The channel's admins and the moderators of its scope; `permissions.delete` of the channel view says it
+  (`false` for an undeletable channel). Anyone else who can see the channel gets `403 manage_forbidden`; a channel the
+  caller cannot see is `404 not_found`, before the body is read.
+- **The name.** `name` is compared with the channel's name after the usual normalisation (trimmed, a leading `#`
+  dropped), case-sensitive.
+- **Undeletable.** A name of `channels.undeletable_names` or a channel the host's `ChatChannelDeletePolicyInterface`
+  marks: `409 channel_undeletable`. Archiving still works.
+- **Gone everywhere.** From the delete on, the channel and its conversation answer `404 not_found` on every web and
+  client API route (reads and writes) and leave every list, count, search, mention and saved list. A message that
+  waited for the delete is refused with `404 not_found`.
+- **Restore.** Until `purgeAt` (`deletedAt` + `channels.trash_days`), by the same people. A channel nobody may restore,
+  one past `purgeAt` and an unknown uuid answer the same `404 not_found`. `renamed: true` means the old name was taken
+  meanwhile and the channel came back as `name-2` (or the next free number). Import keys come back only where they are
+  still free.
+- **Realtime.** Everyone the channel reached gets `channel_deleted` `{conversationUuid, channelUuid}` (ids only, in
+  both `realtime_events` modes) and `list`: close the conversation and re-read the list. A restore sends `list` and
+  `conversation`. No notification either way.
+- **Purge.** `nowo:chat:purge` deletes the channels whose `purgeAt` has passed, with their messages and files.
 
 ## Implementing the ports (Beacon)
 

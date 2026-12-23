@@ -3343,6 +3343,7 @@ components:
             leave: { type: boolean }
             addMembers: { type: boolean }
             makePublic: { type: boolean, description: '2.22: the caller may set the visibility to public now. Only meaningful on a private channel: false where the host allows no public channel in its scope (PATCH to public answers 403 visibility_forbidden). On a channel that is already public it equals manage, whatever the host rule: keeping it public asks nothing.' }
+            delete: { type: boolean, description: '2.40 (spec 025): the caller may delete the channel into the trash (an admin of it or a moderator of its scope, and the channel is not undeletable). The client API has no delete route yet: the web does it.' }
     ChannelCreate:
       type: object
       required: [name]
