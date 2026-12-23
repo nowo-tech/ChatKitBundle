@@ -390,7 +390,10 @@ describe('ThreadView cards and slots (2.6)', () => {
     const current = ctx.view.element.querySelector(`[data-id="${own.id}"]`) as HTMLElement;
     (current.querySelector('[data-part="menu-thread"]') as HTMLElement).click();
     await vi.waitFor(() => expect(document.querySelector('[data-part="thread-input"]')).not.toBeNull());
-    (document.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement).value = 'token abc';
+    const replyBox = document.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement;
+    replyBox.value = 'token abc';
+    // 2.41: the pane's composer is the channel's: Send follows the typed text.
+    replyBox.dispatchEvent(new Event('input'));
     (document.querySelector('[data-part="thread-send"]') as HTMLButtonElement).click();
     await flush();
     expect(threadReply).not.toHaveBeenCalled();

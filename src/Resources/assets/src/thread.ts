@@ -19,7 +19,7 @@ import { cardText, plainText, quoteBlock, quoteOf, SECRET_CARD_FALLBACK, stripRe
 import { openMessageInfo } from './message-info';
 import { openForwardDialog } from './forward-dialog';
 import { loadSearchDialog, openSearchDialog } from './search-dialog';
-import { ThreadPanel } from './thread-panel';
+import { ThreadPanel, type ThreadComposer } from './thread-panel';
 import { SupportPanel } from './support';
 import { loadDialogRuntime } from './sidebar';
 import { AttachmentTray, downloadFile, renderFiles } from './attachments';
@@ -31,7 +31,7 @@ import { beforeSend, type BeforeSendExtras, CardTray, type CardRef, type SendKin
 import { customStatus, statusLabel } from './status';
 import { part, text, type Templates } from './templates';
 import { outsideContextNotice } from './web-context';
-import type { AttachmentState, AttachmentStub, CardActionTarget, ChatConfig, ChatMessage, ComposerAction, ConversationSlots, ConversationSummary, MenuSlot, LinkPreview, PendingMessage, Reader, ThreadSummary } from './types';
+import type { AttachmentState, AttachmentStub, ChatConfig, ChatMessage, ComposerAction, ConversationSlots, ConversationSummary, MenuSlot, LinkPreview, PendingMessage, Reader, ThreadSummary } from './types';
 
 /** What a conversation window needs from the dock that hosts it (ChatDock). */
 export interface ThreadHost {
@@ -216,6 +216,8 @@ export class ThreadView {
   private typists = new Map<string, { name: string; timer: number }>();
   private lastTypingSent = 0;
   private emojiPanel: HTMLElement | null = null;
+  /** 2.41: the emoji button whose picker is open (the channel's or the thread pane's). */
+  private emojiOpener: HTMLButtonElement | null = null;
   /** Outside-click listener of the open popover (emoji or reactions), removed on every close. */
   private popoverOutside: ((event: MouseEvent) => void) | null = null;
   private reactionPanel: HTMLElement | null = null;
@@ -369,7 +371,7 @@ export class ThreadView {
     muteBtn?.addEventListener('click', () => void this.toggleMute(muteBtn));
     this.wireChannelSettings();
     this.emojiBtn.addEventListener('click', () => this.toggleEmoji());
-    this.bindComposerTools(i18n);
+    this.bindComposerTools(this.composer, this.input, i18n);
     // 2.6 (spec 259): the host's cards and slots.
     const slotSettings = host.config.slots;
     if (slotSettings !== undefined) {
@@ -621,11 +623,16 @@ export class ThreadView {
 
   /**
    * The composer tools (1.11), when the template has them: the Aa button shows the formatting toolbar (remembered in
-   * this browser), whose buttons format the selection or show the formatting help; the quick replies menu.
+   * this browser), whose buttons format the selection or show the formatting help; the quick replies menu. 2.41: for
+   * the channel's composer and for the thread pane's.
+   *
+   * @param composer The composer (its tools are looked up inside it).
+   * @param input Its text box.
+   * @param i18n Translations.
    */
-  private bindComposerTools(i18n: Record<string, string>): void {
-    const toggle = this.element.querySelector<HTMLButtonElement>('[data-part="format-toggle"]');
-    const toolbar = this.element.querySelector<HTMLElement>('[data-part="format-toolbar"]');
+  private bindComposerTools(composer: HTMLElement, input: HTMLTextAreaElement, i18n: Record<string, string>): void {
+    const toggle = composer.querySelector<HTMLButtonElement>('[data-part="format-toggle"]');
+    const toolbar = composer.querySelector<HTMLElement>('[data-part="format-toolbar"]');
     if (toggle !== null && toolbar !== null) {
       const show = (open: boolean): void => {
         toolbar.hidden = !open;
@@ -650,7 +657,7 @@ export class ThreadView {
         button.addEventListener('click', () => {
           const format = button.dataset.format ?? '';
           if (format === 'help') {
-            const open = this.element.querySelector('[data-part="format-help"]');
+            const open = composer.querySelector('[data-part="format-help"]');
             if (open === null) {
               toolbar.after(formatHelp(i18n));
             } else {
@@ -659,11 +666,11 @@ export class ThreadView {
             button.setAttribute('aria-expanded', open === null ? 'true' : 'false');
             return;
           }
-          applyFormat(this.input, format as Format);
+          applyFormat(input, format as Format);
         });
       });
     }
-    const quick = this.element.querySelector<HTMLButtonElement>('[data-part="quick-replies"]');
+    const quick = composer.querySelector<HTMLButtonElement>('[data-part="quick-replies"]');
     if (quick !== null) {
       if (this.host.config.endpoints.quickReplies === undefined) {
         quick.remove();
@@ -671,22 +678,21 @@ export class ThreadView {
       }
       quick.setAttribute('aria-expanded', 'false');
       const menu = new QuickRepliesMenu(
-        { api: this.host.api, i18n, insert: (value) => insertAtCaret(this.input, value), notice: (message) => this.flashNotice(message) },
+        { api: this.host.api, i18n, insert: (value) => insertAtCaret(input, value), notice: (message) => this.flashNotice(message) },
         quick,
       );
-      this.composer.append(menu.element);
+      composer.append(menu.element);
     }
   }
 
   /** The composer hint follows the send key (Enter, or Ctrl/Cmd+Enter). */
   applySendKey(): void {
-    const hint = this.element.querySelector<HTMLElement>('.nowo-chat-composer__hint');
-    if (hint === null) {
-      return;
+    // 2.41: the thread pane's composer too.
+    for (const hint of this.element.querySelectorAll<HTMLElement>('.nowo-chat-composer__hint')) {
+      // The template's own hint (Enter) is kept for when the user switches back.
+      hint.dataset.enterHint ??= hint.textContent;
+      hint.textContent = this.host.config.prefs.sendKey === 'ctrl_enter' ? t(this.host.config.i18n, 'composer_hint_ctrl') : hint.dataset.enterHint;
     }
-    // The template's own hint (Enter) is kept for when the user switches back.
-    hint.dataset.enterHint ??= hint.textContent;
-    hint.textContent = this.host.config.prefs.sendKey === 'ctrl_enter' ? t(this.host.config.i18n, 'composer_hint_ctrl') : hint.dataset.enterHint;
   }
 
   /**
@@ -1059,7 +1065,17 @@ export class ThreadView {
     }
     const known = this.messages.find((message) => message.uuid === uuid);
     try {
-      await this.jumpTo(known ?? (await this.host.api.message(this.summary.uuid, uuid)));
+      const message = known ?? (await this.host.api.message(this.summary.uuid, uuid));
+      if (message.threadRootUuid !== undefined) {
+        // 2.41: a reply's link opens its thread pane at the reply (the root shows in the channel behind it).
+        this.openThread(message, null, message.uuid);
+        const root = this.messages.find((candidate) => candidate.uuid === message.threadRootUuid);
+        if (root !== undefined) {
+          void this.jumpTo(root);
+        }
+        return;
+      }
+      await this.jumpTo(message);
     } catch {
       this.flashNotice(t(this.host.config.i18n, 'pinned_gone'));
     }
@@ -1632,6 +1648,10 @@ export class ThreadView {
    * @param message Text to show.
    */
   private flashNotice(message: string): void {
+    // 2.41: an action run from the thread pane says what happened there too (the channel's line may be covered).
+    if (this.threadPanel?.contains(document.activeElement) === true) {
+      this.threadPanel.notify(message);
+    }
     this.flashUntil = Date.now() + FLASH_MS;
     this.notice.hidden = false;
     this.notice.textContent = message;
@@ -1648,6 +1668,8 @@ export class ThreadView {
     this.reactionPanel?.remove();
     this.reactionPanel = null;
     this.emojiBtn.setAttribute('aria-expanded', 'false');
+    this.emojiOpener?.setAttribute('aria-expanded', 'false');
+    this.emojiOpener = null;
     if (this.popoverOutside !== null) {
       document.removeEventListener('click', this.popoverOutside, true);
       this.popoverOutside = null;
@@ -1669,29 +1691,36 @@ export class ThreadView {
     document.addEventListener('click', this.popoverOutside, true);
   }
 
-  /** Opens or closes the emoji picker of the composer. */
-  private toggleEmoji(): void {
-    const open = this.emojiPanel === null;
+  /**
+   * Opens or closes the emoji picker of a composer.
+   *
+   * @param opener Its emoji button (2.41: the channel's or the thread pane's).
+   * @param input Its text box.
+   * @param composer The composer the picker opens in.
+   */
+  private toggleEmoji(opener: HTMLButtonElement = this.emojiBtn, input: HTMLTextAreaElement = this.input, composer: HTMLElement = this.composer): void {
+    const open = this.emojiPanel === null || this.emojiOpener !== opener;
     this.closePopovers();
     if (!open) {
       return;
     }
-    this.emojiBtn.setAttribute('aria-expanded', 'true');
+    opener.setAttribute('aria-expanded', 'true');
+    this.emojiOpener = opener;
     const panel = emojiPicker(
       this.host.config.i18n,
       (emoji) => {
-        insertAtCaret(this.input, emoji);
+        insertAtCaret(input, emoji);
         this.closePopovers();
       },
       () => {
         this.closePopovers();
-        this.emojiBtn.focus();
+        opener.focus();
       },
     );
     this.emojiPanel = panel;
-    this.composer.append(panel);
+    composer.append(panel);
     panel.querySelector<HTMLButtonElement>('.nowo-chat-emoji__item')?.focus();
-    this.watchOutside(panel, this.emojiBtn);
+    this.watchOutside(panel, opener);
   }
 
   /**
@@ -1771,8 +1800,8 @@ export class ThreadView {
     /** Leaves the editor and repaints the line from the current message. */
     const stop = (): void => {
       this.editing = null;
-      const current = this.messages.find((item) => item.id === message.id) ?? message;
-      article.replaceWith(this.renderMessage(current, article.classList.contains('nowo-chat-msg--group-start')));
+      const current = this.messages.find((item) => item.id === message.id) ?? this.threadPanel?.find(message.id) ?? message;
+      article.replaceWith(this.renderMessage(current, article.classList.contains('nowo-chat-msg--group-start'), article.dataset.threadRole as 'root' | 'reply' | undefined));
     };
     /** Saves a non-blank edit; on failure, leaves the editor with an error notice. */
     const save = async (force = false): Promise<void> => {
@@ -2182,22 +2211,33 @@ export class ThreadView {
    * One message line: avatar, author, bubble (or tombstone), time, edited mark, receipt, reactions, actions and
    * link previews.
    *
+   * 2.41 (spec 026): the thread pane draws its root and replies with it too (`role`): the root always shows its author
+   * (avatar and name, own messages included) and no "N replies" button; menus leave out what does not apply there.
+   *
    * @param message Message to render.
    * @param groupStart Whether it starts an author group (avatar and name shown).
+   * @param role 2.41: the root or a reply in the thread pane; undefined in the channel.
    * @returns The message element.
    */
-  private renderMessage(message: ChatMessage, groupStart: boolean): HTMLElement {
+  private renderMessage(message: ChatMessage, groupStart: boolean, role?: 'root' | 'reply'): HTMLElement {
     const i18n = this.host.config.i18n;
     const templates = this.host.templates;
     const article = templates.clone('message');
     article.dataset.id = String(message.id);
+    const root = role === 'root';
+    if (role !== undefined) {
+      article.dataset.threadRole = role;
+    }
+    article.classList.toggle('nowo-chat-msg--thread-root', root);
     article.classList.toggle('nowo-chat-msg--mine', message.mine);
     article.classList.toggle('nowo-chat-msg--group-start', groupStart);
     article.classList.toggle('nowo-chat-msg--mentioned', !message.mine && !message.deleted && mentionsViewer(message, this.host.config.userUuid));
     article.classList.toggle('is-highlighted', this.highlight !== null && this.highlight.id === message.id && Date.now() < this.highlight.until);
 
     const avatarSlot = part(article, 'avatar');
-    if (message.mine) {
+    if (root) {
+      avatarSlot.replaceWith(templates.avatar(message.authorInitials, 'direct', 'md', false, undefined, message.authorAvatarUrl));
+    } else if (message.mine) {
       avatarSlot.remove();
     } else if (groupStart) {
       avatarSlot.replaceWith(templates.avatar(message.authorInitials, 'direct', 'sm', false, undefined, message.authorAvatarUrl));
@@ -2206,7 +2246,7 @@ export class ThreadView {
     }
     // 1.29: the author's badges (checked again, textContent only); in a direct thread they bring the name line with them.
     const badges = message.mine || message.kind === 'system' ? [] : authorBadges(message.authorBadges);
-    const author = text(article, 'author', groupStart && !message.mine && (this.summary.kind !== 'direct' || badges.length > 0) ? message.authorName : null);
+    const author = text(article, 'author', root || (groupStart && !message.mine && (this.summary.kind !== 'direct' || badges.length > 0)) ? message.authorName : null);
     if (!author.hidden && badges.length > 0) {
       templates.authorBadges(author, badges);
     }
@@ -2272,7 +2312,9 @@ export class ThreadView {
       const from = message.forwarded.from === 'channel' && message.forwarded.label !== null ? t(i18n, 'forwarded_from_channel', { name: message.forwarded.label }) : message.forwarded.from === 'direct' ? t(i18n, 'forwarded_from_direct') : t(i18n, 'forwarded');
       bubble.before(h('p', { class: 'nowo-chat-msg__forwarded', 'data-part': 'forwarded', text: from }));
     }
-    this.renderThreadSummary(article, message);
+    if (role === undefined) {
+      this.renderThreadSummary(article, message);
+    }
     const time = part(article, 'time');
     paintMessageTime(time, message.createdAt, i18n, this.host.config.locale);
     part(article, 'edited').hidden = !message.edited || message.deleted;
@@ -2434,7 +2476,8 @@ export class ThreadView {
         return;
       }
       const active = !article.classList.contains('is-active');
-      this.log.querySelectorAll('.nowo-chat-msg.is-active').forEach((other) => other.classList.remove('is-active'));
+      // 2.41: one message at a time in the channel, and one in the thread pane.
+      (article.closest<HTMLElement>('[data-part="thread-panel"]') ?? this.log).querySelectorAll('.nowo-chat-msg.is-active').forEach((other) => other.classList.remove('is-active'));
       article.classList.toggle('is-active', active);
     });
     react.addEventListener('click', () => this.openReactions(message, react));
@@ -2482,8 +2525,13 @@ export class ThreadView {
         forward: offered.forward === true && (endpoints.forward ?? '') !== '' && message.hasCards !== true && (message.attachments?.length ?? 0) === 0,
       },
       saved,
-      reply: message.threadRootUuid !== undefined,
+      // 2.41: the pane's root is not pinned nor threaded again from the pane (the channel's copy still is).
+      reply: message.threadRootUuid !== undefined || article.dataset.threadRole !== undefined,
     });
+    if (article.dataset.threadRole !== undefined) {
+      // The channel's read marker never moves from a line of the thread pane.
+      shown['mark-unread'] = false;
+    }
     const details = menu.querySelector('details');
     const closeKebab = (): void => {
       if (details !== null) {
@@ -2622,13 +2670,7 @@ export class ThreadView {
   private quote(message: ChatMessage, article: HTMLElement): void {
     const config = this.host.config;
     const block = quoteBlock(message.authorName ?? '', plainText(part(article, 'bubble'), t(config.i18n, 'card_secret'), true), t(config.i18n, 'quote_wrote'), config.menu?.quoteMaxLength ?? 1000);
-    if (block === '' || this.input.disabled) {
-      return;
-    }
-    this.input.value = `${block}${this.input.value.replace(/^\n+/, '')}`;
-    this.input.dispatchEvent(new Event('input', { bubbles: true }));
-    this.input.focus({ preventScroll: true });
-    this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+    this.prefill(block, article);
   }
 
   /**
@@ -2805,19 +2847,28 @@ export class ThreadView {
   }
 
   /**
-   * 1.36: "Reply in thread" or the "N replies" button: the thread panel of the message.
+   * 1.36: "Reply in thread" or the "N replies" button: the thread panel of the message. 2.41 (spec 026): a pane inside
+   * this window (docked next to the channel in the full-page chat, over it in the dock and on narrow screens), drawn
+   * with this window's message lines and a copy of its composer. Closing it gives focus back to the "N replies" button
+   * of the root (the line may have been repainted meanwhile), else to the line.
    *
    * @param message The root (or a reply).
    * @param article Its rendered line (focused again when the panel closes).
+   * @param highlight 2.41: a reply to show and highlight once loaded (a copied link of a reply).
    */
-  private openThread(message: ChatMessage, article: HTMLElement): void {
+  private openThread(message: ChatMessage, article: HTMLElement | null, highlight?: string): void {
     const config = this.host.config;
-    this.threadPanel?.close();
+    this.threadPanel?.close(false);
     const rootUuid = message.threadRootUuid ?? message.uuid;
     const known = this.threadInfo.get(rootUuid);
     if (known !== undefined) {
       this.threadInfo.set(rootUuid, { ...known, unread: false });
     }
+    const opener = article?.closest<HTMLElement>('[data-id]')?.dataset.id ?? null;
+    const returnTo = (): HTMLElement | null => {
+      const line = opener === null ? null : this.log.querySelector<HTMLElement>(`[data-id="${opener}"]`);
+      return line?.querySelector<HTMLElement>('[data-part="thread-summary"]') ?? line ?? (this.input.disabled ? this.identity : this.input);
+    };
     const panel = new ThreadPanel({
       api: this.host.api,
       i18n: config.i18n,
@@ -2826,26 +2877,18 @@ export class ThreadView {
       message,
       canSend: this.summary.canSend,
       maxLength: config.maxLength,
-      returnTo: article,
+      returnTo,
       rootChanged: (root) => this.update(root),
       originLabels: config.originLabels,
-      // 2.15 (audit ZFP-I2): the files of the root and the replies, as in the timeline.
-      renderFiles: (files) => {
-        const list = renderFiles(files, config.i18n, (name, size) => this.host.templates.icon(name, size ?? 16), (uuid) => {
-          downloadFile(this.host.api, uuid).catch(() => this.flashNotice(t(config.i18n, 'error')));
-        });
-        this.loadFilePreviews(list, files);
-        return list;
+      mount: this.element,
+      channelLabel: this.summary.kind === 'channel' ? `#${this.summary.title}` : this.summary.title,
+      showInChannel: (root) => {
+        void this.jumpTo(root).then(() => this.log.querySelector<HTMLElement>(`[data-id="${root.id}"]`)?.focus({ preventScroll: true }));
       },
-      // 2.18 (audit ZJS-I3): `post` / `select` card actions run from the panel too.
-      ...(config.cardActions === undefined
-        ? {}
-        : {
-            cardActions: {
-              cardActionOptions: (target: CardActionTarget) => this.host.api.cardActionOptions(target),
-              runCardAction: (target: CardActionTarget, value: string | null, key: string) => this.host.api.runCardAction(target, value, key),
-            },
-          }),
+      renderMessage: (line, groupStart, role) => this.renderMessage(line, groupStart, role),
+      isEditing: (id) => this.editing === id,
+      composer: this.threadComposer(),
+      ...(highlight === undefined ? {} : { highlight }),
       // 2.6 (audit ZCI-L4): the host's before-send check runs for thread replies too.
       beforeSend: (text, sendAnyway, clear, anchor) => beforeSend(this.dockRoot(), this.summary.uuid, text, sendAnyway, 'thread', this.secretExtras(text, 'thread', clear ?? ((): void => undefined), anchor ?? this.composer)),
       closed: () => {
@@ -2859,6 +2902,109 @@ export class ThreadView {
     if (root !== undefined && known?.unread === true) {
       this.update(root);
     }
+  }
+
+  /**
+   * 2.41 (spec 026): the thread pane's composer — a copy of this window's composer (template `window`): the format
+   * toolbar, quick replies, emoji, @mentions and #references, the send key and its hint, the counter. Not the files
+   * button nor the cards or composer actions: a thread reply is text only (the API takes `{body}`). The application's
+   * extra form fields stay with the channel's composer. Parts are renamed `thread-*` so the window's own look-ups never
+   * reach it.
+   *
+   * @returns The composer.
+   */
+  private threadComposer(): ThreadComposer {
+    const config = this.host.config;
+    const i18n = config.i18n;
+    const form = part<HTMLFormElement>(this.host.templates.clone('window'), 'composer');
+    form.remove();
+    const own = ['[data-part="composer-tools"]', '.nowo-chat-composer__field', '[data-part="send"]', '.nowo-chat-composer__hint', '[data-part="counter"]', '[data-part="counter-announce"]'];
+    for (const child of [...form.children]) {
+      if (!own.some((selector) => child.matches(selector))) {
+        child.remove();
+      }
+    }
+    for (const name of ['composer', 'input', 'send', 'emoji-toggle', 'counter', 'counter-announce']) {
+      const element = name === 'composer' ? form : form.querySelector<HTMLElement>(`[data-part="${name}"]`);
+      if (element !== null) {
+        element.dataset.part = `thread-${name}`;
+      }
+    }
+    const input = part<HTMLTextAreaElement>(form, 'thread-input');
+    const send = part<HTMLButtonElement>(form, 'thread-send');
+    const counter = form.querySelector<HTMLElement>('[data-part="thread-counter"]');
+    input.maxLength = config.maxLength;
+    input.setAttribute('aria-label', t(i18n, 'thread_reply_label'));
+    input.placeholder = t(i18n, 'thread_reply_placeholder');
+    input.value = '';
+    const prefix = `nowo-chat-thread-${this.summary.uuid}`;
+    // Before the box's own keydown: Enter / Escape pick or close the @mention list first.
+    const mention = new MentionAutocomplete(input, { load: (query) => this.host.api.members(this.summary.uuid, query), i18n, idPrefix: prefix });
+    const reference = this.referencePicker(input, prefix);
+    let submit = (): void => undefined;
+    const changed = (): void => {
+      const length = input.value.trim().length;
+      send.disabled = length === 0 || length > config.maxLength || !this.summary.canSend;
+      if (counter !== null) {
+        const remaining = config.maxLength - input.value.length;
+        counter.hidden = remaining > 200;
+        counter.textContent = String(remaining);
+        counter.classList.toggle('is-over', remaining < 0);
+      }
+    };
+    input.addEventListener('keydown', (event) => {
+      const shortcut = shortcutFormat(event);
+      if (shortcut !== null) {
+        event.preventDefault();
+        applyFormat(input, shortcut);
+        return;
+      }
+      if (event.key !== 'Enter' || event.isComposing) {
+        return;
+      }
+      const sends = config.prefs.sendKey === 'ctrl_enter' ? event.ctrlKey || event.metaKey : !event.shiftKey;
+      if (sends) {
+        event.preventDefault();
+        submit();
+      }
+    });
+    input.addEventListener('input', () => {
+      this.autoGrow(input);
+      changed();
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submit();
+    });
+    const emoji = form.querySelector<HTMLButtonElement>('[data-part="thread-emoji-toggle"]');
+    emoji?.addEventListener('click', () => this.toggleEmoji(emoji, input, form));
+    this.bindComposerTools(form, input, i18n);
+    const hint = form.querySelector<HTMLElement>('.nowo-chat-composer__hint');
+    if (hint !== null) {
+      hint.dataset.enterHint ??= hint.textContent;
+      hint.textContent = config.prefs.sendKey === 'ctrl_enter' ? t(i18n, 'composer_hint_ctrl') : hint.dataset.enterHint;
+    }
+    changed();
+    return {
+      element: form,
+      input,
+      send,
+      encode: () => {
+        const mentioned = mention.encode();
+        return reference?.encode(mentioned) ?? mentioned;
+      },
+      clear: () => {
+        input.value = '';
+        mention.reset();
+        reference?.reset();
+        this.autoGrow(input);
+        changed();
+      },
+      onSubmit: (run) => {
+        submit = run;
+      },
+      changed,
+    };
   }
 
   /**
@@ -2884,13 +3030,24 @@ export class ThreadView {
   private replyTo(message: ChatMessage, article: HTMLElement): void {
     // Audit ZCI-M2: the same walker as Quote and Copy text (a card is its generic line or `#Title`, never its facts).
     const quote = quoteOf(message.authorName ?? '', plainText(part(article, 'bubble'), t(this.host.config.i18n, 'card_secret'), true));
-    if (quote === '' || this.input.disabled) {
+    this.prefill(quote, article);
+  }
+
+  /**
+   * Starts a composer with a quote and focuses it: the channel's, or (2.41) the thread pane's for a line of the pane.
+   *
+   * @param quote The quote (nothing happens when it is empty).
+   * @param article The line it quotes.
+   */
+  private prefill(quote: string, article: HTMLElement): void {
+    const input = this.threadPanel?.contains(article) === true ? this.threadPanel.replyBox() : this.input;
+    if (quote === '' || input === null || input.disabled) {
       return;
     }
-    this.input.value = `${quote}${this.input.value.replace(/^\n+/, '')}`;
-    this.input.dispatchEvent(new Event('input', { bubbles: true }));
-    this.input.focus({ preventScroll: true });
-    this.input.setSelectionRange(this.input.value.length, this.input.value.length);
+    input.value = `${quote}${input.value.replace(/^\n+/, '')}`;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(input.value.length, input.value.length);
   }
 
   /**
@@ -3052,14 +3209,14 @@ export class ThreadView {
    * Grow with the text up to 6 lines. scrollHeight excludes the border, so it is added back — otherwise the box is
    * 2 px short and the browser paints a scrollbar on a one-line message.
    */
-  private autoGrow(): void {
+  private autoGrow(input: HTMLTextAreaElement = this.input): void {
     const max = 144;
-    const style = window.getComputedStyle(this.input);
+    const style = window.getComputedStyle(input);
     const border = (parseFloat(style.borderTopWidth) || 0) + (parseFloat(style.borderBottomWidth) || 0);
-    this.input.style.height = 'auto';
-    const wanted = this.input.scrollHeight + border;
-    this.input.style.height = `${Math.min(wanted, max)}px`;
-    this.input.style.overflowY = wanted > max ? 'auto' : 'hidden';
+    input.style.height = 'auto';
+    const wanted = input.scrollHeight + border;
+    input.style.height = `${Math.min(wanted, max)}px`;
+    input.style.overflowY = wanted > max ? 'auto' : 'hidden';
   }
 
   /** Send button state and remaining-characters counter (announced only when crossing the 100 / 20 / 0 bands). */

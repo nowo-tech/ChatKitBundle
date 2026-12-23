@@ -264,6 +264,8 @@ describe('ThreadView attachments and the secret hand-off (2.7)', () => {
     await vi.waitFor(() => expect(document.querySelector('[data-part="thread-input"]')).not.toBeNull());
     const reply = document.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement;
     reply.value = 'token abc';
+    // 2.41: the pane's composer is the channel's: Send follows the typed text.
+    reply.dispatchEvent(new Event('input'));
     (document.querySelector('[data-part="thread-send"]') as HTMLButtonElement).click();
     await flush();
     expect(threadReply).not.toHaveBeenCalled();

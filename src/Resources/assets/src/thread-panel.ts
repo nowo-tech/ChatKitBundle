@@ -1,16 +1,21 @@
 /**
- * 1.36: the thread panel of a message ("Reply in thread", or the "N replies" button under a root) — the root, its
- * replies oldest first ("Earlier replies" loads older ones), and a composer whose replies go through the send pipeline
- * on the server. A native modal <dialog>: a side panel on wide screens, a full-height sheet on phones (CSS); focus is
- * trapped, Escape closes it and focus returns to the message. Bodies are the server's sanitised render; everything
- * else is text (`textContent`), no inline style (CSP). A reply keeps its `Idempotency-Key` until it is sent, so a
- * retry after a lost answer posts it once.
+ * 1.36: the thread pane of a message ("Reply in thread", or the "N replies" button under a root) — the root, a
+ * "N replies" divider, the replies oldest first ("Earlier replies" loads older ones) and a composer whose replies go
+ * through the send pipeline on the server. A reply keeps its `Idempotency-Key` until it is sent, so a retry after a lost
+ * answer posts it once.
+ *
+ * 2.41 (spec 026): a NON-modal pane (an `<aside>`, the complementary landmark "Thread in #channel") instead of a modal
+ * `<dialog>`. The conversation window that opens it passes itself as `mount`: in the full-page chat the pane docks at
+ * the window's right edge (the channel narrows and stays usable; the divider resizes it with the pointer or the arrow
+ * keys, the width is remembered in this browser), in the floating dock and on narrow screens it slides over the window
+ * with a back button (CSS container queries decide). The window also passes its own message renderer and composer, so
+ * the root and the replies look and act like the channel's messages. Escape closes the pane and focus goes back to
+ * what opened it. Bodies are the server's sanitised render; everything else is text (`textContent`).
  */
 import { type CardActionHost, wireCardMenus, wireCardRuns } from './card-actions';
 import { ChatApiError } from './api';
-import { h } from './dom';
-import { exactTimeLabel, t, timeLabel } from './format';
-import { presentDialog, closeDialog } from './message-info';
+import { builtinIcon, h } from './dom';
+import { exactTimeLabel, startsGroup, t, timeLabel } from './format';
 import { stripReservedAttributes } from './message-menu';
 import { newIdempotencyKey } from './forward-dialog';
 import type { AttachmentStub, ChatMessage, ThreadPage } from './types';
@@ -22,6 +27,44 @@ export interface ThreadApi {
   threadReply(uuid: string, messageUuid: string, body: string, key: string): Promise<{ message: ChatMessage; root: ChatMessage }>;
   threadRead(uuid: string, messageUuid: string, messageId: number): Promise<void>;
 }
+
+/**
+ * 2.41: a composer the window built for the pane (the channel composer's markup and tools: format toolbar, emoji,
+ * @mentions, #references, the send key of the viewer's preferences).
+ */
+export interface ThreadComposer {
+  /** The composer element (a form). */
+  element: HTMLElement;
+  /** Its text box. */
+  input: HTMLTextAreaElement;
+  /** Its send button. */
+  send: HTMLButtonElement;
+  /** The text to send (mentions and references as tokens). */
+  encode(): string;
+  /** Empties it (text, mentions, references). */
+  clear(): void;
+  /**
+   * Binds the send action (send button, send key).
+   *
+   * @param submit Sends the reply.
+   */
+  onSubmit(submit: () => void): void;
+  /** The text box changed outside typing (cleared, restored): counter and send button follow. */
+  changed(): void;
+}
+
+/** localStorage key of the docked pane's width (px), 2.41. */
+export const PANE_WIDTH_KEY = 'nowo-chat-thread-pane-width';
+/** Narrowest docked pane and narrowest channel next to it (px) when the CSS tokens cannot be read. */
+const PANE_MIN = 300;
+const CHANNEL_MIN = 280;
+/** Arrow key step of the divider (px); with Shift. */
+const STEP = 16;
+const BIG_STEP = 64;
+/** How long a deep-linked reply stays highlighted (ms). */
+const HIGHLIGHT_MS = 2_000;
+/** Distance from the bottom under which a new reply keeps the pane scrolled to the latest (px). */
+const NEAR_BOTTOM_PX = 48;
 
 /** Options of a panel. */
 export interface ThreadPanelOptions {
@@ -35,8 +78,8 @@ export interface ThreadPanelOptions {
   canSend: boolean;
   /** Longest reply (characters). */
   maxLength: number;
-  /** Element focused again when the panel closes. */
-  returnTo: HTMLElement | null;
+  /** Element focused again when the panel closes (a function: looked up at close time, the line may be repainted). */
+  returnTo: HTMLElement | null | (() => HTMLElement | null);
   /** The root changed (its reply count): the timeline repaints it. */
   rootChanged?: (root: ChatMessage) => void;
   /** The panel closed. */
@@ -48,70 +91,166 @@ export interface ThreadPanelOptions {
   beforeSend?: (text: string, sendAnyway: () => void, clear?: () => void, anchor?: HTMLElement) => boolean;
   /**
    * 2.15 (audit ZFP-I2): renders the files of the root or a reply (the timeline's list: name, size, Download asking
-   * for a URL signed for this reader, previews). Absent: files are not shown.
+   * for a URL signed for this reader, previews). Absent: files are not shown. Unused with `renderMessage`.
    */
   renderFiles?: (files: AttachmentStub[]) => HTMLElement;
   /**
    * 2.18 (audit ZJS-I3): runs the `post` / `select` card actions of the root and the replies through ChatKit's card
    * action route, as in the timeline (what happened shows in the panel's status line). Absent: they are not wired.
+   * Unused with `renderMessage`.
    */
   cardActions?: Pick<CardActionHost, 'cardActionOptions' | 'runCardAction'>;
   /** 2.20 (CK-MCP-ORIGIN): the dock's `originLabels` (the "via agent" badge). */
   originLabels?: Record<string, string>;
+  /**
+   * 2.41: where the pane lives — the conversation window (docked or slid over it, see the CSS). Absent: the page body
+   * (a floating pane at the right edge, for a host that builds the panel itself).
+   */
+  mount?: HTMLElement;
+  /** 2.41: the conversation's name as the header shows it ("#general", "Ana Ruiz"). */
+  channelLabel?: string;
+  /** 2.41: the "#channel" link of the header (the window shows the root in the channel). Absent: plain text. */
+  showInChannel?: (root: ChatMessage) => void;
+  /**
+   * 2.41: the channel's own message line (avatar, name, time, reactions, files, hover actions and menu). `root` is
+   * the root shown above the divider. Absent: a compact built-in line.
+   */
+  renderMessage?: (message: ChatMessage, groupStart: boolean, role: 'root' | 'reply') => HTMLElement;
+  /** 2.41: whether a line is being edited in place (a repaint keeps its editor). */
+  isEditing?: (id: number) => boolean;
+  /** 2.41: the composer (absent: a plain text box and a Send button). */
+  composer?: ThreadComposer;
+  /** 2.41: a reply to show and highlight once loaded (a copied link of a reply). */
+  highlight?: string;
 }
 
-/** The open thread panel of a conversation window. */
+/** The open thread pane of a conversation window. */
 export class ThreadPanel {
-  readonly dialog: HTMLDialogElement;
+  readonly element: HTMLElement;
   rootUuid: string;
+  private root: ChatMessage | null = null;
   private replies: ChatMessage[] = [];
   private readUpTo = 0;
+  private readonly body: HTMLElement;
   private readonly log: HTMLOListElement;
   private readonly rootHolder: HTMLElement;
+  private readonly divider: HTMLElement;
   private readonly older: HTMLButtonElement;
   private readonly input: HTMLTextAreaElement;
   private readonly send: HTMLButtonElement;
   private readonly status: HTMLElement;
+  private readonly composerElement: HTMLElement;
+  private readonly resizer: HTMLElement | null;
+  private readonly mount: HTMLElement;
   private key: string | null = null;
   private keyText = '';
+  private firstPaint = true;
+  private highlight: string | null;
+  private open = true;
 
   /**
-   * Builds the panel, opens it and loads the thread.
+   * Builds the pane, shows it and loads the thread.
    *
-   * @param options What the panel shows and does.
+   * @param options What the pane shows and does.
    */
   constructor(private readonly options: ThreadPanelOptions) {
     const { i18n } = options;
     this.rootUuid = options.message.threadRootUuid ?? options.message.uuid;
+    this.highlight = options.highlight ?? null;
+    this.mount = options.mount ?? document.body;
     const id = `nowo-chat-thread-${Date.now()}`;
+    const label = options.channelLabel ?? '';
     const title = h('h2', { class: 'nowo-chat-thread-panel__title', id: `${id}-title`, text: t(i18n, 'thread_title') });
-    const close = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-thread-panel__close', 'data-part': 'thread-close', 'aria-label': t(i18n, 'close'), text: '×' });
+    const back = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-thread-panel__back', 'data-part': 'thread-back', 'aria-label': label === '' ? t(i18n, 'thread_close') : t(i18n, 'thread_back', { name: label }) }, builtinIcon('back', 18));
+    const close = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-thread-panel__close', 'data-part': 'thread-close', 'aria-label': t(i18n, 'thread_close'), title: t(i18n, 'thread_close') }, builtinIcon('close', 18));
+    const channel =
+      label === ''
+        ? null
+        : options.showInChannel === undefined
+          ? h('span', { class: 'nowo-chat-thread-panel__channel', 'data-part': 'thread-channel', text: label })
+          : h('button', { type: 'button', class: 'nowo-chat-thread-panel__channel', 'data-part': 'thread-channel', title: t(i18n, 'thread_show_in', { name: label }), text: label });
     this.rootHolder = h('div', { class: 'nowo-chat-thread-panel__root', 'data-part': 'thread-root' });
+    this.divider = h('p', { class: 'nowo-chat-thread-panel__divider', 'data-part': 'thread-divider' }, h('span', { class: 'nowo-chat-thread-panel__count', 'data-part': 'thread-count' }));
     this.older = h('button', { type: 'button', class: 'nowo-chat-thread-panel__older', 'data-part': 'thread-older', text: t(i18n, 'thread_older'), hidden: true });
     this.log = h('ol', { class: 'nowo-chat-thread-panel__replies', 'data-part': 'thread-replies', 'aria-label': t(i18n, 'thread_replies') });
     this.status = h('p', { class: 'nowo-chat-thread-panel__status', role: 'status', 'data-part': 'thread-status' });
-    this.input = h('textarea', { class: 'nowo-chat-thread-panel__input', id: `${id}-input`, rows: 2, maxlength: options.maxLength, 'data-part': 'thread-input', 'aria-label': t(i18n, 'thread_reply_label') });
-    this.send = h('button', { type: 'button', class: 'nowo-chat-thread-panel__send', 'data-part': 'thread-send', text: t(i18n, 'send') });
-    const composer = h('div', { class: 'nowo-chat-thread-panel__composer', hidden: !options.canSend }, this.input, this.send);
-    this.dialog = h(
-      'dialog',
-      { class: 'nowo-chat-thread-panel', 'aria-labelledby': title.id, 'data-part': 'thread-panel' },
-      h('header', { class: 'nowo-chat-thread-panel__header' }, title, close),
-      h('div', { class: 'nowo-chat-thread-panel__body' }, this.rootHolder, this.older, this.log),
+    this.body = h('div', { class: 'nowo-chat-thread-panel__body', 'data-part': 'thread-body' }, this.rootHolder, this.divider, this.older, this.log);
+    if (options.composer !== undefined) {
+      this.composerElement = options.composer.element;
+      this.input = options.composer.input;
+      this.send = options.composer.send;
+      options.composer.onSubmit(() => void this.submit());
+    } else {
+      this.input = h('textarea', { class: 'nowo-chat-thread-panel__input', id: `${id}-input`, rows: 2, maxlength: options.maxLength, 'data-part': 'thread-input', 'aria-label': t(i18n, 'thread_reply_label') });
+      this.send = h('button', { type: 'button', class: 'nowo-chat-thread-panel__send', 'data-part': 'thread-send', text: t(i18n, 'send') });
+      this.composerElement = h('div', { class: 'nowo-chat-thread-panel__composer--plain' }, this.input, this.send);
+      this.send.addEventListener('click', () => void this.submit());
+      this.input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          void this.submit();
+        }
+      });
+    }
+    this.composerElement.classList.add('nowo-chat-thread-panel__composer');
+    this.composerElement.hidden = !options.canSend;
+    const docked = options.mount !== undefined;
+    this.resizer = docked
+      ? h('div', {
+          class: 'nowo-chat-thread-panel__resizer',
+          role: 'separator',
+          tabindex: 0,
+          'aria-orientation': 'vertical',
+          'aria-label': t(i18n, 'thread_resize'),
+          'aria-controls': id,
+          'data-part': 'thread-resizer',
+        })
+      : null;
+    this.element = h(
+      'aside',
+      {
+        class: `nowo-chat-thread-panel${docked ? '' : ' nowo-chat-thread-panel--floating'}`,
+        id,
+        'aria-label': label === '' ? t(i18n, 'thread_title') : t(i18n, 'thread_in', { name: label }),
+        'data-part': 'thread-panel',
+      },
+      this.resizer,
+      h('header', { class: 'nowo-chat-thread-panel__header' }, back, h('div', { class: 'nowo-chat-thread-panel__heading' }, title, channel), close),
+      this.body,
       this.status,
-      composer,
+      this.composerElement,
     );
+    back.addEventListener('click', () => this.close());
+    close.addEventListener('click', () => this.close());
+    if (channel instanceof HTMLButtonElement) {
+      channel.addEventListener('click', () => {
+        const root = this.root ?? options.message;
+        // Slid over the channel (dock, phone): the channel is under the pane, so the pane gives way.
+        if (!this.isDocked()) {
+          this.close(false);
+        }
+        options.showInChannel?.(root);
+      });
+    }
     this.older.addEventListener('click', () => void this.load(this.replies[0]?.id));
-    this.send.addEventListener('click', () => void this.submit());
-    this.input.addEventListener('keydown', (event) => {
-      if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+    // Escape closes the pane unless something inside it (a mention list, the emoji picker, an editor, a menu) used it.
+    this.element.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape') {
+        return;
+      }
+      event.stopPropagation();
+      if (!event.defaultPrevented) {
         event.preventDefault();
-        void this.submit();
+        this.close();
       }
     });
-    this.dialog.addEventListener('close', () => options.closed?.());
+    if (this.resizer !== null) {
+      this.wireResizer(this.resizer);
+    }
     this.paintRoot(options.message.threadRootUuid === undefined ? options.message : null);
-    presentDialog(this.dialog, options.canSend ? this.input : close, options.returnTo);
+    this.mount.classList.add('has-thread-pane');
+    this.mount.append(this.element);
+    (options.canSend ? this.input : close).focus({ preventScroll: true });
     void this.load();
   }
 
@@ -126,9 +265,16 @@ export class ThreadPanel {
       const page = await api.thread(conversationUuid, this.rootUuid, before === undefined ? {} : { before });
       this.paintRoot(page.root);
       this.readUpTo = Math.max(this.readUpTo, page.readUpTo ?? 0);
-      this.merge(page.replies);
+      const height = this.body.scrollHeight;
+      const top = this.body.scrollTop;
+      this.merge(page.replies, before === undefined ? 'latest' : 'keep');
+      if (before !== undefined) {
+        // Older replies go above: what was on screen stays where it was.
+        this.body.scrollTop = top + (this.body.scrollHeight - height);
+      }
       this.older.hidden = !page.hasMore;
       this.markRead();
+      this.showHighlight();
     } catch {
       this.status.textContent = t(i18n, 'error');
     }
@@ -143,7 +289,10 @@ export class ThreadPanel {
     if (reply.threadRootUuid !== this.rootUuid) {
       return;
     }
-    this.merge([reply]);
+    const known = this.replies.find((item) => item.id === reply.id);
+    // A copy from the realtime feed says `mine: false`: the pane keeps what it knew.
+    const merged = known === undefined ? reply : { ...reply, mine: known.mine || reply.mine };
+    this.merge([merged], reply.mine && known === undefined ? 'latest' : 'follow');
     this.markRead();
   }
 
@@ -158,28 +307,148 @@ export class ThreadPanel {
     }
   }
 
-  /** Closes the panel. */
-  close(): void {
-    closeDialog(this.dialog);
+  /**
+   * 2.41: the reply or root with this id, as the pane holds it.
+   *
+   * @param id Message id.
+   * @returns The message, or undefined.
+   */
+  find(id: number): ChatMessage | undefined {
+    return this.root?.id === id ? this.root : this.replies.find((reply) => reply.id === id);
   }
 
-  private merge(incoming: ChatMessage[]): void {
+  /**
+   * 2.41: shows a short notice in the pane's status line (an action run from a line of the pane).
+   *
+   * @param message The notice.
+   */
+  notify(message: string): void {
+    this.status.textContent = message;
+  }
+
+  /**
+   * 2.41: whether an element is inside the pane.
+   *
+   * @param node The element.
+   * @returns True when it is.
+   */
+  contains(node: Node | null): boolean {
+    return node !== null && this.element.contains(node);
+  }
+
+  /** 2.41: puts the caret in the reply box (nothing while the viewer may not write). */
+  focusComposer(): void {
+    if (!this.composerElement.hidden) {
+      this.input.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * 2.41: the reply box, for Reply and Quote run from a line of the pane (null while the viewer may not write).
+   *
+   * @returns The text box, or null.
+   */
+  replyBox(): HTMLTextAreaElement | null {
+    return this.composerElement.hidden ? null : this.input;
+  }
+
+  /**
+   * Closes the pane.
+   *
+   * @param restoreFocus Whether focus goes back to what opened it (false: the caller moves it).
+   */
+  close(restoreFocus = true): void {
+    if (!this.open) {
+      return;
+    }
+    this.open = false;
+    const active = document.activeElement;
+    const focusWasInside = active === null || active === document.body || this.element.contains(active);
+    this.element.remove();
+    this.mount.classList.remove('has-thread-pane');
+    this.options.closed?.();
+    if (restoreFocus && focusWasInside) {
+      const target = typeof this.options.returnTo === 'function' ? this.options.returnTo() : this.options.returnTo;
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  /**
+   * Adds or replaces replies by id and repaints the list (a line being edited keeps its node).
+   *
+   * @param incoming Replies.
+   * @param scroll "latest" lands on the newest, "follow" stays there when it was near it, "keep" leaves the scroll.
+   */
+  private merge(incoming: ChatMessage[], scroll: 'latest' | 'follow' | 'keep'): void {
+    const nearBottom = this.body.scrollHeight - this.body.scrollTop - this.body.clientHeight <= NEAR_BOTTOM_PX;
     const known = new Map(this.replies.map((reply) => [reply.id, reply]));
     for (const reply of incoming) {
       known.set(reply.id, reply);
     }
     this.replies = [...known.values()].sort((a, b) => a.id - b.id);
-    this.log.replaceChildren(...this.replies.map((reply) => this.renderReply(reply)));
-    this.log.lastElementChild?.scrollIntoView?.({ block: 'nearest' });
+    const kept = new Map<number, HTMLElement>();
+    for (const row of this.log.querySelectorAll<HTMLElement>(':scope > [data-part="thread-reply"]')) {
+      const replyId = Number(row.dataset.id);
+      if (this.options.isEditing?.(replyId) === true) {
+        kept.set(replyId, row);
+      }
+    }
+    let previous: ChatMessage | undefined;
+    this.log.replaceChildren(
+      ...this.replies.map((reply) => {
+        const row = kept.get(reply.id) ?? this.renderLine(reply, startsGroup(previous, reply), 'reply');
+        previous = reply;
+        return row;
+      }),
+    );
+    if (scroll === 'latest' || (scroll === 'follow' && nearBottom) || (this.firstPaint && scroll !== 'keep')) {
+      this.firstPaint = false;
+      this.body.scrollTop = this.body.scrollHeight;
+    }
+  }
+
+  /** A deep-linked reply: shown in the middle of the pane and briefly highlighted. */
+  private showHighlight(): void {
+    const uuid = this.highlight;
+    const reply = uuid === null ? undefined : this.replies.find((item) => item.uuid === uuid);
+    const row = reply === undefined ? null : this.log.querySelector<HTMLElement>(`[data-id="${reply.id}"]`);
+    if (row === null) {
+      return;
+    }
+    this.highlight = null;
+    row.scrollIntoView?.({ block: 'center' });
+    const line = row.querySelector<HTMLElement>('.nowo-chat-msg') ?? row;
+    line.classList.add('is-highlighted');
+    window.setTimeout(() => line.classList.remove('is-highlighted'), HIGHLIGHT_MS);
   }
 
   private paintRoot(root: ChatMessage | null): void {
     if (root === null) {
       return;
     }
-    this.rootHolder.replaceChildren(this.renderReply(root, 'div'));
+    this.root = root;
+    if (this.options.isEditing?.(root.id) !== true || this.rootHolder.firstElementChild === null) {
+      this.rootHolder.replaceChildren(this.renderLine(root, true, 'root'));
+    }
     const count = root.thread?.count ?? 0;
-    this.rootHolder.append(h('p', { class: 'nowo-chat-thread-panel__count', 'data-part': 'thread-count', text: t(this.options.i18n, count === 1 ? 'thread_one_reply' : 'thread_replies_count', { count }) }));
+    (this.divider.firstElementChild as HTMLElement).textContent = t(this.options.i18n, count === 1 ? 'thread_one_reply' : 'thread_replies_count', { count });
+  }
+
+  /**
+   * One line: the window's renderer when given (in an `<li>` for a reply), else the built-in compact line.
+   *
+   * @param message Root or reply.
+   * @param groupStart Whether it starts an author group.
+   * @param role Root (above the divider) or reply.
+   * @returns The element.
+   */
+  private renderLine(message: ChatMessage, groupStart: boolean, role: 'root' | 'reply'): HTMLElement {
+    const render = this.options.renderMessage;
+    if (render === undefined) {
+      return this.renderReply(message, role === 'root' ? 'div' : 'li');
+    }
+    const line = render(message, groupStart, role);
+    return role === 'root' ? line : h('li', { class: 'nowo-chat-thread-panel__reply', 'data-id': message.id, 'data-part': 'thread-reply' }, line);
   }
 
   private renderReply(message: ChatMessage, tag: 'li' | 'div' = 'li'): HTMLElement {
@@ -234,6 +503,91 @@ export class ThreadPanel {
     );
   }
 
+  /**
+   * Whether the pane sits next to the channel (full-page chat, wide enough) rather than over it.
+   *
+   * @returns True when docked.
+   */
+  private isDocked(): boolean {
+    const pane = this.element.getBoundingClientRect();
+    const host = this.mount.getBoundingClientRect();
+    return pane.width > 0 && pane.left > host.left + 1;
+  }
+
+  /**
+   * 2.41: the divider — drag it, or focus it and use ← → (Shift: bigger steps), Home and End; the width is kept in
+   * this browser (`nowo-chat-thread-pane-width`).
+   *
+   * @param resizer The divider.
+   */
+  private wireResizer(resizer: HTMLElement): void {
+    const stored = ((): number => {
+      try {
+        return Number(window.localStorage.getItem(PANE_WIDTH_KEY) ?? '');
+      } catch {
+        return 0;
+      }
+    })();
+    if (Number.isFinite(stored) && stored > 0) {
+      this.mount.style.setProperty('--nowo-chat-thread-pane-width', `${Math.round(stored)}px`);
+    }
+    const limits = (): { min: number; max: number } => {
+      const style = window.getComputedStyle(this.mount);
+      const min = parseFloat(style.getPropertyValue('--nowo-chat-thread-pane-min-width')) || PANE_MIN;
+      const channel = parseFloat(style.getPropertyValue('--nowo-chat-thread-pane-channel-min-width')) || CHANNEL_MIN;
+      return { min, max: Math.max(min, this.mount.getBoundingClientRect().width - channel) };
+    };
+    const current = (): number => this.element.getBoundingClientRect().width;
+    const paint = (): void => {
+      const { min, max } = limits();
+      resizer.setAttribute('aria-valuemin', String(Math.round(min)));
+      resizer.setAttribute('aria-valuemax', String(Math.round(max)));
+      resizer.setAttribute('aria-valuenow', String(Math.round(Math.min(max, Math.max(min, current())))));
+    };
+    const apply = (width: number): void => {
+      const { min, max } = limits();
+      const clamped = Math.round(Math.min(max, Math.max(min, width)));
+      this.mount.style.setProperty('--nowo-chat-thread-pane-width', `${clamped}px`);
+      try {
+        window.localStorage.setItem(PANE_WIDTH_KEY, String(clamped));
+      } catch {
+        // No storage: this page only.
+      }
+      paint();
+    };
+    resizer.addEventListener('focus', paint);
+    resizer.addEventListener('keydown', (event) => {
+      const step = event.shiftKey ? BIG_STEP : STEP;
+      // The pane is on the right: ← widens it, → narrows it.
+      const next = event.key === 'ArrowLeft' ? current() + step : event.key === 'ArrowRight' ? current() - step : event.key === 'Home' ? limits().min : event.key === 'End' ? limits().max : null;
+      if (next === null) {
+        return;
+      }
+      event.preventDefault();
+      apply(next);
+    });
+    resizer.addEventListener('pointerdown', (event) => {
+      if (event.button !== 0) {
+        return;
+      }
+      event.preventDefault();
+      const startX = event.clientX;
+      const startWidth = current();
+      resizer.setPointerCapture?.(event.pointerId);
+      resizer.classList.add('is-dragging');
+      const move = (moved: PointerEvent): void => apply(startWidth + (startX - moved.clientX));
+      const up = (): void => {
+        resizer.classList.remove('is-dragging');
+        resizer.removeEventListener('pointermove', move);
+        resizer.removeEventListener('pointerup', up);
+        resizer.removeEventListener('pointercancel', up);
+      };
+      resizer.addEventListener('pointermove', move);
+      resizer.addEventListener('pointerup', up);
+      resizer.addEventListener('pointercancel', up);
+    });
+  }
+
   private markRead(): void {
     const newest = this.replies.at(-1)?.id ?? 0;
     if (newest > this.readUpTo) {
@@ -244,13 +598,18 @@ export class ThreadPanel {
 
   private async submit(force = false): Promise<void> {
     const { api, conversationUuid, i18n } = this.options;
-    const body = this.input.value.trim();
+    const composer = this.options.composer;
+    const body = (composer?.encode() ?? this.input.value).trim();
     if (body === '' || this.send.disabled) {
       return;
     }
     // 2.6 (audit ZCI-L4): the host may warn first; sendAnyway() sends the text as it is now.
     const clear = (): void => {
-      this.input.value = '';
+      if (composer !== undefined) {
+        composer.clear();
+      } else {
+        this.input.value = '';
+      }
     };
     if (!force && this.options.beforeSend?.(body, () => void this.submit(true), clear, this.input.closest('form') ?? this.input) === true) {
       return;
@@ -265,7 +624,7 @@ export class ThreadPanel {
     try {
       const { message, root } = await api.threadReply(conversationUuid, this.rootUuid, body, this.key);
       this.key = null;
-      this.input.value = '';
+      clear();
       this.receive({ ...message, mine: true });
       this.paintRoot(root);
       this.options.rootChanged?.(root);
@@ -273,6 +632,7 @@ export class ThreadPanel {
       this.status.textContent = t(i18n, error instanceof ChatApiError && ['too_long', 'rate_limited', 'read_only'].includes(error.code) ? error.code : 'error');
     } finally {
       this.send.disabled = false;
+      composer?.changed();
       this.input.focus({ preventScroll: true });
     }
   }

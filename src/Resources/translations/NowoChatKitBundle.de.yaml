@@ -263,6 +263,13 @@ chat:
   thread_replies_count: '%count% Antworten'
   thread_last_reply: 'letzte Antwort %time%'
   thread_new_replies: 'neue Antworten'
+  # 2.41 (spec 026): the thread pane.
+  thread_in: 'Thread in %name%'
+  thread_close: 'Thread schließen'
+  thread_back: 'Zurück zu %name%'
+  thread_resize: 'Breite des Thread-Bereichs ändern'
+  thread_show_in: 'In %name% anzeigen'
+  thread_reply_placeholder: 'Antworten…'
   info_edits: 'Änderungen'
   info_show_history: 'Frühere Texte anzeigen'
   info_replaced_at: 'Ersetzt %time%'

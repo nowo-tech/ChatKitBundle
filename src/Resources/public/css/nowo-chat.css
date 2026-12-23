@@ -50,6 +50,16 @@
   --nowo-chat-code-border: #dddddd;
   --nowo-chat-code-text: #1d1c1d;
   --nowo-chat-code-inline-text: #c41a4f;
+  /* 2.41 (spec 026): the thread pane — its width next to the channel in the full-page chat (the divider resizes it and
+     the chosen width is kept in this browser), its narrowest width, the narrowest channel left next to it, and the
+     divider (its colour, the colour while it is hovered, focused or dragged, and its hit area). Narrower than the pane
+     plus that channel width (the floating dock, phones), the pane slides over the conversation instead. */
+  --nowo-chat-thread-pane-width: min(440px, 40vw);
+  --nowo-chat-thread-pane-min-width: 300px;
+  --nowo-chat-thread-pane-channel-min-width: 280px;
+  --nowo-chat-thread-pane-divider: var(--nowo-chat-border);
+  --nowo-chat-thread-pane-divider-active: var(--nowo-chat-accent);
+  --nowo-chat-thread-pane-divider-hit: 8px;
 }
 
 /* 2.39.1: more contrast asked (prefers-contrast: more), light scheme. The dark blocks below override it in dark. */
@@ -5208,6 +5218,7 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
 .nowo-chat-msg__thread:focus-visible,
 .nowo-chat-forward button:focus-visible,
 .nowo-chat-thread-panel button:focus-visible,
+.nowo-chat-thread-panel__resizer:focus-visible,
 .nowo-chat-info__history:focus-visible {
   outline: 2px solid var(--nowo-chat-accent);
   outline-offset: 2px;
@@ -5223,28 +5234,9 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   font-weight: 400;
 }
 
-/* 1.36: the forward dialog and the thread panel (modal dialogs; full-height sheets on phones). */
-.nowo-chat-thread-panel {
-  box-sizing: border-box;
-  width: min(460px, calc(100vw - 32px));
-  max-height: min(85vh, 640px);
-  /* 1.36.1: centred below 64rem whatever the host's reset (the wide-screen side panel sets its own margin). */
-  margin: auto;
-  padding: 16px;
-  border: 1px solid var(--nowo-chat-border);
-  border-radius: var(--nowo-chat-radius-window);
-  background: var(--nowo-chat-surface);
-  color: var(--nowo-chat-text);
-  box-shadow: var(--nowo-chat-shadow);
-}
-.nowo-chat-forward::backdrop,
-.nowo-chat-thread-panel::backdrop {
+/* 1.36: the forward dialog (a modal dialog; a full-height sheet on phones). */
+.nowo-chat-forward::backdrop {
   background: color-mix(in srgb, var(--nowo-chat-text) 35%, transparent);
-}
-.nowo-chat-thread-panel[open] {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 /* 1.36.1: the forward dialog is a `nowo-chat-dialog nowo-chat-dialog--md` (width and height tokens, header, body, footer). */
 .nowo-chat-forward {
@@ -5257,8 +5249,7 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   color: var(--nowo-chat-text);
   box-shadow: var(--nowo-chat-shadow);
 }
-.nowo-chat-forward__title,
-.nowo-chat-thread-panel__title {
+.nowo-chat-forward__title {
   margin: 0;
   font-size: 1rem;
 }
@@ -5283,9 +5274,7 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   box-sizing: border-box;
 }
 .nowo-chat-forward__hint,
-.nowo-chat-forward__status,
-.nowo-chat-thread-panel__status,
-.nowo-chat-thread-panel__count {
+.nowo-chat-forward__status {
   margin: 0;
   color: var(--nowo-chat-muted);
   font-size: 0.8125rem;
@@ -5321,7 +5310,7 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   font-size: 0.75rem;
 }
 .nowo-chat-forward__actions,
-.nowo-chat-thread-panel__composer {
+.nowo-chat-thread-panel__composer--plain {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
@@ -5348,29 +5337,208 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   opacity: 0.5;
   cursor: default;
 }
+@media (max-width: 40rem) {
+  .nowo-chat-forward {
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    max-height: none;
+    margin: 0;
+    border-radius: 0;
+  }
+  .nowo-chat-forward .nowo-chat-dialog__footer {
+    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .nowo-chat-forward[open] {
+    animation: nowo-chat-sheet-in 160ms ease-out;
+  }
+}
+@keyframes nowo-chat-sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+/* 2.41 (spec 026): the thread pane — a NON-modal <aside> inside the conversation window. By default (the floating dock,
+   and any conversation column narrower than 580px) it slides over the conversation with a back button; in the full-page chat, wide
+   enough, it docks at the window's right edge: the conversation narrows next to it and both stay usable. The root and
+   the replies are the channel's own message lines; the composer is the channel's composer. */
+.nowo-chat-window.has-thread-pane {
+  position: relative;
+}
+.nowo-chat-window.is-minimised > .nowo-chat-thread-panel {
+  display: none;
+}
+.nowo-chat-thread-panel {
+  position: absolute;
+  z-index: 5;
+  inset: 0;
+  box-sizing: border-box;
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-text);
+  font-size: var(--nowo-chat-font-size);
+}
+/* A host that builds the pane without a window: a floating pane at the right edge of the page. */
+.nowo-chat-thread-panel.nowo-chat-thread-panel--floating {
+  position: fixed;
+  z-index: 1000;
+  inset: 0 0 0 auto;
+  width: min(440px, 100vw);
+  border-left: 1px solid var(--nowo-chat-thread-pane-divider);
+  box-shadow: var(--nowo-chat-shadow);
+}
 .nowo-chat-thread-panel__header {
   display: flex;
+  flex: none;
   align-items: center;
-  justify-content: space-between;
+  gap: 4px;
+  /* The window header's height, so both bottom lines meet when the pane is docked. */
+  min-height: 52px;
+  padding: 0 6px 0 12px;
+  border-bottom: 1px solid color-mix(in srgb, var(--nowo-chat-border) 70%, transparent);
 }
+.nowo-chat-thread-panel__heading {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}
+.nowo-chat-thread-panel__title {
+  flex: none;
+  margin: 0;
+  font-family: var(--nowo-chat-font-display, inherit);
+  font-size: 1rem;
+  font-weight: 700;
+}
+.nowo-chat-thread-panel__channel {
+  overflow: hidden;
+  min-width: 0;
+  max-width: 100%;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--nowo-chat-radius-control);
+  background: none;
+  color: var(--nowo-chat-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+button.nowo-chat-thread-panel__channel {
+  cursor: pointer;
+}
+button.nowo-chat-thread-panel__channel:hover {
+  color: var(--nowo-chat-text);
+  text-decoration: underline;
+}
+/* The back arrow over the conversation; the close button next to it (both at least 32px, WCAG 2.5.8 asks 24px). */
+.nowo-chat-thread-panel__back,
+.nowo-chat-thread-panel__close {
+  min-width: 32px;
+  min-height: 32px;
+}
+.nowo-chat-thread-panel__close {
+  display: none;
+}
+.nowo-chat-thread-panel--floating .nowo-chat-thread-panel__back {
+  display: none;
+}
+.nowo-chat-thread-panel--floating .nowo-chat-thread-panel__close {
+  display: grid;
+}
+/* Replies at the top, the composer pinned at the bottom. */
 .nowo-chat-thread-panel__body {
   display: flex;
   flex: 1;
   flex-direction: column;
-  gap: 8px;
   min-height: 0;
+  padding: 12px 12px 8px;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
-.nowo-chat-thread-panel__root {
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--nowo-chat-border);
+.nowo-chat-thread-panel__root > .nowo-chat-msg {
+  margin-top: 0;
+}
+/* The root reads in full: a larger avatar, the name, every own line on the left like the others. */
+.nowo-chat-msg.nowo-chat-msg--thread-root {
+  justify-content: flex-start;
+}
+.nowo-chat-msg--thread-root .nowo-chat-msg__content {
+  align-items: flex-start;
+  max-width: calc(100% - 48px);
+}
+.nowo-chat-msg--thread-root .nowo-chat-msg__author {
+  margin-left: 0;
+  color: var(--nowo-chat-text);
+  font-size: 0.875rem;
+  font-weight: 700;
+}
+/* "N replies": a line across the pane under the root. */
+.nowo-chat-thread-panel__divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 0 4px;
+  color: var(--nowo-chat-muted);
+  font-size: 0.8125rem;
+}
+.nowo-chat-thread-panel__divider::after {
+  flex: 1;
+  height: 1px;
+  background: var(--nowo-chat-thread-pane-divider);
+  content: "";
+}
+.nowo-chat-thread-panel__older {
+  align-self: center;
+  min-height: 32px;
+  margin: 4px 0;
+  padding: 4px 12px;
+  border: 1px solid var(--nowo-chat-border);
+  border-radius: var(--nowo-chat-radius-pill);
+  background: var(--nowo-chat-surface);
+  color: var(--nowo-chat-text);
+  font: inherit;
+  font-size: 0.8125rem;
+  cursor: pointer;
+}
+.nowo-chat-thread-panel__older[hidden] {
+  display: none;
 }
 .nowo-chat-thread-panel__replies {
-  display: grid;
-  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
+}
+.nowo-chat-thread-panel__status {
+  flex: none;
+  margin: 0;
+  padding: 0 12px;
+  color: var(--nowo-chat-muted);
+  font-size: 0.8125rem;
+}
+.nowo-chat-thread-panel__status:empty {
+  display: none;
+}
+.nowo-chat-thread-panel__composer {
+  flex: none;
+}
+.nowo-chat-thread-panel__composer[hidden] {
+  display: none;
+}
+.nowo-chat-thread-panel__composer--plain {
+  align-items: flex-end;
+  padding: 8px 12px 12px;
+}
+.nowo-chat-thread-panel__composer--plain .nowo-chat-thread-panel__input {
+  flex: 1;
+  resize: vertical;
 }
 .nowo-chat-thread-panel__author {
   margin: 0 0 2px;
@@ -5381,48 +5549,95 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   color: var(--nowo-chat-text);
   font-weight: 600;
 }
-.nowo-chat-thread-panel__composer {
-  align-items: flex-end;
+/* The divider: hidden while the pane is over the conversation. */
+.nowo-chat-thread-panel__resizer {
+  display: none;
 }
-.nowo-chat-thread-panel__input {
-  flex: 1;
-  resize: vertical;
-}
-@media (min-width: 64rem) {
-  .nowo-chat-thread-panel {
-    height: 100vh;
-    max-height: none;
-    margin: 0 0 0 auto;
-    border-radius: var(--nowo-chat-radius-window) 0 0 var(--nowo-chat-radius-window);
-  }
-}
+/* Phones: the safe area under the composer. */
 @media (max-width: 40rem) {
-  .nowo-chat-forward,
   .nowo-chat-thread-panel {
-    width: 100%;
-    max-width: none;
-    height: 100%;
-    max-height: none;
-    margin: 0;
-    border-radius: 0;
-  }
-  .nowo-chat-thread-panel {
-    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
-  }
-  .nowo-chat-forward .nowo-chat-dialog__footer {
-    padding-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
   }
 }
+/* Sliding over the conversation: in from the right, without movement when less motion is asked for. */
 @media (prefers-reduced-motion: no-preference) {
-  .nowo-chat-forward[open],
-  .nowo-chat-thread-panel[open] {
-    animation: nowo-chat-sheet-in 160ms ease-out;
+  html:not([data-motion='reduce']) .nowo-chat-thread-panel {
+    animation: nowo-chat-pane-in 160ms ease-out;
   }
 }
-@keyframes nowo-chat-sheet-in {
+html[data-motion='full'] .nowo-chat-thread-panel {
+  animation: nowo-chat-pane-in 160ms ease-out;
+}
+@keyframes nowo-chat-pane-in {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    translate: 24px 0;
+  }
+}
+/* Full-page chat: the conversation column is the container the pane measures. */
+.nowo-chat-pagemode__thread {
+  container: nowo-chat-conversation / inline-size;
+}
+.nowo-chat-window--page {
+  --nowo-chat-thread-pane-size: clamp(var(--nowo-chat-thread-pane-min-width), var(--nowo-chat-thread-pane-width), 100cqw - var(--nowo-chat-thread-pane-channel-min-width));
+}
+@container nowo-chat-conversation (min-width: 580px) {
+  .nowo-chat-window--page.has-thread-pane {
+    padding-right: var(--nowo-chat-thread-pane-size);
+  }
+  .nowo-chat-window--page > .nowo-chat-thread-panel {
+    left: auto;
+    width: var(--nowo-chat-thread-pane-size);
+    border-left: 1px solid var(--nowo-chat-thread-pane-divider);
+    animation: none;
+  }
+  .nowo-chat-window--page > .nowo-chat-thread-panel .nowo-chat-thread-panel__back {
+    display: none;
+  }
+  .nowo-chat-window--page > .nowo-chat-thread-panel .nowo-chat-thread-panel__close {
+    display: grid;
+  }
+  /* The divider: a wider hit area over the pane's left border (drag it, or focus it and use the arrow keys). */
+  .nowo-chat-window--page > .nowo-chat-thread-panel .nowo-chat-thread-panel__resizer {
+    position: absolute;
+    z-index: 1;
+    top: 0;
+    bottom: 0;
+    left: calc(var(--nowo-chat-thread-pane-divider-hit) / -2 - 0.5px);
+    display: block;
+    width: var(--nowo-chat-thread-pane-divider-hit);
+    cursor: col-resize;
+    touch-action: none;
+  }
+  .nowo-chat-thread-panel__resizer::after {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 50%;
+    width: 2px;
+    translate: -50% 0;
+    background: transparent;
+    content: "";
+  }
+  .nowo-chat-thread-panel__resizer:hover::after,
+  .nowo-chat-thread-panel__resizer:focus-visible::after,
+  .nowo-chat-thread-panel__resizer.is-dragging::after {
+    background: var(--nowo-chat-thread-pane-divider-active);
+  }
+  .nowo-chat-thread-panel__resizer:focus-visible {
+    outline-offset: -2px;
+  }
+}
+/* Forced colours (Windows contrast themes): the divider and the "N replies" line stay visible. */
+@media (forced-colors: active) {
+  .nowo-chat-thread-panel {
+    border-left-color: CanvasText;
+  }
+  .nowo-chat-thread-panel__divider::after,
+  .nowo-chat-thread-panel__resizer:hover::after,
+  .nowo-chat-thread-panel__resizer:focus-visible::after,
+  .nowo-chat-thread-panel__resizer.is-dragging::after {
+    background: CanvasText;
   }
 }
 
