@@ -453,9 +453,9 @@ final class ChatChannelTrashTest extends ChannelTestCase
         self::assertTrue($views->channel($ops, $ana)['permissions']['delete']);
 
         // Without a delete policy only the configured names mark a channel.
-        $plain = new ReflectionClass($owned)->newInstanceWithoutConstructor();
+        $plain = (new ReflectionClass($owned))->newInstanceWithoutConstructor();
         foreach (['undeletableNames' => ['general'], 'policy' => null] as $name => $value) {
-            new ReflectionProperty(ChatOwnedChannels::class, $name)->setValue($plain, $value);
+            (new ReflectionProperty(ChatOwnedChannels::class, $name))->setValue($plain, $value);
         }
         self::assertFalse($plain->isUndeletable($ops));
         $general = $this->createChannel($ana, 'Genera1');
