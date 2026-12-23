@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.39.1 (unreleased)](#to-2391-unreleased)
 - [To 2.39.0 (unreleased)](#to-2390-unreleased)
 - [To 2.38.1](#to-2381)
 - [To 2.38.0](#to-2380)
@@ -154,6 +155,32 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.39.1 (unreleased)
+
+From **2.39.0**. A patch release; no schema, configuration or template change. Only `css/nowo-chat.css` changes:
+
+- **Code in your own messages is no longer tinted.** Inline code and code blocks sit on a neutral panel with a 1px edge
+  in every bubble (the old `rgba(255, 255, 255, .16)` overlay on the accent bubble is gone), with their own text
+  colours; code blocks use `0.875em`, line-height `1.5` and scroll sideways. A host rule that targeted
+  `.nowo-chat-msg--mine .nowo-chat-bubble code` / `pre` can go: set the new `--nowo-chat-code-*` tokens instead.
+- **Mention chips are opaque and look the same in every bubble.** `--nowo-chat-mention-bg` and
+  `--nowo-chat-mention-me-bg` now mix with `--nowo-chat-surface` instead of `transparent`. They, `--nowo-chat-mention`
+  and `--nowo-chat-mentioned-*` are no longer declared on `:root`: each use falls back to the mix of the accent / warn /
+  surface in effect on the element, so a host that maps the base tokens on a subtree gets matching chips (a host that
+  set them keeps its values, wherever it set them). In your own messages the chip
+  uses `--nowo-chat-mention-mine-bg` / `-mine-text`, which default to the normal chip (2.33–2.39 drew an on-accent
+  tint). The chip naming the viewer uses `--nowo-chat-mention-me-text` (the text colour) on its warn tint everywhere.
+- **Plain links** in other people's messages use `--nowo-chat-link-text` / `--nowo-chat-link-bg` (accent text on a faint
+  accent tint); in your own messages `--nowo-chat-link-mine-text` (the on-accent colour, as before). References and
+  link cards are unchanged.
+- New tokens, with light, dark and `prefers-contrast: more` defaults: `--nowo-chat-code-bg`, `--nowo-chat-code-border`,
+  `--nowo-chat-code-text`, `--nowo-chat-code-inline-text`, `--nowo-chat-code-font-size`, `--nowo-chat-code-line-height`,
+  `--nowo-chat-mention-text`, `--nowo-chat-mention-mine-bg`, `--nowo-chat-mention-mine-text`,
+  `--nowo-chat-mention-me-text`, `--nowo-chat-link-text`, `--nowo-chat-link-bg`, `--nowo-chat-link-mine-text`, and the
+  tint strengths `--nowo-chat-mention-tint`, `--nowo-chat-mention-me-tint`, `--nowo-chat-link-tint`. Table
+  and values: USAGE, "Code, mentions and links in messages". A host that overrode `--nowo-chat-mention` keeps its chip
+  text colour.
 
 ## To 2.39.0 (unreleased)
 
