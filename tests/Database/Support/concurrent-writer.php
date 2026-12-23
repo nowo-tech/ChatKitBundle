@@ -110,7 +110,7 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst', 'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab', 'capiagassign', 'capiagassignab', 'capiagclose', 'capiagreopen', 'capiagstatus', 'capiagtopic', 'dockresolve'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capisaveflip', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst', 'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab', 'capiagassign', 'capiagassignab', 'capiagclose', 'capiagreopen', 'capiagstatus', 'capiagtopic', 'dockresolve'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
@@ -225,6 +225,8 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         // 2.32
         'capipin'  => 'capipin',
         'capisave' => 'capisave',
+        // 2.38.1 (audit ZPD-I4): both workers save and unsave in turn, so every save meets the rows the unsaves left.
+        'capisaveflip' => 'capisaveflip',
         // 2.33
         'capifwd'    => 'capifwd',
         'capifwddel' => 'capifwddel',
@@ -289,8 +291,9 @@ for ($i = 0; $i < (int) $calls; ++$i) {
                 $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/thread/read', 'luis', json_encode(['messageId' => (int) $reply->getId()], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
             })(),
             // 2.32: both workers pin the same message under their own keys (one line per message), and save the same one.
-            'capipin'  => $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . ($em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i]) ?? throw new RuntimeException('more ' . $i))->getUuid() . '/pin', 'ana', null, $tag . '-' . $i),
-            'capisave' => $api($i % 3 === 2 ? 'DELETE' : 'PUT', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/save', 'luis', null, $tag . '-' . $i),
+            'capipin'      => $api('POST', '/conversations/' . $dm->getUuid() . '/messages/' . ($em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm, 'body' => 'more ' . $i]) ?? throw new RuntimeException('more ' . $i))->getUuid() . '/pin', 'ana', null, $tag . '-' . $i),
+            'capisave'     => $api($i % 3 === 2 ? 'DELETE' : 'PUT', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/save', 'luis', null, $tag . '-' . $i),
+            'capisaveflip' => $api($i % 2 === 1 ? 'DELETE' : 'PUT', '/conversations/' . $dm->getUuid() . '/messages/' . $first()->getUuid() . '/save', 'luis', null, $tag . '-' . $i),
             // 2.33: Ana forwards each `more <n>` message into the conversation through the client API while the other
             // worker deletes it: a forward after the delete answers 404, never a copy of a tombstone.
             'capifwd' => (static function () use ($api, $em, $dm, $tag, $i): void {
@@ -474,7 +477,9 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         // 1.36: `not_threadable`: a reply to a root deleted meanwhile is refused, as it should.
         in_array($refused->getMessage(), ['too_many_saved', 'not_threadable'], true) ? ++$ok : $failures[$op . ': ' . $refused->getMessage()] = ($failures[$op . ': ' . $refused->getMessage()] ?? 0) + 1;
     } catch (Throwable $failure) {
-        $failures[$op . ': ' . $failure::class] = ($failures[$op . ': ' . $failure::class] ?? 0) + 1;
+        // 2.38.1: an API answer keeps its status (`HTTP 409`: a lock conflict reported, `HTTP 500`: a failure), not only the class.
+        $label            = $op . ': ' . $failure::class . (str_starts_with($failure->getMessage(), 'HTTP ') ? ' ' . substr($failure->getMessage(), 0, 8) : '');
+        $failures[$label] = ($failures[$label] ?? 0) + 1;
     }
     // What the next request of this worker finds.
     if ($em()->getConnection()->getTransactionNestingLevel() > 0) {

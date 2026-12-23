@@ -5,6 +5,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 ## Table of contents
 
 - [To 2.39.0 (unreleased)](#to-2390-unreleased)
+- [To 2.38.1](#to-2381)
 - [To 2.38.0](#to-2380)
 - [To 2.37.0 (unreleased)](#to-2370-unreleased)
 - [To 2.36.0 (unreleased)](#to-2360-unreleased)
@@ -204,6 +205,14 @@ What changes for clients and templates:
 - *Channel settings* asks "Archive for everyone" and "Leave channel" in a modal `<dialog>` (`data-part="confirm-dialog"`,
   `confirm-accept`, `dialog-cancel`); end-to-end tests that accepted `window.confirm()` must click `confirm-accept`.
   New translation key `chat.channel_error_name_taken_archived` (seven languages shipped).
+
+## To 2.38.1
+
+From **2.38.0**:
+
+```bash
+composer update nowo-tech/chat-kit-bundle
+```
 
 ## To 2.38.0
 

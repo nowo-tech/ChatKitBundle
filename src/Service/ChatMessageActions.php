@@ -153,17 +153,29 @@ final readonly class ChatMessageActions
             return false;
         }
         $now     = $this->clock->now();
-        $changed = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($user, $message, $saved, $now, $existing, $before, $after): bool {
+        $changed = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($user, $message, $saved, $now, $before, $after): bool {
             if ($before instanceof Closure && $before() !== true) {
                 throw new ChatIdempotencyConflict();
             }
+            // 2.38.1: the conversation's row first (one lock order, as every unit that writes its rows): two saves of one
+            // message queue here. Without it, on MySQL / MariaDB both duplicate checks of the unique (user, message) key
+            // took shared locks on the rows earlier unsaves left (not purged yet) and both inserts then waited for the
+            // other's: a deadlock, answered 409 instead of saved.
+            $this->conversations->lockActivity($message->getConversation());
+            // 2.38.1 (audit ZPD-I1): the saved row is read again under the lock (every save and unsave of the conversation
+            // holds it), so a save or unsave another device committed while this one waited is seen: the person ends with
+            // what this request asked for.
+            $current = $this->saved->findOneFor($message, $user);
             if ($saved) {
-                // A save of the same message by another request at the same moment is kept (savepoint insert on the
-                // unique (user, message) key: never two rows).
-                $changed = !$existing instanceof ChatSavedMessage && $this->saved->claim(ChatKitWrites::attach($this->entityManager, $message), $user, $now);
+                if (!$current instanceof ChatSavedMessage) {
+                    // A look-alike row the read under the lock found refuses the insert (REQ-SEC-006).
+                    $this->saved->assertInsertable($user);
+                }
+                // The savepoint insert on the unique (user, message) key stays: never two rows.
+                $changed = !$current instanceof ChatSavedMessage && $this->saved->claim(ChatKitWrites::attach($this->entityManager, $message), $user, $now);
             } else {
                 // An unsave racing another one deletes nothing the second time.
-                $changed = $existing instanceof ChatSavedMessage && $this->saved->delete($existing);
+                $changed = $current instanceof ChatSavedMessage && $this->saved->delete($current);
             }
             if ($after instanceof Closure) {
                 $after([$message]);
