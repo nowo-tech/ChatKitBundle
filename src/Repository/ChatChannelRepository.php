@@ -4,7 +4,9 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Repository;
 
+use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
@@ -20,6 +22,7 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
 use function array_chunk;
 use function array_filter;
+use function array_map;
 use function array_unique;
 use function array_values;
 use function implode;
@@ -175,8 +178,9 @@ class ChatChannelRepository extends ServiceEntityRepository
         $qb = $this->createQueryBuilder('ch')
             ->innerJoin('ch.conversation', 'c')->addSelect('c')
             ->where('ch.scopeKey IN (:scopes)')
-            // 2.25 (spec 011): a channel an import is writing is nobody's yet.
+            // 2.25 (spec 011): a channel an import is writing is nobody's yet. 2.40 (spec 025): nor one in the trash.
             ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')
+            ->andWhere('ch.deletedAt IS NULL')
             ->setParameter('importing', ChatChannel::IMPORTING)
             ->setParameter('scopes', $scopes)
             ->orderBy('ch.id', 'ASC');
@@ -200,11 +204,11 @@ class ChatChannelRepository extends ServiceEntityRepository
         /** @var list<ChatChannel> $channels */
         $channels = $qb->getQuery()->getResult();
 
-        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isImporting()));
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isHidden()));
     }
 
     /**
-     * Every channel of a scope (archived ones included), by name skeleton.
+     * Every channel of a scope (archived ones included; 2.40: not the ones in the trash), by name skeleton.
      *
      * @param string $scopeKey The scope
      * @param int $limit At most this many
@@ -214,9 +218,9 @@ class ChatChannelRepository extends ServiceEntityRepository
     public function findInScope(string $scopeKey, int $limit): array
     {
         /** @var list<ChatChannel> $channels */
-        $channels = $this->scoped($scopeKey)->setMaxResults($limit)->getQuery()->getResult();
+        $channels = $this->scoped($scopeKey)->andWhere('ch.deletedAt IS NULL')->setMaxResults($limit)->getQuery()->getResult();
 
-        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey && !$channel->isImporting()));
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey && !$channel->isHidden()));
     }
 
     /**
@@ -239,6 +243,7 @@ class ChatChannelRepository extends ServiceEntityRepository
             ->where('ch.scopeKey IN (:scopes)')
             ->andWhere('ch.visibility = :public')
             ->andWhere('ch.archivedAt IS NULL')
+            ->andWhere('ch.deletedAt IS NULL')
             ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')
             ->setParameter('importing', ChatChannel::IMPORTING)
             ->setParameter('scopes', $scopes)
@@ -254,7 +259,105 @@ class ChatChannelRepository extends ServiceEntityRepository
         /** @var list<ChatChannel> $channels */
         $channels = $qb->getQuery()->getResult();
 
-        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isPrivate() && !$channel->isArchived() && !$channel->isImporting()));
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && !$channel->isPrivate() && !$channel->isArchived() && !$channel->isHidden()));
+    }
+
+    /**
+     * 2.40 (spec 025): the channels of these scopes in the trash, newest deletion first (the *Deleted channels* list;
+     * the caller keeps the ones the person may restore).
+     *
+     * @param list<string> $scopes The scopes
+     * @param int $limit At most this many
+     *
+     * @return list<ChatChannel>
+     */
+    public function findTrashed(array $scopes, int $limit): array
+    {
+        if ($scopes === []) {
+            return [];
+        }
+        /** @var list<ChatChannel> $channels */
+        $channels = $this->createQueryBuilder('ch')
+            ->innerJoin('ch.conversation', 'c')->addSelect('c')
+            ->where('ch.scopeKey IN (:scopes)')
+            ->andWhere('ch.deletedAt IS NOT NULL')
+            ->setParameter('scopes', $scopes)
+            ->orderBy('ch.deletedAt', 'DESC')
+            ->addOrderBy('ch.id', 'DESC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => in_array($channel->getScopeKey(), $scopes, true) && $channel->isDeleted()));
+    }
+
+    /**
+     * 2.40 (spec 025): the ids of channels in the trash since before the cutoff (the purge), oldest first.
+     *
+     * @param DateTimeImmutable $cutoff Deleted before this
+     * @param int $limit At most this many
+     *
+     * @return list<int>
+     */
+    public function idsTrashedBefore(DateTimeImmutable $cutoff, int $limit): array
+    {
+        return array_values(array_map(intval(...), $this->createQueryBuilder('ch')
+            ->select('ch.id')
+            ->where('ch.deletedAt IS NOT NULL')
+            ->andWhere('ch.deletedAt <= :cutoff')
+            ->setParameter('cutoff', $cutoff)
+            ->orderBy('ch.deletedAt', 'ASC')
+            ->addOrderBy('ch.id', 'ASC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getSingleColumnResult()));
+    }
+
+    /**
+     * 2.40 (spec 025): for a writer into channel conversations (a message, a buzz): a shared lock on each of their
+     * ChatKit-owned channel rows (by id, ascending), and the conversations whose channel the lock reads as deleted (the
+     * latest committed state, never an older snapshot). Taken before the conversation's lock, as every channel writer
+     * does (channel row first, then the conversation; ChatChannelRepository::lockSharedArchived() for a forward), so it
+     * never forms a cycle with a delete, the settings or the import: a delete that commits first is seen, one that comes
+     * later waits for the message and counts it. A shared lock on existing rows by primary key: no gap, and writers of
+     * the same channel share it. Conversations without a channel row (direct, support, host channels) take nothing.
+     *
+     * @param list<int> $conversationIds Channel conversations
+     *
+     * @return list<int> The conversations whose channel is in the trash
+     */
+    public function lockSharedTrashed(array $conversationIds): array
+    {
+        if ($conversationIds === []) {
+            return [];
+        }
+        $metadata   = $this->getClassMetadata();
+        $connection = $this->getEntityManager()->getConnection();
+        $idColumn   = $metadata->getSingleIdentifierColumnName();
+        $joinColumn = $metadata->getSingleAssociationJoinColumnName('conversation');
+        // Which channel row belongs to which conversation never changes: a plain read is enough to find the rows.
+        /** @var list<array{id: int|string, conversation_id: int|string}> $rows */
+        $rows = $connection->createQueryBuilder()
+            ->select($idColumn . ' AS id', $joinColumn . ' AS conversation_id')
+            ->from($metadata->getTableName())
+            ->where($joinColumn . ' IN (:c)')
+            ->setParameter('c', array_values(array_unique($conversationIds)), ArrayParameterType::INTEGER)
+            ->orderBy($idColumn, 'ASC')
+            ->executeQuery()
+            ->fetchAllAssociative();
+        $trashed = [];
+        foreach ($rows as $row) {
+            $deleted = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
+                ->select('CASE WHEN ' . $metadata->getColumnName('deletedAt') . ' IS NULL THEN 0 ELSE 1 END')
+                ->from($metadata->getTableName())
+                ->where($idColumn . ' = :id')
+                ->setParameter('id', (int) $row['id'], ParameterType::INTEGER), true);
+            if ((int) $deleted !== 0) {
+                $trashed[] = (int) $row['conversation_id'];
+            }
+        }
+
+        return $trashed;
     }
 
     /**
@@ -327,14 +430,14 @@ class ChatChannelRepository extends ServiceEntityRepository
      *
      * @param ChatChannel $channel The channel
      *
-     * @return bool True when the row is gone or archived
+     * @return bool True when the row is gone, archived or (2.40) in the trash
      */
     public function lockSharedArchived(ChatChannel $channel): bool
     {
         $metadata   = $this->getClassMetadata();
         $connection = $this->getEntityManager()->getConnection();
         $archived   = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
-            ->select('CASE WHEN ' . $metadata->getColumnName('archivedAt') . ' IS NULL THEN 0 ELSE 1 END')
+            ->select('CASE WHEN ' . $metadata->getColumnName('archivedAt') . ' IS NULL AND ' . $metadata->getColumnName('deletedAt') . ' IS NULL THEN 0 ELSE 1 END')
             ->from($metadata->getTableName())
             ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
             ->setParameter('id', (int) $channel->getId(), ParameterType::INTEGER), true);

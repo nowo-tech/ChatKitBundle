@@ -448,7 +448,9 @@ export type RealtimeEvent =
   | { type: 'saved'; conversationUuid: string; messageUuid: string; saved: boolean }
   | { type: 'thread'; conversationUuid: string; rootUuid: string; replyCount: number; lastReplyAt: string | null }
   /** 2.7 (spec 259): one of the viewer's own attachments changed state (ids and the state only). */
-  | { type: 'attachment'; conversationUuid: string; attachmentUuid: string; state: AttachmentState };
+  | { type: 'attachment'; conversationUuid: string; attachmentUuid: string; state: AttachmentState }
+  /** 2.40 (spec 025): a channel the person could see was deleted: its window closes and its row leaves the list. */
+  | { type: 'channel_deleted'; conversationUuid: string; channelUuid: string };
 
 /** 2.7 (spec 259): where a file is in its life (readers only ever see `clean`). */
 export type AttachmentState = 'uploaded' | 'scanning' | 'clean' | 'blocked' | 'failed';
@@ -542,7 +544,8 @@ export interface ChannelView {
   membersCount: number;
   myRole: 'admin' | 'member' | null;
   /** 2.22: `makePublic` (absent before 2.22: treated as allowed). */
-  permissions: { manage: boolean; archive: boolean; leave: boolean; addMembers: boolean; makePublic?: boolean };
+  /** 2.40: `delete` (into the trash; never for an undeletable channel). */
+  permissions: { manage: boolean; archive: boolean; leave: boolean; addMembers: boolean; makePublic?: boolean; delete?: boolean };
 }
 
 /** 2.19: a person in a channel picker or rule. */
@@ -590,6 +593,20 @@ export interface ChannelEndpoints {
   explore: string;
   /** 2.21: join a channel (`POST`, `__uuid__`). */
   join: string;
+  /** 2.40: *Deleted channels* (`GET`, `?scope=&limit=`); the delete is `DELETE` on `channel`. */
+  trash?: string;
+  /** 2.40: restore a deleted channel (`POST`, `__uuid__`). */
+  restore?: string;
+}
+
+/** 2.40 (spec 025): a row of *Deleted channels* (`GET channels/trash`). */
+export interface TrashedChannel {
+  uuid: string;
+  name: string;
+  visibility: 'public' | 'private';
+  scope: string;
+  deletedAt: string;
+  purgeAt: string;
 }
 
 /** 2.21: a row of *Explore channels* (`GET channels`). */
@@ -610,7 +627,7 @@ export interface ExploreChannel {
 
 export interface ChatConfig {
   /** 2.19 (spec 010): ChatKit-owned channels (absent while `channels.enabled` is false). */
-  channels?: { canCreate: boolean; endpoints: ChannelEndpoints; exploreFilterBar?: boolean };
+  channels?: { canCreate: boolean; endpoints: ChannelEndpoints; exploreFilterBar?: boolean; trashDays?: number };
   /** 2.26 (`web_ui.list`): absent keeps the 2.25 header and chips. */
   list?: ListSettings;
   /** 2.26 (`web_ui.page.empty_state`): the empty state of the thread column and of the list (absent: off). */

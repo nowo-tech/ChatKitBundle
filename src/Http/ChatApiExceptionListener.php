@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Http;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
 use Doctrine\ORM\OptimisticLockException;
 use Nowo\ChatKitBundle\ClientApi\ChatClientRequestId;
+use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\TransactionContract\TransientStorageFailure;
 use Nowo\TransactionDoctrine\ConflictCode;
 use Nowo\TransactionDoctrine\Symfony\Conflict\ConflictResponsePolicy;
@@ -74,13 +75,19 @@ final class ChatApiExceptionListener
 
     /**
      * Replaces the response of a ChatApiException with `{ok: false, error: <code>}` (plus `message` when it carries a
-     * reason) and its HTTP status (2.4: and the exception's headers).
+     * reason) and its HTTP status (2.4: and the exception's headers). 2.40: a ChatNotFoundException that reaches a web
+     * API route answers `404 not_found`.
      *
      * @param ExceptionEvent $event The kernel exception event
      */
     public function __invoke(ExceptionEvent $event): void
     {
         $exception = $event->getThrowable();
+        $route     = $event->getRequest()->attributes->get('_route');
+        if ($exception instanceof ChatNotFoundException && is_string($route) && str_starts_with($route, self::API_ROUTE_PREFIX)) {
+            // 2.40 (spec 025): a conversation gone while the request waited for its lock (a channel deleted meanwhile).
+            $exception = new ChatApiException('not_found', Response::HTTP_NOT_FOUND, $exception);
+        }
         if (!$exception instanceof ChatApiException) {
             return;
         }

@@ -731,6 +731,10 @@ final readonly class ChatChannelManager
     {
         $channel = ChatKitWrites::attach($this->entityManager, $channel);
         $this->channels->lock($channel);
+        if ($channel->isDeleted()) {
+            // 2.40 (spec 025): deleted while the request waited for the lock: the channel is gone for everyone.
+            throw ChatChannelActionException::notFound();
+        }
         $this->conversations->lockActivity($channel->getConversation());
     }
 

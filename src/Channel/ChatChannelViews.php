@@ -78,6 +78,8 @@ final readonly class ChatChannelViews
                 'addMembers' => $manage && !$channel->isArchived(),
                 // 2.22: the visibility may be set to public (already public: true while the actor may manage it).
                 'makePublic' => $manage && (!$channel->isPrivate() || $this->owned->allowsPublic($viewer, $channel->getScopeKey())),
+                // 2.40 (spec 025): delete into the trash (never an undeletable channel).
+                'delete' => $manage && $this->voter->decide(ChatChannelVoter::DELETE, $channel, $viewer),
             ],
         ];
     }

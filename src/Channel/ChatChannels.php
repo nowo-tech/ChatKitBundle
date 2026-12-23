@@ -38,6 +38,8 @@ use function min;
 use function preg_match;
 use function trim;
 
+use const DATE_ATOM;
+
 /**
  * 2.19 (spec 010): the default ChatChannelsInterface (aliased to it) — the manager, the voter and the views by channel
  * uuid. Stateless.
@@ -53,6 +55,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
      * @param ChatChannelRuleRepository $rules The membership rules
      * @param ChatChannelExplorer $explorer 2.21: *Explore channels*
      * @param ChatWebContext|null $webContext 2.24: the host's web context narrows channelRefsFor()
+     * @param ChatChannelTrash|null $trash 2.40: delete, restore and the *Deleted channels* list
      */
     public function __construct(
         private ChatOwnedChannels $owned,
@@ -65,7 +68,16 @@ final readonly class ChatChannels implements ChatChannelsInterface
         private ChatMessageRepository $messages,
         private ChatMessageMentionRepository $mentions,
         private ?ChatWebContext $webContext = null,
+        private ?ChatChannelTrash $trash = null,
     ) {
+    }
+
+    /**
+     * 2.40 (spec 025): the trash (always wired in the container).
+     */
+    private function trash(): ChatChannelTrash
+    {
+        return $this->trash ?? throw ChatChannelActionException::notFound();
     }
 
     /**
@@ -200,6 +212,37 @@ final readonly class ChatChannels implements ChatChannelsInterface
     public function archive(ChatUserInterface $actor, string $channelUuid, bool $archived = true, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
     {
         return $this->views->channel($this->manager->archive($actor, $this->visible($actor, $channelUuid), $archived, $origin), $actor);
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function deleteChannel(ChatUserInterface $actor, string $channelUuid, string $confirmName, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
+    {
+        // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
+        $done = $this->trash()->delete($actor, $this->visible($actor, $channelUuid), $confirmName, $origin);
+
+        return ['uuid' => $channelUuid, 'deletedAt' => $done['deletedAt']->format(DATE_ATOM), 'purgeAt' => $done['purgeAt']->format(DATE_ATOM)];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function restoreChannel(ChatUserInterface $actor, string $channelUuid, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
+    {
+        $this->assertEnabled();
+        // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
+        $done = $this->trash()->restore($actor, $channelUuid, $origin);
+
+        return ['channel' => $this->views->channel($done['channel'], $actor), 'renamed' => $done['renamed']];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function trashedChannels(ChatUserInterface $actor, ?string $scope = null, int $limit = 50): array
+    {
+        return $this->owned->enabled() ? $this->trash()->list($actor, $scope, $limit) : [];
     }
 
     /**

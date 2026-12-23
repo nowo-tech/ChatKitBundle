@@ -382,6 +382,9 @@ chat:
     role_moderator: 'Un moderador cambió el rol de un miembro'
     # 2.21 (Explore / join).
     joined: '%actor% se unió al canal'
+    # 2.40 (spec 025): un canal sacado de la papelera.
+    restored: '%actor% restauró el canal'
+    restored_moderator: 'Un moderador restauró el canal'
   system_line_unknown: 'Cambio en el canal'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Crear canal'
@@ -444,6 +447,23 @@ chat:
   channel_archived_badge: 'Archivado'
   channel_private_badge: 'Privado'
   channel_joining: 'Uniéndote…'
+  # 2.40 (spec 025): delete a channel into the trash, Deleted channels, restore.
+  channel_delete: 'Eliminar canal'
+  channel_delete_title: '¿Eliminar #%name%?'
+  channel_delete_confirm: 'Todos pierden este canal y sus mensajes al momento. Sus administradores y moderadores pueden restaurarlo desde Canales eliminados durante %days% días; después se elimina para siempre, con sus archivos.'
+  channel_delete_type: 'Escribe el nombre del canal para confirmar'
+  channel_delete_submit: 'Eliminar canal'
+  channel_trash: 'Canales eliminados'
+  channel_trash_empty: 'No hay canales eliminados que puedas restaurar.'
+  channel_trash_until: 'Se puede restaurar hasta el %date%'
+  channel_restore: 'Restaurar'
+  channel_restore_label: 'Restaurar #%name%'
+  channel_restored: '#%name% ha vuelto.'
+  channel_restored_renamed: 'Restaurado como #%name%: su nombre anterior está ocupado.'
+  channel_error_channel_undeletable: 'Este canal no se puede eliminar.'
+  channel_error_channel_busy: 'Una importación está escribiendo en este canal. Inténtalo más tarde.'
+  channel_error_name_mismatch: 'El nombre no coincide con el del canal.'
+  channel_error_not_found: 'Este canal ya no existe.'
   mute: 'Silenciar conversación'
   unmute: 'Reactivar avisos'
   muted: 'Silenciada'

@@ -382,6 +382,9 @@ chat:
     role_moderator: 'A moderator changed a member''s role'
     # 2.21 (Explore / join).
     joined: '%actor% joined the channel'
+    # 2.40 (spec 025): a channel taken out of the trash.
+    restored: '%actor% restored the channel'
+    restored_moderator: 'A moderator restored the channel'
   system_line_unknown: 'Channel update'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Create channel'
@@ -444,6 +447,23 @@ chat:
   channel_archived_badge: 'Archived'
   channel_private_badge: 'Private'
   channel_joining: 'Joining…'
+  # 2.40 (spec 025): delete a channel into the trash, Deleted channels, restore.
+  channel_delete: 'Delete channel'
+  channel_delete_title: 'Delete #%name%?'
+  channel_delete_confirm: 'Everyone loses this channel and its messages at once. Its admins and moderators can restore it from Deleted channels for %days% days; after that it is deleted for good, with its files.'
+  channel_delete_type: 'Type the channel name to confirm'
+  channel_delete_submit: 'Delete channel'
+  channel_trash: 'Deleted channels'
+  channel_trash_empty: 'There are no deleted channels you can restore.'
+  channel_trash_until: 'Can be restored until %date%'
+  channel_restore: 'Restore'
+  channel_restore_label: 'Restore #%name%'
+  channel_restored: '#%name% is back.'
+  channel_restored_renamed: 'Restored as #%name%: its old name is taken.'
+  channel_error_channel_undeletable: 'This channel cannot be deleted.'
+  channel_error_channel_busy: 'An import is writing this channel. Try again later.'
+  channel_error_name_mismatch: 'The name does not match the channel name.'
+  channel_error_not_found: 'This channel no longer exists.'
   mute: 'Mute conversation'
   unmute: 'Unmute conversation'
   muted: 'Muted'

@@ -27,6 +27,10 @@ use function in_array;
  * | JOIN | public, not archived, scope in explorableScopesOf() (2.22), not a member yet, reachable (2.21) |
  * | LEAVE | a person rule names the user |
  * | MANAGE, ARCHIVE | an admin who is still a member in scope; the scope's moderator |
+ * | DELETE (2.40) | the same as MANAGE, on a channel that is not undeletable (ChatOwnedChannels::isUndeletable()) nor being imported |
+ * | RESTORE (2.40) | on a channel in the trash: the same as MANAGE (its rules stay while it is in the trash) |
+ *
+ * 2.40 (spec 025): a channel in the trash grants nothing but RESTORE.
  *
  * @extends Voter<string, ChatChannel|ChatChannelScope>
  */
@@ -38,8 +42,10 @@ final class ChatChannelVoter extends Voter
     public const string LEAVE   = 'nowo_chat.channel.leave';
     public const string MANAGE  = 'nowo_chat.channel.manage';
     public const string ARCHIVE = 'nowo_chat.channel.archive';
+    public const string DELETE  = 'nowo_chat.channel.delete';
+    public const string RESTORE = 'nowo_chat.channel.restore';
 
-    private const array CHANNEL_ATTRIBUTES = [self::SEE, self::JOIN, self::LEAVE, self::MANAGE, self::ARCHIVE];
+    private const array CHANNEL_ATTRIBUTES = [self::SEE, self::JOIN, self::LEAVE, self::MANAGE, self::ARCHIVE, self::DELETE, self::RESTORE];
 
     /**
      * @param ChatOwnedChannels $channels ChatKit's channels, the host policy and groups
@@ -84,7 +90,12 @@ final class ChatChannelVoter extends Voter
         if (!$this->channels->owns($subject->getKey())) {
             return false;
         }
+        // 2.40 (spec 025): a channel in the trash grants nothing but RESTORE; RESTORE needs one.
+        if ($subject->isDeleted() !== ($attribute === self::RESTORE)) {
+            return false;
+        }
         $membership = $this->channels->membershipOf($user, $subject);
+        $manages    = static fn (ChatOwnedChannels $channels): bool => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $channels->isModerator($user, $subject);
 
         return match ($attribute) {
             // 2.22: a public channel is visible to a non-member only in an explorable scope (members keep it).
@@ -93,8 +104,9 @@ final class ChatChannelVoter extends Voter
             // 2.21: also reachable now (a person the host made unreachable cannot join).
             self::JOIN => !$membership instanceof ChatChannelRule && !$subject->isPrivate() && !$subject->isArchived()
                 && $this->channels->isExplorable($user, $subject->getScopeKey()) && $this->channels->isReachable($user),
-            self::LEAVE => $membership instanceof ChatChannelRule && $membership->isPerson(),
-            default     => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $this->channels->isModerator($user, $subject), // MANAGE, ARCHIVE
+            self::LEAVE  => $membership instanceof ChatChannelRule && $membership->isPerson(),
+            self::DELETE => !$subject->isImporting() && $manages($this->channels) && !$this->channels->isUndeletable($subject),
+            default      => $manages($this->channels), // MANAGE, ARCHIVE, RESTORE
         };
     }
 }

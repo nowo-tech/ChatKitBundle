@@ -1555,7 +1555,7 @@ export class ChatDock implements ThreadHost {
     }
     // 2.26 (`web_ui.explore.filter_bar`): the wide dialog with the filter bar.
     const options = channels.exploreFilterBar === true ? { filterBar: true, filterIcon: this.config.list?.filterIcon, clearIcon: this.config.list?.clearIcon } : {};
-    openExploreChannels({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n, icon: (name, size) => this.templates.icon(name, size) }, returnTo, (conversationUuid) => this.afterChannel(conversationUuid, builtIn), options);
+    openExploreChannels({ api: this.api, endpoints: channels.endpoints, i18n: this.config.i18n, icon: (name, size) => this.templates.icon(name, size), trashDays: channels.trashDays, locale: this.config.locale }, returnTo, (conversationUuid) => this.afterChannel(conversationUuid, builtIn), options);
   }
 
   /**
@@ -1672,6 +1672,15 @@ export class ChatDock implements ThreadHost {
     if (event.type === 'attachment') {
       // 2.7 (spec 259): one of this person's files was scanned (the composer shows its state).
       this.windows.get(event.conversationUuid)?.attachmentState(event.attachmentUuid, event.state);
+      return;
+    }
+    if (event.type === 'channel_deleted') {
+      // 2.40 (spec 025): the channel is gone for everyone: its window closes, its row leaves the list (no sound).
+      this.conversations.delete(event.conversationUuid);
+      if (this.windows.has(event.conversationUuid)) {
+        this.close(event.conversationUuid);
+      }
+      void this.refreshList(true);
       return;
     }
     if (event.type === 'list') {

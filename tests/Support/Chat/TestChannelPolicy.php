@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Support\Chat;
 
 use Doctrine\ORM\EntityManagerInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelDeletePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelExplorePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelScopeLabelInterface;
@@ -31,9 +32,16 @@ use function strtolower;
  * 2.22: `$explorable` narrows the explorable scopes by display name (unset: every scope); `$privateOnly` lists scopes
  * where only "Admin …" people may make a channel public (the import, with no actor, never may);
  * `$visibilityCalls` records each allowsPublic() question.
+ *
+ * 2.40: `$undeletable` lists channel uuids that may never be deleted; `$undeletableFails` makes the question throw.
  */
-final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannelExplorePolicyInterface, ChatChannelVisibilityPolicyInterface, ChatChannelScopeLabelInterface
+final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannelExplorePolicyInterface, ChatChannelVisibilityPolicyInterface, ChatChannelScopeLabelInterface, ChatChannelDeletePolicyInterface
 {
+    /** @var array<string, true> 2.40: channel uuid => undeletable */
+    public array $undeletable = [];
+
+    public bool $undeletableFails = false;
+
     /** @var array<string, list<mixed>> */
     public array $explorable = [];
 
@@ -147,5 +155,14 @@ final class TestChannelPolicy implements ChatChannelPolicyInterface, ChatChannel
         }
 
         return $this->labels[$scopeKey] ?? null;
+    }
+
+    public function isUndeletable(string $scopeKey, string $channelKey, string $channelUuid): bool
+    {
+        if ($this->undeletableFails) {
+            throw new RuntimeException('delete policy down');
+        }
+
+        return isset($this->undeletable[$channelUuid]);
     }
 }

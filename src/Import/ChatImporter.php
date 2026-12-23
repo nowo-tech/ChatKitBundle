@@ -478,6 +478,14 @@ final readonly class ChatImporter implements ChatImportInterface
         foreach ($rows as $row) {
             $this->entityManager->refresh($row);
         }
+        // 2.40 (spec 025): a channel put in the trash meanwhile: the target is gone; a mapped one had its mapping parked
+        // (the retry finds the key free).
+        if ($target instanceof ChatChannel && $target->isDeleted()) {
+            throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
+        }
+        if ($mapped instanceof ChatChannel && $mapped->isDeleted()) {
+            throw new ChatImportException(ChatImportException::CONFLICT, 1);
+        }
         if ($main instanceof ChatChannel) {
             $this->entityManager->refresh($main->getConversation());
         }
@@ -657,7 +665,8 @@ final readonly class ChatImporter implements ChatImportInterface
         if ($input->targetChannelUuid !== null) {
             $target = $this->channels->findOneBy(['uuid' => $input->targetChannelUuid]);
             // A direct, support or project conversation has no channel row: not found, like another scope's channel.
-            if (!$target instanceof ChatChannel || $target->getUuid() !== $input->targetChannelUuid || $target->getScopeKey() !== $scope || !$this->owned->owns($target->getKey())) {
+            // 2.40 (spec 025): a channel in the trash is not found either.
+            if (!$target instanceof ChatChannel || $target->getUuid() !== $input->targetChannelUuid || $target->getScopeKey() !== $scope || !$this->owned->owns($target->getKey()) || $target->isDeleted()) {
                 throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
             }
         }

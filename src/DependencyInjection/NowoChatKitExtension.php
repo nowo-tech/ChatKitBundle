@@ -127,6 +127,7 @@ use Symfony\Component\Messenger\MessageBusInterface;
 use function array_column;
 use function array_key_exists;
 use function array_keys;
+use function array_map;
 use function array_slice;
 use function array_values;
 use function class_exists;
@@ -139,6 +140,7 @@ use function is_array;
 use function is_string;
 use function max;
 use function sprintf;
+use function strval;
 
 /**
  * Loads `nowo_chat_kit` configuration and registers the bundle asset package.
@@ -734,7 +736,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      * resolver decorates the channel port (owned prefix first) and the host's policy, group source and import source are
      * wired in.
      *
-     * @param array{enabled: bool, key_prefix: string, policy: string|null, group_source: string|null, import_source: string|null, discovery_source: string|null, max_rules_per_request: int} $channels The processed `channels` options
+     * @param array{enabled: bool, key_prefix: string, policy: string|null, group_source: string|null, import_source: string|null, discovery_source: string|null, max_rules_per_request: int, trash_days: int, undeletable_names: list<scalar>} $channels The processed `channels` options
      */
     private function registerChannels(ContainerBuilder $container, array $channels): void
     {
@@ -746,7 +748,9 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             ->setArgument('$prefix', $channels['key_prefix'])
             ->setArgument('$policy', $channels['policy'] === null ? null : new Reference($channels['policy']))
             ->setArgument('$groups', $channels['group_source'] === null ? null : new Reference($channels['group_source']))
-            ->setArgument('$logger', new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE));
+            ->setArgument('$logger', new Reference('logger', ContainerInterface::NULL_ON_INVALID_REFERENCE))
+            ->setArgument('$undeletableNames', array_values(array_map(strval(...), $channels['undeletable_names'])))
+            ->setArgument('$trashDays', $channels['trash_days']);
         $container->getDefinition(ChatChannelManager::class)
             ->setArgument('$maxRulesPerRequest', $channels['max_rules_per_request']);
         $container->getDefinition(ChatChannelImporter::class)

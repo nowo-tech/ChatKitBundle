@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Command;
 
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
+use Nowo\ChatKitBundle\Channel\ChatChannelTrash;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
 use Nowo\ChatKitBundle\Repository\ChatConversationLinkRepository;
 use Nowo\ChatKitBundle\Repository\ChatIdempotencyKeyRepository;
@@ -36,7 +37,9 @@ use const DATE_ATOM;
 
 /**
  * Deletes messages (and their reactions and link index rows) older than `retention_days`, and (1.19) pinned links not
- * changed within that window, in bounded batches. Schedule it daily.
+ * changed within that window, in bounded batches. 2.40 (spec 025): first, the channels in the trash for
+ * `channels.trash_days`, with their messages and files (ChatChannelTrash::purge(), bounded by `--max-batches`).
+ * Schedule it daily.
  */
 #[AsCommand(name: 'nowo:chat:purge', description: 'Delete chat messages older than the retention window')]
 final class ChatPurgeCommand extends Command
@@ -56,6 +59,7 @@ final class ChatPurgeCommand extends Command
      * @param ChatReadMarkRepository|null $readMarks 1.35: read times older than the window go too (message info)
      * @param ChatIdempotencyKeyRepository|null $idempotencyKeys 1.36: `Idempotency-Key`s older than a day go too
      * @param ChatAttachmentCleanup|null $attachments 2.7 (spec 259): the files of purged messages go too
+     * @param ChatChannelTrash|null $trash 2.40 (spec 025): channels in the trash for `channels.trash_days` go for good
      */
     public function __construct(
         private readonly ChatMessageRepository $messages,
@@ -67,6 +71,7 @@ final class ChatPurgeCommand extends Command
         private readonly ?ChatReadMarkRepository $readMarks = null,
         private readonly ?ChatIdempotencyKeyRepository $idempotencyKeys = null,
         private readonly ?ChatAttachmentCleanup $attachments = null,
+        private readonly ?ChatChannelTrash $trash = null,
     ) {
         parent::__construct();
     }
@@ -81,11 +86,15 @@ final class ChatPurgeCommand extends Command
         $deleted   = 0;
         $links     = 0;
         $readMarks = 0;
+        $trashed   = ['channels' => 0, 'messages' => 0];
         $max       = max(1, (int) $input->getOption('max-batches'));
         try {
-            $days   = (new ChatRetention($this->retentionDays, $this->retention, $this->logger))->days();
-            $now    = $this->clock->now();
-            $cutoff = $now->modify(sprintf('-%d days', $days));
+            // 2.40 (spec 025): first the trash (its own window, `channels.trash_days`; not the retention window), so an
+            // invalid retention setting never keeps a deleted channel past its purge time.
+            $trashed = $this->trash?->purge($max, $max) ?? $trashed;
+            $days    = (new ChatRetention($this->retentionDays, $this->retention, $this->logger))->days();
+            $now     = $this->clock->now();
+            $cutoff  = $now->modify(sprintf('-%d days', $days));
             // Defence in depth: whatever the arithmetic gave, never delete anything newer than the minimum window.
             if ($cutoff > $now->modify(sprintf('-%d days', self::MIN_DAYS))) {
                 $this->logger->error('Chat purge aborted: the cutoff is inside the minimum retention window.', ['retention_days' => $days, 'cutoff' => $cutoff->format(DATE_ATOM)]);
@@ -142,8 +151,8 @@ final class ChatPurgeCommand extends Command
 
             throw $exception;
         }
-        $this->logger->info('Chat purge finished.', ['deleted' => $deleted, 'links' => $links, 'read_marks' => $readMarks, 'idempotency_keys' => $keys, 'retention_days' => $days]);
-        (new SymfonyStyle($input, $output))->success(sprintf('Deleted %d chat message(s) and %d pinned link(s) older than %d days.', $deleted, $links, $days));
+        $this->logger->info('Chat purge finished.', ['deleted' => $deleted, 'links' => $links, 'read_marks' => $readMarks, 'idempotency_keys' => $keys, 'retention_days' => $days, 'trashed_channels' => $trashed['channels'], 'trashed_messages' => $trashed['messages']]);
+        (new SymfonyStyle($input, $output))->success(sprintf('Deleted %d chat message(s) and %d pinned link(s) older than %d days.', $deleted, $links, $days) . ($trashed['channels'] > 0 ? sprintf(' Deleted %d channel(s) from the trash.', $trashed['channels']) : ''));
 
         return Command::SUCCESS;
     }

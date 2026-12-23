@@ -142,6 +142,7 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'IDX_B0493CF477BE2925'          => 'archived_by_id',
                 'IDX_B0493CF4B03A8386'          => 'created_by_id',
+                'idx_nowo_chat_channel_deleted' => 'deleted_at',
                 'idx_nowo_chat_channel_explore' => 'scope_key,visibility,archived_at',
             ],
             'unique' => [
@@ -459,6 +460,7 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'IDX_EEF7422E77BE2925'     => 'archived_by_id',
                 'IDX_EEF7422EB03A8386'     => 'created_by_id',
+                'idx_chat_channel_deleted' => 'deleted_at',
                 'idx_chat_channel_explore' => 'scope_key,visibility,archived_at',
             ],
             'unique' => [

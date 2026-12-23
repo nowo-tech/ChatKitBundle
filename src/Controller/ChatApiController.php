@@ -56,6 +56,7 @@ use Nowo\ChatKitBundle\Service\ChatForwarder;
 use Nowo\ChatKitBundle\Service\ChatForwardRefused;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
 use Nowo\ChatKitBundle\Service\ChatMessageActions;
+use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
@@ -1026,7 +1027,8 @@ final class ChatApiController extends AbstractController
         } catch (ChatAttachmentRefused $refused) {
             throw new ChatApiException($refused->error, $refused->status, $refused);
         } catch (InvalidArgumentException $exception) {
-            throw new ChatApiException($exception->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY, $exception);
+            // 2.40 (spec 025): `not_found` is a channel deleted while the message waited for its lock.
+            throw new ChatApiException($exception->getMessage(), $exception instanceof ChatNotFoundException ? Response::HTTP_NOT_FOUND : Response::HTTP_UNPROCESSABLE_ENTITY, $exception);
         }
 
         return $this->json(['message' => $this->presenter->message($message, $user, [], null, false, $this->filesOf($this->files([$message]), $message))], Response::HTTP_CREATED);
@@ -1364,7 +1366,8 @@ final class ChatApiController extends AbstractController
         try {
             [$reply, $replayed] = $threads->reply($user, $root, (string) ($this->payload($request)['body'] ?? ''), $key);
         } catch (InvalidArgumentException $exception) {
-            throw new ChatApiException($exception->getMessage(), Response::HTTP_UNPROCESSABLE_ENTITY, $exception);
+            // 2.40 (spec 025): `not_found` is a channel deleted while the reply waited for its lock.
+            throw new ChatApiException($exception->getMessage(), $exception instanceof ChatNotFoundException ? Response::HTTP_NOT_FOUND : Response::HTTP_UNPROCESSABLE_ENTITY, $exception);
         }
         $root = ChatThreads::rootOf($reply);
 

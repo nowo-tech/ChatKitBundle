@@ -44,6 +44,8 @@ use const JSON_THROW_ON_ERROR;
  *   [{type, id}]}}`, optional `Idempotency-Key`) → 201 `{channel}` (200 on a replay).
  * - `GET|PATCH /api/channels/{uuid}`: the settings / change name, description, visibility (`version` → 409 on a stale one).
  * - `POST|DELETE /api/channels/{uuid}/archive`: archive for everyone / unarchive.
+ * - 2.40 `DELETE /api/channels/{uuid}` (`{name}`: the channel's name typed again): into the trash;
+ *   `GET /api/channels/trash?scope=&limit=`: the channels the person may restore; `POST /api/channels/{uuid}/restore`.
  * - `POST /api/channels/{uuid}/leave`.
  * - `GET|POST /api/channels/{uuid}/members`, `DELETE /api/channels/{uuid}/members/{ruleId}`,
  *   `POST /api/channels/{uuid}/members/{ruleId}/role`.
@@ -217,6 +219,51 @@ final class ChatChannelsController extends AbstractController
         $user = $this->writer($request);
 
         return $this->run(fn (): JsonResponse => $this->json(['channel' => $this->channels->archive($user, $uuid, $request->isMethod('POST'), ChatChannelOrigin::Web)]));
+    }
+
+    /**
+     * 2.40 (spec 025): puts the channel in the trash. Body `{name}`: the channel's name typed again.
+     *
+     * @return JsonResponse `{deleted: {uuid, deletedAt, purgeAt}}`
+     */
+    #[Route('/channels/{uuid}', name: 'channel_delete', requirements: ['uuid' => ChatApiController::UUID], methods: ['DELETE'])]
+    public function delete(string $uuid, Request $request): JsonResponse
+    {
+        $user = $this->writer($request);
+
+        return $this->run(function () use ($request, $user, $uuid): JsonResponse {
+            $this->channels->visible($user, $uuid); // 404 before reading the body
+            $name = ChatChannelInput::optional($this->body($request), 'name');
+
+            return $this->json(['deleted' => $this->channels->deleteChannel($user, $uuid, $name ?? '', ChatChannelOrigin::Web)]);
+        });
+    }
+
+    /**
+     * 2.40 (spec 025): the channels in the trash the caller may restore (`?scope=&limit=`), newest deletion first.
+     *
+     * @return JsonResponse `{channels: [{uuid, name, visibility, scope, deletedAt, purgeAt}]}`
+     */
+    #[Route('/channels/trash', name: 'channel_trash', methods: ['GET'])]
+    public function trash(Request $request): JsonResponse
+    {
+        $user  = $this->reader();
+        $scope = $request->query->get('scope');
+
+        return $this->json(['channels' => $this->channels->trashedChannels($user, $scope === null || $scope === '' ? null : (string) $scope, $request->query->getInt('limit', 50))]);
+    }
+
+    /**
+     * 2.40 (spec 025): takes the channel out of the trash.
+     *
+     * @return JsonResponse `{channel, renamed}`
+     */
+    #[Route('/channels/{uuid}/restore', name: 'channel_restore', requirements: ['uuid' => ChatApiController::UUID], methods: ['POST'])]
+    public function restore(string $uuid, Request $request): JsonResponse
+    {
+        $user = $this->writer($request);
+
+        return $this->run(fn (): JsonResponse => $this->json($this->channels->restoreChannel($user, $uuid, ChatChannelOrigin::Web)));
     }
 
     /**

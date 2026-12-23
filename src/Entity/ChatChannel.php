@@ -27,6 +27,7 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_conversation', columns: ['conversation_id'])]
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_name', columns: ['scope_key', 'name_key'])]
 #[ORM\Index(name: 'idx_nowo_chat_channel_explore', columns: ['scope_key', 'visibility', 'archived_at'])]
+#[ORM\Index(name: 'idx_nowo_chat_channel_deleted', columns: ['deleted_at'])]
 class ChatChannel
 {
     /** 2.25 (spec 011): `import_state` of a channel an import is writing. */
@@ -34,6 +35,12 @@ class ChatChannel
 
     /** 2.25 (spec 011): `import_state` of an imported channel. */
     public const string SEALED = 'sealed';
+
+    /**
+     * 2.40 (spec 025): the prefix of `name_key` while the channel is in the trash. A skeleton never starts with `-`
+     * (ChatChannelName::skeleton() trims it), so a trashed channel never holds a name.
+     */
+    public const string TRASHED_NAME_KEY_PREFIX = '-deleted-';
 
     /** Longest description (characters). */
     public const int DESCRIPTION_MAX_LENGTH = 250;
@@ -85,6 +92,13 @@ class ChatChannel
      */
     #[ORM\Column(name: 'import_state', length: 16, nullable: true)]
     private ?string $importState = null;
+
+    /**
+     * 2.40 (spec 025): in the trash since (deleted by an admin or a moderator; restorable until the purge); null when
+     * not deleted.
+     */
+    #[ORM\Column(name: 'deleted_at', nullable: true)]
+    private ?DateTimeImmutable $deletedAt = null;
 
     /** Bumped by every settings change (`expectedVersion` of the edits). */
     #[ORM\Column(options: ['default' => 1])]
@@ -318,6 +332,59 @@ class ChatChannel
     {
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->importState = $importing ? self::IMPORTING : self::SEALED;
+    }
+
+    /**
+     * 2.40 (spec 025): in the trash since; null when not deleted.
+     */
+    public function getDeletedAt(): ?DateTimeImmutable
+    {
+        return $this->deletedAt;
+    }
+
+    /**
+     * 2.40 (spec 025): whether the channel is in the trash (hidden from everyone; only its admins and the scope's
+     * moderators may restore it until the purge).
+     */
+    public function isDeleted(): bool
+    {
+        return $this->deletedAt instanceof DateTimeImmutable;
+    }
+
+    /**
+     * 2.40 (spec 025): whether the channel exists for nobody now: an import is writing it, or it is in the trash.
+     */
+    public function isHidden(): bool
+    {
+        return $this->isImporting() || $this->isDeleted();
+    }
+
+    /**
+     * 2.40 (spec 025): puts the channel in the trash. Its name is freed (`name_key` becomes a key no name has); the
+     * name itself is kept for the trash list and the restore.
+     *
+     * @param DateTimeImmutable $now When
+     */
+    public function trash(DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->deletedAt = $now;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->nameKey = self::TRASHED_NAME_KEY_PREFIX . $this->uuid;
+        $this->changed($now);
+    }
+
+    /**
+     * 2.40 (spec 025): takes the channel out of the trash under a free name (the caller checked it).
+     *
+     * @param string $name The name it comes back with (the old one, or a suffixed one when it was taken meanwhile)
+     * @param DateTimeImmutable $now When
+     */
+    public function untrash(string $name, DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->deletedAt = null;
+        $this->rename($name, $now);
     }
 
     /**

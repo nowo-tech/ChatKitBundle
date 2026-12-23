@@ -21,4 +21,8 @@ enum ChatChannelChange: string
     case Joined             = 'joined';
     case Left               = 'left';
     case Imported           = 'imported';
+    // 2.40 (spec 025): put in the trash, taken out of it, purged for good (details: counts only).
+    case Deleted  = 'deleted';
+    case Restored = 'restored';
+    case Purged   = 'purged';
 }

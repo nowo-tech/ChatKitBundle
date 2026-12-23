@@ -53,7 +53,7 @@ final class ChatChannelsApiTest extends ChannelTestCase
         $channel = $created['channel'];
         self::assertSame('Design', $channel['name']);
         self::assertSame('admin', $channel['myRole']);
-        self::assertSame(['manage' => true, 'archive' => true, 'leave' => true, 'addMembers' => true, 'makePublic' => true], $channel['permissions']);
+        self::assertSame(['manage' => true, 'archive' => true, 'leave' => true, 'addMembers' => true, 'makePublic' => true, 'delete' => true], $channel['permissions']);
         self::assertSame(2, $channel['membersCount']);
         self::assertTrue($this->call('POST', '/chat/api/channels', ['name' => 'Design', 'visibility' => 'private', 'members' => ['people' => [['uuid' => $luis->getChatPublicId()]], 'groups' => []]], 200, ['HTTP_IDEMPOTENCY_KEY' => 'create-1'])['replayed']);
         self::assertSame('name_taken', $this->call('POST', '/chat/api/channels', ['name' => 'design'], 409)['error']);

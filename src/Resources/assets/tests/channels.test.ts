@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatApiError } from '../src/api';
-import { channelError, channelUrl, membersBody, memberPicker, openChannelSettings, openCreateChannelDialog, openExploreChannels, type ChannelsHost } from '../src/channels';
-import type { ChannelEndpoints, ChannelView, ExploreChannel } from '../src/types';
+import { channelError, channelUrl, membersBody, memberPicker, openChannelSettings, openCreateChannelDialog, openDeletedChannels, openExploreChannels, type ChannelsHost } from '../src/channels';
+import type { ChannelEndpoints, ChannelView, ExploreChannel, TrashedChannel } from '../src/types';
 
 const endpoints: ChannelEndpoints = {
   scopes: '/api/channels/scopes',
@@ -474,5 +474,133 @@ describe('ChatKit-owned channels (2.19)', () => {
       await new Promise((resolve) => setTimeout(resolve, 0));
       expect(dialog.textContent).not.toContain('#Stale');
     });
+  });
+});
+
+describe('Delete channel and Deleted channels (2.40, spec 025)', () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  const typeName = async (name: string): Promise<void> => {
+    await vi.waitFor(() => expect(document.querySelector('[data-part="confirm-type"]')).not.toBeNull());
+    const field = document.querySelector('[data-part="confirm-type"]') as HTMLInputElement;
+    field.value = name;
+    field.dispatchEvent(new Event('input'));
+  };
+
+  it('shows Delete only with the right, asks for the name and closes the window after the delete', async () => {
+    const hidden = fakeHost(view());
+    const plain = await openChannelSettings(hidden.host, 'ch-1', null, vi.fn());
+    expect(part(plain, 'channel-delete').hidden).toBe(true);
+    plain.remove();
+
+    const { host, writes } = fakeHost(view({ permissions: { manage: true, archive: true, leave: true, addMembers: true, delete: true } }));
+    const changed = vi.fn();
+    const deleted = vi.fn();
+    const dialog = await openChannelSettings({ ...host, trashDays: 14, i18n: { ...i18n, channel_delete_confirm: 'Restorable for %days% days', channel_delete_title: 'Delete #%name%?' } }, 'ch-1', null, changed, false, deleted);
+    const button = part(dialog, 'channel-delete');
+    expect(button.hidden).toBe(false);
+
+    // Cancel: nothing is written.
+    button.click();
+    await answer(false);
+    expect(writes).toEqual([]);
+
+    button.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-part="confirm-dialog"] h2')?.textContent).toBe('Delete #Design?'));
+    expect(document.querySelector('[data-part="confirm-dialog"] p')?.textContent).toBe('Restorable for 14 days');
+    await typeName('Design');
+    await answer(true);
+    await vi.waitFor(() => expect(deleted).toHaveBeenCalled());
+    expect(writes[0]?.slice(0, 3)).toEqual(['DELETE', '/api/channels/ch-1', { name: 'Design' }]);
+    expect(changed).toHaveBeenCalled();
+    expect(document.querySelector('[data-part="channel-delete"]')).toBeNull();
+  });
+
+  it('says why a delete was refused and keeps the dialog open', async () => {
+    const { host } = fakeHost(view({ permissions: { manage: true, archive: true, leave: true, addMembers: true, delete: true } }));
+    vi.mocked(host.api.channelWrite).mockRejectedValueOnce(new ChatApiError(409, 'channel_undeletable'));
+    const dialog = await openChannelSettings({ ...host, i18n: { ...i18n, channel_error_channel_undeletable: 'Cannot be deleted' } }, 'ch-1', null, vi.fn());
+    part(dialog, 'channel-delete').click();
+    await typeName('Design');
+    await answer(true);
+    await vi.waitFor(() => expect(part(dialog, 'channel-status').textContent).toBe('Cannot be deleted'));
+    expect(dialog.isConnected).toBe(true);
+  });
+
+  const trashed = (over: Partial<TrashedChannel> = {}): TrashedChannel => ({ uuid: 'ch-9', name: 'Old', visibility: 'private', scope: 'org:acme', deletedAt: '2026-12-01T10:00:00+00:00', purgeAt: '2026-12-31T10:00:00+00:00', ...over });
+
+  const trashHost = (channels: TrashedChannel[], write: (...args: unknown[]) => Promise<unknown>): ChannelsHost => ({
+    api: { channelRead: vi.fn(async () => ({ channels })) as never, channelWrite: vi.fn(write) as never },
+    endpoints: { ...endpoints, trash: '/api/channels/trash', restore: '/api/channels/__uuid__/restore' },
+    i18n: { ...i18n, channel_trash: 'Deleted channels', channel_trash_empty: 'Nothing to restore', channel_trash_until: 'Until %date%', channel_restore: 'Restore', channel_restore_label: 'Restore #%name%', channel_restored: '#%name% is back', channel_restored_renamed: 'Back as #%name%', channel_private_badge: 'Private' },
+    locale: 'en',
+  });
+
+  it('lists the restorable channels and restores one, saying its new name when it changed', async () => {
+    const restored = vi.fn();
+    const host = trashHost([trashed(), trashed({ uuid: 'ch-8', name: 'Ops', visibility: 'public' })], async () => ({ channel: view({ name: 'Old-2' }), renamed: true }));
+    const dialog = await openDeletedChannels(host, null, restored);
+    expect(dialog.getAttribute('aria-labelledby')).toBe(dialog.querySelector('h2')?.id);
+    const rows = dialog.querySelectorAll('[data-part="channel-trash-row"]');
+    expect(rows).toHaveLength(2);
+    expect(rows[0]?.querySelector('[data-part="channel-badge-private"]')).not.toBeNull();
+    expect(rows[1]?.querySelector('[data-part="channel-badge-private"]')).toBeNull();
+    expect(rows[0]?.textContent).toContain('Until');
+    const restore = rows[0]?.querySelector<HTMLButtonElement>('[data-part="channel-restore"]');
+    expect(restore?.getAttribute('aria-label')).toBe('Restore #Old');
+    restore?.click();
+    await vi.waitFor(() => expect(restored).toHaveBeenCalled());
+    expect(vi.mocked(host.api.channelWrite).mock.calls[0]?.slice(0, 3)).toEqual(['POST', '/api/channels/ch-9/restore', {}]);
+    expect(part(dialog, 'channel-status').textContent).toBe('Back as #Old-2');
+    expect(dialog.querySelectorAll('[data-part="channel-trash-row"]')).toHaveLength(1);
+  });
+
+  it('says when nothing can be restored, and why a restore failed', async () => {
+    const empty = await openDeletedChannels(trashHost([], async () => ({})), null);
+    expect(part(empty, 'channel-trash-empty').textContent).toBe('Nothing to restore');
+    empty.remove();
+
+    const host = trashHost([trashed()], async () => {
+      throw new ChatApiError(404, 'not_found');
+    });
+    const dialog = await openDeletedChannels({ ...host, i18n: { ...host.i18n, channel_error_not_found: 'Gone' } }, null);
+    const restore = part(dialog, 'channel-restore') as HTMLButtonElement;
+    restore.click();
+    await vi.waitFor(() => expect(part(dialog, 'channel-status').textContent).toBe('Gone'));
+    expect(restore.disabled).toBe(false);
+  });
+
+  it('shows the read error, the plain success line and does nothing without a restore route', async () => {
+    const failing: ChannelsHost = { ...trashHost([], async () => ({})), api: { channelRead: vi.fn(async () => { throw new ChatApiError(500, 'unknown'); }) as never, channelWrite: vi.fn() as never } };
+    const broken = await openDeletedChannels(failing, null);
+    expect(part(broken, 'channel-status').textContent).toBe('Oops');
+    broken.remove();
+
+    const host = trashHost([trashed()], async () => ({ channel: view({ name: 'Old' }), renamed: false }));
+    const dialog = await openDeletedChannels(host, null);
+    part(dialog, 'channel-restore').click();
+    await vi.waitFor(() => expect(part(dialog, 'channel-status').textContent).toBe('#Old is back'));
+    dialog.remove();
+
+    const noRoute = trashHost([trashed()], async () => ({}));
+    const without = await openDeletedChannels({ ...noRoute, endpoints: { ...noRoute.endpoints, restore: undefined } }, null);
+    part(without, 'channel-restore').click();
+    expect(vi.mocked(noRoute.api.channelWrite)).not.toHaveBeenCalled();
+  });
+
+  it('opens Deleted channels from Explore only when the route exists', async () => {
+    const explore = trashHost([], async () => ({}));
+    vi.mocked(explore.api.channelRead).mockImplementation(async (url: string) => (url.startsWith('/api/channels/trash') ? { channels: [] } : { channels: [], next: null }) as never);
+    const dialog = openExploreChannels(explore, null, vi.fn());
+    const open = part(dialog, 'channel-trash-open');
+    expect(open.hidden).toBe(false);
+    open.click();
+    await vi.waitFor(() => expect(document.querySelector('[data-part="channel-trash-dialog"]')).not.toBeNull());
+    dialog.remove();
+    const plain = openExploreChannels({ ...explore, endpoints }, null, vi.fn());
+    expect(part(plain, 'channel-trash-open').hidden).toBe(true);
   });
 });

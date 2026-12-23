@@ -201,6 +201,89 @@ class ChatImportRefRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.40 (spec 025, D4): parks the channel mappings of a channel put in the trash, inside the delete's unit of work:
+     * its `channel` rows become `trash_channel` rows of the channel (the key is free for a new import), its
+     * `channel_was` rows `trash_was` rows.
+     *
+     * @param int $channelId The channel row id
+     *
+     * @return int Rows parked
+     */
+    public function park(int $channelId): int
+    {
+        $parked = (int) $this->createQueryBuilder('r')->update()
+            ->set('r.kind', ':parked')->set('r.containerId', ':channel')
+            ->where('r.kind = :kind AND r.containerId = 0 AND r.targetId = :channel')
+            ->setParameter('parked', ChatImportRef::TRASHED_CHANNEL)
+            ->setParameter('kind', ChatImportRef::CHANNEL)
+            ->setParameter('channel', $channelId)
+            ->getQuery()
+            ->execute();
+
+        return $parked + (int) $this->createQueryBuilder('r')->update()
+            ->set('r.kind', ':parked')
+            ->where('r.kind = :kind AND r.targetId = :channel')
+            ->setParameter('parked', ChatImportRef::TRASHED_WAS)
+            ->setParameter('kind', ChatImportRef::CHANNEL_WAS)
+            ->setParameter('channel', $channelId)
+            ->getQuery()
+            ->execute();
+    }
+
+    /**
+     * 2.40 (spec 025, D4): inside a restore's unit of work, binds the parked mappings of the channel again where the
+     * key is still free (no `channel` mapping holds it now); the others are deleted. A mapping written meanwhile by a
+     * concurrent import makes the unique key refuse the restore's flush (the caller retries and then drops it).
+     *
+     * @param string $scopeKey The channel's scope
+     * @param int $channelId The channel row id
+     *
+     * @return array{rebound: int, dropped: int}
+     */
+    public function rebind(string $scopeKey, int $channelId): array
+    {
+        $rebound = 0;
+        $dropped = 0;
+        foreach ($this->findBy(['kind' => ChatImportRef::TRASHED_CHANNEL, 'containerId' => $channelId], ['id' => 'ASC']) as $ref) {
+            if ($ref->getScopeKey() === $scopeKey && !$this->channelRef($scopeKey, ['externalId' => $ref->getExternalId()]) instanceof ChatImportRef) {
+                $ref->park(ChatImportRef::CHANNEL, 0);
+                ++$rebound;
+
+                continue;
+            }
+            $this->getEntityManager()->remove($ref);
+            ++$dropped;
+        }
+        foreach ($this->findBy(['kind' => ChatImportRef::TRASHED_WAS, 'targetId' => $channelId], ['id' => 'ASC']) as $ref) {
+            $ref->park(ChatImportRef::CHANNEL_WAS, $ref->getContainerId());
+            ++$rebound;
+        }
+
+        return ['rebound' => $rebound, 'dropped' => $dropped];
+    }
+
+    /**
+     * 2.40 (spec 025): the purge's last unit: every mapping of a purged channel (parked rows, `channel_was` rows that
+     * name it, its messages).
+     *
+     * @param int $channelId The channel row id
+     * @param int $conversationId Its conversation id
+     *
+     * @return int Rows deleted
+     */
+    public function deleteChannel(int $channelId, int $conversationId): int
+    {
+        $deleted = $this->deleteContainer(ChatImportRef::MESSAGE, $conversationId) + $this->deleteContainer(ChatImportRef::TRASHED_CHANNEL, $channelId);
+
+        return $deleted + (int) $this->createQueryBuilder('r')->delete()
+            ->where('r.kind IN (:kinds) AND r.targetId = :channel')
+            ->setParameter('kinds', [ChatImportRef::TRASHED_WAS, ChatImportRef::CHANNEL_WAS, ChatImportRef::CHANNEL], ArrayParameterType::STRING)
+            ->setParameter('channel', $channelId)
+            ->getQuery()
+            ->execute();
+    }
+
+    /**
      * Deletes the mappings of a container (a discarded channel's messages).
      *
      * @param string $kind The kind

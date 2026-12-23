@@ -43,6 +43,7 @@ use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
+use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageMentionRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
@@ -62,6 +63,7 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 
 use function array_filter;
+use function array_keys;
 use function array_map;
 use function array_values;
 use function assert;
@@ -106,6 +108,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param ChatMenuOptions|null $menuOptions 1.36: whether edit history is kept (`message_menu.edit_history`)
      * @param ChatAttachmentCleanup|null $attachmentCleanup 2.7 (spec 259): a deleted message's files go with it; null: attachments off
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `max_pins` asked on every pin; null keeps $maxPins
+     * @param ChatChannelRepository|null $channelRows 2.40 (spec 025): a channel deleted while a write waited takes nothing
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -131,6 +134,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         private ?ChatMenuOptions $menuOptions = null,
         private ?ChatAttachmentCleanup $attachmentCleanup = null,
         private ?ChatKitConfigProviderInterface $runtimeSettings = null,
+        private ?ChatChannelRepository $channelRows = null,
     ) {
         // 1.30: the container passes the runner bound to TransactionRunnerInterface; direct construction gets the default.
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
@@ -389,6 +393,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             if ($before instanceof Closure && $before() !== true) {
                 throw new ChatIdempotencyConflict();
             }
+            $this->assertNotTrashed([$conversation]);
             $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
             $this->bump($conversation, $now);
             $participant = $this->participants->claim($conversation, $author, $now);
@@ -1210,6 +1215,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
                 $locks[$id] = ($locks[$id] ?? false) || !$draft->threadRoot instanceof ChatMessage;
             }
             ksort($locks);
+            // 2.40 (spec 025): the channel rows first (shared), then the conversations: a channel deleted meanwhile takes nothing.
+            $this->assertNotTrashed(array_map(static fn (array $entry): ChatConversation => $entry[0]->conversation, $prepared));
             $attached = [];
             foreach ($locks as $id => $main) {
                 $conversation = null;
@@ -1410,6 +1417,30 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * instead of deadlocking (MySQL / MariaDB), and moves the activity time forward only: a concurrent message that
      * committed a later time is never set back.
      */
+    /**
+     * 2.40 (spec 025): inside the unit, before the conversations' locks: a shared lock on the channel rows of the channel
+     * conversations written to (ChatChannelRepository::lockSharedTrashed()); one in the trash refuses the whole write
+     * (nothing is pending yet). The order of every channel writer (channel row, then conversation), so a delete is seen
+     * whether it commits before this unit or waits for it.
+     *
+     * @param list<ChatConversation> $conversations The conversations written to
+     *
+     * @throws ChatNotFoundException When a conversation's channel is in the trash
+     */
+    private function assertNotTrashed(array $conversations): void
+    {
+        $ids = [];
+        foreach ($conversations as $conversation) {
+            if ($conversation->isChannel()) {
+                $ids[(int) $conversation->getId()] = $conversation;
+            }
+        }
+        // Without the channel rows (a host that builds the service itself) there is nothing to check.
+        foreach ($this->channelRows?->lockSharedTrashed(array_keys($ids)) ?? [] as $gone) {
+            throw new ChatNotFoundException('conversation', $ids[$gone]->getUuid());
+        }
+    }
+
     private function bump(ChatConversation $conversation, DateTimeImmutable $now): void
     {
         $stored = $this->conversations->lockActivity($conversation);
