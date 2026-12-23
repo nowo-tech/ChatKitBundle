@@ -474,10 +474,12 @@ class ChatConversationRepository extends ServiceEntityRepository
      * @param int $limit Maximum number of threads
      * @param string|null $topic Topic key, `none`, or null for every topic
      * @param DateTimeImmutable|null $closeCutoff Resolved before this counts as closed; null: never
+     * @param array{0: DateTimeImmutable, 1: int}|null $before 2.37: only threads after this one in the order (its last
+     *                                                         activity and id, as read): the next batch of a scan
      *
      * @return list<ChatConversation> The support threads
      */
-    public function findSupportInbox(?string $filter, ChatUserInterface $agent, int $limit, ?string $topic = null, ?DateTimeImmutable $closeCutoff = null): array
+    public function findSupportInbox(?string $filter, ChatUserInterface $agent, int $limit, ?string $topic = null, ?DateTimeImmutable $closeCutoff = null, ?array $before = null): array
     {
         $qb = $this->createQueryBuilder('c');
         $this->refs->join($qb, 'c.supportOwner', 'owner');
@@ -504,6 +506,11 @@ class ChatConversationRepository extends ServiceEntityRepository
             $qb->andWhere('c.ticketTopic IS NULL');
         } elseif ($topic !== null) {
             $qb->andWhere('c.ticketTopic = :topic')->setParameter('topic', $topic);
+        }
+        if ($before !== null) {
+            $qb->andWhere('(c.lastMessageAt < :beforeAt OR (c.lastMessageAt = :beforeAt AND c.id < :beforeId))')
+                ->setParameter('beforeAt', $before[0])
+                ->setParameter('beforeId', $before[1]);
         }
 
         /** @var list<ChatConversation> $rows */

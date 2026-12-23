@@ -78,8 +78,14 @@ final readonly class ChatClientSupportAgentController
     /** Rows of one inbox page (the web's page). */
     public const int PAGE_MAX = 50;
 
-    /** Threads of a filter read before the search and the request's context (the web's scan). */
+    /** Threads read per batch, and the most each counter counts in a context (the web's scan). */
     public const int SCAN = 200;
+
+    /**
+     * Most threads one list or one counter reads in a request, newest activity first, in batches of SCAN, before the
+     * search and the request's context (audit ZOZ-L1: a context's tickets are found behind other contexts' newer ones).
+     */
+    public const int SCAN_MAX = 1000;
 
     /** Longest search text (the web's inbox). */
     public const int SEARCH_MAX_LENGTH = 80;
@@ -129,9 +135,10 @@ final readonly class ChatClientSupportAgentController
     /**
      * The inbox as the web's: support threads holding a message, newest activity first, by status (`open` default,
      * `waiting`, `resolved`, `closed`, `mine`, `unassigned`, `all`), topic (`none`: without one) and the requester's name
-     * or e-mail (`q`), among the 200 newest threads of the filter that the request's context shows; and the counters.
+     * or e-mail (`q`), that the request's context shows, among the SCAN_MAX newest threads of the filter (read in
+     * batches until the page is full); `capped`: more such tickets were found than the page holds. And the counters.
      *
-     * @return JsonResponse `{tickets, counts: {open, topics, capped}}`
+     * @return JsonResponse `{tickets, capped, counts: {open, topics, capped}}`
      */
     #[Route('/support/inbox', name: 'support_inbox', methods: ['GET'])]
     public function inbox(Request $request): JsonResponse
@@ -140,10 +147,11 @@ final readonly class ChatClientSupportAgentController
         $limit = $this->limit($request);
         $query = mb_substr(trim((string) $request->query->get('q', '')), 0, self::SEARCH_MAX_LENGTH);
         $topic = mb_substr(trim((string) $request->query->get('topic', '')), 0, ChatConversation::TOPIC_MAX_LENGTH);
-        $scan  = $this->inbox->threads($call->principal->user, (string) $request->query->get('status', 'open'), $query === '' ? null : $query, self::SCAN, $topic === '' ? null : $topic);
+        $found = $this->inbox->scan($call->principal->user, (string) $request->query->get('status', 'open'), $query === '' ? null : $query, $topic === '' ? null : $topic, $this->keep($call), $limit + 1, self::SCAN_MAX);
 
         return $this->json([
-            'tickets' => $this->rows($call, array_slice($this->shown($call, $scan), 0, $limit)),
+            'tickets' => $this->rows($call, array_slice($found, 0, $limit)),
+            'capped'  => count($found) > $limit,
             'counts'  => $this->counts($call),
         ]);
     }
@@ -346,8 +354,9 @@ final readonly class ChatClientSupportAgentController
     }
 
     /**
-     * The counters: the web's (every ticket) without a context; in a context, counted over the 200 newest open and the
-     * 200 newest waiting threads it shows (`capped`: a scan was full), so no number counts another context's tickets.
+     * The counters: the web's (every ticket) without a context; in a context, counted over the open and the waiting
+     * threads it shows, at most SCAN of each, among the SCAN_MAX newest of each status (`capped`: a counter reached
+     * SCAN). Every number, `capped` included, counts only tickets the context shows.
      *
      * @return array{open: int, topics: list<array{key: string, label: string, icon: string|null, emoji: string, count: int}>, capped: bool}
      */
@@ -357,16 +366,25 @@ final readonly class ChatClientSupportAgentController
             return ['open' => $this->inbox->countOpen(), 'topics' => $this->inbox->countByTopic(), 'capped' => false];
         }
         $agent   = $call->principal->user;
-        $open    = $this->conversations->findSupportInbox(SupportStatus::Open->value, $agent, self::SCAN);
-        $waiting = $this->conversations->findSupportInbox(SupportStatus::Waiting->value, $agent, self::SCAN);
-        $shown   = $this->shown($call, $open);
+        $open    = $this->inbox->scan($agent, SupportStatus::Open->value, null, null, $this->keep($call), self::SCAN, self::SCAN_MAX);
+        $waiting = $this->inbox->scan($agent, SupportStatus::Waiting->value, null, null, $this->keep($call), self::SCAN, self::SCAN_MAX);
         $topics  = [];
-        foreach ([...$shown, ...$this->shown($call, $waiting)] as $thread) {
+        foreach ([...$open, ...$waiting] as $thread) {
             $key          = $thread->getTicketTopic() ?? 'none';
             $topics[$key] = ($topics[$key] ?? 0) + 1;
         }
 
-        return ['open' => count($shown), 'topics' => $this->inbox->topicRows($topics), 'capped' => count($open) >= self::SCAN || count($waiting) >= self::SCAN];
+        return ['open' => count($open), 'topics' => $this->inbox->topicRows($topics), 'capped' => count($open) >= self::SCAN || count($waiting) >= self::SCAN];
+    }
+
+    /**
+     * Which threads the request's context shows (ChatClientVisibility), for a scan.
+     *
+     * @return Closure(ChatConversation): bool
+     */
+    private function keep(ChatClientCall $call): Closure
+    {
+        return fn (ChatConversation $thread): bool => $this->visibility->isVisible($call, $thread);
     }
 
     /** Whether the request's context filters the tickets (a context policy and a context in the request). */
