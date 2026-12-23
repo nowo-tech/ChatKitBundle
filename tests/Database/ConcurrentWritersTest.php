@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Database;
 
 use Doctrine\DBAL\ParameterType;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
@@ -638,6 +639,39 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         [$a, $b] = $this->race('capiagstatus', 'capiagassign');
         $this->assertClean($a, $b);
         self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND support_status = 'waiting' AND assignee_id IS NOT NULL"), 'every ticket waiting and assigned');
+    }
+
+    /**
+     * 2.37 (audit ZOZ-I6): one agent changes each ticket's topic while another sets it waiting: neither change is lost.
+     */
+    public function testClientApiTopicAgainstStatus(): void
+    {
+        $this->seedAgentTickets();
+        [$a, $b] = $this->race('capiagtopic', 'capiagstatus');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND support_status = 'waiting' AND ticket_topic = 'incident'"), 'every ticket waiting with the new topic');
+    }
+
+    /**
+     * 2.37 (audit ZOZ-L2): the dock's resolve button against an agent's close through the client API. The button decides
+     * on the row read again under its lock and only resolves an open or waiting ticket: every ticket ends closed, in the
+     * status of its last line.
+     */
+    public function testDockResolveAgainstClose(): void
+    {
+        $this->seedAgentTickets();
+        $agent   = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'Agent Zed']) ?? self::fail('agent');
+        $tickets = $this->get(ChatSupportTickets::class);
+        foreach ($this->em->getRepository(ChatConversation::class)->findBy(['kind' => 'support']) as $ticket) {
+            $tickets->changeStatus($agent, $ticket, SupportStatus::Open, true);
+        }
+        [$a, $b] = $this->race('dockresolve', 'capiagclose');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND support_status = 'closed'"), 'a close is never undone by the button');
+        $mismatched = (int) $this->connection()->fetchOne(
+            "SELECT COUNT(*) FROM nowo_chat_conversation c WHERE c.kind = 'support' AND CONCAT('support.bot.status_', c.support_status) <> (SELECT m.body FROM nowo_chat_message m WHERE m.conversation_id = c.id AND m.body LIKE 'support.bot.status_%' ORDER BY m.id DESC LIMIT 1)",
+        );
+        self::assertSame(0, $mismatched, 'every ticket in the status of its last line');
     }
 
     /**

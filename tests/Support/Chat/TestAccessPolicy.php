@@ -15,6 +15,9 @@ final class TestAccessPolicy implements ChatAccessPolicyInterface
     /** @var array<string, true> 1.38: public ids a test turned unreachable (SearchKit contract kit: the feature off) */
     public array $unreachable = [];
 
+    /** @var array<string, true> 2.37: public ids a test took the support agent role from */
+    public array $notAgents = [];
+
     /** @var list<string>|null 2.28: the public ids isReachable() was asked about; null: not recorded */
     public ?array $asked = null;
 
@@ -29,7 +32,7 @@ final class TestAccessPolicy implements ChatAccessPolicyInterface
 
     public function isSupportAgent(ChatUserInterface $user): bool
     {
-        return str_starts_with($user->getChatDisplayName(), 'Agent');
+        return str_starts_with($user->getChatDisplayName(), 'Agent') && !isset($this->notAgents[$user->getChatPublicId()]);
     }
 
     public function canMessage(ChatUserInterface $actor, ChatUserInterface $other): bool

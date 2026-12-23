@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
+use Nowo\ChatKitBundle\ClientApi\ChatClientSupportAgentController;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
@@ -298,6 +299,58 @@ final class ChatClientApiSupportAgentTest extends DatabaseTestCase
         self::assertSame([], $this->ok('GET', self::API . '/support/inbox/' . $acme, 'bea', 'org:acme')['otherTickets'], 'the requester\'s tickets of another context are not shown');
         $closed = $this->call('POST', self::API . '/support/inbox/' . $acme . '/status', 'bea', 'org:acme', '{"status":"closed"}', ['Idempotency-Key' => 'k2']);
         self::assertSame([200, true], [$closed->getStatusCode(), self::decode($closed)['changed']], (string) $closed->getContent());
+    }
+
+    /**
+     * Audit ZOZ-M1 (probes P1, P3), `client_api.agent_tickets_need_support` off (the 2.x default): `chat:support` gates
+     * the inbox routes only; an agent's chatting token keeps the web's access to tickets on the general routes.
+     */
+    public function testChatSupportGatesOnlyTheInboxWithTheSwitchOff(): void
+    {
+        $uuid = $this->ticket($this->carla, 'billing', 'Help');
+        self::assertError($this->call('GET', self::API . '/support/inbox', 'bea-chat'), 403, 'insufficient_scope');
+        self::assertContains($uuid, array_column($this->ok('GET', self::API . '/conversations', 'bea-chat')['conversations'], 'uuid'));
+        self::assertSame(200, $this->call('GET', self::API . '/conversations/' . $uuid . '/messages', 'bea-chat')->getStatusCode());
+        self::assertSame(201, $this->call('POST', self::API . '/conversations/' . $uuid . '/messages', 'bea-chat', 'personal', '{"text":"An agent answers"}', ['Idempotency-Key' => 'k-p3'])->getStatusCode());
+    }
+
+    /** Audit ZOZ-I6: the role is checked on every request; a live token of a former agent gets the audited 404. */
+    public function testAnAgentWhoseRoleIsWithdrawn(): void
+    {
+        $uuid = $this->ticket($this->ana, 'billing', 'Help');
+        self::assertCount(1, $this->ok('GET', self::API . '/support/inbox', 'bea')['tickets']);
+        $this->get(TestAccessPolicy::class)->notAgents = [$this->bea->getChatPublicId() => true];
+        $this->denied                                  = [];
+        foreach ($this->routes($uuid) as [$method, $path, $body]) {
+            self::assertError($this->call($method, self::API . $path, 'bea', 'personal', $body, ['Idempotency-Key' => 'k-gone']), 404, 'not_found');
+        }
+        self::assertCount(6, $this->denied, 'audited');
+        self::assertFalse($this->ok('GET', self::API . '/me', 'bea')['features']['supportInbox']);
+        self::assertSame(SupportStatus::Open, $this->conversation($uuid)->getSupportStatus());
+    }
+
+    /**
+     * Audit ZOZ-L1 (probe P4): a context's tickets are found behind newer tickets of other contexts; `capped` counts only
+     * tickets the context shows.
+     */
+    public function testAContextsTicketsBehindOtherContexts(): void
+    {
+        $acme                          = $this->ticket($this->ana, 'billing', 'Acme invoice');
+        $this->contexts()->onlyIn      = [$acme => 'org:acme'];
+        $this->contexts()->acmeMembers = [$this->bea->getChatPublicId() => true, $this->ana->getChatPublicId() => true];
+        for ($i = 0; $i < ChatClientSupportAgentController::SCAN + 1; ++$i) {
+            $this->contexts()->onlyIn[$this->ticket($this->carla, 'incident', 'Busy ' . $i)] = 'personal';
+        }
+
+        $inbox = $this->ok('GET', self::API . '/support/inbox', 'bea', 'org:acme');
+        self::assertSame([$acme], array_column(array_column($inbox['tickets'], 'conversation'), 'uuid'), 'found behind 201 newer tickets of another context');
+        self::assertSame([false, 1, false], [$inbox['capped'], $inbox['counts']['open'], $inbox['counts']['capped']], 'nothing counts the other context');
+        self::assertSame([$acme], array_column(array_column($this->ok('GET', self::API . '/support/inbox?q=ana', 'bea', 'org:acme')['tickets'], 'conversation'), 'uuid'));
+        $second                            = $this->ticket($this->ana, 'how_to', 'Acme again');
+        $this->contexts()->onlyIn[$second] = 'org:acme';
+        $page                              = $this->ok('GET', self::API . '/support/inbox?limit=1', 'bea', 'org:acme');
+        self::assertSame([[$second], true], [array_column(array_column($page['tickets'], 'conversation'), 'uuid'), $page['capped']], 'more tickets of the context than the page');
+        self::assertSame([false, 2], [$this->ok('GET', self::API . '/support/inbox?limit=2', 'bea', 'org:acme')['capped'], $this->ok('GET', self::API . '/support/inbox', 'bea', 'org:acme')['counts']['open']]);
     }
 
     /**
