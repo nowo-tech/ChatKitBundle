@@ -31,8 +31,10 @@ final readonly class ChatClientPrincipal
     /**
      * 2.37 (spec 022): the support agents' inbox (`support/inbox`, `support/agents`, an agent's status, assignment and
      * topic changes), together with {@see self::SCOPE_READ} (and {@see self::SCOPE_WRITE} for the changes), while the host
-     * turned it on (`client_api.support_agents`). Grant it only to a token approved for answering support: a token for
-     * chatting gets no inbox power, even when its person is a support agent.
+     * turned it on (`client_api.support_agents`). Grant it only to a token approved for answering support. It gates
+     * these inbox routes only: it does not narrow the general routes, where a support agent's token with
+     * {@see self::SCOPE_READ} lists and reads every ticket (since 2.4) and with {@see self::SCOPE_WRITE} posts in them
+     * (since 2.5), as on the web.
      */
     public const string SCOPE_SUPPORT = 'chat:support';
 

@@ -154,6 +154,8 @@ final readonly class ChatClientApiGuard
      * @param RateLimiterFactoryInterface|null $presenceLimiter 2.11: the token's desktop heartbeat budget; null: none
      * @param RateLimiterFactoryInterface|null $contactsLimiter 2.28: the person's budget of people searches; null: none
      * @param RateLimiterFactoryInterface|null $searchLimiter 2.31: the person's message search budget (shared with the web search); null: none
+     * @param bool $agentTicketsNeedSupport 2.37: other people's support conversations need the token scope `chat:support`
+     *                                      on every route (`client_api.agent_tickets_need_support`)
      */
     public function __construct(
         private ChatAccess $access,
@@ -174,7 +176,22 @@ final readonly class ChatClientApiGuard
         private ?RateLimiterFactoryInterface $presenceLimiter = null,
         private ?RateLimiterFactoryInterface $contactsLimiter = null,
         private ?RateLimiterFactoryInterface $searchLimiter = null,
+        private bool $agentTicketsNeedSupport = false,
     ) {
+    }
+
+    /**
+     * 2.37 (spec 022 Q12, audit ZOZ-M1): whether the token may reach other people's support conversations (tickets and
+     * intake drafts) at all: always while `client_api.agent_tickets_need_support` is off (the web's rule: an agent reads
+     * every ticket); with it on, only a token holding `chat:support`. The person's own tickets are not concerned.
+     *
+     * @param ChatClientPrincipal $principal The token's principal
+     *
+     * @return bool True when other people's support conversations are not hidden from this token
+     */
+    public function reachesOthersTickets(ChatClientPrincipal $principal): bool
+    {
+        return !$this->agentTicketsNeedSupport || $principal->hasScope(ChatClientPrincipal::SCOPE_SUPPORT);
     }
 
     /**

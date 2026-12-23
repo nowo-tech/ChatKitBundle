@@ -202,6 +202,7 @@ final class ChatKitSettings
         'client_api.link_previews'                         => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.link_previews', 'env' => null],
         'client_api.support'                               => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.support', 'env' => null],
         'client_api.support_agents'                        => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.support_agents', 'env' => null],
+        'client_api.agent_tickets_need_support'            => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.agent_tickets_need_support', 'env' => null],
         'client_api.prefix'                                => ['type' => 'string', 'default' => '/api', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.prefix', 'env' => null],
         'client_api.context_header'                        => ['type' => 'string', 'default' => 'X-Chat-Context', 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.context_header', 'env' => null],
         'client_api.limits.per_ip_per_minute'              => ['type' => 'int', 'default' => 300, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.client_api.limits.per_ip_per_minute', 'env' => null],
