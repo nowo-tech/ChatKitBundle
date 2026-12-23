@@ -953,7 +953,7 @@ final class Configuration implements ConfigurationInterface
                     ->defaultFalse()
                 ->end()
                 ->booleanNode('agent_tickets_need_support')
-                    ->info('2.37: other people\'s support conversations (tickets and intake drafts) need the token scope chat:support on every client API route (lists, search, mentions, a conversation and its messages, threads, files, reactions, sends and edits, forwards). Off by default in 2.x (the web\'s rule: a support agent\'s chat:read token reads every ticket, chat:write posts in them); on, a support agent\'s token without chat:support is a requester like any other: other people\'s tickets are left out of its lists and counts and their uuids answer the audited 404, the person\'s own tickets stay reachable. Recommended on; the default becomes true in 3.0.')
+                    ->info('2.37: other people\'s support conversations (tickets and intake drafts) need the token scope chat:support on every client API route (lists, search, mentions, a conversation and its messages, threads, files, reactions, sends and edits, forwards). Off by default in 2.x (the web\'s rule: a support agent\'s chat:read token reads every ticket, chat:write posts in them); on, a support agent\'s token without chat:support is a requester like any other: other people\'s tickets are left out of its lists and counts and their uuids answer the audited 404, the person\'s own tickets stay reachable. Needs realtime_events: ids (the build fails with full: the realtime topic is the person\'s, whatever the token\'s scopes). Recommended on; the default becomes true in 3.0.')
                     ->defaultFalse()
                 ->end()
                 ->scalarNode('prefix')

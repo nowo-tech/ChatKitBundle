@@ -161,6 +161,12 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
     /** 2.20: the build error of `defer_side_effects_to_commit` without doctrine/dbal 4. */
     public const string AFTER_COMMIT_NEEDS_DBAL4 = 'nowo_chat_kit: "defer_side_effects_to_commit: true" needs doctrine/dbal 4 (ChatKit learns about your commits and rollbacks through a DBAL 4 middleware). Upgrade doctrine/dbal or leave the option off.';
 
+    /**
+     * 2.37 (audit ZOZ-v-L1): the build error of `client_api.agent_tickets_need_support` with `realtime_events: full` (both
+     * are fixed at build time, so the pair is refused here rather than per request).
+     */
+    public const string AGENT_TICKETS_NEED_IDS_EVENTS = 'nowo_chat_kit: client_api.agent_tickets_need_support needs "realtime_events: ids". The realtime stream is the person\'s topic, whatever the token\'s scopes: with "full", a support agent\'s token without chat:support would still receive the bodies of new ticket messages through the hub. The web dock works with "ids". See docs/API.md, "Realtime".';
+
     /** 2.4 (audit ZBW-L2): the build error of a context policy with `realtime_events: full`. */
     public const string CONTEXTS_NEED_IDS_EVENTS = 'nowo_chat_kit: client_api.context_policy needs "realtime_events: ids". The realtime stream is per person, not per context: with "full", the message bodies of every context would reach the client through the hub. The web dock works with "ids". See docs/API.md, "Realtime".';
 
@@ -677,12 +683,15 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, host_entries: bool, link_previews: bool, support: bool, support_agents: bool, agent_tickets_need_support: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
      * @param string $realtimeEvents The profile's `realtime_events`
      *
-     * @throws InvalidConfigurationException When a context policy is configured with `realtime_events: full`
+     * @throws InvalidConfigurationException When a context policy, or 2.37 `agent_tickets_need_support`, is configured with `realtime_events: full`
      */
     private function registerClientApi(ContainerBuilder $container, array $clientApi, string $realtimeEvents): void
     {
         if ($clientApi['context_policy'] !== null && $realtimeEvents !== 'ids') {
             throw new InvalidConfigurationException(self::CONTEXTS_NEED_IDS_EVENTS);
+        }
+        if ($clientApi['agent_tickets_need_support'] && $realtimeEvents !== 'ids') {
+            throw new InvalidConfigurationException(self::AGENT_TICKETS_NEED_IDS_EVENTS);
         }
         $container->setParameter(Configuration::ALIAS . '.client_api.enabled', $clientApi['principal_resolver'] !== null);
         $container->setParameter(Configuration::ALIAS . '.client_api.prefix', $clientApi['prefix']);

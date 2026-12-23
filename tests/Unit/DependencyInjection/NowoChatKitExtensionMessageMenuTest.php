@@ -61,6 +61,19 @@ final class NowoChatKitExtensionMessageMenuTest extends TestCase
         (new NowoChatKitExtension())->load([['profiles' => ['default' => ['user_class' => TestUser::class, 'client_api' => ['principal_resolver' => 'app.tokens', 'context_policy' => 'app.contexts']]]]], new ContainerBuilder());
     }
 
+    /** 2.37 (audit ZOZ-v-L1): other people's tickets behind chat:support must not reach a chat token through the hub. */
+    public function testAgentTicketsNeedSupportNeedsIdsOnlyRealtimeEvents(): void
+    {
+        $container = new ContainerBuilder();
+        (new NowoChatKitExtension())->load([['profiles' => ['default' => ['user_class' => TestUser::class, 'realtime_events' => 'ids', 'client_api' => ['principal_resolver' => 'app.tokens', 'agent_tickets_need_support' => true]]]]], $container);
+        self::assertTrue($container->getParameter('nowo_chat_kit.client_api.agent_tickets_need_support'));
+        self::assertTrue($container->getDefinition(ChatClientApiGuard::class)->getArgument('$agentTicketsNeedSupport'));
+
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('client_api.agent_tickets_need_support needs "realtime_events: ids"');
+        (new NowoChatKitExtension())->load([['profiles' => ['default' => ['user_class' => TestUser::class, 'client_api' => ['principal_resolver' => 'app.tokens', 'agent_tickets_need_support' => true]]]]], new ContainerBuilder());
+    }
+
     public function testTheTokenRevokerGoesOnTheGuard(): void
     {
         // 2.4.1: POST logout revokes the presented token through the host's revoker.
