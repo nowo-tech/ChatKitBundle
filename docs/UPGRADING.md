@@ -179,7 +179,10 @@ What changes for hosts of the import facade (`ChatImportInterface`, see USAGE, "
 - **Private by default.** `ChatImportChannel::$visibility` defaults to `private`. Pass the source's visibility
   explicitly (`ChatChannelVisibility::Public` for a public source channel).
 - **New refusals** to handle: `target_forbidden` and `channel_conflict` (`ChatImportException::TARGET_FORBIDDEN`,
-  `CHANNEL_CONFLICT`). A console run (no actor) cannot use a target.
+  `CHANNEL_CONFLICT`). A console run (no actor) cannot use a target. A `channel_conflict` always has
+  `$conflictReason`: `name_taken`, `key_in_use` or `key_importing` (`CONFLICT_*` constants); `name_taken` adds
+  `$archived` (and `$channelUuid`) only for a holder the actor can see (choose). `details()` returns them as an array
+  for your own API.
 - **Channel lines are not native messages**: a channel holding only its "created the channel" line, a rename or a
   visibility change now accepts an import instead of `channel_has_native_messages`.
 - New optional fields: `ChatImportChannel::$targetChannelUuid`, `$addMembers`, `$allowSuffix`;

@@ -435,6 +435,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   messages are not written again (`ChatImportChunkView::$duplicatesElsewhere`, count `duplicatesElsewhere`).
 - `ChatImportChannelView::$target` (`created` | `existing`) and the count `membersAdded`.
 - `ChatImportChannel::$allowSuffix`: asks for a new suffixed channel on a name clash.
+- `ChatImportException::$conflictReason` on every `channel_conflict` (`name_taken`, `key_in_use`, `key_importing`),
+  `$archived` for a `name_taken` holder the actor can see or choose, and `details()` (JSON-ready details for a host's
+  own API).
 - The channel write error `name_taken` adds `archived` next to `similarTo` (both only when the actor can see the
   channel holding the name). `lastMessage.system` on conversation rows.
 

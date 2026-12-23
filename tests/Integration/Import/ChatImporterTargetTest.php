@@ -53,6 +53,9 @@ final class ChatImporterTargetTest extends ImportTestCase
             } catch (ChatImportException $refused) {
                 self::assertSame(ChatImportException::CHANNEL_CONFLICT, $refused->reason);
                 self::assertSame($private->getUuid(), $refused->channelUuid, 'the actor may choose it as the target');
+                self::assertSame(ChatImportException::CONFLICT_NAME_TAKEN, $refused->conflictReason);
+                self::assertFalse($refused->archived);
+                self::assertSame(['reason' => 'channel_conflict', 'conflictReason' => 'name_taken', 'channelUuid' => $private->getUuid(), 'archived' => false], $refused->details());
             }
         }
         $this->em->clear();
@@ -69,6 +72,8 @@ final class ChatImporterTargetTest extends ImportTestCase
         } catch (ChatImportException $refused) {
             self::assertSame(ChatImportException::CHANNEL_CONFLICT, $refused->reason);
             self::assertNull($refused->channelUuid);
+            // Bob cannot see the private channel either: no `archived`, as for the uuid.
+            self::assertSame(['reason' => 'channel_conflict', 'conflictReason' => 'name_taken'], $refused->details());
         }
         $copy = $this->importer()->upsertChannel($other, new ChatImportChannel(self::KEY, 'cofundadores', null, ChatChannelVisibility::Private, allowSuffix: true));
         self::assertSame('cofundadores-2', $copy->name);
@@ -191,7 +196,38 @@ final class ChatImporterTargetTest extends ImportTestCase
             self::fail('conflict');
         } catch (ChatImportException $refused) {
             self::assertSame(ChatImportException::CHANNEL_CONFLICT, $refused->reason);
+            self::assertSame(ChatImportException::CONFLICT_KEY_IN_USE, $refused->conflictReason);
+            self::assertNull($refused->archived);
         }
+    }
+
+    /**
+     * 2.39: a name an archived channel holds says so to an actor who can see it (not choosable: archived), and never to
+     * one who cannot; a console run (no actor) gets neither.
+     */
+    public function testANameClashWithAnArchivedChannelSaysSoOnlyToWhoCanSeeIt(): void
+    {
+        $ana      = $this->user('Ana');
+        $archived = $this->createChannel($ana, 'old', ChatChannelVisibility::Private);
+        $this->get(ChatChannelManager::class)->archive($ana, $archived, true, ChatChannelOrigin::Web);
+        $this->createChannel($ana, 'news', ChatChannelVisibility::Public);
+        $cases = [
+            [$ana, 'old', ['reason' => 'channel_conflict', 'conflictReason' => 'name_taken', 'archived' => true]],
+            [$this->user('Bob'), 'old', ['reason' => 'channel_conflict', 'conflictReason' => 'name_taken']],
+            [null, 'old', ['reason' => 'channel_conflict', 'conflictReason' => 'name_taken']],
+            // Carl sees the public channel (explorable) but may not manage it: `archived` without the uuid.
+            [$this->user('Carl'), 'news', ['reason' => 'channel_conflict', 'conflictReason' => 'name_taken', 'archived' => false]],
+        ];
+        foreach ($cases as $i => [$actor, $name, $details]) {
+            try {
+                $this->importer()->upsertChannel($this->begin($actor, 'job-' . $i), new ChatImportChannel(self::KEY, $name, null, ChatChannelVisibility::Private));
+                self::fail('conflict ' . $i);
+            } catch (ChatImportException $refused) {
+                self::assertSame($details, $refused->details(), 'case ' . $i);
+                self::assertStringContainsString('(name_taken)', $refused->getMessage());
+            }
+        }
+        self::assertSame(['reason' => 'conflict', 'retryAfterSeconds' => 1], (new ChatImportException(ChatImportException::CONFLICT, 1))->details());
     }
 
     public function testChannelLinesAreNotNativeMessagesButPeoplesMessagesAre(): void
@@ -263,8 +299,12 @@ final class ChatImporterTargetTest extends ImportTestCase
         $run    = $this->begin($ana);
         $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'general'));
 
-        $this->expectExceptionObject(new ChatImportException(ChatImportException::CHANNEL_CONFLICT));
-        $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'general', targetChannelUuid: $target->getUuid()));
+        try {
+            $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'general', targetChannelUuid: $target->getUuid()));
+            self::fail('conflict');
+        } catch (ChatImportException $refused) {
+            self::assertSame(['reason' => 'channel_conflict', 'conflictReason' => 'key_importing'], $refused->details());
+        }
     }
 
     public function testAResumedTargetAndADanglingMapping(): void

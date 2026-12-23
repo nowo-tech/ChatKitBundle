@@ -52,6 +52,7 @@ use Nowo\ChatKitBundle\Repository\ChatGuestAuthorRepository;
 use Nowo\ChatKitBundle\Repository\ChatImportChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
 use Nowo\ChatKitBundle\Repository\ChatImportRepository;
+use Nowo\ChatKitBundle\Security\ChatChannelVoter;
 use Nowo\ChatKitBundle\Service\ChatConversationPurger;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -119,6 +120,7 @@ final readonly class ChatImporter implements ChatImportInterface
      * @param int $leaseSeconds `import.lease_seconds`
      * @param int $maxGuests `import.max_guests`
      * @param int $maxPins `max_pins`
+     * @param ChatChannelVoter|null $voter 2.39 (spec 024): decides whether the actor sees the channel holding a clashing name
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -142,6 +144,7 @@ final readonly class ChatImporter implements ChatImportInterface
         private int $leaseSeconds = 120,
         private int $maxGuests = 500,
         private int $maxPins = 20,
+        private ?ChatChannelVoter $voter = null,
     ) {
     }
 
@@ -578,11 +581,11 @@ final readonly class ChatImporter implements ChatImportInterface
         // One external key per channel: a channel another key imports into is not shared.
         $holder = $this->refs->channelRef($scope, ['targetId' => (int) $target->getId()]);
         if ($holder instanceof ChatImportRef && $holder->getExternalId() !== $input->externalKey) {
-            throw new ChatImportException(ChatImportException::CHANNEL_CONFLICT);
+            throw new ChatImportException(ChatImportException::CHANNEL_CONFLICT, conflictReason: ChatImportException::CONFLICT_KEY_IN_USE);
         }
         if ($mapped instanceof ChatChannel && $mapped !== $target && $mapped->isImporting()) {
             // The key is being imported into another channel (this run or another): discard it there first.
-            throw new ChatImportException(ChatImportException::CHANNEL_CONFLICT);
+            throw new ChatImportException(ChatImportException::CHANNEL_CONFLICT, conflictReason: ChatImportException::CONFLICT_KEY_IMPORTING);
         }
         if ($runChannel instanceof ChatImportChannel && !$runChannel->isImporting()) {
             throw new ChatImportException($runChannel->getState() === ChatImportChannel::SEALED ? ChatImportException::CHANNEL_SEALED : ChatImportException::CHANNEL_NOT_FOUND);
@@ -739,7 +742,11 @@ final readonly class ChatImporter implements ChatImportInterface
         }
         $visibility = $except instanceof ChatChannel && $except->getConversation()->getImportFloorMessageId() !== null ? $except->getVisibility() : $input->visibility;
         if (!$input->allowSuffix || ($holder->isPrivate() && $visibility === ChatChannelVisibility::Public)) {
-            throw new ChatImportException(ChatImportException::CHANNEL_CONFLICT, null, null, $this->choosable($run, $holder) ? $holder->getUuid() : null);
+            // `archived` follows the channel settings' `details.archived`: only for a holder the actor can see or choose.
+            $choosable = $this->choosable($run, $holder);
+            $actor     = $run->getStartedBy();
+            $visible   = $choosable || ($actor instanceof ChatUserInterface && $this->voter?->decide(ChatChannelVoter::SEE, $holder, $actor) === true);
+            throw new ChatImportException(ChatImportException::CHANNEL_CONFLICT, null, null, $choosable ? $holder->getUuid() : null, ChatImportException::CONFLICT_NAME_TAKEN, $visible ? $holder->isArchived() : null);
         }
         $name = $base;
         for ($n = 2; $this->channels->findNameHolder($scope, ChatChannelName::skeleton($name), $except) instanceof ChatChannel; ++$n) {

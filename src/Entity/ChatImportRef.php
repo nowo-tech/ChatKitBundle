@@ -126,9 +126,6 @@ class ChatImportRef
     }
 
     /**
-     * When it was written.
-     */
-    /**
      * 2.39 (spec 024): points a channel mapping at another channel (a later run chose another target); the run that did
      * it becomes the mapping's run.
      *
@@ -143,6 +140,9 @@ class ChatImportRef
         $this->targetId = $targetId;
     }
 
+    /**
+     * When it was written.
+     */
     public function getCreatedAt(): DateTimeImmutable
     {
         return $this->createdAt;

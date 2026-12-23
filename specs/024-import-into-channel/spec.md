@@ -170,6 +170,7 @@ lock is `conflict` (retried by the host). Two runs targeting the same channel: t
 | Q-024-16 | How does the settings dialog show a 409 / 422? | On the field it concerns (`aria-invalid`, `aria-describedby`, focus) or above the save button; the typed text stays; `name_taken` with `archived` says an archived channel holds the name. |
 | Q-024-17 | Which confirmations become modals? | Every native one of the bundle's UI: "Archive for everyone" and "Leave channel" (the only two). |
 | Q-024-18 | Expose `archived` of the name holder? | Only with `similarTo`, so only when the actor can see the holder. |
+| Q-024-19 | A stable reason for every `channel_conflict`? (Beacon review) | `conflictReason`: `name_taken` / `key_in_use` / `key_importing`; `name_taken` adds `archived` only for a holder the actor can see or choose (null for a console run), like `details.archived` of the settings; `details()` for the host's JSON. |
 
 ## Tests plan
 

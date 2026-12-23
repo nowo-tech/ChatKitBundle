@@ -1478,12 +1478,15 @@ The target is checked on every call, under the channel's lock:
 | `channel_not_found` | Unknown uuid, another scope's channel, or a direct, support or project conversation |
 | `channel_busy` | Another run is importing that channel |
 | `target_forbidden` | A run without an actor (a console job); the actor is not in the scope; the channel is private and the actor is not a member (a moderator too); the actor is neither an admin of the channel nor the scope's moderator; the channel is archived |
-| `channel_conflict` | Another external key imports into that channel; or this key is being imported into another channel right now (discard it there first) |
+| `channel_conflict` | `conflictReason: key_in_use`: another external key imports into that channel; `key_importing`: this key is being imported into another channel right now (discard it there first) |
 | `channel_has_native_messages` | A person's message, a bot card or a buzz is already in the channel (channel lines do not count) |
 
 **Name clashes without a target.** A source channel whose name (or a look-alike) another channel of the scope holds,
-archived ones included, is refused with `channel_conflict`. When the run's actor could choose that channel as the
-target, `ChatImportException::$channelUuid` is its uuid: offer it ("import into #name"), or pass `allowSuffix: true`
+archived ones included, is refused with `channel_conflict` and `conflictReason: name_taken`. When the run's actor could
+choose that channel as the target, `ChatImportException::$channelUuid` is its uuid; when the actor can see it or could
+choose it, `$archived` says whether it is archived (null otherwise, like the uuid, and always null for a console run).
+`$refused->details()` gives all of it as JSON-ready details (`reason`, and `conflictReason`, `channelUuid`, `archived`,
+`retryAfterSeconds` only when set) for your own API or UI. To offer a target: offer it ("import into #name"), or pass `allowSuffix: true`
 for a new channel `name-2`. A public channel is never created next to a private channel of the same name, even with
 `allowSuffix` (pass `private`, or another name).
 
@@ -1496,7 +1499,7 @@ key's mapping it made.
 try {
     $view = $import->upsertChannel($run->uuid, new ChatImportChannel($key, 'cofundadores', null, ChatChannelVisibility::Public));
 } catch (ChatImportException $refused) {
-    if ($refused->reason !== ChatImportException::CHANNEL_CONFLICT || $refused->channelUuid === null) {
+    if ($refused->conflictReason !== ChatImportException::CONFLICT_NAME_TAKEN || $refused->channelUuid === null) {
         throw $refused;
     }
     // The admin chose "import into the existing channel".

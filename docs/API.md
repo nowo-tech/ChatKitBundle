@@ -1999,7 +1999,12 @@ The map is `ChatClientFeatureGate::ROUTE_FEATURES`; a test checks that every cli
   to unarchive that channel). Neither appears when that channel is hidden from the actor.
 - An import into an existing channel (host code, `ChatImportInterface`, see USAGE) leaves the channel as it is; during
   the import the channel is hidden from every route (`404`) like a new one, and comes back at the seal or the discard.
-  Its own lines stay first and read.
+  Its own lines stay first and read. Its refusals are PHP exceptions, not HTTP answers: a host that relays them in its
+  own API can use `ChatImportException::details()`, `{reason, conflictReason?, channelUuid?, archived?,
+  retryAfterSeconds?}`. For `channel_conflict`, `conflictReason` is `name_taken` (another channel of the scope holds
+  the name; `archived` and `channelUuid` follow the rule of `details.archived` above: only when the actor can see,
+  respectively choose, that channel), `key_in_use` (another external key imports into the target) or `key_importing`
+  (this key is being imported into another channel now).
 
 ## Implementing the ports (Beacon)
 
