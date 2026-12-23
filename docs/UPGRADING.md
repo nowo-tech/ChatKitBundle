@@ -165,7 +165,10 @@ one new option and one new error code; without the option every client API route
   narrows. A refused route answers `403 feature_unavailable` (with `feature`); a conversation of a kind it leaves out is
   missing from every list and answers `403 feature_unavailable` by uuid; a policy that throws refuses the request.
   `ChatClientFeatures::supportOnly()` is the support only mode (the person's own tickets: list, conversation, messages,
-  send and the support routes).
+  send and the support routes). A feature you add on top of `supportOnly()` (for example `attachments` or `readMarks`:
+  `new ChatClientFeatures([...ChatClientFeatures::SUPPORT_ONLY, 'attachments'], ['support'])`) stays limited to the
+  support kind, because the kinds are still `[support]`: `attachments` never opens uploads or downloads in a direct or
+  channel conversation (`403 feature_unavailable`; a signed download answers the empty `404`).
 - **`GET me`** gains `conversationKinds` and the flags `features.readMarks` and `features.threads`. Clients that compare
   the whole `features` object need the two new keys.
 - **Clients**: treat `403 feature_unavailable` as "not offered here" (hide the action), not as a sign-out or a missing

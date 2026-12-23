@@ -1946,7 +1946,11 @@ web's access rules and the context policy still apply.
 - Every other route answers `403 feature_unavailable` with `feature`: thread replies (`threadReply`), attachments
   (`attachments`), read marks (`readMarks`), realtime, `GET person`, search, the agents' inbox, and so on. A host that
   wants one of them lists it in its own answer, for example `new ChatClientFeatures([...ChatClientFeatures::SUPPORT_ONLY,
-  'readMarks', 'attachments'], ['support'])`; it then works in the person's own tickets only.
+  'readMarks', 'attachments'], ['support'])`. Such a feature stays limited to the support kind, because the kinds are
+  still `[support]`: `attachments` never opens uploads or downloads in a direct or channel conversation the person is a
+  member of (`POST …/attachments`, `GET` / `DELETE attachments/{uuid}` answer `403 feature_unavailable` there, and a
+  signed download `files/{uuid}/{variant}` the empty `404` of every refused download), and `readMarks` never marks
+  them read. It works in the person's own tickets only.
 - Messages keep listing their files (name, size, kind); their download URLs answer `403 feature_unavailable` until the
   host allows `attachments`.
 

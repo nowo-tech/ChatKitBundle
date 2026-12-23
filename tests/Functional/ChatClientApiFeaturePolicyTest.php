@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
+use Nowo\ChatKitBundle\Attachment\ChatAttachmentScan;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatClientFeatureGate;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -19,8 +20,11 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientFeaturePolicy;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
+use Symfony\Component\HttpFoundation\File\UploadedFile;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
+use Symfony\Component\HttpKernel\HttpKernelInterface;
+use Symfony\Component\HttpKernel\TerminableInterface;
 use Symfony\Component\Routing\RouterInterface;
 
 use function array_column;
@@ -30,12 +34,16 @@ use function array_keys;
 use function array_map;
 use function array_unique;
 use function array_values;
+use function assert;
 use function count;
+use function file_put_contents;
 use function json_encode;
 use function sort;
 use function str_starts_with;
 use function strlen;
 use function substr;
+use function sys_get_temp_dir;
+use function tempnam;
 
 use const JSON_THROW_ON_ERROR;
 
@@ -272,6 +280,62 @@ final class ChatClientApiFeaturePolicyTest extends DatabaseTestCase
             self::assertSame(403, $refused->getCode());
             self::assertSame([], $refused->details, 'no feature to name');
         }
+    }
+
+    public function testAFeatureAddedToSupportOnlyStaysInTheSupportKind(): void
+    {
+        // Ana sends a file in a direct conversation while every feature is hers.
+        $direct = $this->direct();
+        $file   = $this->sentFile($direct, 'k-direct', 'direct.txt');
+        $ticket = $this->ticket($this->ana, 'Wrong invoice');
+        $url    = self::API . '/conversations/' . $direct->getUuid() . '/messages';
+        $page   = $this->ok('GET', $url, 'ana')['messages'];
+        $signed = $page[count($page) - 1]['attachments'][0]['urls']['original'];
+        self::assertIsString($signed);
+
+        // Support only plus `attachments`: the kinds are still [support], so files work in her own ticket only.
+        $this->policy()->byPerson[$this->ana->getChatPublicId()] = new ChatClientFeatures([...ChatClientFeatures::SUPPORT_ONLY, 'attachments'], ['support']);
+        self::assertTrue($this->ok('GET', self::API . '/me', 'ana')['features']['attachments']);
+        self::assertError($this->call('GET', self::API . '/attachments/' . $file, 'ana'), 403, 'feature_unavailable');
+        self::assertSame(404, $this->call('GET', $signed, 'ana')->getStatusCode(), 'the download of a direct conversation\'s file: the empty 404 of every refused download');
+        self::assertError($this->upload($direct, 'k-up-direct', 'more.txt'), 403, 'feature_unavailable');
+        self::assertError($this->call('DELETE', self::API . '/attachments/' . $file, 'ana'), 403, 'feature_unavailable');
+
+        // In her own ticket: upload, send with the file, read it and download it.
+        $own = $this->sentFile($ticket, 'k-ticket', 'invoice.txt');
+        self::assertSame(200, $this->call('GET', self::API . '/attachments/' . $own, 'ana')->getStatusCode());
+        $messages = $this->ok('GET', self::API . '/conversations/' . $ticket->getUuid() . '/messages', 'ana')['messages'];
+        $mine     = $messages[count($messages) - 1]['attachments'][0]['urls']['original'];
+        self::assertIsString($mine);
+        self::assertSame(200, $this->call('GET', $mine, 'ana')->getStatusCode());
+    }
+
+    /** Ana uploads a file in the conversation, it is scanned and sent; its uuid. */
+    private function sentFile(ChatConversation $conversation, string $key, string $name): string
+    {
+        $created = $this->upload($conversation, $key, $name);
+        self::assertSame(201, $created->getStatusCode(), (string) $created->getContent());
+        $uuid = self::decode($created)['attachment']['uuid'];
+        self::assertIsString($uuid);
+        $this->get(ChatAttachmentScan::class)->scan((int) $this->em->getConnection()->fetchOne('SELECT id FROM nowo_chat_attachment WHERE uuid = ?', [$uuid]));
+        $sent = $this->send($conversation, 'ana', $key . '-send', ['text' => 'A file', 'attachments' => [$uuid]]);
+        self::assertSame(201, $sent->getStatusCode(), (string) $sent->getContent());
+
+        return $uuid;
+    }
+
+    private function upload(ChatConversation $conversation, string $key, string $name): Response
+    {
+        $path = (string) tempnam(sys_get_temp_dir(), 'chat-policy-');
+        file_put_contents($path, 'hello');
+        $server = ['REMOTE_ADDR' => '203.0.113.9', 'HTTP_ACCEPT' => 'application/json', 'HTTP_AUTHORIZATION' => 'Bearer ana', 'HTTP_X_BEACON_CONTEXT' => 'personal', 'HTTP_IDEMPOTENCY_KEY' => $key];
+        $kernel = $this->kernel->getContainer()->get('http_kernel');
+        assert($kernel instanceof HttpKernelInterface && $kernel instanceof TerminableInterface);
+        $request  = Request::create(self::API . '/conversations/' . $conversation->getUuid() . '/attachments', 'POST', [], [], ['file' => new UploadedFile($path, $name, null, null, true)], $server);
+        $response = $kernel->handle($request);
+        $kernel->terminate($request, $response);
+
+        return $response;
     }
 
     private function policy(): TestClientFeaturePolicy
