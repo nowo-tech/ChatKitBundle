@@ -415,6 +415,7 @@ chat:
   channel_error_unknown: 'Qualcosa è andato storto. Riprova.'
   channel_error_invalid_name: 'Inserisci un nome valido (da 2 a 60 caratteri, lettere o numeri).'
   channel_error_name_taken: 'Esiste già un canale con questo nome (o uno simile).'
+  channel_error_name_taken_archived: 'Un canale archiviato ha già questo nome. Ripristinalo e rinominalo, oppure scegli un altro nome.'
   channel_error_last_admin: 'Sei l’ultimo admin: nomina prima un altro admin.'
   channel_error_leave_through_group: 'Sei membro tramite un gruppo; chiudi invece il canale.'
   channel_error_manage_forbidden: 'Solo gli admin del canale possono farlo.'

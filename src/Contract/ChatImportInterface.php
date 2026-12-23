@@ -37,6 +37,10 @@ interface ChatImportInterface
      * Creates or reuses the owned channel of an external key (within the run's scope); updates name, topic, visibility
      * and person rules (only added). The channel stays hidden until it is sealed.
      *
+     * 2.39 (spec 024): `targetChannelUuid` imports into an existing channel of the scope, kept as it is (members only
+     * with `addMembers`, as `member`); refused with `channel_not_found`, `channel_busy`, `target_forbidden` or
+     * `channel_conflict`. Without a target a name clash is `channel_conflict` unless `allowSuffix`.
+     *
      * @param string $runUuid The run
      * @param ChatImportChannel $channel The source's channel
      *

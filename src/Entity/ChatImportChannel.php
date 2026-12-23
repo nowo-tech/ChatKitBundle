@@ -22,6 +22,12 @@ class ChatImportChannel
     public const string SEALED    = 'sealed';
     public const string DISCARDED = 'discarded';
 
+    /** 2.39 (spec 024): the run created the channel. */
+    public const string TARGET_CREATED = 'created';
+
+    /** 2.39 (spec 024): the run imports into a channel that existed before it (kept as it is when not created by an import). */
+    public const string TARGET_EXISTING = 'existing';
+
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column]
@@ -43,6 +49,10 @@ class ChatImportChannel
     #[ORM\Column(name: 'sealed_at', nullable: true)]
     private ?DateTimeImmutable $sealedAt = null;
 
+    /** 2.39 (spec 024): `created` or `existing`; null on rows written before 2.39 (read as `created`). */
+    #[ORM\Column(length: 8, nullable: true)]
+    private ?string $target;
+
     /** Whether the last upsertChannel() renamed the source name (reported, not stored). */
     private bool $renamed = false;
 
@@ -51,6 +61,7 @@ class ChatImportChannel
      *
      * @param ChatImport $import The run
      * @param ChatChannel $channel The ChatKit-owned channel
+     * @param string $target 2.39: `created` (this run created the channel) or `existing`
      */
     public function __construct(
         #[ORM\ManyToOne(targetEntity: ChatImport::class)]
@@ -59,7 +70,18 @@ class ChatImportChannel
         #[ORM\ManyToOne(targetEntity: ChatChannel::class)]
         #[ORM\JoinColumn(name: 'channel_id', nullable: false, onDelete: 'CASCADE')]
         private ChatChannel $channel,
+        string $target = self::TARGET_CREATED,
     ) {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->target = $target;
+    }
+
+    /**
+     * 2.39 (spec 024): `created` (this run created the channel) or `existing` (it existed before the run).
+     */
+    public function getTarget(): string
+    {
+        return $this->target ?? self::TARGET_CREATED;
     }
 
     /**

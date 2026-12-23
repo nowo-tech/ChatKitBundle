@@ -6050,6 +6050,33 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   gap: 0.5rem;
 }
 
+/* 2.39 (spec 024): a refused field of the settings form says why next to it; the confirmation modal. */
+.nowo-chat-channel__field-error {
+  margin: 0;
+  font-size: 0.8125rem;
+  color: var(--nowo-chat-danger);
+}
+.nowo-chat-channel__name[aria-invalid="true"],
+.nowo-chat-channel__description[aria-invalid="true"] {
+  border-color: var(--nowo-chat-danger);
+  outline-color: var(--nowo-chat-danger);
+}
+.nowo-chat-confirm__message {
+  margin: 0;
+}
+.nowo-chat-confirm__danger {
+  border-color: var(--nowo-chat-danger);
+  background: var(--nowo-chat-danger);
+  color: #fff;
+}
+dialog.nowo-chat-confirm:modal {
+  overscroll-behavior: contain;
+}
+dialog.nowo-chat-confirm::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+}
+
 /* 2.21 (spec 010): Explore channels. */
 .nowo-chat-channel__explore {
   display: grid;

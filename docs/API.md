@@ -61,6 +61,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Client feature policy (2.38)](#client-feature-policy-238)
   - [The support only mode](#the-support-only-mode)
   - [Routes and features](#routes-and-features)
+- [Channel errors and imports (2.39)](#channel-errors-and-imports-239)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -303,6 +304,9 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
   imported"). The key is absent on every other message. Imported guests also have `author.uuid` null, with the source
   in `author.name` ("Ana (Other chat)"): when grouping consecutive messages, compare `author.name` when `uuid` is null.
   `readUpTo` is never below the imported history (all of it is read).
+- 2.39: a channel or system line (`kind: system`: "created the channel", a rename, a visibility change …) has
+  `author.name: null`; its text says who did it, if anyone. Show no author name, initials or avatar for it. The same
+  holds for `lastMessage.authorName` of a conversation, which also adds `system: true` for such a line.
 - `previews` lists the reader's link previews: at most 3 per message and 30 per response. The host's
   `ChatLinkPreviewProviderInterface` is asked 10 URLs at a time, and anything it answers that was not asked is dropped.
   Only links typed by the author count, in messages and thread replies: never the actions of a typed card, a reference or a
@@ -789,7 +793,7 @@ whose scope `contextOf()` maps to that context.
 | `GET channels/scopes` | `chat:read` | `{scopes: [{key, default, canCreate, canCreatePublic}]}` (only scopes of the context; `canCreatePublic` since 2.22) | — |
 | `POST channels` (`Idempotency-Key` required) | `chat:write` | `201 {channel, replayed: false}`; replay `200 {…, replayed: true}` (2.19.1: `404` once the creator can no longer see the channel) | `400 idempotency_key_required` / `idempotency_key_invalid`, `403 insufficient_scope` / `create_forbidden` / `limit_reached` / `visibility_forbidden` (2.22), `409 name_taken` (`details.similarTo`) / `idempotency_conflict` (in flight), `422 idempotency_mismatch` (same key, other body) / `invalid_body` / `invalid_name` / `description_length` / `invalid_visibility` / `invalid_members` / `invalid_group` / `invalid_role` / `too_many_rules` / `scope_required` (`details.scopes`: the context's scopes only; `403 create_forbidden` when none of them allows a create) / `unknown_member` / `member_not_allowed` |
 | `GET channels/{uuid}` | `chat:read` | `{channel}` | — |
-| `PATCH channels/{uuid}` `{name?, description?, visibility?, version?}` | `chat:write` | `{channel}` | `403 insufficient_scope` / `manage_forbidden` / `visibility_forbidden` (2.22: to public where not allowed), `409 name_taken` / `channel_conflict` (stale `version`) / `archived` (2.19.1: unarchive first), `422 invalid_*` / `description_length` |
+| `PATCH channels/{uuid}` `{name?, description?, visibility?, version?}` | `chat:write` | `{channel}` | `403 insufficient_scope` / `manage_forbidden` / `visibility_forbidden` (2.22: to public where not allowed), `409 name_taken` (`details.similarTo`, 2.39: `details.archived` when an archived channel holds the name; both only when the actor can see that channel) / `channel_conflict` (stale `version`) / `archived` (2.19.1: unarchive first), `422 invalid_*` / `description_length` |
 | `POST` / `DELETE channels/{uuid}/archive` | `chat:write` | `{channel}` (archive / unarchive for everyone) | `403 insufficient_scope` / `manage_forbidden` |
 | `POST channels/{uuid}/leave` | `chat:write` | `{ok: true}` | `403 insufficient_scope` / `manage_forbidden` (no rule of their own), `409 last_admin`, `422 leave_through_group` |
 | `GET channels/{uuid}/members?after=&limit=` | `chat:read` | `{rules: [ChannelRule], next}` | — |
@@ -1987,6 +1991,15 @@ web's access rules and the context policy still apply.
 | `supportInbox` · `supportInboxWrite` | `GET support/inbox`, `GET support/inbox/{uuid}`, `GET support/agents` · `POST support/inbox/{uuid}/status`, `/assign`, `/topic` |
 
 The map is `ChatClientFeatureGate::ROUTE_FEATURES`; a test checks that every client API route is in it.
+
+## Channel errors and imports (2.39)
+
+- `PATCH channels/{uuid}` and `POST channels`: `409 name_taken` has `details.archived` next to `details.similarTo`
+  when the actor can see the channel holding the name (true: an archived channel holds it; ask to pick another name or
+  to unarchive that channel). Neither appears when that channel is hidden from the actor.
+- An import into an existing channel (host code, `ChatImportInterface`, see USAGE) leaves the channel as it is; during
+  the import the channel is hidden from every route (`404`) like a new one, and comes back at the seal or the discard.
+  Its own lines stay first and read.
 
 ## Implementing the ports (Beacon)
 

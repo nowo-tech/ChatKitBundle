@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatImportChannel;
@@ -220,8 +221,18 @@ final readonly class ChatImportChunkWriter
                 $guests[] = $message->author->guestExternalId;
             }
         }
-        $mapped = $this->refs->targets($scope, ChatImportRef::MESSAGE, $conversationId, $wanted);
-        $rows   = $this->messagesById(array_values($mapped));
+        // 2.39 (spec 024): one lookup over this conversation and the channels the key pointed at before; a message mapped
+        // in one of those is not written again.
+        $mapped    = [];
+        $elsewhere = [];
+        foreach ($this->refs->targetsIn($scope, ChatImportRef::MESSAGE, [$conversationId, ...$this->previousConversations($scope, $channel)], $wanted) as $external => $containers) {
+            if (isset($containers[$conversationId])) {
+                $mapped[(string) $external] = $containers[$conversationId];
+            } else {
+                $elsewhere[(string) $external] = true;
+            }
+        }
+        $rows = $this->messagesById(array_values($mapped));
         /** @var array<string, ChatMessage> $byExternal */
         $byExternal = [];
         foreach ($mapped as $external => $id) {
@@ -237,6 +248,7 @@ final readonly class ChatImportChunkWriter
         $skipped    = [];
         $imported   = 0;
         $duplicates = 0;
+        $foreign    = 0;
         $newRefs    = [];
         $pending    = [];
         $people     = [];
@@ -247,6 +259,12 @@ final readonly class ChatImportChunkWriter
             if ($existing instanceof ChatMessage ? !$existing->isImportPlaceholder() : isset($mapped[$message->externalId])) {
                 // Held already (or purged by retention since, or twice in the chunk): a re-run changes nothing.
                 ++$duplicates;
+
+                continue;
+            }
+            if (!$existing instanceof ChatMessage && isset($elsewhere[$message->externalId])) {
+                // Imported into another channel of the scope already: never moved nor copied.
+                ++$foreign;
 
                 continue;
             }
@@ -356,10 +374,34 @@ final readonly class ChatImportChunkWriter
             $this->entityManager->persist($ref);
             $released[] = $ref;
         }
+        $this->add($counts, 'duplicatesElsewhere', $foreign);
         $runChannel->count($counts);
         $runChannel->advance($last, $newest);
 
-        return [new ChatImportChunkView($imported, $duplicates, array_slice($skipped, 0, ChatImportChunkView::MAX_LISTED), $counts), $released];
+        return [new ChatImportChunkView($imported, $duplicates, array_slice($skipped, 0, ChatImportChunkView::MAX_LISTED), $counts, $foreign), $released];
+    }
+
+    /**
+     * 2.39 (spec 024): the conversation ids of the channels the channel's key pointed at before (none when the key never
+     * moved; two queries, plus one when it did).
+     *
+     * @return list<int>
+     */
+    private function previousConversations(string $scope, ChatChannel $channel): array
+    {
+        $ref = $this->refs->channelRef($scope, ['targetId' => (int) $channel->getId()]);
+        $ids = [];
+        foreach ($ref instanceof ChatImportRef ? $this->refs->previousChannels($scope, $ref->getExternalId()) : [] as $id) {
+            if ($id !== (int) $channel->getId()) {
+                $ids[] = $id;
+            }
+        }
+        $conversations = [];
+        foreach ($ids === [] ? [] : $this->channels->findBy(['id' => $ids]) as $row) {
+            $conversations[] = (int) $row->getConversation()->getId();
+        }
+
+        return $conversations;
     }
 
     /**

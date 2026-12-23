@@ -5,8 +5,11 @@
  * levels (amendment B): people from the host's picker, and groups one level at a time (a project, then its roles),
  * never a flat list. Native modal <dialog>s with the standard anatomy; text only (`textContent`), no inline style
  * (CSP). Every refusal shows the server's code as a translated sentence (`channel_error_<code>`, else a generic one).
+ * 2.39 (spec 024): a refusal of the settings form shows on its field (name, description, visibility) or above the save
+ * button, never only at the bottom of the dialog; confirmations are the house modal ({@link confirmDialog}).
  */
 import { ChatApiError, type ChatApi } from './api';
+import { confirmDialog } from './confirm-dialog';
 import { h } from './dom';
 import { t } from './format';
 import { newIdempotencyKey } from './forward-dialog';
@@ -65,7 +68,10 @@ export function channelUrl(pattern: string, uuid: string, rule = ''): string {
  */
 export function channelError(i18n: Record<string, string>, error: unknown): string {
   const code = error instanceof ChatApiError ? error.code : 'unknown';
-  const key = `channel_error_${code}`;
+  // 2.39: the channel holding the name is archived (said only when the person can see that channel).
+  const key = code === 'name_taken' && error instanceof ChatApiError && error.details.archived === true && i18n.channel_error_name_taken_archived !== undefined
+    ? 'channel_error_name_taken_archived'
+    : `channel_error_${code}`;
   return i18n[key] ?? t(i18n, 'channel_error_unknown');
 }
 
@@ -286,14 +292,59 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
   const description = h('textarea', { class: 'nowo-chat-channel__description', id: `${id}-description`, rows: 2, maxlength: 250, 'data-part': 'channel-description' });
   const isPrivate = h('input', { type: 'checkbox', id: `${id}-private`, 'data-part': 'channel-private' });
   const save = h('button', { type: 'submit', class: 'nowo-chat-channel__submit', 'data-part': 'channel-save', text: t(host.i18n, 'channel_save') });
+  // 2.39 (spec 024): the error of each field, next to it (named by `aria-describedby` while the field is invalid).
+  const nameError = h('p', { class: 'nowo-chat-channel__field-error', id: `${id}-name-error`, 'data-part': 'channel-name-error', hidden: true });
+  const descriptionError = h('p', { class: 'nowo-chat-channel__field-error', id: `${id}-description-error`, 'data-part': 'channel-description-error', hidden: true });
+  const privateError = h('p', { class: 'nowo-chat-channel__field-error', id: `${id}-private-error`, 'data-part': 'channel-private-error', hidden: true });
+  const detailsError = h('p', { class: 'nowo-chat-channel__field-error', role: 'alert', 'data-part': 'channel-details-error', hidden: true });
   const details = h(
     'form',
     { class: 'nowo-chat-channel__form', method: 'dialog', novalidate: true, 'data-part': 'channel-details' },
-    h('label', { class: 'nowo-chat-channel__label', for: name.id, text: t(host.i18n, 'channel_name') }), name,
-    h('label', { class: 'nowo-chat-channel__label', for: description.id, text: t(host.i18n, 'channel_description') }), description,
-    h('label', { class: 'nowo-chat-channel__toggle', for: isPrivate.id }, isPrivate, h('span', { text: t(host.i18n, 'channel_private') })),
+    h('label', { class: 'nowo-chat-channel__label', for: name.id, text: t(host.i18n, 'channel_name') }), name, nameError,
+    h('label', { class: 'nowo-chat-channel__label', for: description.id, text: t(host.i18n, 'channel_description') }), description, descriptionError,
+    h('label', { class: 'nowo-chat-channel__toggle', for: isPrivate.id }, isPrivate, h('span', { text: t(host.i18n, 'channel_private') })), privateError,
+    detailsError,
     save,
   );
+  const fields: Record<'name' | 'description' | 'visibility', [HTMLInputElement | HTMLTextAreaElement, HTMLElement]> = {
+    name: [name, nameError],
+    description: [description, descriptionError],
+    visibility: [isPrivate, privateError],
+  };
+  /** Clears every field error of the settings form. */
+  const clearErrors = (): void => {
+    for (const [field, error] of Object.values(fields)) {
+      field.setAttribute('aria-invalid', 'false');
+      field.removeAttribute('aria-describedby');
+      error.hidden = true;
+      error.textContent = '';
+    }
+    detailsError.hidden = true;
+    detailsError.textContent = '';
+  };
+  /**
+   * Shows a refusal of the settings form on its field (focused, `aria-invalid`), or above the save button.
+   *
+   * @param error What the PATCH threw.
+   */
+  const showDetailsError = (error: unknown): void => {
+    const code = error instanceof ChatApiError ? error.code : 'unknown';
+    const text = channelError(host.i18n, error);
+    const field = code === 'name_taken' || code === 'invalid_name'
+      ? fields.name
+      : code === 'description_length' ? fields.description : code === 'visibility_forbidden' ? fields.visibility : null;
+    if (field === null) {
+      detailsError.textContent = text;
+      detailsError.hidden = false;
+      return;
+    }
+    const [input, message] = field;
+    message.textContent = text;
+    message.hidden = false;
+    input.setAttribute('aria-invalid', 'true');
+    input.setAttribute('aria-describedby', message.id);
+    input.focus();
+  };
   const members = h('ul', { class: 'nowo-chat-channel__members', role: 'list', 'data-part': 'channel-members', 'aria-label': t(host.i18n, 'channel_members') });
   const picker = memberPicker(host, { channel: uuid }, id);
   const add = h('button', { type: 'button', class: 'nowo-chat-channel__submit', 'data-part': 'channel-add-members', text: t(host.i18n, 'channel_add_members') });
@@ -366,14 +417,27 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
 
   details.addEventListener('submit', (event) => {
     event.preventDefault();
-    void act(() =>
-      host.api.channelWrite('PATCH', channelUrl(host.endpoints.channel, uuid), {
+    clearErrors();
+    status.textContent = '';
+    save.disabled = true;
+    // 2.39 (spec 024): a refused save keeps what the person typed and says why on the field (409 / 422).
+    host.api
+      .channelWrite('PATCH', channelUrl(host.endpoints.channel, uuid), {
         name: name.value,
         description: description.value.trim() === '' ? null : description.value,
         visibility: isPrivate.checked ? 'private' : 'public',
         version: channel.version,
-      }),
-    );
+      })
+      .then(async () => {
+        changed();
+        await refresh();
+      })
+      .catch((error: unknown) => {
+        showDetailsError(error);
+      })
+      .finally(() => {
+        save.disabled = !channel.permissions.manage || channel.archived;
+      });
   });
   add.addEventListener('click', () => {
     const picked = picker.picked();
@@ -386,14 +450,20 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
     });
   });
   archive.addEventListener('click', () => {
-    if (channel.archived || window.confirm(t(host.i18n, 'channel_archive_confirm'))) {
-      void act(() => host.api.channelWrite(channel.archived ? 'DELETE' : 'POST', channelUrl(host.endpoints.archive, uuid), {}));
-    }
-  });
-  leave.addEventListener('click', () => {
-    if (!window.confirm(t(host.i18n, 'channel_leave_confirm'))) {
+    const archived = channel.archived;
+    const run = (): void => void act(() => host.api.channelWrite(archived ? 'DELETE' : 'POST', channelUrl(host.endpoints.archive, uuid), {}));
+    if (archived) {
+      run();
       return;
     }
+    // 2.39 (spec 024): the house confirmation modal, never `window.confirm()`.
+    void confirmDialog(host.i18n, { title: t(host.i18n, 'channel_archive'), message: t(host.i18n, 'channel_archive_confirm'), confirm: t(host.i18n, 'channel_archive'), danger: true }, archive).then((yes) => {
+      if (yes) {
+        run();
+      }
+    });
+  });
+  const leaveChannel = (): void => {
     status.textContent = '';
     host.api
       .channelWrite('POST', channelUrl(host.endpoints.leave, uuid), {})
@@ -404,6 +474,13 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
       .catch((error: unknown) => {
         status.textContent = channelError(host.i18n, error);
       });
+  };
+  leave.addEventListener('click', () => {
+    void confirmDialog(host.i18n, { title: t(host.i18n, 'channel_leave'), message: t(host.i18n, 'channel_leave_confirm'), confirm: t(host.i18n, 'channel_leave'), danger: true }, leave).then((yes) => {
+      if (yes) {
+        leaveChannel();
+      }
+    });
   });
 
   await refresh();

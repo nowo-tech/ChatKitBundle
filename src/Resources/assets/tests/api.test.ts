@@ -218,6 +218,14 @@ describe('chat api client', () => {
     });
   });
 
+  it('keeps the other fields of an error body as details (2.39)', async () => {
+    vi.stubGlobal('fetch', respond({ ok: false, error: 'name_taken', message: 'Taken', similarTo: 'ops', archived: true }, false, 409));
+    const api = new ChatApi(config);
+    await expect(api.presence(true)).rejects.toMatchObject({ status: 409, code: 'name_taken', reason: 'Taken', details: { similarTo: 'ops', archived: true } });
+    vi.stubGlobal('fetch', respond(null, false, 500));
+    await expect(api.presence(true)).rejects.toMatchObject({ status: 500, code: 'error', details: {} });
+  });
+
   it('treats any other 403 as an ordinary error (1.22.1)', async () => {
     const fetchMock = respond({ error: 'forbidden' }, false, 403);
     vi.stubGlobal('fetch', fetchMock);

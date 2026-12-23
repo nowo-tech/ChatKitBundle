@@ -415,6 +415,7 @@ chat:
   channel_error_unknown: 'Er ging iets mis. Probeer het opnieuw.'
   channel_error_invalid_name: 'Voer een geldige naam in (2 tot 60 tekens, letters of cijfers).'
   channel_error_name_taken: 'Er bestaat al een kanaal met deze naam (of een die erop lijkt).'
+  channel_error_name_taken_archived: 'Een gearchiveerd kanaal heeft deze naam al. Haal het uit het archief en hernoem het, of kies een andere naam.'
   channel_error_last_admin: 'Je bent de laatste beheerder: wijs eerst een andere beheerder aan.'
   channel_error_leave_through_group: 'Je bent lid via een groep; sluit het kanaal in plaats daarvan.'
   channel_error_manage_forbidden: 'Alleen kanaalbeheerders kunnen dit doen.'

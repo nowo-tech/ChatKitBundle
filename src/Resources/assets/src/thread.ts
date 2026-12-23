@@ -542,7 +542,7 @@ export class ThreadView {
     if (latest === undefined) {
       this.pinsBar.replaceChildren();
     } else {
-      const excerpt = (message: ChatMessage): string => `${message.authorName}: ${plain(message.html, false, t(i18n, 'card_secret')).slice(0, 80)}`;
+      const excerpt = (message: ChatMessage): string => `${message.authorName === null ? '' : `${message.authorName}: `}${plain(message.html, false, t(i18n, 'card_secret')).slice(0, 80)}`;
       // The visible excerpt is the accessible name (WCAG 2.5.3); the hint goes in the title.
       const show = h('button', { type: 'button', class: 'nowo-chat-pins__latest', title: t(i18n, 'pinned_show', { text: excerpt(latest) }) });
       show.append(this.host.templates.icon('pin', 14), h('span', { class: 'nowo-chat-pins__text', text: excerpt(latest) }));
@@ -1365,7 +1365,7 @@ export class ThreadView {
     }
     const last = fromOthers.at(-1);
     if (last !== undefined && !this.minimised) {
-      this.live.textContent = `${last.authorName}: ${plain(last.html, false, t(this.host.config.i18n, 'card_secret'))}`;
+      this.live.textContent = `${last.authorName === null ? '' : `${last.authorName}: `}${plain(last.html, false, t(this.host.config.i18n, 'card_secret'))}`;
     }
     this.maybeMarkRead();
   }
@@ -2112,7 +2112,7 @@ export class ThreadView {
       const line = templates.clone('buzz-line');
       line.classList.add('nowo-chat-pin-line');
       line.querySelector('[data-icon], svg')?.replaceWith(templates.icon('pin', 14));
-      text(line, 'text', `${t(i18n, 'pinned_line', { name: message.mine ? t(i18n, 'you') : message.authorName })} · ${timeLabel(message.createdAt, locale)}`);
+      text(line, 'text', `${t(i18n, 'pinned_line', { name: message.mine ? t(i18n, 'you') : message.authorName ?? '' })} · ${timeLabel(message.createdAt, locale)}`);
       const target = this.pins.find((pin) => pin.uuid === message.pinnedMessage);
       if (target !== undefined) {
         line.addEventListener('click', () => void this.jumpTo(target));
@@ -2132,7 +2132,7 @@ export class ThreadView {
     if (message.kind === 'buzz') {
       const line = templates.clone('buzz-line');
       line.classList.toggle('is-new', this.paintedUpTo > 0 && message.id > this.paintedUpTo);
-      text(line, 'text', `${t(i18n, 'buzz_sent', { name: message.mine ? t(i18n, 'you') : message.authorName })} · ${timeLabel(message.createdAt, locale)}`);
+      text(line, 'text', `${t(i18n, 'buzz_sent', { name: message.mine ? t(i18n, 'you') : message.authorName ?? '' })} · ${timeLabel(message.createdAt, locale)}`);
       nodes.push(line);
       return nodes;
     }
@@ -2619,7 +2619,7 @@ export class ThreadView {
    */
   private quote(message: ChatMessage, article: HTMLElement): void {
     const config = this.host.config;
-    const block = quoteBlock(message.authorName, plainText(part(article, 'bubble'), t(config.i18n, 'card_secret'), true), t(config.i18n, 'quote_wrote'), config.menu?.quoteMaxLength ?? 1000);
+    const block = quoteBlock(message.authorName ?? '', plainText(part(article, 'bubble'), t(config.i18n, 'card_secret'), true), t(config.i18n, 'quote_wrote'), config.menu?.quoteMaxLength ?? 1000);
     if (block === '' || this.input.disabled) {
       return;
     }
@@ -2881,7 +2881,7 @@ export class ThreadView {
    */
   private replyTo(message: ChatMessage, article: HTMLElement): void {
     // Audit ZCI-M2: the same walker as Quote and Copy text (a card is its generic line or `#Title`, never its facts).
-    const quote = quoteOf(message.authorName, plainText(part(article, 'bubble'), t(this.host.config.i18n, 'card_secret'), true));
+    const quote = quoteOf(message.authorName ?? '', plainText(part(article, 'bubble'), t(this.host.config.i18n, 'card_secret'), true));
     if (quote === '' || this.input.disabled) {
       return;
     }

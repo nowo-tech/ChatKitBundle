@@ -616,6 +616,21 @@ describe('ChatDock', () => {
     Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
   });
 
+  it('shows a channel line in the list without an author prefix (2.39, spec 024)', async () => {
+    const { dock, q } = mount([
+      summary('b', { kind: 'channel', title: '#ops', lastMessage: { preview: 'A moderator made the channel private', deleted: false, system: true, mine: false, authorName: null } }),
+      summary('c', { kind: 'channel', title: '#dev', lastMessage: { preview: 'Ana renamed the channel', deleted: false, system: true, mine: true, authorName: null } }),
+    ]);
+    await dock.start();
+    expect(q('.nowo-chat-list').textContent).toContain('A moderator made the channel private');
+    expect(q('.nowo-chat-list').textContent).not.toContain(': A moderator');
+    expect(q('.nowo-chat-list').textContent).not.toContain('You: Ana renamed');
+    // Live: a system line of the realtime feed keeps no author either (never "Deleted user: …").
+    realtimeHandlers?.onEvent({ type: 'message', conversationUuid: 'b', message: message({ kind: 'system', authorUuid: null, authorName: null, html: '<p>A moderator archived the channel</p>' }) });
+    expect(q('.nowo-chat-list').textContent).toContain('A moderator archived the channel');
+    expect(q('.nowo-chat-list').textContent).not.toContain(': A moderator archived');
+  });
+
   it('ignores buzzes when the user turned them off', async () => {
     const { dock } = mount([summary('a')], { prefs: { sound: 'none', buzz: false, presence: true } });
     await dock.start();

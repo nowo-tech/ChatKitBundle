@@ -12,6 +12,8 @@ export class ChatApiError extends Error {
   readonly retryAfter: number | null;
   /** 1.36: index of the refused target of a forward (`forward_forbidden`), or null. */
   readonly target: number | null;
+  /** 2.39: the other fields of the error body (`similarTo`, `archived` of a `name_taken` …). */
+  readonly details: Record<string, unknown>;
 
   /**
    * Creates the error; its message is the error code.
@@ -21,9 +23,11 @@ export class ChatApiError extends Error {
    * @param reason Text for the person from the JSON body (`message`).
    * @param retryAfter Seconds from the `Retry-After` header, or null.
    * @param target 1.36: index of the refused target of a forward, or null.
+   * @param details 2.39: the other fields of the error body.
    */
-  constructor(status: number, code: string, reason = '', retryAfter: number | null = null, target: number | null = null) {
+  constructor(status: number, code: string, reason = '', retryAfter: number | null = null, target: number | null = null, details: Record<string, unknown> = {}) {
     super(code);
+    this.details = details;
     this.status = status;
     this.code = code;
     this.reason = reason;
@@ -1110,7 +1114,15 @@ export class ChatApi {
       // Retry-After in seconds when a host or proxy sends it (an HTTP date counts as unknown).
       const retry = Number(response.headers?.get('Retry-After') ?? '');
       const target = typeof payload === 'object' && payload !== null && 'target' in payload && typeof payload.target === 'number' ? payload.target : null;
-      throw new ChatApiError(response.status, code, reason, Number.isFinite(retry) && retry > 0 ? retry : null, target);
+      const details: Record<string, unknown> = {};
+      if (typeof payload === 'object' && payload !== null) {
+        for (const [name, value] of Object.entries(payload)) {
+          if (!['ok', 'error', 'message'].includes(name)) {
+            details[name] = value;
+          }
+        }
+      }
+      throw new ChatApiError(response.status, code, reason, Number.isFinite(retry) && retry > 0 ? retry : null, target, details);
     }
     return payload as T;
   }

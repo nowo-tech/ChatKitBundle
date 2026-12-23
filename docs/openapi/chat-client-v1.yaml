@@ -3795,7 +3795,7 @@ components:
           type: object
           properties:
             uuid: { type: [string, 'null'] }
-            name: { type: string }
+            name: { type: [string, 'null'], description: '2.39: null on channel and system lines (`kind: system`); show no author for them.' }
             initials: { type: string }
             avatarUrl: { type: [string, 'null'] }
             bot: { type: boolean, description: 'True for an automatic message and (2.16) a bot card.' }

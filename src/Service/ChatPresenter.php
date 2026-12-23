@@ -189,12 +189,14 @@ final readonly class ChatPresenter
                     $last->getBody() === '' => $this->trans('chat.attachment.preview'),
                     default                 => $this->plainText($last->getBody(), $viewer, 90, $conversation, $cardContext, $cardApi, $last->getBotKey()),
                 },
-                'buzz'       => $last->isBuzz(),
-                'pin'        => $last->isPinLine(),
-                'deleted'    => $last->isDeleted(),
-                'moderated'  => $last->isModerated(),
-                'mine'       => $last->isAuthoredBy($viewer),
-                'authorName' => $last->getBot()['name'] ?? $last->getAuthor()?->getChatDisplayName(),
+                'buzz'      => $last->isBuzz(),
+                'pin'       => $last->isPinLine(),
+                'deleted'   => $last->isDeleted(),
+                'moderated' => $last->isModerated(),
+                'mine'      => $last->isAuthoredBy($viewer),
+                // 2.39 (spec 024): no author prefix for a channel or system line.
+                'authorName' => $last->isSystem() ? null : $last->getBot()['name'] ?? $last->getAuthor()?->getChatDisplayName(),
+                'system'     => $last->isSystem(),
             ] : null,
         ];
     }
@@ -289,10 +291,15 @@ final readonly class ChatPresenter
         $placeholder = $message->isImportPlaceholder();
 
         return [
-            'id'              => $message->getId(),
-            'uuid'            => $message->getUuid(),
-            'authorUuid'      => $author?->getChatPublicId(),
-            'authorName'      => $bot ? $this->trans('chat.support_bot') : ($botCard['name'] ?? $author?->getChatDisplayName() ?? $guestName ?? $this->trans($placeholder ? 'chat.import.placeholder_author' : 'chat.deleted_user')),
+            'id'         => $message->getId(),
+            'uuid'       => $message->getUuid(),
+            'authorUuid' => $author?->getChatPublicId(),
+            // 2.39 (spec 024): a channel or system line has no author name (its text names who did it, if anyone).
+            'authorName' => match (true) {
+                $bot    => $this->trans('chat.support_bot'),
+                $system => null,
+                default => $botCard['name'] ?? $author?->getChatDisplayName() ?? $guestName ?? $this->trans($placeholder ? 'chat.import.placeholder_author' : 'chat.deleted_user'),
+            },
             'authorInitials'  => $bot ? '★' : ($botCard !== null ? mb_strtoupper(mb_substr($botCard['name'], 0, 1)) : ($author?->getChatInitials() ?? ($guest instanceof ChatGuestAuthor && !$guest->isErased() ? mb_strtoupper(mb_substr($guest->getDisplayName(), 0, 1)) : '?'))),
             'authorAvatarUrl' => $bot ? null : ($botCard !== null ? $botCard['avatar'] : $this->avatarUrl($author)),
             'mine'            => $viewer instanceof ChatUserInterface && $message->isAuthoredBy($viewer),

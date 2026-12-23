@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\Import\ChatImportAuthor;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannelView;
@@ -72,7 +73,7 @@ abstract class ImportTestCase extends ChannelTestCase
      */
     protected function upsert(string $run, string $externalKey = 'other_chat:T1:C1', string $name = 'general', array $members = [], bool $archived = false): ChatImportChannelView
     {
-        return $this->importer()->upsertChannel($run, new ChatImportChannel($externalKey, $name, 'The topic', members: $members, archived: $archived));
+        return $this->importer()->upsertChannel($run, new ChatImportChannel($externalKey, $name, 'The topic', ChatChannelVisibility::Public, $members, archived: $archived, allowSuffix: true));
     }
 
     protected static function at(int $minute): DateTimeImmutable

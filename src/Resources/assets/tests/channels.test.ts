@@ -72,6 +72,13 @@ const part = (root: ParentNode, name: string): HTMLElement => {
   return element;
 };
 
+/** 2.39: answers the open confirmation modal (accept or cancel); fails when none is open. */
+const answer = async (accept: boolean): Promise<void> => {
+  await vi.waitFor(() => expect(document.querySelector('[data-part="confirm-dialog"]')).not.toBeNull());
+  const modal = document.querySelector('[data-part="confirm-dialog"]') as HTMLElement;
+  part(modal, accept ? 'confirm-accept' : 'dialog-cancel').click();
+};
+
 describe('2.26 Explore filter bar', () => {
   afterEach(() => {
     document.body.replaceChildren();
@@ -198,7 +205,7 @@ describe('ChatKit-owned channels (2.19)', () => {
   it('manages a channel: save, members, role, remove, archive and leave', async () => {
     const { host, writes } = fakeHost();
     const changed = vi.fn();
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const native = vi.spyOn(window, 'confirm');
     const dialog = await openChannelSettings(host, 'ch-1', null, changed, true);
     expect(dialog.querySelectorAll('[data-part="channel-member"]')).toHaveLength(2);
     (dialog.querySelector('[data-part="channel-details"]') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
@@ -214,12 +221,69 @@ describe('ChatKit-owned channels (2.19)', () => {
     part(dialog, 'channel-add-members').click();
     await vi.waitFor(() => expect(writes[3]?.[0]).toBe('POST'));
     part(dialog, 'channel-archive').click();
+    await answer(true);
     await vi.waitFor(() => expect(writes[4]?.[1]).toBe('/api/channels/ch-1/archive'));
     vi.mocked(host.api.channelWrite).mockRejectedValueOnce(new ChatApiError(409, 'last_admin'));
     part(dialog, 'channel-leave').click();
+    await answer(true);
     await vi.waitFor(() => expect(part(dialog, 'channel-status').textContent).toBe('Oops'));
     part(dialog, 'channel-leave').click();
+    await answer(true);
     await vi.waitFor(() => expect(changed).toHaveBeenCalled());
+    expect(native).not.toHaveBeenCalled();
+  });
+
+  it('unarchives without asking (2.39)', async () => {
+    const { host, writes } = fakeHost(view({ archived: true }));
+    const dialog = await openChannelSettings(host, 'ch-1', null, vi.fn());
+    part(dialog, 'channel-archive').click();
+    await vi.waitFor(() => expect(writes[0]).toEqual(['DELETE', '/api/channels/ch-1/archive', {}]));
+    expect(document.querySelector('[data-part="confirm-dialog"]')).toBeNull();
+  });
+
+  it('shows a refused save on its field and keeps the typed text (2.39, spec 024)', async () => {
+    const { host } = fakeHost();
+    host.i18n = { ...i18n, channel_error_name_taken_archived: 'Archived holds it', channel_error_description_length: 'Too long', channel_error_visibility_forbidden: 'No public', channel_error_channel_conflict: 'Changed' };
+    const changed = vi.fn();
+    const dialog = await openChannelSettings(host, 'ch-1', null, changed);
+    const name = part(dialog, 'channel-name') as HTMLInputElement;
+    const form = dialog.querySelector('[data-part="channel-details"]') as HTMLFormElement;
+    const write = vi.mocked(host.api.channelWrite);
+    name.value = 'old-name';
+    write.mockRejectedValueOnce(new ChatApiError(409, 'name_taken', '', null, null, { similarTo: 'old-name', archived: true }));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(part(dialog, 'channel-name-error').textContent).toBe('Archived holds it'));
+    expect(part(dialog, 'channel-name-error').hidden).toBe(false);
+    expect(name.getAttribute('aria-invalid')).toBe('true');
+    expect(name.getAttribute('aria-describedby')).toBe(part(dialog, 'channel-name-error').id);
+    expect(document.activeElement).toBe(name);
+    expect(name.value).toBe('old-name');
+    expect(changed).not.toHaveBeenCalled();
+
+    // Without `archived` (the holder is not visible): the generic sentence.
+    write.mockRejectedValueOnce(new ChatApiError(409, 'name_taken'));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(part(dialog, 'channel-name-error').textContent).toBe('Taken'));
+
+    const cases: [string, string, string][] = [
+      ['invalid_name', 'channel-name-error', 'Bad name'],
+      ['description_length', 'channel-description-error', 'Too long'],
+      ['visibility_forbidden', 'channel-private-error', 'No public'],
+      ['channel_conflict', 'channel-details-error', 'Changed'],
+    ];
+    for (const [code, where, text] of cases) {
+      write.mockRejectedValueOnce(new ChatApiError(code === 'channel_conflict' ? 409 : 422, code));
+      form.dispatchEvent(new Event('submit', { cancelable: true }));
+      await vi.waitFor(() => expect(part(dialog, where).textContent).toBe(text));
+      expect(dialog.querySelectorAll('.nowo-chat-channel__field-error:not([hidden])')).toHaveLength(1);
+    }
+    expect((part(dialog, 'channel-save') as HTMLButtonElement).disabled).toBe(false);
+
+    // A save that passes clears the errors and refreshes.
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(changed).toHaveBeenCalledOnce());
+    expect(dialog.querySelectorAll('.nowo-chat-channel__field-error:not([hidden])')).toHaveLength(0);
+    expect(name.getAttribute('aria-invalid')).toBe('false');
   });
 
   it('survives failing pickers, refused actions and a cancelled leave or archive', async () => {
@@ -230,13 +294,19 @@ describe('ChatKit-owned channels (2.19)', () => {
     const dialog = await openChannelSettings(host, 'ch-1', null, vi.fn());
     vi.mocked(host.api.channelWrite).mockRejectedValueOnce(new ChatApiError(409, 'channel_conflict'));
     (dialog.querySelector('[data-part="channel-details"]') as HTMLFormElement).dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(part(dialog, 'channel-details-error').textContent).toBe('Oops'));
+    vi.mocked(host.api.channelWrite).mockRejectedValueOnce(new ChatApiError(409, 'last_admin'));
+    part(dialog, 'channel-role').click();
     await vi.waitFor(() => expect(part(dialog, 'channel-status').textContent).toBe('Oops'));
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false);
+    const confirm = vi.spyOn(window, 'confirm');
     const before = vi.mocked(host.api.channelWrite).mock.calls.length;
     part(dialog, 'channel-leave').click();
+    await answer(false);
     part(dialog, 'channel-archive').click();
+    await answer(false);
+    await vi.waitFor(() => expect(document.querySelector('[data-part="confirm-dialog"]')).toBeNull());
     expect(vi.mocked(host.api.channelWrite).mock.calls.length).toBe(before);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(confirm).not.toHaveBeenCalled();
     expect(read).toHaveBeenCalled();
   });
 

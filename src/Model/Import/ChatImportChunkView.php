@@ -15,15 +15,18 @@ final readonly class ChatImportChunkView
 
     /**
      * @param int $imported Messages written (new, or a placeholder filled)
-     * @param int $duplicates Messages already held (skipped without a change)
+     * @param int $duplicates Messages already held by this channel (skipped without a change)
      * @param list<array{externalId: string, reason: string}> $skipped Items not written, and why
      * @param array<string, int> $counts The chunk's counts
+     * @param int $duplicatesElsewhere 2.39 (spec 024): messages already imported into another channel of the scope
+     *                                 (skipped: never moved nor copied)
      */
     public function __construct(
         public int $imported,
         public int $duplicates,
         public array $skipped = [],
         public array $counts = [],
+        public int $duplicatesElsewhere = 0,
     ) {
     }
 

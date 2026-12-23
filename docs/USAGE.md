@@ -34,6 +34,7 @@
     - [How the host application adopts it](#how-the-host-application-adopts-it)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
 - [Importing chat history (2.25)](#importing-chat-history-225)
+  - [Importing into an existing channel (2.39)](#importing-into-an-existing-channel-239)
 - [Client API for native clients (2.4)](#client-api-for-native-clients-24)
 - [Events](#events)
   - [Event id getters (2.0)](#event-id-getters-20)
@@ -1394,16 +1395,16 @@ final class ImportPolicy implements ChatImportPolicyInterface
 
 `Nowo\ChatKitBundle\Contract\ChatImportInterface` (autowire it). Every call may throw
 `Nowo\ChatKitBundle\Import\ChatImportException` with a `$reason` (`import_disabled`, `import_forbidden`, `run_not_found`,
-`run_finished`, `run_busy`, `channel_not_found`, `channel_sealed`, `channel_has_native_messages`, `channels_not_sealed`,
-`invalid_external_id`, `invalid_name`, `chunk_too_large`, `conflict`) and, for `run_busy` and `conflict`
-(`CONFLICT_001`), a `$retryAfterSeconds`.
+`run_finished`, `run_busy`, `channel_not_found`, `channel_sealed`, `channel_busy`, `channel_has_native_messages`,
+`channel_conflict` (2.39), `target_forbidden` (2.39), `channels_not_sealed`, `invalid_external_id`, `invalid_name`,
+`chunk_too_large`, `conflict`) and, for `run_busy` and `conflict` (`CONFLICT_001`), a `$retryAfterSeconds`.
 
 | Call | What it does |
 |------|--------------|
 | `begin(ChatImportStart)` | Opens a run, idempotent by `(scopeKey, source, runKey)`: the same key answers the same run (`resumed: true`). |
-| `upsertChannel(run, ChatImportChannel)` | Creates or updates the channel of an external key in the run's scope (name, topic, visibility, archived, members as person rules). A taken or refused name gets `-2`, `-3` … or `import-<id>` (`renamed: true`). **The channel stays hidden** (no list, Explore, search, client API, write) until it is sealed. Members outside the scope or unreachable are skipped and counted (`membersSkipped`). |
+| `upsertChannel(run, ChatImportChannel)` | Creates or updates the channel of an external key in the run's scope (name, topic, visibility, archived, members as person rules), or (2.39) imports into an existing channel (`targetChannelUuid`, [below](#importing-into-an-existing-channel-239)). 2.39: a name another channel of the scope holds is refused (`channel_conflict`) unless `allowSuffix: true`, which gets `-2`, `-3` … (`renamed: true`); a refused name gets `import-<id>`. The visibility is `private` unless you pass one. **The channel stays hidden** (no list, Explore, search, client API, write) until it is sealed. Members outside the scope or unreachable are skipped and counted (`membersSkipped`; `membersAdded` counts the new rules). The view says `target: created` or `existing`. |
 | `upsertGuests(run, list<ChatImportGuest>)` | People of the source without an account: a guest author row each (never a user), idempotent by external id. Returns `externalId => guest uuid`. |
-| `importMessages(run, channelKey, list<ChatImportMessage>)` | At most `chunk_size` messages per call, idempotent by external id (a re-run counts `duplicates`). The channel key is ChatKit's key or the external key. |
+| `importMessages(run, channelKey, list<ChatImportMessage>)` | At most `chunk_size` messages per call, idempotent by external id (a re-run counts `duplicates`; 2.39: a message already imported into a channel the key pointed at before counts `duplicatesElsewhere` and is not written). The channel key is ChatKit's key or the external key. |
 | `sealChannel(run, channelKey)` | Ends the channel's import: thread counters, the newest `max_pins` pins kept, a system line "Imported from <source> on <date>" (in the reader's language), the read floor, the activity time; the channel becomes visible. |
 | `discardChannel(run, channelKey)` | Drops what the run imported into the channel: a new channel goes entirely; a delta keeps the history that was there. |
 | `finish(run)` | Closes the run (`channels_not_sealed` while one is still importing) and reports the totals. |
@@ -1458,6 +1459,51 @@ first seal: the source's visibility and members apply only until then (a channel
 removed stays out); the name, topic and archiving still follow the source. A channel that another run is still
 importing is refused (`channel_busy`): finish or discard that run first. A channel's `createdAt` outside
 2000-01-01 … now + 5 minutes is refused (`invalid_timestamp`).
+
+### Importing into an existing channel (2.39)
+
+When the scope already has the channel (created by hand, or by an earlier import under another key), name it as the
+target: `new ChatImportChannel($key, $name, targetChannelUuid: $channelUuid)`. ChatKit maps the external key to that
+channel and **keeps the channel as it is**: its name, description, visibility, admins and archive state never change,
+and a private channel never becomes public. The source's members join only with `addMembers: true`, always as
+`member` (never `admin`; existing rules never change; the run's actor is never added). The channel is hidden while it
+is imported, like a new one, and visible again at the seal or the discard. Its own lines ("created the channel" …)
+stay first and read; the imported history follows them, in the source's time order. The seal posts the import line as
+usual. A later run of the same key, with or without a target, still keeps the channel as it is.
+
+The target is checked on every call, under the channel's lock:
+
+| Refusal | When |
+|---------|------|
+| `channel_not_found` | Unknown uuid, another scope's channel, or a direct, support or project conversation |
+| `channel_busy` | Another run is importing that channel |
+| `target_forbidden` | A run without an actor (a console job); the actor is not in the scope; the channel is private and the actor is not a member (a moderator too); the actor is neither an admin of the channel nor the scope's moderator; the channel is archived |
+| `channel_conflict` | Another external key imports into that channel; or this key is being imported into another channel right now (discard it there first) |
+| `channel_has_native_messages` | A person's message, a bot card or a buzz is already in the channel (channel lines do not count) |
+
+**Name clashes without a target.** A source channel whose name (or a look-alike) another channel of the scope holds,
+archived ones included, is refused with `channel_conflict`. When the run's actor could choose that channel as the
+target, `ChatImportException::$channelUuid` is its uuid: offer it ("import into #name"), or pass `allowSuffix: true`
+for a new channel `name-2`. A public channel is never created next to a private channel of the same name, even with
+`allowSuffix` (pass `private`, or another name).
+
+**Moving a key.** A key already imported into channel X may be pointed at another channel by a later run (with a
+target): the key moves, X keeps everything it holds, and the messages X holds are not written again
+(`duplicatesElsewhere` in the chunk view and counts). Discarding the target drops only what that run wrote and the
+key's mapping it made.
+
+```php
+try {
+    $view = $import->upsertChannel($run->uuid, new ChatImportChannel($key, 'cofundadores', null, ChatChannelVisibility::Public));
+} catch (ChatImportException $refused) {
+    if ($refused->reason !== ChatImportException::CHANNEL_CONFLICT || $refused->channelUuid === null) {
+        throw $refused;
+    }
+    // The admin chose "import into the existing channel".
+    $view = $import->upsertChannel($run->uuid, new ChatImportChannel($key, 'cofundadores', targetChannelUuid: $refused->channelUuid, addMembers: false));
+}
+// $view->target === 'existing'; $view->count('membersAdded'), $view->count('membersSkipped')
+```
 
 **One call per run at a time**: every call takes the run's lease; a second call of the same run meanwhile gets
 `run_busy` (retry after `$retryAfterSeconds`). Process a run's channels one after another, or use one run per channel.

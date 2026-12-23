@@ -11,8 +11,11 @@ use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
 /**
  * 2.25 (spec 011, Q-I-1): the mapping of one imported object to its row: `(scope_key, kind, container_id,
  * external_id)` is unique and decides idempotency. `container_id` is 0 for channels and the conversation id for
- * messages (a source message id is unique per channel only). The mapping is forgettable after the import (the history
- * stays; only resumes end).
+ * messages. The mapping is forgettable after the import (the history stays; only resumes end).
+ *
+ * 2.39 (spec 024): when a later run points a channel key at another channel, a `channel_was` row remembers the previous
+ * channel (`container_id` = `target_id` = its row id); a message already mapped in one of the key's previous channels
+ * is not written again (`duplicatesElsewhere`).
  */
 #[ORM\Entity(repositoryClass: ChatImportRefRepository::class)]
 #[ORM\Table(name: 'nowo_chat_import_ref')]
@@ -23,6 +26,9 @@ class ChatImportRef
     public const string CHANNEL = 'channel';
     public const string MESSAGE = 'message';
     public const string FILE    = 'file';
+
+    /** 2.39 (spec 024): a channel a channel key pointed at before a later run chose another target. */
+    public const string CHANNEL_WAS = 'channel_was';
 
     #[ORM\Id]
     #[ORM\GeneratedValue]
@@ -122,6 +128,21 @@ class ChatImportRef
     /**
      * When it was written.
      */
+    /**
+     * 2.39 (spec 024): points a channel mapping at another channel (a later run chose another target); the run that did
+     * it becomes the mapping's run.
+     *
+     * @param ChatImport $run The run
+     * @param int $targetId The channel row id
+     */
+    public function repoint(ChatImport $run, int $targetId): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->import = $run;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->targetId = $targetId;
+    }
+
     public function getCreatedAt(): DateTimeImmutable
     {
         return $this->createdAt;
