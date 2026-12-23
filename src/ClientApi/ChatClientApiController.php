@@ -38,6 +38,7 @@ use Nowo\ChatKitBundle\Model\ChatAttachmentUrl;
 use Nowo\ChatKitBundle\Model\ChatAttachmentView;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatClientContext;
+use Nowo\ChatKitBundle\Model\ChatClientFeatures;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Model\ChatLinkPreview;
 use Nowo\ChatKitBundle\Model\ChatReference;
@@ -341,7 +342,10 @@ final readonly class ChatClientApiController
             'scopes'   => $call->principal->scopes,
             'context'  => $call->contextKey,
             'contexts' => array_map(static fn (ChatClientContext $context): array => $context->toArray(), $contexts),
-            'features' => [
+            // 2.38 (spec 023): the conversation kinds the host's client feature policy allows here (lists hold no other).
+            'conversationKinds' => $call->features->kinds(),
+            // 2.38 (spec 023): each feature is also narrowed by the host's client feature policy (allowedFeatures()).
+            'features' => $this->allowedFeatures($call, [
                 'realtime'       => $this->realtime->isEnabled(),
                 'realtimeEvents' => $this->realtimeEvents,
                 // 2.5: the write routes this server offers to a token holding chat:write (false: they answer 404).
@@ -440,7 +444,10 @@ final readonly class ChatClientApiController
                 // on and chat:write.
                 'supportInbox'      => $this->offersSupportInbox($call),
                 'supportInboxWrite' => $this->offersSupportInbox($call) && $this->offersMessageWrites($call),
-            ],
+                // 2.38 (spec 023): POST conversations/{uuid}/read and GET …/thread, so a policy can name them.
+                'readMarks' => true,
+                'threads'   => $threads,
+            ]),
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
                 'messagesPageMax'      => self::MESSAGES_PAGE_MAX,
@@ -520,6 +527,10 @@ final readonly class ChatClientApiController
         $archived = $request->query->getBoolean('archived') || $request->query->getBoolean('closed');
         $limit    = $this->limit($request, self::CONVERSATIONS_PAGE, self::CONVERSATIONS_PAGE_MAX);
         $search   = $this->listSearch($request);
+        if ($search !== null) {
+            // 2.38 (spec 023): the list's search box is a feature of its own (`conversationSearch`).
+            $this->guard->requireFeature($request, $call, 'conversationSearch');
+        }
         $cursor   = $request->query->get('cursor');
         $position = null;
         if ($cursor !== null) {
@@ -1057,7 +1068,11 @@ final readonly class ChatClientApiController
     #[Route('/realtime', name: 'realtime', methods: ['GET'])]
     public function realtime(Request $request): JsonResponse
     {
-        $call      = $this->guard->authenticate($request);
+        $call = $this->guard->authenticate($request);
+        if (!$this->realtimeOffered($call)) {
+            // 2.38 (spec 023): with narrowed kinds, `full` hub events would carry the bodies of every kind.
+            $this->guard->featureUnavailable($request, $call, 'realtime');
+        }
         $topic     = ChatTopics::forUser($call->principal->user->getChatPublicId());
         $expiresAt = $this->clock->now()->modify(self::REALTIME_TTL);
         $enabled   = $this->realtime->isEnabled();
@@ -1115,6 +1130,7 @@ final readonly class ChatClientApiController
         $files                = $this->attachmentField($request);
         $user                 = $call->principal->user;
         $conversation         = $this->find($request, $call, $uuid);
+        $this->bodyFeatures($request, $call, $files, 'attachments', $text);
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $context               = $call->contextKey;
         $attachments           = $this->attachments;
@@ -1159,7 +1175,8 @@ final readonly class ChatClientApiController
         $files        = $this->attachmentField($request);
         $user         = $call->principal->user;
         $conversation = $this->find($request, $call, $uuid);
-        $message      = $this->findMessage($request, $call, $conversation, $messageUuid);
+        $this->bodyFeatures($request, $call, $files, 'threadAttachments', $text);
+        $message = $this->findMessage($request, $call, $conversation, $messageUuid);
         // Audit ZCG-I4 (defence in depth): the reply goes to its root's conversation, which must be the authorised one.
         if (ChatThreads::rootOf($message)->getConversation()->getId() !== $conversation->getId()) {
             $this->guard->notFound($request, $call);
@@ -1238,6 +1255,7 @@ final readonly class ChatClientApiController
         $user                 = $call->principal->user;
         $conversation         = $this->find($request, $call, $uuid);
         $message              = $this->findMessage($request, $call, $conversation, $messageUuid);
+        $this->bodyFeatures($request, $call, [], 'attachments', $text);
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $this->deny(!$this->voter->decide(ChatVoter::EDIT, $message, $user), 'edit_forbidden', Response::HTTP_FORBIDDEN);
         [, $replayed] = $this->writing(static fn (): array => $idempotency->run(
@@ -1418,6 +1436,24 @@ final readonly class ChatClientApiController
         }
 
         return $downloads->respond($request, $uuid, $variant, $call->principal->user, $call->principal->tokenId, $call->contextKey);
+    }
+
+    /**
+     * 2.38 (spec 023): the files and the typed cards of a send, a thread reply or an edit need their features
+     * (`attachments` or `threadAttachments`, `cards`): 403 `feature_unavailable` otherwise, before anything is written.
+     * A typed card is the `cards` field or an inline card token (`#[label](type:id)`) in the text.
+     *
+     * @param list<string> $files The `attachments` field
+     */
+    private function bodyFeatures(Request $request, ChatClientCall $call, array $files, string $filesFeature, string $text): void
+    {
+        if ($files !== []) {
+            $this->guard->requireFeature($request, $call, $filesFeature);
+        }
+        if (array_key_exists(self::CARDS_FIELD, $this->payload($request, self::MAX_WRITE_BODY_BYTES))
+            || ($this->references instanceof ChatReferences && $this->references->cardTokens($text) !== [])) {
+            $this->guard->requireFeature($request, $call, 'cards');
+        }
     }
 
     /** 2.7: the attachments (404 while they are off). */
@@ -1821,10 +1857,41 @@ final readonly class ChatClientApiController
         }
     }
 
-    /** 2.30: whether the call may run card actions (`me.features.cardActions`). */
+    /** 2.30: whether the call may run card actions (`me.features.cardActions`; 2.38: and the feature policy allows them). */
     private function cardActions(ChatClientCall $call): bool
     {
-        return $this->clientCards?->offered($call) === true;
+        return $this->clientCards?->offered($call) === true && $call->features->allows('cardActions');
+    }
+
+    /**
+     * 2.38 (spec 023): `me.features` narrowed by the host's client feature policy: a feature it does not allow is false
+     * (`realtimeEvents` and `serverLogout` describe the server, they stay). With the kinds narrowed and `realtime_events:
+     * full`, `realtime` is false (the person's hub topic would carry every kind).
+     *
+     * @param array<string, bool|string> $features
+     *
+     * @return array<string, bool|string>
+     */
+    private function allowedFeatures(ChatClientCall $call, array $features): array
+    {
+        $policy = $call->features;
+        if (!$policy->restricted()) {
+            return $features;
+        }
+        foreach ($features as $name => $on) {
+            if (in_array($name, ChatClientFeatures::FEATURES, true)) {
+                $features[$name] = $on === true && $policy->allows($name);
+            }
+        }
+        $features['realtime'] = $features['realtime'] === true && $this->realtimeOffered($call);
+
+        return $features;
+    }
+
+    /** 2.38 (spec 023): realtime under a restricted policy (narrowed kinds or any feature denied) needs `realtime_events: ids` (the hub topic is the person's, an agent's carries every ticket). */
+    private function realtimeOffered(ChatClientCall $call): bool
+    {
+        return !$call->features->restricted() || $this->realtimeEvents === 'ids';
     }
 
     /** 2.6: whether typed cards are offered (`me.features.cards`, the `cards` write field). */
@@ -1900,13 +1967,19 @@ final readonly class ChatClientApiController
     private function isVisible(ChatClientCall $call, ChatConversation $conversation): bool
     {
         // 2.11: one rule for every client API controller.
-        return (new ChatClientVisibility($this->voter, $this->access, $this->guard, $this->ownedChannels?->owned()))->isVisible($call, $conversation);
+        return $this->visibility()->isVisible($call, $conversation);
+    }
+
+    /** 2.11: the visibility rule shared by every client API controller. */
+    private function visibility(): ChatClientVisibility
+    {
+        return new ChatClientVisibility($this->voter, $this->access, $this->guard, $this->ownedChannels?->owned());
     }
 
     /** 2.37 (Q12): whether the call's lists hold every support conversation (ChatClientVisibility::listsAsAgent()). */
     private function listsAsAgent(ChatClientCall $call): bool
     {
-        return (new ChatClientVisibility($this->voter, $this->access, $this->guard, $this->ownedChannels?->owned()))->listsAsAgent($call);
+        return $this->visibility()->listsAsAgent($call);
     }
 
     /** The conversation of exactly this uuid the caller may see in the request's context; anything else 404 (audited). */
@@ -1914,7 +1987,8 @@ final readonly class ChatClientApiController
     {
         $conversation = $this->conversations->findOneByUuid($uuid);
         if (!$conversation instanceof ChatConversation || $conversation->getUuid() !== $uuid || !$this->isVisible($call, $conversation)) {
-            $this->guard->notFound($request, $call);
+            // 2.38 (spec 023): 403 feature_unavailable when only the host's client feature policy leaves it out.
+            $this->visibility()->refuse($request, $call, $conversation, $uuid);
         }
 
         return $conversation;

@@ -4,6 +4,8 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [Unreleased (2.38.0)](#unreleased-2380)
+- [To 2.38.0](#to-2380)
 - [To 2.37.0 (unreleased)](#to-2370-unreleased)
 - [To 2.36.0 (unreleased)](#to-2360-unreleased)
 - [To 2.35.0 (unreleased)](#to-2350-unreleased)
@@ -151,6 +153,50 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## Unreleased (2.38.0)
+
+## To 2.38.0
+
+From **2.37.0**:
+
+```bash
+composer update nowo-tech/chat-kit-bundle
+```
+
+From **2.37.x**. A minor release: **no schema change, no migration**, nothing required. One new optional host interface,
+one new option and one new error code; without the option every client API route answers as before.
+
+- **Client feature policy** ([API.md](API.md#client-feature-policy-238)). `client_api.feature_policy` names a service
+  implementing `ChatClientFeaturePolicyInterface::featuresFor(ChatClientPrincipal $principal, ?string $contextKey):
+  ChatClientFeatures`: the client API features (the `me.features` names) and the conversation kinds a person may use in
+  a context. Without it (`AllowAllChatClientFeaturePolicy`) everything is allowed. It is asked once per request and only
+  narrows. A refused route answers `403 feature_unavailable` (with `feature`); a conversation of a kind it leaves out is
+  missing from every list and answers `403 feature_unavailable` by uuid; a policy that throws refuses the request.
+  `ChatClientFeatures::supportOnly()` is the support only mode (the person's own tickets: list, conversation, messages,
+  send and the support routes). A feature you add on top of `supportOnly()` (for example `attachments` or `readMarks`:
+  `new ChatClientFeatures([...ChatClientFeatures::SUPPORT_ONLY, 'attachments'], ['support'])`) stays limited to the
+  support kind, because the kinds are still `[support]`: `attachments` never opens uploads or downloads in a direct or
+  channel conversation (`403 feature_unavailable`; a signed download answers the empty `404`). An inline card token
+  in `text` (`#[label](type:id)`) needs `cards` like the `cards` field. With `realtime_events: full`, realtime is off
+  while the policy restricts anything (narrowed kinds or any feature denied, such as `supportInbox`); use
+  `realtime_events: ids` to keep it.
+- **`GET me`** gains `conversationKinds` and the flags `features.readMarks` and `features.threads`. Clients that compare
+  the whole `features` object need the two new keys.
+- **Clients**: treat `403 feature_unavailable` as "not offered here" (hide the action), not as a sign-out or a missing
+  scope; read `me.features` and `me.conversationKinds` after every context switch.
+- **Host sidebar sections and the client API.** `GET person` now answers `options.sidebarKeys`
+  (`ChatSidebar::foldableKeys()` for the person: `recent`, `conversations` and your collapsible sections), so your
+  `ChatSidebarSectionProviderInterface` runs on client API requests. **Do not call `isGranted()` with the request's
+  token in a section provider**: the client API has no session and the security token is null there, so the check sees
+  an anonymous user. Decide from the viewer you receive (`ChatUserInterface`) with a user-based check (your permission
+  service, or an access decision for a token built for that user). A provider that depends on the context reads the
+  request's `ChatClientCall` (`ChatClientCall::ATTRIBUTE`) on the client API.
+- **Folds of hidden sections are kept.** `ChatUserSettingsRepository::mergeSidebarState()` (the dock's
+  `PATCH sidebar/state` and the client API's `PATCH person/sidebar`) keeps the stored folds of sections the person does
+  not see now, after the visible ones; at 20 keys the hidden ones are dropped first. Before, a fold of a section hidden
+  in the current context was dropped as soon as the person folded another section. Nothing to change.
+- `ChatClientCall` has a third constructor argument `features` (internal; default: everything).
 
 ## To 2.37.0 (unreleased)
 

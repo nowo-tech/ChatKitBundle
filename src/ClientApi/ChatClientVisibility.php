@@ -8,11 +8,13 @@ use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Http\ChatApiException;
 use Nowo\ChatKitBundle\Model\ChatClientConversationRef;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatVoter;
+use Symfony\Component\HttpFoundation\Request;
 
 use function array_unique;
 use function array_values;
@@ -50,6 +52,57 @@ final readonly class ChatClientVisibility
      */
     public function isVisible(ChatClientCall $call, ChatConversation $conversation): bool
     {
+        // 2.38 (spec 023): the host's client feature policy first (no query): a kind it leaves out is never shown.
+        return self::policyAllows($call, $conversation) && $this->visibleWithoutPolicy($call, $conversation);
+    }
+
+    /**
+     * 2.38 (spec 023): the refusal of a route naming a conversation the caller cannot use: 403 `feature_unavailable`
+     * when the caller could see it and only the host's client feature policy leaves it out (its kind, or another
+     * person's ticket without `supportInbox`), else the audited 404. Never an oracle: the 403 is only for conversations
+     * the caller could read without the policy.
+     *
+     * @param Request $request The request
+     * @param ChatClientCall $call The call
+     * @param ChatConversation|null $conversation The conversation found by uuid (null: none)
+     * @param string $uuid The uuid of the route
+     *
+     * @throws ChatApiException Always
+     */
+    public function refuse(Request $request, ChatClientCall $call, ?ChatConversation $conversation, string $uuid): never
+    {
+        if ($conversation instanceof ChatConversation && $conversation->getUuid() === $uuid && !self::policyAllows($call, $conversation) && $this->visibleWithoutPolicy($call, $conversation)) {
+            $this->guard->featureUnavailable($request, $call);
+        }
+        $this->guard->notFound($request, $call);
+    }
+
+    /**
+     * 2.38 (spec 023): whether the host's client feature policy of the call lets it use the conversation: its kind is
+     * allowed, and another person's support conversation needs `supportInbox` (the support only mode: the person's own
+     * tickets only).
+     *
+     * @param ChatClientCall $call The call
+     * @param ChatConversation $conversation The conversation
+     *
+     * @return bool True when the policy allows it
+     */
+    public static function policyAllows(ChatClientCall $call, ChatConversation $conversation): bool
+    {
+        $features = $call->features;
+        if (!$features->restricted()) {
+            return true;
+        }
+        if (!$features->allowsKind($conversation->getKind()->value)) {
+            return false;
+        }
+
+        return !$conversation->isSupport() || $features->allows('supportInbox') || ChatUserReferences::same($conversation->getSupportOwner(), $call->principal->user);
+    }
+
+    /** The web's rule, the 2.37 support scope and the host's context policy (without the feature policy). */
+    private function visibleWithoutPolicy(ChatClientCall $call, ChatConversation $conversation): bool
+    {
         $user = $call->principal->user;
         if (!$this->voter->decide(ChatVoter::VIEW, $conversation, $user)) {
             return false;
@@ -78,7 +131,8 @@ final readonly class ChatClientVisibility
      */
     public function listsAsAgent(ChatClientCall $call): bool
     {
-        return $this->guard->reachesOthersTickets($call->principal) && $this->access->isSupportAgent($call->principal->user);
+        // 2.38 (spec 023): with a client feature policy, only while it allows `supportInbox`.
+        return $this->guard->reachesOthersTickets($call->principal) && (!$call->features->restricted() || $call->features->allows('supportInbox')) && $this->access->isSupportAgent($call->principal->user);
     }
 
     /**

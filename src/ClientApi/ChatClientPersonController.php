@@ -144,7 +144,7 @@ final readonly class ChatClientPersonController
      * The caller's own state, as their dock shows it, and the values the writes accept. `sidebar` is null unless
      * `web_ui.sidebar.state_storage: person`.
      *
-     * @return JsonResponse `{status, autoReply, settings, sidebar, options}`
+     * @return JsonResponse `{status, autoReply, settings, sidebar, options}` (2.38: `options.sidebarKeys`)
      */
     #[Route('/person', name: 'person', methods: ['GET'])]
     public function person(Request $request): JsonResponse
@@ -165,6 +165,10 @@ final readonly class ChatClientPersonController
                 'sendKeys'      => ChatUserSettings::SEND_KEYS,
                 'settingKeys'   => array_keys(ChatUserSettings::PREFERENCE_KEYS),
                 'sidebarModes'  => ChatUserSettings::SIDEBAR_MODES,
+                // 2.38 (spec 023): the section keys PATCH person/sidebar accepts for this person now (ChatSidebar::foldableKeys():
+                // `recent`, `conversations` and the host's collapsible sections; a provider that depends on the context
+                // reads the request's ChatClientCall::ATTRIBUTE). [] without the sidebar.
+                'sidebarKeys' => $this->sidebar instanceof ChatSidebar ? $this->sidebar->foldableKeys($call->principal->user) : [],
             ],
         ]);
     }
@@ -727,7 +731,8 @@ final readonly class ChatClientPersonController
     {
         $conversation = $this->conversations->findOneByUuid($uuid);
         if (!$conversation instanceof ChatConversation || $conversation->getUuid() !== $uuid || !$this->visibility->isVisible($call, $conversation)) {
-            $this->guard->notFound($request, $call);
+            // 2.38 (spec 023): 403 feature_unavailable when only the host's client feature policy leaves it out.
+            $this->visibility->refuse($request, $call, $conversation, $uuid);
         }
 
         return $conversation;

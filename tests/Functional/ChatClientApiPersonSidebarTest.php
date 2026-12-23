@@ -7,12 +7,14 @@ namespace Nowo\ChatKitBundle\Tests\Functional;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Repository\ChatUserSettingsRepository;
+use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
 use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Response;
 
 use function array_map;
+use function array_slice;
 use function assert;
 use function json_encode;
 use function ksort;
@@ -56,6 +58,10 @@ final class ChatClientApiPersonSidebarTest extends DatabaseTestCase
         });
         self::assertTrue($this->ok('GET', '/api/chat/v1/me', 'ana')['features']['sidebarState']);
         self::assertSame(['collapsed' => [], 'mode' => 'recent'], $this->ok('GET', '/api/chat/v1/person', 'ana')['sidebar']);
+        // 2.38 (spec 023): the keys the sidebar write accepts for this person now (the bundle's and the host's foldable ones).
+        $keys = $this->ok('GET', '/api/chat/v1/person', 'ana')['options']['sidebarKeys'];
+        self::assertSame($this->get(ChatSidebar::class)->foldableKeys($ana), $keys);
+        self::assertSame(['recent', 'conversations'], array_slice($keys, 0, 2));
 
         $first = self::decode($this->patch('k1', ['collapsed' => ['recent' => true], 'mode' => 'unread']));
         self::assertSame(['sidebar' => ['collapsed' => ['recent' => true], 'mode' => 'unread'], 'replayed' => false], $first);

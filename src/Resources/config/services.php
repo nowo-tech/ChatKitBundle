@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\ClientApi\ChatClientCards;
 use Nowo\ChatKitBundle\ClientApi\ChatClientCardsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientChannelsController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientDirectController;
+use Nowo\ChatKitBundle\ClientApi\ChatClientFeatureGate;
 use Nowo\ChatKitBundle\ClientApi\ChatClientFilesController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientForwardController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientLinksController;
@@ -269,7 +270,12 @@ return static function (ContainerConfigurator $container): void {
         // 2.28: people searches (per person).
         ->arg('$contactsLimiter', service('limiter.nowo_chat_client_contacts'))
         // 2.31: message searches (per person, the web search's own budget).
-        ->arg('$searchLimiter', service('limiter.nowo_chat_search'));
+        ->arg('$searchLimiter', service('limiter.nowo_chat_search'))
+        // 2.38 (spec 023): the host's client feature policy (client_api.feature_policy; the default allows everything).
+        ->arg('$features', service(ChatClientFeatureGate::class));
+    // 2.38: the policy is set by the extension; the answer is kept per request only (kernel.reset by autoconfiguration).
+    $services->get(ChatClientFeatureGate::class)
+        ->arg('$logger', service('logger')->nullOnInvalid());
     $services->get(ChatClientPeople::class)
         ->arg('$enabled', param('nowo_chat_kit.client_api.contacts'));
     // 2.30: card actions through the client API (off by default: client_api.card_actions).
@@ -351,6 +357,8 @@ return static function (ContainerConfigurator $container): void {
             service(ChatChannelRowMap::class)->ignoreOnUninitialized(),
             // 2.24: the host's web context of the request (kept on the request; kernel.reset by autoconfiguration).
             service(ChatWebContext::class)->ignoreOnUninitialized(),
+            // 2.38 (spec 023): the client feature policy's answers of the request.
+            service(ChatClientFeatureGate::class)->ignoreOnUninitialized(),
         ]));
     // 2.23.1: `kernel.reset` as well (FrankenPHP worker mode); the map also forgets a main request it was not filled in.
     $services->get(ChatChannelRowMap::class)->tag('kernel.reset', ['method' => 'reset']);
