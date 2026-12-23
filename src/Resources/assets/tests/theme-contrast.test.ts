@@ -2,12 +2,12 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /*
- * 2.39.1: WCAG contrast of the default message tokens (code, inline code, mentions, links) in the light, dark and
- * more-contrast schemes. jsdom cannot cascade the stylesheet, so the test reads the token blocks of nowo-chat.css,
- * resolves var() (the UiKit --nowo-ui-* tokens are unset: their fallbacks apply) and color-mix(in srgb, …), and
- * composites translucent backgrounds over the bubble they sit on. Every bubble renders its body the same way (dock,
- * full page, threads, message info), so the bubble backgrounds are the two backdrops: surface-muted and the accent of
- * your own messages.
+ * 2.39.1: WCAG contrast of the default message colours (code, inline code, mentions, links) in the light, dark and
+ * more-contrast schemes. jsdom cannot cascade the stylesheet, so the test reads the token blocks of nowo-chat.css and
+ * the declarations of the rules that paint those parts, resolves var() with its fallbacks (the UiKit --nowo-ui-*
+ * tokens are unset) and color-mix(in srgb, …), and composites translucent backgrounds over the bubble they sit on.
+ * Every bubble renders its body the same way (dock, full page, threads, message info), so the bubble backgrounds are
+ * the two backdrops: surface-muted and the accent of your own messages.
  */
 const CSS = readFileSync('src/Resources/public/css/nowo-chat.css', 'utf8');
 
@@ -20,32 +20,52 @@ function must<T>(value: T | undefined, what: string): T {
   return value;
 }
 
-/** The declarations of the first block that starts with `header` (no nested blocks inside a token block). */
-function block(header: string): Tokens {
-  const start = CSS.indexOf(header);
+/** The text between the `{` of `header` and its matching `}`. */
+function body(header: string, from = 0): string {
+  const start = CSS.indexOf(header, from);
   expect(start, header).toBeGreaterThanOrEqual(0);
-  const open = start + header.indexOf('{');
-  const body = CSS.slice(open + 1, CSS.indexOf('}', open));
-  const tokens: Tokens = {};
-  for (const m of body.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
-    tokens[must(m[1], 'name')] = must(m[2], 'value').trim();
+  const open = start + header.lastIndexOf('{');
+  let depth = 0;
+  for (let i = open; i < CSS.length; i++) {
+    if (CSS[i] === '{') depth++;
+    if (CSS[i] === '}' && --depth === 0) return CSS.slice(open + 1, i);
   }
-
-  return tokens;
+  throw new Error(`unclosed: ${header}`);
 }
 
-const BASE = block(':where(:root) {\n  --nowo-chat-accent');
-const CONTRAST_LIGHT = block('@media (prefers-contrast: more) {\n  :where(:root) {');
-const DARK = block('\n:where(:root[data-theme="dark"]) {');
-const DARK_SYSTEM = block('@media (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme="light"])) {');
-const CONTRAST_DARK = block('@media (prefers-contrast: more) {\n  :where(:root[data-theme="dark"]) {');
-const CONTRAST_DARK_SYSTEM = block('@media (prefers-contrast: more) and (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme="light"])) {');
+function declarations(text: string): Tokens {
+  const out: Tokens = {};
+  for (const m of text.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([\w-]+)\s*:\s*([^;{}]+);/g)) {
+    out[must(m[1], 'name')] = must(m[2], 'value').trim();
+  }
 
-const THEMES: Record<string, Tokens> = {
-  light: BASE,
-  'light contrast': { ...BASE, ...CONTRAST_LIGHT },
-  dark: { ...BASE, ...CONTRAST_LIGHT, ...DARK },
-  'dark contrast': { ...BASE, ...CONTRAST_LIGHT, ...DARK, ...CONTRAST_DARK },
+  return out;
+}
+
+const BASE = declarations(body(':where(:root) {\n  --nowo-chat-accent'));
+const CONTRAST_LIGHT = declarations(body('@media (prefers-contrast: more) {\n  :where(:root) {'));
+const DARK = declarations(body('\n:where(:root[data-theme="dark"]) {'));
+const DARK_SYSTEM = declarations(body('@media (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme="light"])) {'));
+const CONTRAST_DARK = declarations(body('@media (prefers-contrast: more) {\n  :where(:root[data-theme="dark"]) {'));
+const CONTRAST_DARK_SYSTEM = declarations(body('@media (prefers-contrast: more) and (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme="light"])) {'));
+
+/** A top-level rule (`selector {` at the start of a line). */
+const rule = (selector: string): Tokens => declarations(body(`\n${selector} {`));
+/** A rule inside the first `@media (prefers-contrast: more)` block that has it. */
+const contrastRule = (selector: string): Tokens => {
+  for (const m of CSS.matchAll(/\n@media \(prefers-contrast: more\) \{/g)) {
+    const media = body(m[0], m.index);
+    const at = media.indexOf(`\n  ${selector} {`);
+    if (at >= 0) return declarations(media.slice(at, media.indexOf('}', at)).split('{')[1] ?? '');
+  }
+  throw new Error(`no contrast rule for ${selector}`);
+};
+
+const THEMES: Record<string, [Tokens, boolean]> = {
+  light: [BASE, false],
+  'light contrast': [{ ...BASE, ...CONTRAST_LIGHT }, true],
+  dark: [{ ...BASE, ...CONTRAST_LIGHT, ...DARK }, false],
+  'dark contrast': [{ ...BASE, ...CONTRAST_LIGHT, ...DARK, ...CONTRAST_DARK }, true],
 };
 
 /** Splits `a, b, c` at the top level (not inside parentheses). */
@@ -78,18 +98,23 @@ function inner(text: string): string {
   throw new Error(`unbalanced: ${text}`);
 }
 
-function color(value: string, tokens: Tokens, seen: string[] = []): Rgba {
-  const v = value.trim();
-  if (v.startsWith('var(')) {
-    const [ref, fallback] = args(inner(v));
-    const name = must(ref, v);
-    if (seen.includes(name)) throw new Error(`cycle: ${[...seen, name].join(' > ')}`);
-    const value = tokens[name];
-    if (value !== undefined) return color(value, tokens, [...seen, name]);
-    if (fallback === undefined) throw new Error(`unset ${name}`);
-
-    return color(fallback, tokens, seen);
+/** Substitutes every var() like the cascade does: the token's value when set, else the fallback. */
+function substitute(value: string, tokens: Tokens): string {
+  let v = value;
+  for (let guard = 0; v.includes('var('); guard++) {
+    if (guard > 50) throw new Error(`cycle in ${value}`);
+    const at = v.lastIndexOf('var(');
+    const call = `var(${inner(v.slice(at))})`;
+    const [name, fallback] = args(inner(call));
+    const set = tokens[must(name, call)];
+    v = v.slice(0, at) + must(set ?? fallback, `${name} (unset, no fallback)`) + v.slice(at + call.length);
   }
+
+  return v;
+}
+
+function parse(value: string): Rgba {
+  const v = value.trim();
   if (v === 'transparent') return [0, 0, 0, 0];
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(v);
   if (hex) {
@@ -105,7 +130,7 @@ function color(value: string, tokens: Tokens, seen: string[] = []): Rgba {
     const part = (text: string): [Rgba, number | null] => {
       const m = /^(.*?)(?:\s+(\d+(?:\.\d+)?)%)?$/.exec(text) as RegExpExecArray;
 
-      return [color(must(m[1], text), tokens, seen), m[2] === undefined ? null : Number(m[2]) / 100];
+      return [parse(must(m[1], text)), m[2] === undefined ? null : Number(m[2]) / 100];
     };
     const [a, pa] = part(must(first, v));
     const [b, pb] = part(must(second, v));
@@ -120,9 +145,10 @@ function color(value: string, tokens: Tokens, seen: string[] = []): Rgba {
   throw new Error(`unsupported colour: ${v}`);
 }
 
+const color = (value: string, tokens: Tokens): Rgba => parse(substitute(value, tokens));
+
 function over(top: Rgba, bottom: Rgba): Rgba {
   expect(bottom[3]).toBe(1);
-
   const channel = (i: 0 | 1 | 2): number => top[i] * top[3] + bottom[i] * (1 - top[3]);
 
   return [channel(0), channel(1), channel(2), 1];
@@ -145,6 +171,31 @@ function ratio(a: Rgba, b: Rgba): number {
   return (hi + 0.05) / (lo + 0.05);
 }
 
+const MENTION = '.nowo-chat-mention';
+const MENTION_MINE = '.nowo-chat-msg--mine .nowo-chat-mention';
+const MENTION_ME = '.nowo-chat-mention.is-me,\n.nowo-chat-msg--mine .nowo-chat-mention.is-me';
+const LINK = '.nowo-chat-bubble a:not([class])';
+const LINK_MINE = '.nowo-chat-msg--mine .nowo-chat-bubble a:not([class])';
+const DERIVED = ['mention', 'mention-text', 'mention-bg', 'mention-mine-text', 'mention-mine-bg', 'mention-me-text', 'mention-me-bg', 'mentioned-bg', 'mentioned-edge', 'link-text', 'link-bg', 'link-mine-text'].map((n) => `--nowo-chat-${n}`);
+
+/** The colour pairs as the browser paints them with `tokens` in effect on the element. */
+function pairs(tokens: Tokens, contrast: boolean): Array<[string, Rgba, Rgba]> {
+  const paint = (selector: string, prop: string, overridden = false): Rgba =>
+    color(must((overridden ? contrastRule(selector) : rule(selector))[prop], `${selector} ${prop}`), tokens);
+  const bubble = color('var(--nowo-chat-surface-muted)', tokens);
+  const mine = color('var(--nowo-chat-accent)', tokens);
+
+  return [
+    ['code text', paint('.nowo-chat-bubble pre', 'color'), paint('.nowo-chat-bubble pre', 'background')],
+    ['inline code', paint('.nowo-chat-bubble code', 'color'), paint('.nowo-chat-bubble code', 'background')],
+    ['mention', paint(MENTION, 'color', contrast), paint(MENTION, 'background')],
+    ['mention on your own bubble', paint(MENTION_MINE, 'color', contrast), paint(MENTION_MINE, 'background')],
+    ['mention of the viewer', paint(MENTION_ME, 'color'), paint(MENTION_ME, 'background')],
+    ['link', paint(LINK, 'color', contrast), over(paint(LINK, 'background'), bubble)],
+    ['link on your own bubble', paint(LINK_MINE, 'color'), mine],
+  ];
+}
+
 describe('message theme tokens (2.39.1)', () => {
   it('declares every token the more-contrast light block sets again in the dark blocks, so it never leaks into dark', () => {
     for (const name of Object.keys(CONTRAST_LIGHT)) {
@@ -154,29 +205,28 @@ describe('message theme tokens (2.39.1)', () => {
     expect(CONTRAST_DARK_SYSTEM).toEqual(CONTRAST_DARK);
   });
 
-  it.each(Object.entries(THEMES))('keeps code, inline code, mentions and links at 4.5:1 or more (%s)', (_name, tokens) => {
-    const c = (name: string): Rgba => color(`var(${name})`, tokens);
-    const bubble = c('--nowo-chat-surface-muted');
-    const mine = c('--nowo-chat-accent');
-    expect(bubble[3]).toBe(1);
-    expect(mine[3]).toBe(1);
-
-    // Code panels and chips are opaque: the bubble colour never shows through.
-    for (const name of ['--nowo-chat-code-bg', '--nowo-chat-mention-bg', '--nowo-chat-mention-mine-bg', '--nowo-chat-mention-me-bg']) {
-      expect(c(name)[3], name).toBe(1);
+  it('declares only literal values on :root, so a host theming a subtree gets matching chips and links', () => {
+    for (const block of [BASE, CONTRAST_LIGHT, DARK, CONTRAST_DARK]) {
+      for (const name of DERIVED) {
+        expect(block, name).not.toHaveProperty([name]);
+      }
     }
+    // A subtree with its own accent and surface (Beacon maps them on .nowo-chat / .nowo-chat-page / dialogs).
+    const host = { ...BASE, '--nowo-chat-accent': '#1264a3', '--nowo-chat-surface': '#0f1115' };
+    const chip = color(must(rule(MENTION).background, 'background'), host);
+    const surface = [0x0f, 0x11, 0x15];
+    expect(chip.map(Math.round)).toEqual([...[0x12, 0x64, 0xa3].map((c, i) => Math.round(c * 0.14 + must(surface[i], 'channel') * 0.86)), 1]);
+    expect(color(must(rule(MENTION).color, 'color'), host).map(Math.round)).toEqual([0x12, 0x64, 0xa3, 1]);
+    // An explicit override of a derived token still wins, and the mine chip follows it.
+    const overridden = { ...host, '--nowo-chat-mention-bg': '#ffeeaa' };
+    expect(color(must(rule(MENTION_MINE).background, 'background'), overridden)).toEqual([0xff, 0xee, 0xaa, 1]);
+  });
 
-    const pairs: Array<[string, Rgba, Rgba]> = [
-      ['code text', c('--nowo-chat-code-text'), c('--nowo-chat-code-bg')],
-      ['inline code', c('--nowo-chat-code-inline-text'), c('--nowo-chat-code-bg')],
-      ['mention', c('--nowo-chat-mention-text'), c('--nowo-chat-mention-bg')],
-      ['mention on your own bubble', c('--nowo-chat-mention-mine-text'), c('--nowo-chat-mention-mine-bg')],
-      ['mention of the viewer', c('--nowo-chat-mention-me-text'), c('--nowo-chat-mention-me-bg')],
-      ['link', c('--nowo-chat-link-text'), over(c('--nowo-chat-link-bg'), bubble)],
-      ['link on your own bubble', c('--nowo-chat-link-mine-text'), mine],
-    ];
-    for (const [label, text, background] of pairs) {
+  it.each(Object.entries(THEMES))('keeps code, inline code, mentions and links at 4.5:1 or more (%s)', (_name, [tokens, contrast]) => {
+    for (const [label, text, background] of pairs(tokens, contrast)) {
       expect(text[3], label).toBe(1);
+      // Code panels and chips are opaque: the bubble colour never shows through.
+      if (!label.startsWith('link')) expect(background[3], label).toBe(1);
       expect(ratio(text, background), label).toBeGreaterThanOrEqual(4.5);
     }
   });
@@ -184,10 +234,13 @@ describe('message theme tokens (2.39.1)', () => {
   it('styles code the same in every bubble and drops the overlay of your own bubble', () => {
     expect(CSS).not.toMatch(/\.nowo-chat-msg--mine \.nowo-chat-bubble (code|pre)\b/);
     expect(CSS).not.toMatch(/rgba\(255, 255, 255, 0\.16\)/);
-    const rule = (selector: string): string => new RegExp(`(?:^|\\n)${selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\{([^}]*)\\}`).exec(CSS)?.[1] ?? '';
-    expect(rule('.nowo-chat-bubble code')).toMatch(/background: var\(--nowo-chat-code-bg\);[\s\S]*color: var\(--nowo-chat-code-inline-text\);/);
-    expect(rule('.nowo-chat-bubble pre')).toMatch(/border: 1px solid var\(--nowo-chat-code-border\);[\s\S]*color: var\(--nowo-chat-code-text\);[\s\S]*line-height: var\(--nowo-chat-code-line-height\);[\s\S]*overflow-x: auto;/);
-    expect(rule('.nowo-chat-msg--mine .nowo-chat-mention')).toMatch(/background: var\(--nowo-chat-mention-mine-bg\);/);
+    expect(rule('.nowo-chat-bubble code')).toMatchObject({ background: 'var(--nowo-chat-code-bg)', color: 'var(--nowo-chat-code-inline-text)' });
+    expect(rule('.nowo-chat-bubble pre')).toMatchObject({
+      border: '1px solid var(--nowo-chat-code-border)',
+      color: 'var(--nowo-chat-code-text)',
+      'line-height': 'var(--nowo-chat-code-line-height)',
+      'overflow-x': 'auto',
+    });
     expect(BASE['--nowo-chat-code-font-size']).toBe('0.875em');
     expect(BASE['--nowo-chat-code-line-height']).toBe('1.5');
   });

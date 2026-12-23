@@ -165,7 +165,10 @@ From **2.39.0**. A patch release; no schema, configuration or template change. O
   colours; code blocks use `0.875em`, line-height `1.5` and scroll sideways. A host rule that targeted
   `.nowo-chat-msg--mine .nowo-chat-bubble code` / `pre` can go: set the new `--nowo-chat-code-*` tokens instead.
 - **Mention chips are opaque and look the same in every bubble.** `--nowo-chat-mention-bg` and
-  `--nowo-chat-mention-me-bg` now mix with `--nowo-chat-surface` instead of `transparent`; in your own messages the chip
+  `--nowo-chat-mention-me-bg` now mix with `--nowo-chat-surface` instead of `transparent`. They, `--nowo-chat-mention`
+  and `--nowo-chat-mentioned-*` are no longer declared on `:root`: each use falls back to the mix of the accent / warn /
+  surface in effect on the element, so a host that maps the base tokens on a subtree gets matching chips (a host that
+  set them keeps its values, wherever it set them). In your own messages the chip
   uses `--nowo-chat-mention-mine-bg` / `-mine-text`, which default to the normal chip (2.33–2.39 drew an on-accent
   tint). The chip naming the viewer uses `--nowo-chat-mention-me-text` (the text colour) on its warn tint everywhere.
 - **Plain links** in other people's messages use `--nowo-chat-link-text` / `--nowo-chat-link-bg` (accent text on a faint
@@ -174,7 +177,8 @@ From **2.39.0**. A patch release; no schema, configuration or template change. O
 - New tokens, with light, dark and `prefers-contrast: more` defaults: `--nowo-chat-code-bg`, `--nowo-chat-code-border`,
   `--nowo-chat-code-text`, `--nowo-chat-code-inline-text`, `--nowo-chat-code-font-size`, `--nowo-chat-code-line-height`,
   `--nowo-chat-mention-text`, `--nowo-chat-mention-mine-bg`, `--nowo-chat-mention-mine-text`,
-  `--nowo-chat-mention-me-text`, `--nowo-chat-link-text`, `--nowo-chat-link-bg`, `--nowo-chat-link-mine-text`. Table
+  `--nowo-chat-mention-me-text`, `--nowo-chat-link-text`, `--nowo-chat-link-bg`, `--nowo-chat-link-mine-text`, and the
+  tint strengths `--nowo-chat-mention-tint`, `--nowo-chat-mention-me-tint`, `--nowo-chat-link-tint`. Table
   and values: USAGE, "Code, mentions and links in messages". A host that overrode `--nowo-chat-mention` keeps its chip
   text colour.
 

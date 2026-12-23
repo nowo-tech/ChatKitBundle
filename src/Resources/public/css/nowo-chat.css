@@ -32,31 +32,24 @@
   --nowo-chat-window-width: 336px;
   --nowo-chat-panel-width: 312px;
   --nowo-chat-font-size: 0.875rem;
-  /* @mentions (1.7): the chip, the chip naming the viewer and a message that mentions the viewer. They derive from
-     the accent / warn / surface tokens, so they follow the light / dark scheme; override them to match your palette.
-     2.39.1: the chips are opaque (mixed with the surface), so they read the same on every bubble, the accent bubble of
-     your own messages included; the -mine tokens only exist for hosts that want them different there. */
-  --nowo-chat-mention: var(--nowo-chat-accent);
-  --nowo-chat-mention-text: var(--nowo-chat-mention);
-  --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 14%, var(--nowo-chat-surface));
-  --nowo-chat-mention-mine-text: var(--nowo-chat-mention-text);
-  --nowo-chat-mention-mine-bg: var(--nowo-chat-mention-bg);
-  --nowo-chat-mention-me-text: var(--nowo-chat-text);
-  --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 32%, var(--nowo-chat-surface));
-  --nowo-chat-mentioned-bg: color-mix(in srgb, var(--nowo-chat-warn) 10%, transparent);
-  --nowo-chat-mentioned-edge: var(--nowo-chat-warn);
+  /* @mentions (1.7) and links (2.39.1): the chip, the chip naming the viewer, a message that mentions the viewer and
+     plain links in a message. Their colours (--nowo-chat-mention, -mention-text, -mention-bg, -mention-mine-text,
+     -mention-mine-bg, -mention-me-text, -mention-me-bg, -mentioned-bg, -mentioned-edge, -link-text, -link-bg,
+     -link-mine-text) are not declared here: each use falls back to a mix of the accent / warn / surface tokens of the
+     element itself, so a host that themes a subtree (.nowo-chat, .nowo-chat-page, a dialog) gets matching chips. Set
+     any of them, anywhere, to override it. The chips are opaque (mixed with the surface), so they read the same on every
+     bubble, the accent bubble of your own messages included. Only the tint strengths are declared here. */
+  --nowo-chat-mention-tint: 14%;
+  --nowo-chat-mention-me-tint: 32%;
+  --nowo-chat-link-tint: 6%;
   /* 2.39.1: code in messages (inline and blocks) sits on a neutral panel with a 1px edge whoever wrote the message,
-     never tinted by the bubble; inline code has its own warm text colour. Links in other people's messages use the
-     link tokens (your own messages keep the text colour of the bubble, underlined). */
+     never tinted by the bubble; inline code has its own warm text colour. */
   --nowo-chat-code-font-size: 0.875em;
   --nowo-chat-code-line-height: 1.5;
   --nowo-chat-code-bg: #f8f8f8;
   --nowo-chat-code-border: #dddddd;
   --nowo-chat-code-text: #1d1c1d;
   --nowo-chat-code-inline-text: #c41a4f;
-  --nowo-chat-link-text: var(--nowo-chat-accent);
-  --nowo-chat-link-bg: color-mix(in srgb, var(--nowo-chat-accent) 6%, transparent);
-  --nowo-chat-link-mine-text: var(--nowo-chat-on-accent);
 }
 
 /* 2.39.1: more contrast asked (prefers-contrast: more), light scheme. The dark blocks below override it in dark. */
@@ -66,11 +59,9 @@
     --nowo-chat-code-border: #595959;
     --nowo-chat-code-text: #000000;
     --nowo-chat-code-inline-text: #a3103f;
-    --nowo-chat-mention-text: var(--nowo-chat-accent-strong);
-    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 8%, var(--nowo-chat-surface));
-    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 24%, var(--nowo-chat-surface));
-    --nowo-chat-link-text: var(--nowo-chat-accent-strong);
-    --nowo-chat-link-bg: transparent;
+    --nowo-chat-mention-tint: 8%;
+    --nowo-chat-mention-me-tint: 24%;
+    --nowo-chat-link-tint: 0%;
   }
 }
 
@@ -90,11 +81,9 @@
     --nowo-chat-code-border: #3b3d40;
     --nowo-chat-code-text: #d1d2d3;
     --nowo-chat-code-inline-text: #e8912d;
-    --nowo-chat-mention-text: var(--nowo-chat-mention);
-    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 14%, var(--nowo-chat-surface));
-    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 32%, var(--nowo-chat-surface));
-    --nowo-chat-link-text: var(--nowo-chat-accent);
-    --nowo-chat-link-bg: color-mix(in srgb, var(--nowo-chat-accent) 6%, transparent);
+    --nowo-chat-mention-tint: 14%;
+    --nowo-chat-mention-me-tint: 32%;
+    --nowo-chat-link-tint: 6%;
   }
 }
 
@@ -113,11 +102,9 @@
   --nowo-chat-code-border: #3b3d40;
   --nowo-chat-code-text: #d1d2d3;
   --nowo-chat-code-inline-text: #e8912d;
-  --nowo-chat-mention-text: var(--nowo-chat-mention);
-  --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 14%, var(--nowo-chat-surface));
-  --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 32%, var(--nowo-chat-surface));
-  --nowo-chat-link-text: var(--nowo-chat-accent);
-  --nowo-chat-link-bg: color-mix(in srgb, var(--nowo-chat-accent) 6%, transparent);
+  --nowo-chat-mention-tint: 14%;
+  --nowo-chat-mention-me-tint: 32%;
+  --nowo-chat-link-tint: 6%;
 }
 
 /* 2.39.1: more contrast asked, dark scheme (system dark unless forced light, or forced dark). */
@@ -127,11 +114,9 @@
     --nowo-chat-code-border: #8a8d91;
     --nowo-chat-code-text: #ffffff;
     --nowo-chat-code-inline-text: #ffb366;
-    --nowo-chat-mention-text: var(--nowo-chat-accent-strong);
-    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 8%, var(--nowo-chat-surface));
-    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 24%, var(--nowo-chat-surface));
-    --nowo-chat-link-text: var(--nowo-chat-accent-strong);
-    --nowo-chat-link-bg: transparent;
+    --nowo-chat-mention-tint: 8%;
+    --nowo-chat-mention-me-tint: 24%;
+    --nowo-chat-link-tint: 0%;
   }
 }
 @media (prefers-contrast: more) {
@@ -140,11 +125,9 @@
     --nowo-chat-code-border: #8a8d91;
     --nowo-chat-code-text: #ffffff;
     --nowo-chat-code-inline-text: #ffb366;
-    --nowo-chat-mention-text: var(--nowo-chat-accent-strong);
-    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 8%, var(--nowo-chat-surface));
-    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 24%, var(--nowo-chat-surface));
-    --nowo-chat-link-text: var(--nowo-chat-accent-strong);
-    --nowo-chat-link-bg: transparent;
+    --nowo-chat-mention-tint: 8%;
+    --nowo-chat-mention-me-tint: 24%;
+    --nowo-chat-link-tint: 0%;
   }
 }
 
@@ -998,8 +981,13 @@
 /* 2.39.1: plain Markdown links (the classed ones, references and cards, have their own rules). */
 .nowo-chat-bubble a:not([class]) {
   border-radius: 2px;
-  background: var(--nowo-chat-link-bg);
-  color: var(--nowo-chat-link-text);
+  background: var(--nowo-chat-link-bg, color-mix(in srgb, var(--nowo-chat-accent) var(--nowo-chat-link-tint, 6%), transparent));
+  color: var(--nowo-chat-link-text, var(--nowo-chat-accent));
+}
+@media (prefers-contrast: more) {
+  .nowo-chat-bubble a:not([class]) {
+    color: var(--nowo-chat-link-text, var(--nowo-chat-accent-strong));
+  }
 }
 
 .nowo-chat-msg:not(.nowo-chat-msg--mine):not(.nowo-chat-msg--group-start) .nowo-chat-bubble {
@@ -1015,7 +1003,7 @@
 }
 .nowo-chat-msg--mine .nowo-chat-bubble a:not([class]) {
   background: none;
-  color: var(--nowo-chat-link-mine-text);
+  color: var(--nowo-chat-link-mine-text, var(--nowo-chat-on-accent));
 }
 
 .nowo-chat-msg--mine:not(.nowo-chat-msg--group-start) .nowo-chat-bubble {
@@ -2658,22 +2646,31 @@
 .nowo-chat-mention {
   padding: 0 4px;
   border-radius: 4px;
-  background: var(--nowo-chat-mention-bg);
-  color: var(--nowo-chat-mention-text);
+  background: var(--nowo-chat-mention-bg, color-mix(in srgb, var(--nowo-chat-accent) var(--nowo-chat-mention-tint, 14%), var(--nowo-chat-surface)));
+  color: var(--nowo-chat-mention-text, var(--nowo-chat-mention, var(--nowo-chat-accent)));
   font-weight: 600;
   white-space: nowrap;
 }
 
 /* 2.39.1: the same chip on your own (accent) bubble; the -mine tokens default to the chip above. */
 .nowo-chat-msg--mine .nowo-chat-mention {
-  background: var(--nowo-chat-mention-mine-bg);
-  color: var(--nowo-chat-mention-mine-text);
+  background: var(--nowo-chat-mention-mine-bg, var(--nowo-chat-mention-bg, color-mix(in srgb, var(--nowo-chat-accent) var(--nowo-chat-mention-tint, 14%), var(--nowo-chat-surface))));
+  color: var(--nowo-chat-mention-mine-text, var(--nowo-chat-mention-text, var(--nowo-chat-mention, var(--nowo-chat-accent))));
+}
+
+@media (prefers-contrast: more) {
+  .nowo-chat-mention {
+    color: var(--nowo-chat-mention-text, var(--nowo-chat-mention, var(--nowo-chat-accent-strong)));
+  }
+  .nowo-chat-msg--mine .nowo-chat-mention {
+    color: var(--nowo-chat-mention-mine-text, var(--nowo-chat-mention-text, var(--nowo-chat-mention, var(--nowo-chat-accent-strong))));
+  }
 }
 
 .nowo-chat-mention.is-me,
 .nowo-chat-msg--mine .nowo-chat-mention.is-me {
-  background: var(--nowo-chat-mention-me-bg);
-  color: var(--nowo-chat-mention-me-text);
+  background: var(--nowo-chat-mention-me-bg, color-mix(in srgb, var(--nowo-chat-warn) var(--nowo-chat-mention-me-tint, 32%), var(--nowo-chat-surface)));
+  color: var(--nowo-chat-mention-me-text, var(--nowo-chat-text));
 }
 
 @media (forced-colors: active) {
@@ -2703,8 +2700,8 @@
 
 .nowo-chat-msg--mentioned {
   border-radius: var(--nowo-chat-radius-control);
-  background: var(--nowo-chat-mentioned-bg);
-  box-shadow: inset 3px 0 0 var(--nowo-chat-mentioned-edge);
+  background: var(--nowo-chat-mentioned-bg, color-mix(in srgb, var(--nowo-chat-warn) 10%, transparent));
+  box-shadow: inset 3px 0 0 var(--nowo-chat-mentioned-edge, var(--nowo-chat-warn));
 }
 
 .nowo-chat-mention-host {
@@ -2747,7 +2744,7 @@
 
 .nowo-chat-mention-option[aria-selected="true"],
 .nowo-chat-mention-option:hover {
-  background: var(--nowo-chat-mention-bg);
+  background: var(--nowo-chat-mention-bg, color-mix(in srgb, var(--nowo-chat-accent) var(--nowo-chat-mention-tint, 14%), var(--nowo-chat-surface)));
 }
 
 .nowo-chat-mention-option__initials {
@@ -5139,7 +5136,7 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
 .nowo-chat-search__snippet mark {
   padding: 0 1px;
   border-radius: 2px;
-  background: var(--nowo-chat-mention-bg, rgba(255, 213, 79, 0.45));
+  background: var(--nowo-chat-mention-bg, color-mix(in srgb, var(--nowo-chat-accent) var(--nowo-chat-mention-tint, 14%), var(--nowo-chat-surface)));
   color: inherit;
 }
 .nowo-chat-search__actions {
@@ -5517,7 +5514,7 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
 .nowo-chat-msearch__snippet mark {
   padding: 0 1px;
   border-radius: 2px;
-  background: var(--nowo-chat-mention-bg, rgba(255, 213, 79, 0.45));
+  background: var(--nowo-chat-mention-bg, color-mix(in srgb, var(--nowo-chat-accent) var(--nowo-chat-mention-tint, 14%), var(--nowo-chat-surface)));
   color: inherit;
 }
 .nowo-chat-msearch__more {

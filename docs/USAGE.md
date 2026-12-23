@@ -2833,8 +2833,12 @@ every bubble (the dock, the full page, threads, message info), the same whoever 
 neutral panel with a 1px edge and is never tinted by the accent bubble of your own messages, and the chips are opaque.
 Light and dark follow the colour scheme (or `data-theme`); `prefers-contrast: more` gets stronger values; in forced-colors
 mode code and chips use `Canvas` / `CanvasText`, and a mention of the viewer `Highlight` / `HighlightText`. Every
-default pair below is at least 4.5:1 (checked by `theme-contrast.test.ts`). Define overrides on `:root` (or under the same
-`data-theme` / media query): the derived defaults are computed there.
+default pair below is at least 4.5:1 (checked by `theme-contrast.test.ts`). The code tokens are literal values on
+`:root`. The mention and link colours are not declared on `:root`: each use falls back to a mix of the accent / warn /
+surface tokens in effect on the element, so mapping `--nowo-chat-accent` / `-surface` on a subtree (`.nowo-chat`,
+`.nowo-chat-page`, a dialog) is enough, and setting one of them anywhere overrides it. Only their tint strengths
+(`--nowo-chat-mention-tint` 14%, `--nowo-chat-mention-me-tint` 32%, `--nowo-chat-link-tint` 6%; 8% / 24% / 0% with
+more contrast) are on `:root`.
 
 | Token | Light | Dark | More contrast (light / dark) | Used by |
 | --- | --- | --- | --- | --- |
@@ -2843,17 +2847,18 @@ default pair below is at least 4.5:1 (checked by `theme-contrast.test.ts`). Defi
 | `--nowo-chat-code-text` | `#1d1c1d` (16.0:1) | `#d1d2d3` (10.2:1) | `#000000` (21:1) / `#ffffff` (18.6:1) | code blocks |
 | `--nowo-chat-code-inline-text` | `#c41a4f` (5.5:1) | `#e8912d` (6.2:1) | `#a3103f` (7.8:1) / `#ffb366` (10.5:1) | inline code |
 | `--nowo-chat-code-font-size` / `--nowo-chat-code-line-height` | `0.875em` / `1.5` | same | same | code (blocks scroll sideways, never wrap) |
-| `--nowo-chat-mention-text` | `var(--nowo-chat-mention)` = accent (5.2:1) | accent (5.0:1) | accent-strong (7.8:1 / 7.2:1) | mention chip text |
-| `--nowo-chat-mention-bg` | accent 14% on surface | accent 14% on surface | accent 8% on surface | mention chip (also search highlights, mention list hover) |
-| `--nowo-chat-mention-mine-text` / `-mine-bg` | the two above | same | same | the chip in your own messages (override only to differ there) |
-| `--nowo-chat-mention-me-text` | `var(--nowo-chat-text)` (11.9:1) | same (6.5:1) | same (12.8:1 / 8.0:1) | chip naming the viewer (`is-me`) |
-| `--nowo-chat-mention-me-bg` | warn 32% on surface | warn 32% on surface | warn 24% on surface | chip naming the viewer |
+| `--nowo-chat-mention-text` | falls back to `--nowo-chat-mention`, then the accent (5.2:1) | accent (5.0:1) | accent-strong (7.8:1 / 7.2:1) | mention chip text |
+| `--nowo-chat-mention-bg` | accent `--nowo-chat-mention-tint` (14%) on surface | same | 8% | mention chip (also search highlights, mention list hover) |
+| `--nowo-chat-mention-mine-text` / `-mine-bg` | fall back to the two above | same | same | the chip in your own messages (override only to differ there) |
+| `--nowo-chat-mention-me-text` | falls back to `--nowo-chat-text` (11.9:1) | same (6.5:1) | same (12.8:1 / 8.0:1) | chip naming the viewer (`is-me`) |
+| `--nowo-chat-mention-me-bg` | warn `--nowo-chat-mention-me-tint` (32%) on surface | same | 24% | chip naming the viewer |
 | `--nowo-chat-link-text` | accent (5.3:1) | accent (5.1:1) | accent-strong (7.9:1 / 7.2:1) | plain links in other people's messages |
-| `--nowo-chat-link-bg` | accent 6%, translucent | same | `transparent` | their background |
-| `--nowo-chat-link-mine-text` | `var(--nowo-chat-on-accent)` (6.3:1) | same (7.1:1) | same | plain links in your own messages |
+| `--nowo-chat-link-bg` | accent `--nowo-chat-link-tint` (6%), translucent | same | 0% (transparent) | their background |
+| `--nowo-chat-link-mine-text` | falls back to `--nowo-chat-on-accent` (6.3:1) | same (7.1:1) | same | plain links in your own messages |
 
 The ratios are for the built-in palette (no UiKit tokens); with your own accent / surface, check them again. The
-`--nowo-chat-mention` token (1.7) still sets the chip text: `--nowo-chat-mention-text` defaults to it.
+`--nowo-chat-mention` token (1.7) still sets the chip text when `--nowo-chat-mention-text` is not set; the 1.7
+`--nowo-chat-mentioned-bg` / `-edge` fall back the same way (warn 10% / warn).
 
 ```css
 /* Square, flat look */

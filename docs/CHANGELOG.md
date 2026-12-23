@@ -440,8 +440,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - New theme tokens `--nowo-chat-code-bg`, `-code-border`, `-code-text`, `-code-inline-text`, `-code-font-size`,
   `-code-line-height`, `--nowo-chat-mention-text`, `-mention-mine-bg`, `-mention-mine-text`, `-mention-me-text`,
-  `--nowo-chat-link-text`, `-link-bg`, `-link-mine-text`; `--nowo-chat-mention-bg` and `--nowo-chat-mention-me-bg`
-  mix with the surface instead of `transparent`. See UPGRADING, "To 2.39.1".
+  `--nowo-chat-link-text`, `-link-bg`, `-link-mine-text`, and the tint strengths `--nowo-chat-mention-tint`,
+  `-mention-me-tint`, `-link-tint`. `--nowo-chat-mention-bg` and `--nowo-chat-mention-me-bg` mix with the surface
+  instead of `transparent`. The mention and link colours are no longer declared on `:root`: each use falls back to
+  the accent / warn / surface in effect on the element, so a host theming a subtree gets matching chips. See
+  UPGRADING, "To 2.39.1".
 
 ## [2.39.0] - 2026-12-23
 
