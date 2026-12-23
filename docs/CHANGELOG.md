@@ -426,12 +426,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   retry with the same key, or a second try, saved the message.
 - A message's deletion time is now read inside its unit of work, after the conversation's lock. Before, it was read
   before the wait. A thread reply that committed while the delete waited could then be newer than its root's
-  `deleted_at` (one second at most, with second-precision columns). The reply is still refused once the root is
-  deleted, and the reply count stays correct. Only the stored deletion time was older than it should be.
+  `deleted_at`. The gap was as long as the delete waited for the conversation's lock: usually well under a second,
+  at most the database's lock wait timeout. The reply is still refused once the root is deleted, and the reply count
+  stays correct. Only the stored deletion time was older than it should be.
+- A keyed save or unsave (client API `PUT|DELETE …/save`) now reads the person's saved row again under the
+  conversation's lock (audit ZPD-I1). Before, it acted on what it read before the unit. An unsave racing a save from
+  another device could then leave the message saved, and a save racing an unsave could leave it unsaved, while each
+  request answered as done. Now the person ends with what the later request asked for.
 
 ### Tests
 
 - `ChatLoadReadinessTest::testTheDeletionTimeIsReadUnderTheLock`: the deletion time comes from inside the unit.
+- `ChatMessageActionsTest::testKeyedSavesAndUnsavesReadTheRowAgainUnderTheLock`: another device's save or unsave
+  committed during the wait is seen.
+- `ConcurrentWritersTest::testClientApiSavesAndUnsavesInTurn` (audit ZPD-I4): two workers save and unsave one message in
+  turn, 600 calls each. Against the old code it failed on MariaDB in 4 of 5 local runs.
 - The load-readiness writers (`tests/Database/Support/concurrent-writer.php`) now report the HTTP status of a failed
   client API call (`HTTP 409` or `HTTP 500`) as well as the exception class.
 

@@ -543,7 +543,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
 
                 return [$message, false, false];
             }
-            // 2.37.1: the deletion time is read under the lock, after every reply this unit waited for: a reply that
+            // 2.38.1: the deletion time is read under the lock, after every reply this unit waited for: a reply that
             // committed first is never newer than its root's deletion (the time read before the wait could be older).
             $now = $this->clock->now();
             $message->delete($by, $now);

@@ -66,7 +66,7 @@ final class ChatLoadReadinessTest extends DatabaseTestCase
     }
 
     /**
-     * 2.37.1 (the load-readiness race-writer flake): a delete reads its time inside its unit, after the conversation's
+     * 2.38.1 (the load-readiness race-writer flake): a delete reads its time inside its unit, after the conversation's
      * lock, never before the wait. A reply committed while the delete waited was then newer than its root's deletion.
      */
     public function testTheDeletionTimeIsReadUnderTheLock(): void
