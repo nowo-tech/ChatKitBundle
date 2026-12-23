@@ -158,6 +158,18 @@ by at most the number of concurrent writers. Nothing else is affected; PostgreSQ
 `testClientApiFirstPinnedLinksOfDifferentConversations` and `testClientApiFirstQuickRepliesOfDifferentPeople` race two
 workers on MySQL, MariaDB and PostgreSQL.
 
+2.36 own support tickets (`POST support`, `POST support/{uuid}/topic`, `/resume`, `/status`, and the dock's support
+routes, which share `ChatSupportTickets`): each keyed write claims its key as the unit's first statement. Opening support
+then inserts the new draft and its participant row with no shared or locking read before them (two new people never
+deadlock on neighbouring index ranges). Every ticket change locks the ticket's row (`lockActivity()`), reads it again with a
+locking read (`refresh(PESSIMISTIC_READ)`: never an older snapshot) and decides on that row: a draft another request opened
+meanwhile is not opened twice (the ticket counter row is only locked by the unit that opens it, always after the draft's
+row), a ticket an agent closed meanwhile is not reopened or continued (`422 read_only`), a status or assignee already set
+writes nothing. Two opens racing with different keys may each create a draft (no unique draft per person; the newest is
+used). `ConcurrentWritersTest::testClientApiFirstTicketsOfDifferentPeople`, `testClientApiTicketsUnderOneKey`,
+`testClientApiAndDockTopicsOfOneDraft` and `testClientApiReopensAgainstAnAgentsClose` race two workers on MySQL, MariaDB
+and PostgreSQL.
+
 2.31 client search (`GET search/messages`, `GET conversations?q=`) only reads: no lock, no transaction, no write. A message
 edited or deleted while a search runs is found by its new text or not at all on the next page (each read checks the row
 again).

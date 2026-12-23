@@ -54,6 +54,9 @@ CSRF, it is unversioned, and native clients must not use it.
   - [Pinned links](#pinned-links)
   - [Link previews while writing](#link-previews-while-writing)
   - [Composer actions and menu entries](#composer-actions-and-menu-entries)
+- [Own tickets (2.36)](#own-tickets-236)
+  - [`POST support` `{context?}`](#post-support-context)
+  - [`POST support/{uuid}/topic` `{topic}`](#post-supportuuidtopic-topic)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -218,6 +221,12 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `PATCH` / `DELETE conversations/{uuid}/pinned-links/{linkUuid}` (2.35, `chat:write`) | `{link, links, canManage, max, replayed}` / `{links, canManage, max, replayed}` |
 | `GET link-previews?url=&url=` (2.35) | `{previews: {url: {title, subtitle, badge}}}` |
 | `GET conversations/{uuid}/host-entries` (2.35, `client_api.host_entries`) | `{composerActions, menuSlots}` |
+| `GET support/topics` (2.36, `client_api.support`) | `{topics, resumeAfterDays}`. See [Own tickets](#own-tickets-236) |
+| `GET support/tickets` (2.36, `client_api.support`) | `{tickets}` (the person's own) |
+| `POST support` `{context?}` (2.36, `chat:write`) | `201` / `200 {conversation, intake, replayed}` |
+| `POST support/{uuid}/topic` `{topic}` (2.36, `chat:write`) | `{conversation, messages, replayed}` |
+| `POST support/{uuid}/resume` `{draftUuid?}` (2.36, `chat:write`) | `{conversation, replayed}` |
+| `POST support/{uuid}/status` `{status: "open"}` (2.36, `chat:write`) | `{conversation, changed, replayed}` |
 
 How the routes behave:
 
@@ -1560,6 +1569,124 @@ cards ([unfurls](#files-previews-and-link-cards-212)) after a message is sent.
   `nowo-chat:insert-card` `{type, id}` in the page: a client that embeds the page and receives that event adds the card
   to its draft and sends it with the `cards` write field (2.6); a client that cannot should hide composer actions.
   ChatKit answers no absolute URL: it does not know the web origin when the API has another host.
+
+## Own tickets (2.36)
+
+The person's own side of support, as the web dock's Support button offers it: open support (the active ticket, or the
+intake draft), the topics, the person's own tickets, choose the draft's topic, continue an earlier ticket, reopen a
+ticket. Every route calls the dock's own service (`ChatSupportTickets`, `ChatSupportPolicy`, `ChatSupportTopics`) for
+the token's person, and every route is behind **`client_api.support`, off by default** (`404` and
+`me.features.support: false` otherwise): the topic provider, the directory that resolves a topic's default assignee and
+the host's listeners of the ticket events were only ever called from the web dock, so turn it on once they work without
+the web session.
+
+**Only the person's own tickets.** A route by uuid needs a support conversation whose requester is the token's person,
+shown in the request's context (`ChatVoter::VIEW`, then the host's context policy with `kind: support`); another
+person's ticket, an unknown or an out-of-context uuid is one audited `404 not_found`. Being a support agent grants
+nothing here: an agent's token is a requester like any other (the agents' inbox, assignment and the other statuses are
+2.37). Reads need `chat:read` and spend the read budget; writes need `chat:write` (`403 insufficient_scope`),
+`client_api.writes` on (`404` otherwise), an `Idempotency-Key` (scoped to the token, the request's context, the route and
+the conversation; the request hash covers the body), and spend the person's action budget (shared with the dock) and the
+token's write budget. Bodies are a JSON object of at most 4 KB (`400 invalid_json`), unknown fields `422
+unsupported_field`. A replay writes nothing, answers the state now with `replayed: true`; the same key with another body
+is `422 idempotency_mismatch`. One `ChatClientApiWriteEvent` per write request (also a replay): `support_open`,
+`support_topic`, `support_resume`, `support_status`.
+
+| `me.features` | `true` when |
+|---|---|
+| `support` | `client_api.support` on (the read routes) |
+| `supportWrite` | `support`, `client_api.writes` on and the token holds `chat:write` |
+
+`me.limits` (always): `supportTicketsMax` (10, the dock's list), `supportContextUrlMaxLength` (500),
+`supportContextLabelMaxLength` (120), `supportTopicKeyMaxLength` (64).
+
+**A ticket row** is the dock's ticket block, plus `canReopen`:
+
+```json
+{
+  "uuid": "…", "number": "SUP-000042", "topic": "billing", "topicLabel": "Billing", "topicEmoji": "💳",
+  "status": "resolved", "statusLabel": "Resolved", "statusEmoji": "✅",
+  "requester": {"uuid": "…", "name": "Ana"}, "assignee": {"uuid": "…", "name": "Agent Bea"},
+  "createdAt": "2026-12-20T09:00:00+00:00", "lastMessageAt": "2026-12-21T10:00:00+00:00",
+  "resolvedAt": "2026-12-21T10:00:00+00:00", "readOnly": false, "canReopen": true
+}
+```
+
+`readOnly`: closed, or resolved longer ago than `support.close_after_days` (runtime settings): nobody writes in it and the
+requester cannot reopen or continue it. `canReopen`: not open, not read-only, and the token may write through this API.
+
+### `GET support/topics`
+
+`{topics: [{key, label, icon, emoji}], resumeAfterDays}`: the topics a ticket opens with, in order (labels translated;
+`emoji` empty with `support.emojis` off), and the idle days after which opening support asks "continue or new?"
+(`support.resume_after_days`, runtime settings).
+
+### `GET support/tickets`
+
+`{tickets}`: the person's own tickets shown in the request's context, newest activity first, at most 10 (no cursor, as
+the dock's list). There is no `owner` parameter.
+
+### `POST support` `{context?}`
+
+Opens support, as the dock: the person's latest ticket while it is active and has had a message in the last
+`resume_after_days`, otherwise the intake draft (created on first use, one per person). `context` `{url?, label?}`
+(strings or null; `422 invalid_context` otherwise) records the page the request comes from, as the dock: the ticket keeps
+a root-relative path (`/…`, at most 500 characters) and a label (at most 120); anything else is dropped. Without
+`context` the stored one is kept. The conversation it would open must be shown in the request's context (checked before
+anything is written; a new draft is checked as a support conversation), else the audited `404`.
+
+Answers `201` when this request created the draft, `200` otherwise (also a replay):
+
+```json
+{
+  "conversation": { "uuid": "…", "kind": "support", "ticket": {"number": null, …}, … },
+  "intake": {
+    "prompt": "resume",
+    "topics": [{"key": "billing", "label": "Billing", "icon": "tabler:receipt", "emoji": "💳"}],
+    "resume": { "uuid": "…", "number": "SUP-000041", … },
+    "tickets": [ … ],
+    "resumeAfterDays": 7
+  },
+  "replayed": false
+}
+```
+
+`conversation` is the object of `GET conversations/{uuid}`. `intake` is the dock's panel of a draft (null for a ticket):
+`prompt` `topic` (choose a topic) or `resume` ("continue `resume` or open a new ticket?": the latest ticket is resolved
+or idle, not read-only and shown in this context); `tickets` the person's earlier tickets shown here. A person may write
+in the draft (`POST conversations/{uuid}/messages`) before answering.
+
+### `POST support/{uuid}/topic` `{topic}`
+
+Chooses the topic of the person's draft: it becomes a ticket with the next number, the topic's default assignee, the
+"ticket opened" line and the topic's automatic reply (SupportTicketCreatedEvent, SupportTicketAssignedEvent, realtime), as
+on the web. `422 topic` for a missing or unknown key; a ticket (its topic is changed by agents) is the audited `404`.
+Answers `{conversation, messages, replayed}`: `messages` are the lines this request posted, as the client API presents
+messages (a replay: those of the first request that still exist). Two requests choosing a topic of one draft at once
+open it once: the second writes nothing and answers the ticket the first one opened (`messages: []`).
+
+### `POST support/{uuid}/resume` `{draftUuid?}`
+
+Continues the person's ticket: the messages of the person's draft (`draftUuid`; any uuid that is not the person's own
+draft shown here is ignored, as the dock ignores it; a value that is not a uuid is `422 invalid_draft`) move into it, the
+ticket is open again and a "continued" line is posted (status events). `422 read_only` when the ticket is read-only. Answers
+`{conversation, replayed}`.
+
+### `POST support/{uuid}/status` `{status: "open"}`
+
+Reopens the person's waiting or resolved ticket (the "ticket reopened" line, SupportTicketStatusChangedEvent,
+SupportTicketReopenedEvent, ChatSupportStatusChangedEvent). A requester may only send `open`: anything else (or nothing)
+is `422 status`, the dock's code. `422 read_only` when the ticket is read-only. Already open: nothing is written,
+`changed: false`. Answers `{conversation, changed, replayed}`.
+
+### Concurrency
+
+Every write claims its key as the first statement of its unit of work; ChatSupportTickets then locks the ticket's row,
+reads it again under the lock (a locking read) and decides on that row, for the dock's routes too: a draft opened
+meanwhile is not opened twice, a ticket an agent closed meanwhile is not reopened or continued (`422 read_only`), a
+status already set is not set again. A new draft and its participant row are plain inserts with no locking read before
+them. Two opens racing with different keys may each create a draft (the dock has no unique draft per person; the newest
+one is used).
 
 ## Implementing the ports (Beacon)
 

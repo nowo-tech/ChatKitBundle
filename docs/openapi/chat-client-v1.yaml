@@ -2445,6 +2445,214 @@ paths:
         '403': { $ref: '#/components/responses/Error' }
         '404': { $ref: '#/components/responses/Error' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /support/topics:
+    get:
+      operationId: supportTopics
+      summary: 2.36 — the support topics and the resume threshold (scope chat:read; me.features.support)
+      description: >-
+        client_api.support on (404 otherwise; off by default). The topics a ticket opens with, in order, and the idle
+        days after which opening support asks "continue or new?" (support.resume_after_days, runtime settings).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [topics, resumeAfterDays]
+                properties:
+                  topics: { type: array, items: { $ref: '#/components/schemas/SupportTopic' } }
+                  resumeAfterDays: { type: integer }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/tickets:
+    get:
+      operationId: supportTickets
+      summary: 2.36 — the person's own tickets (scope chat:read; me.features.support)
+      description: >-
+        The token's person's own tickets shown in the request's context, newest activity first, at most 10 (the dock's
+        list; no cursor, no owner parameter). client_api.support on (404 otherwise).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tickets]
+                properties:
+                  tickets: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/SupportTicket' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support:
+    post:
+      operationId: openSupport
+      summary: 2.36 — opens support, the active ticket or the intake draft (scope chat:write; me.features.supportWrite)
+      description: >-
+        The dock's rule: the latest ticket while it is active and recent, otherwise the person's intake draft (created
+        on first use). The conversation it would open must be shown in the request's context (checked before anything
+        is written), else the audited 404. context records the page the request comes from (the ticket keeps a
+        root-relative path of at most 500 characters and a label of at most 120; 422 invalid_context when it is not an
+        object of strings). Idempotency-Key required. 404 while client_api.support or client_api.writes is off.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                context:
+                  type: [object, 'null']
+                  additionalProperties: false
+                  properties:
+                    url: { type: [string, 'null'] }
+                    label: { type: [string, 'null'] }
+      responses:
+        '200': { description: 'The ticket or the draft existed (also a replay).', content: { application/json: { schema: { $ref: '#/components/schemas/SupportOpened' } } } }
+        '201': { description: 'This request created the draft.', content: { application/json: { schema: { $ref: '#/components/schemas/SupportOpened' } } } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/{uuid}/topic:
+    post:
+      operationId: chooseSupportTopic
+      summary: 2.36 — chooses the topic of the person's draft, which becomes a ticket (scope chat:write; me.features.supportWrite)
+      description: >-
+        The person's own draft only (a ticket, another person's or an unknown uuid is the audited 404). The dock's
+        ticket opening: number, default assignee, "ticket opened" line, the topic's automatic reply. 422 topic for a
+        missing or unknown key. Two requests at once open the draft once (the second answers messages []).
+        Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topic]
+              additionalProperties: false
+              properties:
+                topic: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, messages, replayed]
+                properties:
+                  conversation: { $ref: '#/components/schemas/Conversation' }
+                  messages: { type: array, items: { $ref: '#/components/schemas/Message' } }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/{uuid}/resume:
+    post:
+      operationId: resumeSupportTicket
+      summary: 2.36 — continues the person's ticket (scope chat:write; me.features.supportWrite)
+      description: >-
+        The person's own ticket only. The messages of the person's draft (draftUuid; any other uuid is ignored, as the
+        dock ignores it; 422 invalid_draft when it is not a uuid) move into it and it is open again. 422 read_only when
+        the ticket is read-only (checked again under the ticket's row lock). Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                draftUuid: { type: [string, 'null'], format: uuid }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, replayed]
+                properties:
+                  conversation: { $ref: '#/components/schemas/Conversation' }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/{uuid}/status:
+    post:
+      operationId: reopenSupportTicket
+      summary: 2.36 — reopens the person's ticket (scope chat:write; me.features.supportWrite)
+      description: >-
+        The person's own ticket only; a requester may only send open (anything else: 422 status). 422 read_only when the
+        ticket is read-only (checked again under the ticket's row lock). Already open: nothing written, changed false.
+        Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status: { type: string, enum: [open] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [conversation, changed, replayed]
+                properties:
+                  conversation: { $ref: '#/components/schemas/Conversation' }
+                  changed: { type: boolean }
+                  replayed: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -2747,6 +2955,50 @@ components:
         cardTypes: { type: array, items: { type: string } }
         ownOnly: { type: boolean }
         path: { type: string, description: 'The host page, root-relative, with conversation=<uuid>; add message=<uuid> (and card=<type>:<id>).' }
+    SupportTopic:
+      type: object
+      required: [key, label, icon, emoji]
+      properties:
+        key: { type: string, maxLength: 64 }
+        label: { type: string }
+        icon: { type: [string, 'null'] }
+        emoji: { type: string, description: 'Decorative; empty with support.emojis off.' }
+    SupportTicket:
+      type: object
+      description: 2.36 — the dock's ticket block, plus canReopen.
+      required: [uuid, number, topic, topicLabel, topicEmoji, status, statusLabel, statusEmoji, requester, assignee, createdAt, lastMessageAt, resolvedAt, readOnly, canReopen]
+      properties:
+        uuid: { type: string, format: uuid }
+        number: { type: [string, 'null'], description: 'SUP-000123; null for a draft.' }
+        topic: { type: [string, 'null'] }
+        topicLabel: { type: string }
+        topicEmoji: { type: string }
+        status: { type: string, enum: [open, waiting, resolved, closed] }
+        statusLabel: { type: string }
+        statusEmoji: { type: string }
+        requester: { type: [object, 'null'], properties: { uuid: { type: string }, name: { type: string } } }
+        assignee: { type: [object, 'null'], properties: { uuid: { type: string }, name: { type: string } } }
+        createdAt: { type: string, format: date-time }
+        lastMessageAt: { type: string, format: date-time }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        readOnly: { type: boolean, description: 'Closed, or resolved longer ago than support.close_after_days.' }
+        canReopen: { type: boolean, description: 'Not open, not read-only, and the token may write through this API.' }
+    SupportOpened:
+      type: object
+      required: [conversation, intake, replayed]
+      properties:
+        conversation: { $ref: '#/components/schemas/Conversation' }
+        intake:
+          type: [object, 'null']
+          description: The dock's intake panel of a draft; null for a ticket.
+          required: [prompt, topics, resume, tickets, resumeAfterDays]
+          properties:
+            prompt: { type: string, enum: [topic, resume] }
+            topics: { type: array, items: { $ref: '#/components/schemas/SupportTopic' } }
+            resume: { oneOf: [{ $ref: '#/components/schemas/SupportTicket' }, { type: 'null' }] }
+            tickets: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/SupportTicket' } }
+            resumeAfterDays: { type: integer }
+        replayed: { type: boolean }
     Forwarded:
       type: object
       description: 2.33 — the copies a forward wrote, one per target the caller may read, in the order of targets.
@@ -2972,6 +3224,8 @@ components:
             pinnedLinkWrite: { type: boolean, description: '2.35: POST|PATCH|DELETE …/pinned-links are offered to this token (links.enabled, writes on, chat:write); canManage of GET …/pinned-links tells per conversation.' }
             linkPreviews: { type: boolean, description: '2.35: GET /link-previews is offered (client_api.link_previews, off by default, and a link preview provider).' }
             hostEntries: { type: boolean, description: '2.35: GET /conversations/{uuid}/host-entries is offered (client_api.host_entries and a card, composer action or menu slot provider).' }
+            support: { type: boolean, description: '2.36: GET /support/topics and /support/tickets are offered (client_api.support, off by default).' }
+            supportWrite: { type: boolean, description: '2.36: POST /support, …/topic, …/resume and …/status are offered to this token (client_api.support, writes on, chat:write).' }
         limits:
           type: object
           properties:
@@ -2990,6 +3244,10 @@ components:
             linkTitleMaxLength: { type: integer, description: '2.35: the longest pinned link title (120 characters).' }
             linkPreviewsMax: { type: integer, description: '2.35: the most URLs of one GET /link-previews (10).' }
             linkPreviewUrlMaxLength: { type: integer, description: '2.35: the longest URL GET /link-previews passes to the provider (500 bytes).' }
+            supportTicketsMax: { type: integer, description: '2.36: the most tickets GET /support/tickets and an intake answer (10).' }
+            supportContextUrlMaxLength: { type: integer, description: '2.36: the longest page path a ticket keeps from POST /support context (500).' }
+            supportContextLabelMaxLength: { type: integer, description: '2.36: the longest page label a ticket keeps (120).' }
+            supportTopicKeyMaxLength: { type: integer, description: '2.36: the longest topic key (64).' }
             attachments:
               type: object
               description: 2.7 — present while me.features.attachments is true.
