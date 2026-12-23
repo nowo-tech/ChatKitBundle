@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.37.0 (unreleased)](#to-2370-unreleased)
 - [To 2.36.0 (unreleased)](#to-2360-unreleased)
 - [To 2.35.0 (unreleased)](#to-2350-unreleased)
 - [To 2.34.0](#to-2340)
@@ -150,6 +151,61 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.37.0 (unreleased)
+
+From **2.36.x**. A minor release: **no schema change, no migration**, no new host interface and nothing required. One new
+option and one new token scope, both unused until you turn them on. Clear the cache (new routes in the client API import).
+
+- **Client API: the support agents' inbox** ([API.md](API.md#agents-inbox-237)). Native clients list the inbox with the
+  web's filters, counters and search, read one ticket with the requester's other tickets, list the agents, and set a
+  ticket's status, assign it and change its topic, with the web's rules, lines, events and realtime updates. Only for a
+  support agent (`ChatAccessPolicyInterface::isSupportAgent()`), only for tickets your context policy shows in the
+  request's context.
+- **`client_api.support_agents`** (new, `false` by default; needs `client_api.support`, the build fails otherwise): turns
+  those routes on.
+- **New token scope `chat:support`** (`ChatClientPrincipal::SCOPE_SUPPORT`). Every inbox route needs it besides
+  `chat:read` (and `chat:write` for a change). ChatKit grants no scope: your principal resolver returns it only for tokens
+  the person approved for answering support (an "agent device"). A token without it gets `403 insufficient_scope` on
+  these routes. **`chat:support` gates only these inbox routes.** It does not narrow the general routes: a support
+  agent's token with `chat:read` lists, reads and searches every ticket and every intake draft holding a message through
+  `GET conversations` and its message routes (since 2.4), and with `chat:write` posts in them (since 2.5), as the agent
+  does on the web.
+- **`client_api.agent_tickets_need_support`** (new, `false` in 2.x; **it becomes `true` by default in 3.0**). On, other
+  people's support conversations (tickets and intake drafts) need `chat:support` on every client API route: a support
+  agent's token without it lists, opens and writes only the person's own tickets, as a requester's token (other
+  people's are left out of lists and counts, their uuids answer the audited `404`). Turn it on once every client that
+  answers support holds a `chat:support` token (Beacon Desktop's tickets list included); until then treat every token
+  of a support agent as a support credential. **It needs `realtime_events: ids`**: with `full` the container build
+  fails, because `GET realtime` hands any `chat:read` token the person's topic, and with `full` an agent's chat token
+  would receive the bodies of new ticket messages there. Set `realtime_events: ids` whenever support agents use the
+  client API, with or without the switch (the web dock works with both).
+- **Context policies and the inbox.** In a context, one `GET support/inbox` may call `includes()` up to about 3,000
+  times (list and two counters, up to 1,000 threads each). Answer it for `kind: support` from request-local or cached
+  data.
+- **Your context policy** decides per ticket (`includes()` with `kind: support` and the ticket's uuid). The web's inbox
+  shows every ticket to every agent; through the client API a ticket your policy leaves out of a context is neither
+  listed nor counted there. If you run one support desk per organisation, answer `includes()` per ticket uuid (the
+  reference carries no requester). If support belongs to every context, nothing to do.
+- **Ticket events carry `scope`.** `SupportTicketCreatedEvent`, `SupportTicketAssignedEvent`,
+  `SupportTicketStatusChangedEvent`, `SupportTicketReopenedEvent` and `ChatSupportStatusChangedEvent` have a new optional
+  constructor argument and property `scope` (`?ChatSupportScope`: `api` and `contextKey`): `api: true` for a change made
+  through the client API (2.36's routes too); null for any other change (a web request, but also a PHP port, a console
+  command or a Messenger worker: null does not mean a web session exists). A listener that reads the organisation open
+  in the web session should check it. Code that builds these events keeps working (the argument is optional).
+- **`ChatSupportTickets::assign()`** takes optional `$before` / `$after` (an `Idempotency-Key`'s claim and completion)
+  and `$scope`; `chooseTopic()`, `resume()` and `changeStatus()` take an optional `$scope` last. Existing calls are
+  unchanged. `ChatClientApiGuard::authenticate()` takes optional extra scopes (internal). `changeStatus()` takes an
+  optional `$onlyFrom` last (the statuses the locked row must have).
+- **The dock's assign is stricter.** `POST support/{uuid}/assign` answers `422 assignee` for a non-string or empty
+  `assignee` (it unassigned before) and for an agent who is not reachable; only `null` or no `assignee` unassigns.
+  `ChatSupportTickets::assign()` (and so `ChatSupportInboxInterface::assign()`) refuses an unreachable assignee with
+  `InvalidArgumentException('assignee')`. A script that sent `""` to unassign sends `null`.
+- **The dock's resolve and reopen buttons** now post the status line and dispatch the ticket events
+  (`SupportTicketStatusChangedEvent`, `SupportTicketReopenedEvent`, `ChatSupportStatusChangedEvent`) for a ticket, as the
+  status menu does. Resolve leaves a resolved or closed ticket as it is, reopen anything but a resolved one (no event).
+- **Inbox list `capped`.** `GET support/inbox` (client API) answers `capped` next to `tickets`; in a context the threads
+  are read in batches until the page is full (up to 1,000 per request).
 
 ## To 2.36.0 (unreleased)
 

@@ -246,6 +246,7 @@ final readonly class ChatClientApiController
      * @param bool $hostEntries 2.35: `client_api.host_entries` (`me.features.hostEntries` with a card, action or slot provider)
      * @param bool $linkPreviewsEnabled 2.35: `client_api.link_previews` (`me.features.linkPreviews` with a provider)
      * @param bool $support 2.36: `client_api.support` (`me.features.support`)
+     * @param bool $supportAgents 2.37: `client_api.support_agents` (`me.features.supportInbox`)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -304,6 +305,7 @@ final readonly class ChatClientApiController
         private bool $hostEntries = false,
         private bool $linkPreviewsEnabled = false,
         private bool $support = false,
+        private bool $supportAgents = false,
     ) {
     }
 
@@ -433,6 +435,11 @@ final readonly class ChatClientApiController
                 // the person's support writes (open, topic, resume, reopen: writes on and chat:write).
                 'support'      => $this->support,
                 'supportWrite' => $this->support && $this->offersMessageWrites($call),
+                // 2.37 (the agents' inbox, spec 022): both switches (`client_api.support_agents`, off by default), the
+                // token's `chat:support`, and the person is a support agent now; the agent's changes also need the writes
+                // on and chat:write.
+                'supportInbox'      => $this->offersSupportInbox($call),
+                'supportInboxWrite' => $this->offersSupportInbox($call) && $this->offersMessageWrites($call),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -466,6 +473,11 @@ final readonly class ChatClientApiController
                 'supportContextUrlMaxLength'   => ChatClientSupportController::CONTEXT_URL_MAX_LENGTH,
                 'supportContextLabelMaxLength' => ChatClientSupportController::CONTEXT_LABEL_MAX_LENGTH,
                 'supportTopicKeyMaxLength'     => ChatClientSupportController::TOPIC_KEY_MAX_LENGTH,
+                // 2.37 (the agents' inbox): the web's inbox page and search, the agent list, the assignee's public id.
+                'supportInboxPageMax'         => ChatClientSupportAgentController::PAGE_MAX,
+                'supportInboxSearchMaxLength' => ChatClientSupportAgentController::SEARCH_MAX_LENGTH,
+                'supportAgentsMax'            => ChatClientSupportAgentController::AGENTS_MAX,
+                'supportAssigneeMaxLength'    => ChatClientSupportAgentController::ASSIGNEE_MAX_LENGTH,
             ] + ($this->links instanceof ChatLinks && $this->links->isEnabled() ? [
                 // 2.35: the most pinned links of one conversation (`links.max_pinned`, runtime settings).
                 'pinnedLinksMax' => $this->links->maxPinned(),
@@ -514,7 +526,7 @@ final readonly class ChatClientApiController
             $position = ChatClientCursor::read((string) $cursor);
             $this->deny($position === null, 'invalid_cursor', Response::HTTP_BAD_REQUEST);
         }
-        $isAgent  = $this->access->isSupportAgent($user);
+        $isAgent  = $this->listsAsAgent($call);
         $channels = $this->channels->channelsFor($user);
         if ($position === null) {
             // 2.18.1: a channel the caller may read is listed before its first message (no participant row needed); only
@@ -990,7 +1002,7 @@ final readonly class ChatClientApiController
             $this->deny($position === null, 'invalid_cursor', Response::HTTP_BAD_REQUEST);
         }
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
-        $scan        = $mentions->findPageForUser($user, $channelKeys, $this->access->isSupportAgent($user), $limit + 1, $position[0] ?? null, $position[1] ?? null, $request->query->getBoolean('unread'));
+        $scan        = $mentions->findPageForUser($user, $channelKeys, $this->listsAsAgent($call), $limit + 1, $position[0] ?? null, $position[1] ?? null, $request->query->getBoolean('unread'));
         $page        = array_slice($scan, 0, $limit);
         $nextCursor  = count($scan) > $limit ? ChatClientCursor::afterMention($page[count($page) - 1]) : null;
         $threads     = $this->threads instanceof ChatThreads && $this->threads->enabled();
@@ -1526,6 +1538,51 @@ final readonly class ChatClientApiController
     }
 
     /**
+     * 2.37 (spec 022): whether the caller may use the agents' inbox now: `client_api.support` and
+     * `client_api.support_agents` on, the token holds `chat:support`, and the person is a support agent (the web's check).
+     *
+     * @param ChatClientCall $call The call
+     *
+     * @return bool True when offered
+     *
+     * @internal
+     */
+    public function offersSupportInbox(ChatClientCall $call): bool
+    {
+        return $this->support && $this->supportAgents && $call->principal->hasScope(ChatClientPrincipal::SCOPE_SUPPORT) && $this->access->isSupportAgent($call->principal->user);
+    }
+
+    /**
+     * 2.37 (spec 022): the `conversation` objects of `GET conversations` for conversations the caller may see in the
+     * request's context, in the given order (unread counts, mute and closed states, the last message).
+     *
+     * @param ChatClientCall $call The call
+     * @param list<ChatConversation> $conversations Conversations the caller may see in the request's context
+     *
+     * @return list<array<string, mixed>> The rows, in the given order
+     *
+     * @internal
+     */
+    public function presentConversationsFor(ChatClientCall $call, array $conversations): array
+    {
+        if ($conversations === []) {
+            return [];
+        }
+        $user             = $call->principal->user;
+        $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $conversations);
+        [$closed, $muted] = $this->participantStates($user, $ids);
+        $unread           = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
+        // One presentation of the whole list (one query for the last messages, one avatar and presence batch); `archived`
+        // is the caller's own state of each row.
+        $rows = $this->presentList($call, array_values($conversations), $unread, $muted, false);
+        foreach ($rows as $index => $row) {
+            $rows[$index]['archived'] = isset($closed[$ids[$index]]);
+        }
+
+        return $rows;
+    }
+
+    /**
      * 2.32: messages as every client API answer presents them to the caller (bodies as tokens with the API scope and the
      * request's context, files signed for the token, card actions only when the token may run them).
      *
@@ -1573,7 +1630,7 @@ final readonly class ChatClientApiController
             false,
             0,
             null,
-            $this->access->isSupportAgent($user),
+            $this->listsAsAgent($call),
             false,
             null,
             $call->contextKey,
@@ -1612,7 +1669,7 @@ final readonly class ChatClientApiController
         $user        = $call->principal->user;
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
         $narrowed    = $call->contextKey !== null && $this->guard->contexts() instanceof ChatClientContextPolicyInterface;
-        $scan        = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $narrowed ? ChatWebContext::SCAN_MAX : self::FORWARD_SCAN, null, null, false);
+        $scan        = $this->conversations->findListForUser($user, $channelKeys, $this->listsAsAgent($call), $narrowed ? ChatWebContext::SCAN_MAX : self::FORWARD_SCAN, null, null, false);
         $this->ownedChannels?->owned()->primeKeys(array_map(static fn (ChatConversation $conversation): string => (string) $conversation->getChannelKey(), array_values(array_filter($scan, static fn (ChatConversation $conversation): bool => $conversation->isChannel()))));
 
         return $this->visible($call, $scan);
@@ -1634,7 +1691,7 @@ final readonly class ChatClientApiController
         $user        = $call->principal->user;
         $channelKeys = array_map(static fn (ChatChannel $channel): string => $channel->key, $this->channels->channelsFor($user));
         $narrowed    = $call->contextKey !== null && $this->guard->contexts() instanceof ChatClientContextPolicyInterface;
-        $scan        = $this->conversations->findListForUser($user, $channelKeys, $this->access->isSupportAgent($user), $narrowed ? ChatWebContext::SCAN_MAX : self::CLOSE_READ_SCAN);
+        $scan        = $this->conversations->findListForUser($user, $channelKeys, $this->listsAsAgent($call), $narrowed ? ChatWebContext::SCAN_MAX : self::CLOSE_READ_SCAN);
         $this->ownedChannels?->owned()->primeKeys(array_map(static fn (ChatConversation $conversation): string => (string) $conversation->getChannelKey(), array_values(array_filter($scan, static fn (ChatConversation $conversation): bool => $conversation->isChannel()))));
         $list = $this->visible($call, $scan);
         $ids  = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $list);
@@ -1846,6 +1903,12 @@ final readonly class ChatClientApiController
         return (new ChatClientVisibility($this->voter, $this->access, $this->guard, $this->ownedChannels?->owned()))->isVisible($call, $conversation);
     }
 
+    /** 2.37 (Q12): whether the call's lists hold every support conversation (ChatClientVisibility::listsAsAgent()). */
+    private function listsAsAgent(ChatClientCall $call): bool
+    {
+        return (new ChatClientVisibility($this->voter, $this->access, $this->guard, $this->ownedChannels?->owned()))->listsAsAgent($call);
+    }
+
     /** The conversation of exactly this uuid the caller may see in the request's context; anything else 404 (audited). */
     private function find(Request $request, ChatClientCall $call, string $uuid): ChatConversation
     {
@@ -1869,7 +1932,7 @@ final readonly class ChatClientApiController
     private function presentList(ChatClientCall $call, array $rows, array $unread, array $muted, bool $archived): array
     {
         $user    = $call->principal->user;
-        $isAgent = $this->access->isSupportAgent($user);
+        $isAgent = $this->listsAsAgent($call);
         $ids     = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $rows);
         $latest  = $this->messages->findLatestByConversationIds($ids);
         $peers   = [];

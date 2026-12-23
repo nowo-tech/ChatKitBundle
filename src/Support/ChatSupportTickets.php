@@ -23,6 +23,7 @@ use Nowo\ChatKitBundle\Event\SupportTicketAssignedEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketCreatedEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketReopenedEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketStatusChangedEvent;
+use Nowo\ChatKitBundle\Model\ChatSupportScope;
 use Nowo\ChatKitBundle\Model\ChatSupportTopic;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Realtime\ChatNotifier;
@@ -41,6 +42,7 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 
 use function array_map;
+use function in_array;
 use function is_string;
 
 /**
@@ -254,13 +256,14 @@ final readonly class ChatSupportTickets
      * @param string $key Topic key
      * @param (Closure(): bool)|null $before 2.36: an `Idempotency-Key`'s claim, first statement of the unit
      * @param (Closure(list<string>): void)|null $after 2.36: the key's completion, last statement of the unit (the lines' uuids)
+     * @param ChatSupportScope|null $scope 2.37: where the change came from, for the ticket events (null: not the client API)
      *
      * @throws InvalidArgumentException `topic` when the key is unknown
      * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @return list<ChatMessage> The bot messages posted
      */
-    public function chooseTopic(ChatUserInterface $actor, ChatConversation $conversation, string $key, ?Closure $before = null, ?Closure $after = null): array
+    public function chooseTopic(ChatUserInterface $actor, ChatConversation $conversation, string $key, ?Closure $before = null, ?Closure $after = null, ?ChatSupportScope $scope = null): array
     {
         $topic = $this->topics->find($key) ?? throw new InvalidArgumentException('topic');
         $keyed = $before instanceof Closure || $after instanceof Closure;
@@ -303,9 +306,9 @@ final readonly class ChatSupportTickets
             return [];
         }
         $this->announce($conversation, $posted);
-        $this->events?->dispatch(new SupportTicketCreatedEvent($conversation, $actor));
+        $this->events?->dispatch(new SupportTicketCreatedEvent($conversation, $actor, $scope));
         if ($assignee instanceof ChatUserInterface) {
-            $this->events?->dispatch(new SupportTicketAssignedEvent($conversation, $assignee, $actor));
+            $this->events?->dispatch(new SupportTicketAssignedEvent($conversation, $assignee, $actor, $scope));
         }
 
         return $posted;
@@ -323,11 +326,12 @@ final readonly class ChatSupportTickets
      * @param ChatConversation|null $draft The requester's draft; null when none
      * @param (Closure(): bool)|null $before 2.36: an `Idempotency-Key`'s claim, first statement of the unit
      * @param (Closure(list<string>): void)|null $after 2.36: the key's completion, last statement of the unit (the line's uuid)
+     * @param ChatSupportScope|null $scope 2.37: where the change came from, for the ticket events (null: not the client API)
      *
      * @throws InvalidArgumentException `read_only` when the ticket is read-only
      * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      */
-    public function resume(ChatUserInterface $owner, ChatConversation $ticket, ?ChatConversation $draft = null, ?Closure $before = null, ?Closure $after = null): void
+    public function resume(ChatUserInterface $owner, ChatConversation $ticket, ?ChatConversation $draft = null, ?Closure $before = null, ?Closure $after = null, ?ChatSupportScope $scope = null): void
     {
         if ($this->policy->isReadOnly($ticket)) {
             throw new InvalidArgumentException('read_only');
@@ -350,7 +354,7 @@ final readonly class ChatSupportTickets
             return [$this->bot($ticket, 'support.bot.continued', ['by' => $owner->getChatDisplayName()])];
         }, $before, $after);
         $this->announce($ticket, $posted);
-        $this->statusEvents($ticket, $previous, $owner);
+        $this->statusEvents($ticket, $previous, $owner, $scope);
     }
 
     /**
@@ -367,13 +371,17 @@ final readonly class ChatSupportTickets
      * @param bool $asAgent Whether the actor acts as a support agent
      * @param (Closure(): bool)|null $before 2.36: an `Idempotency-Key`'s claim, first statement of the unit
      * @param (Closure(list<string>): void)|null $after 2.36: the key's completion, last statement of the unit (the line's uuid; none when nothing changed)
+     * @param ChatSupportScope|null $scope 2.37: where the change came from, for the ticket events (null: not the client API)
+     * @param list<SupportStatus>|null $onlyFrom 2.37: the statuses the row read again under the lock must have for the
+     *                                           change (the dock's resolve and reopen buttons); any other: nothing
+     *                                           written. Null: any
      *
      * @throws InvalidArgumentException `status` when the requester asks for anything but a reopen, `read_only` when the ticket is read-only for the requester
      * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @return bool True when the status changed
      */
-    public function changeStatus(ChatUserInterface $actor, ChatConversation $ticket, SupportStatus $status, bool $asAgent, ?Closure $before = null, ?Closure $after = null): bool
+    public function changeStatus(ChatUserInterface $actor, ChatConversation $ticket, SupportStatus $status, bool $asAgent, ?Closure $before = null, ?Closure $after = null, ?ChatSupportScope $scope = null, ?array $onlyFrom = null): bool
     {
         $previous = $ticket->getSupportStatus() ?? SupportStatus::Open;
         if ($previous === $status && !$before instanceof Closure && !$after instanceof Closure) {
@@ -387,9 +395,9 @@ final readonly class ChatSupportTickets
                 throw new InvalidArgumentException('read_only');
             }
         }
-        [$ticket, $posted] = $this->change($ticket, function (ChatConversation $ticket) use ($actor, $status, $asAgent, &$previous): array {
+        [$ticket, $posted] = $this->change($ticket, function (ChatConversation $ticket) use ($actor, $status, $asAgent, $onlyFrom, &$previous): array {
             $previous = $ticket->getSupportStatus() ?? SupportStatus::Open;
-            if ($previous === $status) {
+            if ($previous === $status || ($onlyFrom !== null && !in_array($previous, $onlyFrom, true))) {
                 return [];
             }
             if (!$asAgent && $this->policy->isReadOnly($ticket)) {
@@ -403,7 +411,7 @@ final readonly class ChatSupportTickets
             return false;
         }
         $this->announce($ticket, $posted);
-        $this->statusEvents($ticket, $previous, $actor);
+        $this->statusEvents($ticket, $previous, $actor, $scope);
 
         return true;
     }
@@ -413,20 +421,28 @@ final readonly class ChatSupportTickets
      *
      * 2.36: decided on the row read again under its lock (the assignee already set: nothing written).
      *
+     * 2.37 (spec 022, client API agents' inbox): the keyed variant (an `Idempotency-Key`'s claim first, its completion
+     * last); a keyed call always runs the unit (the claim must be written even when nothing changes).
+     *
      * @param ChatUserInterface $agent The agent who assigns
      * @param ChatConversation $ticket The ticket
      * @param ChatUserInterface|null $assignee The new assignee (a support agent); null to unassign
+     * @param (Closure(): bool)|null $before 2.37: an `Idempotency-Key`'s claim, first statement of the unit
+     * @param (Closure(list<string>): void)|null $after 2.37: the key's completion, last statement of the unit (the line's uuid; none when nothing changed)
+     * @param ChatSupportScope|null $scope 2.37: where the change came from, for the ticket event (null: not the client API)
      *
-     * @throws InvalidArgumentException `assignee` when the assignee does not answer support
+     * @throws InvalidArgumentException `assignee` when the assignee does not answer support or is not reachable
+     * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @return bool True when the assignee changed
      */
-    public function assign(ChatUserInterface $agent, ChatConversation $ticket, ?ChatUserInterface $assignee): bool
+    public function assign(ChatUserInterface $agent, ChatConversation $ticket, ?ChatUserInterface $assignee, ?Closure $before = null, ?Closure $after = null, ?ChatSupportScope $scope = null): bool
     {
-        if ($assignee instanceof ChatUserInterface && !$this->access->isSupportAgent($assignee)) {
+        // 2.37 (audit ZOZ-L3): an assignee who is not reachable (disabled, removed) is refused as well, for every caller.
+        if ($assignee instanceof ChatUserInterface && (!$this->access->isReachable($assignee) || !$this->access->isSupportAgent($assignee))) {
             throw new InvalidArgumentException('assignee');
         }
-        if (self::sameAssignee($ticket, $assignee)) {
+        if (!$before instanceof Closure && !$after instanceof Closure && self::sameAssignee($ticket, $assignee)) {
             return false;
         }
         [$ticket, $posted] = $this->change($ticket, function (ChatConversation $ticket) use ($agent, $assignee): array {
@@ -438,12 +454,12 @@ final readonly class ChatSupportTickets
             return [$assignee instanceof ChatUserInterface
                 ? $this->bot($ticket, 'support.bot.assigned', ['name' => $assignee->getChatDisplayName()])
                 : $this->bot($ticket, 'support.bot.unassigned', ['by' => $agent->getChatDisplayName()])];
-        });
+        }, $before, $after);
         if ($posted === []) {
             return false;
         }
         $this->announce($ticket, $posted);
-        $this->events?->dispatch(new SupportTicketAssignedEvent($ticket, $assignee, $agent));
+        $this->events?->dispatch(new SupportTicketAssignedEvent($ticket, $assignee, $agent, $scope));
 
         return true;
     }
@@ -549,18 +565,18 @@ final readonly class ChatSupportTickets
         }
     }
 
-    private function statusEvents(ChatConversation $ticket, SupportStatus $previous, ChatUserInterface $by): void
+    private function statusEvents(ChatConversation $ticket, SupportStatus $previous, ChatUserInterface $by, ?ChatSupportScope $scope = null): void
     {
         $status = $ticket->getSupportStatus();
         if ($status === $previous) {
             return;
         }
-        $this->events?->dispatch(new SupportTicketStatusChangedEvent($ticket, $previous, $by));
+        $this->events?->dispatch(new SupportTicketStatusChangedEvent($ticket, $previous, $by, $scope));
         if ($status === SupportStatus::Open) {
-            $this->events?->dispatch(new SupportTicketReopenedEvent($ticket, $by));
+            $this->events?->dispatch(new SupportTicketReopenedEvent($ticket, $by, $scope));
         }
         if ($status === SupportStatus::Resolved || $previous === SupportStatus::Resolved) {
-            $this->events?->dispatch(new ChatSupportStatusChangedEvent($ticket, $by));
+            $this->events?->dispatch(new ChatSupportStatusChangedEvent($ticket, $by, $scope));
         }
     }
 

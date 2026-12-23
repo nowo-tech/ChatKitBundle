@@ -154,6 +154,8 @@ final readonly class ChatClientApiGuard
      * @param RateLimiterFactoryInterface|null $presenceLimiter 2.11: the token's desktop heartbeat budget; null: none
      * @param RateLimiterFactoryInterface|null $contactsLimiter 2.28: the person's budget of people searches; null: none
      * @param RateLimiterFactoryInterface|null $searchLimiter 2.31: the person's message search budget (shared with the web search); null: none
+     * @param bool $agentTicketsNeedSupport 2.37: other people's support conversations need the token scope `chat:support`
+     *                                      on every route (`client_api.agent_tickets_need_support`)
      */
     public function __construct(
         private ChatAccess $access,
@@ -174,7 +176,22 @@ final readonly class ChatClientApiGuard
         private ?RateLimiterFactoryInterface $presenceLimiter = null,
         private ?RateLimiterFactoryInterface $contactsLimiter = null,
         private ?RateLimiterFactoryInterface $searchLimiter = null,
+        private bool $agentTicketsNeedSupport = false,
     ) {
+    }
+
+    /**
+     * 2.37 (spec 022 Q12, audit ZOZ-M1): whether the token may reach other people's support conversations (tickets and
+     * intake drafts) at all: always while `client_api.agent_tickets_need_support` is off (the web's rule: an agent reads
+     * every ticket); with it on, only a token holding `chat:support`. The person's own tickets are not concerned.
+     *
+     * @param ChatClientPrincipal $principal The token's principal
+     *
+     * @return bool True when other people's support conversations are not hidden from this token
+     */
+    public function reachesOthersTickets(ChatClientPrincipal $principal): bool
+    {
+        return !$this->agentTicketsNeedSupport || $principal->hasScope(ChatClientPrincipal::SCOPE_SUPPORT);
     }
 
     /**
@@ -266,12 +283,14 @@ final readonly class ChatClientApiGuard
      * @param Request $request The request
      * @param string $scope The scope the route needs ({@see ChatClientPrincipal::SCOPE_WRITE}: `chat:read` too)
      * @param string $budget {@see self::BUDGET_READ}, {@see self::BUDGET_ACTION}, {@see self::BUDGET_SEND} or another budget constant
+     * @param list<string> $alsoScopes 2.37: scopes the route needs on top (`chat:support`), checked with the route's own
+     *                                 (for a write: before any write, action or send budget)
      *
      * @throws ChatApiException The refusal (status, code and headers)
      *
      * @return ChatClientCall The call
      */
-    public function authenticate(Request $request, string $scope = ChatClientPrincipal::SCOPE_READ, string $budget = self::BUDGET_READ): ChatClientCall
+    public function authenticate(Request $request, string $scope = ChatClientPrincipal::SCOPE_READ, string $budget = self::BUDGET_READ, array $alsoScopes = []): ChatClientCall
     {
         $resolver = $this->resolver;
         $write    = $scope === ChatClientPrincipal::SCOPE_WRITE;
@@ -309,7 +328,7 @@ final readonly class ChatClientApiGuard
         if ($write) {
             // Audit ZCG-L2: a token without the write scopes is refused before it spends any write, action or send
             // budget (the send budget is the person's dock budget). The IP and token budgets above still throttle probing.
-            $this->requireScopes($principal, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], $ipPrefix);
+            $this->requireScopes($principal, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE, ...$alsoScopes], $ipPrefix);
         }
         if ($write && $budget !== self::BUDGET_TYPING && $this->writeLimiter instanceof RateLimiterFactoryInterface) {
             // 2.5: writes have a per-token budget of their own on top of the token's request budget.
@@ -321,7 +340,7 @@ final readonly class ChatClientApiGuard
         if ($search) {
             // 2.31 (audit ZOS-I1): the scope and the context first, as ZCG-L2 for writes: a token that may not search here
             // never spends the person's web search budget.
-            $this->requireScopes($principal, [$scope], $ipPrefix);
+            $this->requireScopes($principal, [$scope, ...$alsoScopes], $ipPrefix);
             $context = $this->context($principal, $header, $ipPrefix);
         }
         if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF, self::BUDGET_CONTACTS, self::BUDGET_SEARCH], true)) {
@@ -337,7 +356,7 @@ final readonly class ChatClientApiGuard
             $this->consume($this->sendLimiter, 'nowo_chat_send_' . $person, $principal, $ipPrefix);
         }
         if (!$write && !$search) {
-            $this->requireScopes($principal, [$scope], $ipPrefix);
+            $this->requireScopes($principal, [$scope, ...$alsoScopes], $ipPrefix);
         }
 
         $call = new ChatClientCall($principal, $search ? $context : $this->context($principal, $header, $ipPrefix));

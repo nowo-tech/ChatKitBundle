@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Database;
 
 use Doctrine\DBAL\ParameterType;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
@@ -25,6 +26,7 @@ use function proc_close;
 use function proc_open;
 use function sort;
 use function stream_get_contents;
+use function substr;
 
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
@@ -582,6 +584,97 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.37 (the agents' inbox): two agents assign each ticket to the same agent at the same moment with their own keys:
+     * the row is read again under its lock, so every ticket is assigned once (one "assigned" line, no deadlock).
+     */
+    public function testClientApiTwoAgentsAssignOneTicket(): void
+    {
+        $this->seedAgentTickets();
+        [$a, $b] = $this->race('capiagassign', 'capiagassign');
+        $this->assertClean($a, $b);
+        $zed = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'Agent Zed']) ?? self::fail('Agent Zed');
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND assignee_id = ?", [$zed->getId()]), 'every ticket assigned');
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE body = 'support.bot.assigned'"), 'one "assigned" line per ticket');
+    }
+
+    /**
+     * 2.37: two agents assign different tickets to themselves at once (worker a the even people's, worker b the odd
+     * ones; bot lines into neighbouring index ranges): no deadlock, every ticket assigned to its own agent once.
+     */
+    public function testClientApiAgentsAssignDifferentTickets(): void
+    {
+        $this->seedAgentTickets();
+        [$a, $b] = $this->race('capiagassignab', 'capiagassignab');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND assignee_id IS NOT NULL"), 'every ticket assigned');
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE body = 'support.bot.assigned'"));
+        foreach ($this->connection()->fetchAllAssociative("SELECT o.name AS owner, a.name AS agent FROM nowo_chat_conversation c JOIN test_user o ON o.id = c.support_owner_id JOIN test_user a ON a.id = c.assignee_id WHERE c.kind = 'support'") as $row) {
+            self::assertSame((int) substr((string) $row['owner'], 6) % 2 === 0 ? 'Agent Zed' : 'Agent Yan', $row['agent'], 'each ticket assigned by its own worker');
+        }
+    }
+
+    /**
+     * 2.37: one agent closes each resolved ticket while another reopens it: both changes queue on the ticket's row lock,
+     * every ticket gets exactly two status lines and ends in the status of its last one.
+     */
+    public function testClientApiCloseAgainstReopen(): void
+    {
+        $this->seedAgentTickets();
+        [$a, $b] = $this->race('capiagclose', 'capiagreopen');
+        $this->assertClean($a, $b);
+        self::assertSame(2 * self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE body IN ('support.bot.status_closed', 'support.bot.status_open')"));
+        $mismatched = (int) $this->connection()->fetchOne(
+            "SELECT COUNT(*) FROM nowo_chat_conversation c WHERE c.kind = 'support' AND CONCAT('support.bot.status_', c.support_status) <> (SELECT m.body FROM nowo_chat_message m WHERE m.conversation_id = c.id AND m.body LIKE 'support.bot.status_%' ORDER BY m.id DESC LIMIT 1)",
+        );
+        self::assertSame(0, $mismatched, 'every ticket in the status of its last line');
+    }
+
+    /**
+     * 2.37: one agent sets each ticket waiting while another assigns it: neither change is lost (the row is read again
+     * under its lock before each change is written).
+     */
+    public function testClientApiStatusAgainstAssign(): void
+    {
+        $this->seedAgentTickets();
+        [$a, $b] = $this->race('capiagstatus', 'capiagassign');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND support_status = 'waiting' AND assignee_id IS NOT NULL"), 'every ticket waiting and assigned');
+    }
+
+    /**
+     * 2.37 (audit ZOZ-I6): one agent changes each ticket's topic while another sets it waiting: neither change is lost.
+     */
+    public function testClientApiTopicAgainstStatus(): void
+    {
+        $this->seedAgentTickets();
+        [$a, $b] = $this->race('capiagtopic', 'capiagstatus');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND support_status = 'waiting' AND ticket_topic = 'incident'"), 'every ticket waiting with the new topic');
+    }
+
+    /**
+     * 2.37 (audit ZOZ-L2): the dock's resolve button against an agent's close through the client API. The button decides
+     * on the row read again under its lock and only resolves an open or waiting ticket: every ticket ends closed, in the
+     * status of its last line.
+     */
+    public function testDockResolveAgainstClose(): void
+    {
+        $this->seedAgentTickets();
+        $agent   = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'Agent Zed']) ?? self::fail('agent');
+        $tickets = $this->get(ChatSupportTickets::class);
+        foreach ($this->em->getRepository(ChatConversation::class)->findBy(['kind' => 'support']) as $ticket) {
+            $tickets->changeStatus($agent, $ticket, SupportStatus::Open, true);
+        }
+        [$a, $b] = $this->race('dockresolve', 'capiagclose');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND support_status = 'closed'"), 'a close is never undone by the button');
+        $mismatched = (int) $this->connection()->fetchOne(
+            "SELECT COUNT(*) FROM nowo_chat_conversation c WHERE c.kind = 'support' AND CONCAT('support.bot.status_', c.support_status) <> (SELECT m.body FROM nowo_chat_message m WHERE m.conversation_id = c.id AND m.body LIKE 'support.bot.status_%' ORDER BY m.id DESC LIMIT 1)",
+        );
+        self::assertSame(0, $mismatched, 'every ticket in the status of its last line');
+    }
+
+    /**
      * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
      * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
      * copy is one 201 answer.
@@ -720,6 +813,13 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
                 $chat->send($person, $tickets->open($person), 'typed ' . $i);
             }
         }
+    }
+
+    /** 2.37: the resolved tickets of seedSupport() and a second agent, Agent Yan. */
+    private function seedAgentTickets(): void
+    {
+        $this->seedSupport(true);
+        $this->user('Agent Yan');
     }
 
     /** `$count` numbered tickets, each with its own number and exactly one "ticket opened" line. */

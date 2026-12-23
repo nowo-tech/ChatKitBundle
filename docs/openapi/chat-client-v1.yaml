@@ -7,7 +7,7 @@ info:
     Stateless chat API for native clients (Beacon Desktop): reads, the reader's own read marks, (2.4.1) logout and
     (2.5) writes: send, thread reply, reactions, edit and delete of one's own message (scope chat:write, off until
     client_api.writes; me.features tells which) and (2.6, spec 259) typed cards: a `card` object on reference tokens,
-    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker; (2.31) message search and the conversation list's `q`; (2.32) message tools; (2.33) forward; (2.34) the person: status, automatic reply, settings, sidebar state, quick replies, close all read, typing and buzz. Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
+    a `cards` field on send and thread reply, and the host's composer actions on a conversation; (2.11) notification previews and the desktop heartbeat; (2.7, spec 259) attachments: uploads scanned before they can be sent, `attachments` on messages with short-lived signed URLs, and an `attachments` field on send (2.14.1: and on thread reply); (2.13) mute / unmute, the member and #reference searches and the mentions feed; (2.28) the people one may write to and opening a direct conversation; (2.30) one card's current state, card actions (client_api.card_actions), mark unread from a message and the thread read marker; (2.31) message search and the conversation list's `q`; (2.32) message tools; (2.33) forward; (2.34) the person: status, automatic reply, settings, sidebar state, quick replies, close all read, typing and buzz; (2.36) own support tickets; (2.37) the support agents' inbox (scope chat:support). Bearer tokens of the host (ChatKit issues none); off until the host configures client_api.principal_resolver. Paths are relative to
     <client_api.prefix>/chat/v1 (default /api/chat/v1). Every request names its context in the context header
     (client_api.context_header; Beacon X-Beacon-Context) when the host has a context policy. Responses are never
     cached. Unknown, foreign or out-of-context uuids answer 404, never 403.
@@ -2654,6 +2654,216 @@ paths:
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/WriteError' }
         '429': { $ref: '#/components/responses/RateLimited' }
+  /support/inbox:
+    get:
+      operationId: supportInbox
+      summary: 2.37 — the support agents' inbox (scopes chat:read and chat:support; me.features.supportInbox)
+      description: >-
+        client_api.support and client_api.support_agents on, the token holds chat:support (403 insufficient_scope
+        otherwise) and the person is a support agent (the audited 404 otherwise). The web's inbox: support threads holding
+        a message, newest activity first, filtered by status, topic and the requester's name or e-mail, that the
+        request's context shows; the threads of the filter are read in batches of 200 until the page is full or 1,000
+        were read in the request (all contexts together). capped: more tickets matched in the context than the page
+        holds. counts: the web's numbers without a context; in a context counted over the open and the waiting tickets
+        it shows, at most 200 of each (capped when one reached 200). Every number and capped count only tickets the
+        context shows; ticket numbers are global.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - { name: status, in: query, required: false, schema: { type: string, enum: [open, waiting, resolved, closed, mine, unassigned, all], default: open }, description: 'Anything else is open, as the web.' }
+        - { name: topic, in: query, required: false, schema: { type: string, maxLength: 64 }, description: 'A topic key, or none for tickets without one.' }
+        - { name: q, in: query, required: false, schema: { type: string, maxLength: 80 }, description: "The requester's name or e-mail (case-insensitive)." }
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 50, default: 50 } }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tickets, capped, counts]
+                properties:
+                  tickets: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/SupportInboxRow' } }
+                  capped: { type: boolean, description: 'More tickets matched in the context than the page holds.' }
+                  counts:
+                    type: object
+                    required: [open, topics, capped]
+                    properties:
+                      open: { type: integer }
+                      topics:
+                        type: array
+                        items:
+                          allOf:
+                            - $ref: '#/components/schemas/SupportTopic'
+                            - { type: object, required: [count], properties: { count: { type: integer, description: 'Open and waiting tickets.' } } }
+                      capped: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/inbox/{uuid}:
+    get:
+      operationId: supportInboxTicket
+      summary: 2.37 — one support thread of the inbox with the requester's other tickets (scopes chat:read and chat:support)
+      description: >-
+        A ticket, or an intake draft holding a message, shown in the request's context (the audited 404 otherwise, also
+        for anybody but a support agent). otherTickets: the requester's other tickets shown in the context, at most 10.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/SupportInboxRow'
+                  - type: object
+                    required: [otherTickets]
+                    properties:
+                      otherTickets: { type: array, maxItems: 10, items: { $ref: '#/components/schemas/SupportTicketBlock' } }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/agents:
+    get:
+      operationId: supportAgents
+      summary: 2.37 — the people a ticket may be assigned to (scopes chat:read and chat:support)
+      description: >-
+        The directory's support agents that are reachable and still agents, at most 200 (truncated when there were
+        more). No context (an agent is an agent in every context, as on the web).
+      parameters:
+        - $ref: '#/components/parameters/Context'
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [agents, truncated]
+                properties:
+                  agents:
+                    type: array
+                    maxItems: 200
+                    items: { type: object, required: [uuid, name], properties: { uuid: { type: string }, name: { type: string } } }
+                  truncated: { type: boolean }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/inbox/{uuid}/status:
+    post:
+      operationId: setSupportTicketStatus
+      summary: 2.37 — an agent sets a ticket's status (scopes chat:write and chat:support; me.features.supportInboxWrite)
+      description: >-
+        A ticket shown in the request's context (an intake draft, another kind or an unknown uuid: the audited 404). Any
+        status, as an agent on the web (no read-only rule). 422 status for anything else. The status already set: nothing
+        written, changed false. Idempotency-Key required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status: { type: string, enum: [open, waiting, resolved, closed] }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAgentChange'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/inbox/{uuid}/assign:
+    post:
+      operationId: assignSupportTicket
+      summary: 2.37 — an agent assigns or unassigns a ticket (scopes chat:write and chat:support; me.features.supportInboxWrite)
+      description: >-
+        assignee: a support agent's public id (the directory's exact match, reachable, a support agent; anything else 422
+        assignee) or null to unassign. The assignee already set: nothing written, changed false. Idempotency-Key
+        required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [assignee]
+              additionalProperties: false
+              properties:
+                assignee: { type: [string, 'null'], minLength: 1, maxLength: 190 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAgentChange'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+  /support/inbox/{uuid}/topic:
+    post:
+      operationId: changeSupportTicketTopic
+      summary: 2.37 — an agent changes a ticket's topic (scopes chat:write and chat:support; me.features.supportInboxWrite)
+      description: >-
+        A ticket only (an intake draft's topic is the requester's: 404). 422 topic for a missing or unknown key. The web's
+        "topic changed" line (messages). The topic already set: nothing written, changed false. Idempotency-Key
+        required.
+      parameters:
+        - $ref: '#/components/parameters/Context'
+        - $ref: '#/components/parameters/ConversationUuid'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [topic]
+              additionalProperties: false
+              properties:
+                topic: { type: string, maxLength: 64 }
+      responses:
+        '200':
+          description: OK
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SupportAgentChangeWithLines'
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/WriteError' }
+        '429': { $ref: '#/components/responses/RateLimited' }
   /realtime:
     get:
       operationId: realtime
@@ -2684,7 +2894,7 @@ components:
     bearer:
       type: http
       scheme: bearer
-      description: A token of the host's client token system holding the chat:read scope (writes, 2.5, chat:write too).
+      description: A token of the host's client token system holding the chat:read scope (writes, 2.5, chat:write too; the agents' inbox, 2.37, chat:support too).
   parameters:
     Context:
       name: X-Chat-Context
@@ -2987,6 +3197,51 @@ components:
         resolvedAt: { type: [string, 'null'], format: date-time }
         readOnly: { type: boolean, description: 'Closed, or resolved longer ago than support.close_after_days.' }
         canReopen: { type: boolean, description: 'Not open, not read-only, and the token may write through this API.' }
+    SupportTicketBlock:
+      type: object
+      description: 2.37 — the web's ticket block (SupportTicket without canReopen).
+      required: [uuid, number, topic, topicLabel, topicEmoji, status, statusLabel, statusEmoji, requester, assignee, createdAt, lastMessageAt, resolvedAt, readOnly]
+      properties:
+        uuid: { type: string, format: uuid }
+        number: { type: [string, 'null'], description: 'SUP-000123; null for an intake draft.' }
+        topic: { type: [string, 'null'] }
+        topicLabel: { type: string }
+        topicEmoji: { type: string }
+        status: { type: string, enum: [open, waiting, resolved, closed] }
+        statusLabel: { type: string }
+        statusEmoji: { type: string }
+        requester: { type: [object, 'null'], properties: { uuid: { type: string }, name: { type: string } } }
+        assignee: { type: [object, 'null'], properties: { uuid: { type: string }, name: { type: string } } }
+        createdAt: { type: string, format: date-time }
+        lastMessageAt: { type: string, format: date-time }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        readOnly: { type: boolean }
+    SupportInboxRow:
+      type: object
+      description: 2.37 — one row of the agents' inbox.
+      required: [conversation, ticket, requester, requesterTickets, supportContext]
+      properties:
+        conversation: { $ref: '#/components/schemas/Conversation' }
+        ticket: { $ref: '#/components/schemas/SupportTicketBlock' }
+        requester: { type: [object, 'null'], properties: { uuid: { type: string }, name: { type: string }, email: { type: [string, 'null'] } } }
+        requesterTickets: { type: [integer, 'null'], description: "The requester's ticket count without a context; null in a request with a context." }
+        supportContext: { type: [object, 'null'], properties: { url: { type: [string, 'null'] }, label: { type: [string, 'null'] } } }
+    SupportAgentChange:
+      type: object
+      description: 2.37 — the answer of an agent's change.
+      required: [conversation, ticket, changed, replayed]
+      properties:
+        conversation: { $ref: '#/components/schemas/Conversation' }
+        ticket: { oneOf: [{ $ref: '#/components/schemas/SupportTicketBlock' }, { type: 'null' }] }
+        changed: { type: boolean }
+        replayed: { type: boolean }
+    SupportAgentChangeWithLines:
+      allOf:
+        - $ref: '#/components/schemas/SupportAgentChange'
+        - type: object
+          required: [messages]
+          properties:
+            messages: { type: array, items: { $ref: '#/components/schemas/Message' } }
     SupportOpened:
       type: object
       required: [conversation, intake, replayed]
@@ -3230,6 +3485,8 @@ components:
             hostEntries: { type: boolean, description: '2.35: GET /conversations/{uuid}/host-entries is offered (client_api.host_entries and a card, composer action or menu slot provider).' }
             support: { type: boolean, description: '2.36: GET /support/topics and /support/tickets are offered (client_api.support, off by default).' }
             supportWrite: { type: boolean, description: '2.36: POST /support, …/topic, …/resume and …/status are offered to this token (client_api.support, writes on, chat:write).' }
+            supportInbox: { type: boolean, description: '2.37: GET /support/inbox, /support/inbox/{uuid} and /support/agents are offered to this token (client_api.support and client_api.support_agents, chat:support, the person is a support agent).' }
+            supportInboxWrite: { type: boolean, description: '2.37: POST /support/inbox/{uuid}/status, …/assign and …/topic are offered to this token (supportInbox, writes on, chat:write).' }
         limits:
           type: object
           properties:
@@ -3252,6 +3509,10 @@ components:
             supportContextUrlMaxLength: { type: integer, description: '2.36: the longest page path a ticket keeps from POST /support context (500).' }
             supportContextLabelMaxLength: { type: integer, description: '2.36: the longest page label a ticket keeps (120).' }
             supportTopicKeyMaxLength: { type: integer, description: '2.36: the longest topic key (64).' }
+            supportInboxPageMax: { type: integer, description: '2.37: the largest limit of GET /support/inbox (50).' }
+            supportInboxSearchMaxLength: { type: integer, description: '2.37: the longest q of GET /support/inbox (80 characters).' }
+            supportAgentsMax: { type: integer, description: '2.37: the most people GET /support/agents answers (200).' }
+            supportAssigneeMaxLength: { type: integer, description: '2.37: the longest assignee public id (190 characters).' }
             attachments:
               type: object
               description: 2.7 — present while me.features.attachments is true.

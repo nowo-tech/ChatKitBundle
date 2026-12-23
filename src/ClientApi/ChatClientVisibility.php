@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\ClientApi;
 
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatClientContextPolicyInterface;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Model\ChatClientConversationRef;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
@@ -53,12 +54,31 @@ final readonly class ChatClientVisibility
         if (!$this->voter->decide(ChatVoter::VIEW, $conversation, $user)) {
             return false;
         }
+        // 2.37 (Q12, audit ZOZ-M1): with client_api.agent_tickets_need_support, another person's ticket or draft needs
+        // `chat:support` (the person's own tickets are theirs). Every route resolving a conversation asks this method.
+        if ($conversation->isSupport() && !ChatUserReferences::same($conversation->getSupportOwner(), $user) && !$this->guard->reachesOthersTickets($call->principal)) {
+            return false;
+        }
         $policy = $this->guard->contexts();
         if (!$policy instanceof ChatClientContextPolicyInterface || $call->contextKey === null) {
             return true;
         }
 
         return self::inContext($policy, $this->access, $this->ownedChannels, $call->principal, $call->contextKey, $conversation);
+    }
+
+    /**
+     * 2.37 (Q12): whether the lists of this call include every support conversation, as an agent's lists do on the web:
+     * the person is a support agent and the token reaches other people's tickets (ChatClientApiGuard::reachesOthersTickets()).
+     * Otherwise the lists are a requester's (their own tickets only).
+     *
+     * @param ChatClientCall $call The call
+     *
+     * @return bool True when the call lists as an agent
+     */
+    public function listsAsAgent(ChatClientCall $call): bool
+    {
+        return $this->guard->reachesOthersTickets($call->principal) && $this->access->isSupportAgent($call->principal->user);
     }
 
     /**

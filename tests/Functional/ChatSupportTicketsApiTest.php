@@ -5,8 +5,13 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Functional;
 
 use DateTimeImmutable;
+use InvalidArgumentException;
+use Nowo\ChatKitBundle\Contract\ChatSupportInboxInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestAccessPolicy;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
@@ -14,6 +19,7 @@ use Symfony\Component\HttpFoundation\Request;
 
 use function assert;
 use function rawurlencode;
+use function str_starts_with;
 use function strtoupper;
 
 use const JSON_THROW_ON_ERROR;
@@ -85,14 +91,11 @@ final class ChatSupportTicketsApiTest extends DatabaseTestCase
         $this->assertStatus(422);
         self::assertSame('resolved', $this->postJson('/chat/api/support/' . $ticketUuid . '/status', ['status' => 'resolved'], $agentCsrf)['conversation']['ticket']['status']);
         self::assertSame(['SUP-000001'], array_column($this->getJson('/chat/api/support/tickets?owner=' . $ana->getChatPublicId())['tickets'], 'number'));
-        $this->client->request(Request::METHOD_GET, '/chat/api/support/tickets?owner=unknown');
-        $this->assertStatus(404);
-        $unknown = $this->decode();
+        // 2.37 (audit ZOZ-I2): an unknown public id is a person without tickets (no existence oracle).
+        self::assertSame(['tickets' => []], $this->getJson('/chat/api/support/tickets?owner=unknown'));
         // 2.2.1 (audit YP-I2): the directory folds case and padding; a look-alike id is the unknown id (house rule LQ).
         foreach ([strtoupper($ana->getChatPublicId()), $ana->getChatPublicId() . ' '] as $lookAlike) {
-            $this->client->request(Request::METHOD_GET, '/chat/api/support/tickets?owner=' . rawurlencode($lookAlike));
-            $this->assertStatus(404, 'look-alike owner');
-            self::assertSame($unknown, $this->decode());
+            self::assertSame(['tickets' => []], $this->getJson('/chat/api/support/tickets?owner=' . rawurlencode($lookAlike)), 'look-alike owner');
         }
         $this->postJson('/chat/api/support/' . $ticketUuid . '/assign', ['assignee' => 'unknown'], $agentCsrf);
         $this->assertStatus(422);
@@ -150,6 +153,77 @@ final class ChatSupportTicketsApiTest extends DatabaseTestCase
         $draft = $this->postJson('/chat/api/support', [], $csrf)['conversation'];
         self::assertSame('topic', $draft['intake']['prompt']);
         self::assertTrue($draft['intake']['tickets'][0]['readOnly']);
+    }
+
+    /**
+     * 2.37 (audit ZOZ-L2, ZOZ-L3): the dock's assign takes the client API's rules, and its resolve and reopen buttons
+     * change the status on the locked row (line, events) only from the status they are offered for.
+     */
+    public function testDockAssignResolveAndReopenRules(): void
+    {
+        $ana   = $this->user('Ana');
+        $agent = $this->user('Agent Smith');
+        $gone  = $this->user('Agent Gone');
+        $csrf  = $this->login($ana)['csrf'];
+        $uuid  = $this->postJson('/chat/api/support', [], $csrf)['conversation']['uuid'];
+        $this->postJson('/chat/api/conversations/' . $uuid . '/messages', ['body' => 'Help'], $csrf);
+        $this->postJson('/chat/api/support/' . $uuid . '/topic', ['topic' => 'billing'], $csrf);
+
+        $agentCsrf = $this->login($agent)['csrf'];
+        self::assertSame('Agent Smith', $this->postJson('/chat/api/support/' . $uuid . '/assign', ['assignee' => $agent->getChatPublicId()], $agentCsrf)['conversation']['ticket']['assignee']['name']);
+        $this->get(TestAccessPolicy::class)->unreachable = [$gone->getChatPublicId() => true];
+        foreach (['empty' => '', 'number' => 5, 'boolean' => true, 'object' => ['uuid' => $agent->getChatPublicId()], 'inactive agent' => $gone->getChatPublicId()] as $case => $assignee) {
+            $this->postJson('/chat/api/support/' . $uuid . '/assign', ['assignee' => $assignee], $agentCsrf);
+            $this->assertStatus(422, $case);
+            self::assertSame('assignee', $this->decode()['error'], $case);
+        }
+        self::assertSame('Agent Smith', $this->ticketRow($uuid)->getAssignee()?->getChatDisplayName(), 'nothing unassigned');
+        self::assertNull($this->postJson('/chat/api/support/' . $uuid . '/assign', [], $agentCsrf)['conversation']['ticket']['assignee'], 'no field unassigns');
+        $this->postJson('/chat/api/support/' . $uuid . '/assign', ['assignee' => $agent->getChatPublicId()], $agentCsrf);
+        self::assertNull($this->postJson('/chat/api/support/' . $uuid . '/assign', ['assignee' => null], $agentCsrf)['conversation']['ticket']['assignee'], 'null unassigns');
+        // ChatSupportTickets::assign() refuses an unreachable assignee for every caller (ChatSupportInboxInterface too).
+        try {
+            $this->get(ChatSupportInboxInterface::class)->assign($agent, $uuid, $gone->getChatPublicId());
+            self::fail('an inactive assignee');
+        } catch (InvalidArgumentException $exception) {
+            self::assertSame('assignee', $exception->getMessage());
+        }
+
+        // Resolve: a status change with its line, only from open or waiting.
+        $lines = $this->statusLines($uuid);
+        self::assertSame('resolved', $this->postJson('/chat/api/conversations/' . $uuid . '/resolve', [], $agentCsrf)['conversation']['supportStatus']);
+        self::assertSame([...$lines, 'support.bot.status_resolved'], $this->statusLines($uuid), 'the status line');
+        self::assertSame('open', $this->postJson('/chat/api/conversations/' . $uuid . '/reopen', [], $agentCsrf)['conversation']['supportStatus']);
+        self::assertSame([...$lines, 'support.bot.status_resolved', 'support.bot.status_open'], $this->statusLines($uuid));
+        $this->postJson('/chat/api/support/' . $uuid . '/status', ['status' => 'closed'], $agentCsrf);
+        $this->assertStatus(200);
+        $closed = $this->statusLines($uuid);
+        self::assertSame('closed', $this->postJson('/chat/api/conversations/' . $uuid . '/resolve', [], $agentCsrf)['conversation']['supportStatus'], 'resolve leaves a closed ticket closed');
+        self::assertSame('closed', $this->postJson('/chat/api/conversations/' . $uuid . '/reopen', [], $agentCsrf)['conversation']['supportStatus'], 'reopen only reopens a resolved ticket');
+        self::assertSame($closed, $this->statusLines($uuid), 'nothing written');
+        self::assertSame(SupportStatus::Closed, $this->ticketRow($uuid)->getSupportStatus());
+    }
+
+    private function ticketRow(string $uuid): ChatConversation
+    {
+        $this->em->clear();
+
+        return $this->get(ChatConversationRepository::class)->findOneByUuid($uuid) ?? self::fail($uuid);
+    }
+
+    /**
+     * @return list<string> The ticket's status lines, in order
+     */
+    private function statusLines(string $uuid): array
+    {
+        $lines = [];
+        foreach ($this->em->getRepository(ChatMessage::class)->findBy(['conversation' => $this->ticketRow($uuid)], ['id' => 'ASC']) as $message) {
+            if (str_starts_with($message->getBody(), 'support.bot.status_')) {
+                $lines[] = $message->getBody();
+            }
+        }
+
+        return $lines;
     }
 
     /**

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Service;
 
+use Closure;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -13,7 +14,9 @@ use Nowo\ChatKitBundle\Support\ChatSupportPolicy;
 use Nowo\ChatKitBundle\Support\ChatSupportTopics;
 
 use function array_slice;
+use function count;
 use function in_array;
+use function min;
 
 /**
  * The support agents' inbox: support tickets by status (`open`, `waiting`, `resolved`, `closed`, `mine` = assigned
@@ -93,18 +96,82 @@ final readonly class ChatSupportInbox
      */
     public function threads(ChatUserInterface $agent, string $filter, ?string $query, int $limit = 50, ?string $topic = null): array
     {
-        $filter  = in_array($filter, self::FILTERS, true) ? $filter : 'open';
-        $query   = $query === null ? '' : mb_strtolower(trim($query));
         $threads = array_values(array_filter(
-            $this->conversations->findSupportInbox($filter === 'all' ? null : $filter, $agent, self::SCAN, $topic === '' ? null : $topic, $this->policy->closeCutoff()),
-            static function (ChatConversation $conversation) use ($query): bool {
-                $owner = $conversation->getSupportOwner();
-
-                return $query === '' || ($owner instanceof ChatUserInterface && (str_contains(mb_strtolower($owner->getChatDisplayName()), $query) || str_contains(mb_strtolower((string) $owner->getChatEmail()), $query)));
-            },
+            $this->conversations->findSupportInbox(self::filter($filter), $agent, self::SCAN, $topic === '' ? null : $topic, $this->policy->closeCutoff()),
+            self::matcher($query),
         ));
 
         return array_slice($threads, 0, $limit);
+    }
+
+    /**
+     * 2.37 (spec 022, client API agents' inbox in a context): the threads of threads() that `$keep` accepts, read in
+     * batches of 200 (newest activity first) until `$want` are kept or `$maxRows` threads were read, whichever comes
+     * first. A context's threads are found behind the newer threads of other contexts, up to the bound.
+     *
+     * @param ChatUserInterface $agent The support agent (used by `mine`)
+     * @param string $filter One of FILTERS (anything else: `open`)
+     * @param string|null $query Search text matched against the requester's name and email; null for none
+     * @param string|null $topic Topic key (`none`: without a topic); null for every topic
+     * @param Closure(ChatConversation): bool $keep Which threads count (the request's context)
+     * @param int $want Stop once this many threads are kept
+     * @param int $maxRows Stop once this many threads were read
+     *
+     * @return list<ChatConversation> At most `$want` threads, newest activity first
+     */
+    public function scan(ChatUserInterface $agent, string $filter, ?string $query, ?string $topic, Closure $keep, int $want, int $maxRows): array
+    {
+        $matches = self::matcher($query);
+        $kept    = [];
+        $seen    = [];
+        $read    = 0;
+        $before  = null;
+        while ($read < $maxRows && count($kept) < $want) {
+            $size  = min(self::SCAN, $maxRows - $read);
+            $batch = $this->conversations->findSupportInbox(self::filter($filter), $agent, $size, $topic === '' ? null : $topic, $this->policy->closeCutoff(), $before);
+            foreach ($batch as $thread) {
+                $id = (int) $thread->getId();
+                if (isset($seen[$id])) {
+                    continue;
+                }
+                $seen[$id] = true;
+                if (count($kept) < $want && $matches($thread) && $keep($thread)) {
+                    $kept[] = $thread;
+                }
+            }
+            $read += count($batch);
+            if (count($batch) < $size) {
+                break;
+            }
+            $last   = $batch[count($batch) - 1];
+            $before = [$last->getLastMessageAt(), (int) $last->getId()];
+        }
+
+        return $kept;
+    }
+
+    /** The repository's status filter: null for `all`, `open` for anything unknown. */
+    private static function filter(string $filter): ?string
+    {
+        $filter = in_array($filter, self::FILTERS, true) ? $filter : 'open';
+
+        return $filter === 'all' ? null : $filter;
+    }
+
+    /**
+     * The search: the requester's name or email contains the text (case-insensitive); everything without a text.
+     *
+     * @return Closure(ChatConversation): bool
+     */
+    private static function matcher(?string $query): Closure
+    {
+        $query = $query === null ? '' : mb_strtolower(trim($query));
+
+        return static function (ChatConversation $conversation) use ($query): bool {
+            $owner = $conversation->getSupportOwner();
+
+            return $query === '' || ($owner instanceof ChatUserInterface && (str_contains(mb_strtolower($owner->getChatDisplayName()), $query) || str_contains(mb_strtolower((string) $owner->getChatEmail()), $query)));
+        };
     }
 
     /**
@@ -124,8 +191,20 @@ final readonly class ChatSupportInbox
      */
     public function countByTopic(): array
     {
-        $counts = $this->conversations->countActiveByTopic();
-        $rows   = [];
+        return $this->topicRows($this->conversations->countActiveByTopic());
+    }
+
+    /**
+     * 2.37: per-topic counts as countByTopic() shapes them (every topic in display order, with or without tickets; keys
+     * of topics no longer configured after them).
+     *
+     * @param array<string, int> $counts topic key (`none` for threads without a topic) => count
+     *
+     * @return list<array{key: string, label: string, icon: string|null, emoji: string, count: int}> The topics in display order
+     */
+    public function topicRows(array $counts): array
+    {
+        $rows = [];
         foreach ($this->topics->options() as $option) {
             $rows[] = $option + ['count' => $counts[$option['key']] ?? 0];
             unset($counts[$option['key']]);

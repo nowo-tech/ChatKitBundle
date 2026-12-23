@@ -948,6 +948,14 @@ final class Configuration implements ConfigurationInterface
                     ->info('2.36: the person\'s own support tickets through the client API (GET support/topics, GET support/tickets, POST support, POST support/{uuid}/topic, /resume, /status: open support, choose the draft\'s topic, continue or reopen one\'s own ticket). Off by default: turn it on once the support topic provider (ChatSupportTopicProviderInterface), the directory resolving a topic\'s default assignee and your listeners of the ticket events (SupportTicketCreatedEvent, SupportTicketAssignedEvent, SupportTicketStatusChangedEvent, SupportTicketReopenedEvent, ChatSupportStatusChangedEvent) work without the web session. Off: the routes answer 404 and me.features.support is false. The agents\' inbox is not part of it.')
                     ->defaultFalse()
                 ->end()
+                ->booleanNode('support_agents')
+                    ->info('2.37: the support agents\' inbox through the client API (GET support/inbox, GET support/inbox/{uuid}, GET support/agents, POST support/inbox/{uuid}/status, /assign, /topic: the inbox, an agent\'s status, assignment and topic changes of other people\'s tickets). Needs client_api.support. Off by default: the widest power of the client API. Turn it on once your listeners of the ticket events work without the web session (they get a ChatSupportScope with api: true), and grant the token scope chat:support only to tokens approved for answering support. Off: the routes answer 404 and me.features.supportInbox is false.')
+                    ->defaultFalse()
+                ->end()
+                ->booleanNode('agent_tickets_need_support')
+                    ->info('2.37: other people\'s support conversations (tickets and intake drafts) need the token scope chat:support on every client API route (lists, search, mentions, a conversation and its messages, threads, files, reactions, sends and edits, forwards). Off by default in 2.x (the web\'s rule: a support agent\'s chat:read token reads every ticket, chat:write posts in them); on, a support agent\'s token without chat:support is a requester like any other: other people\'s tickets are left out of its lists and counts and their uuids answer the audited 404, the person\'s own tickets stay reachable. Needs realtime_events: ids (the build fails with full: the realtime topic is the person\'s, whatever the token\'s scopes). Recommended on; the default becomes true in 3.0.')
+                    ->defaultFalse()
+                ->end()
                 ->scalarNode('prefix')
                     ->info('Path the API is mounted under (the API answers at <prefix>/chat/v1). Exposed as %nowo_chat_kit.client_api.v1_path_prefix% for security.yaml.')
                     ->defaultValue('/api')
@@ -1012,6 +1020,10 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['support'] === true && $config['principal_resolver'] === null)
                 ->thenInvalid('client_api.support needs client_api.principal_resolver (the API is off without it).')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['support_agents'] === true && $config['support'] !== true)
+                ->thenInvalid('client_api.support_agents needs client_api.support (the agents\' inbox comes with the requesters\' routes).')
             ->end();
 
         return $node;
