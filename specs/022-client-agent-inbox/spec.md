@@ -14,7 +14,9 @@ Support agents answer other people's tickets. Until now only the web offered the
 changes, with exactly the web's rules, lines, events and realtime updates, in the request's context. It is the widest
 power of the client API (an agent reads and changes other people's conversations), so it is behind a switch of its own,
 `client_api.support_agents` (off by default, needs `client_api.support`), and a scope of its own, `chat:support`, on top
-of `chat:read` / `chat:write`: a desktop token approved for chatting never gets inbox powers by default.
+of `chat:read` / `chat:write` on these routes. `chat:support` does not narrow the general routes by itself: an agent's
+chatting token keeps the web's access to tickets there (since 2.4 / 2.5) unless the host turns on
+`client_api.agent_tickets_need_support` (Q12).
 
 ## User scenarios
 
@@ -61,14 +63,16 @@ of `chat:read` / `chat:write`: a desktop token approved for chatting never gets 
 - **FR-CAI-006 Inbox**: `GET support/inbox?status=&topic=&q=&limit=` (`chat:read` + `chat:support`, read budget).
   `status` one of the web's filters (`open` default; anything else `open`, as the web), `topic` a topic key or `none`
   (64 characters at most, longer is cut, as the web), `q` cut to 80 characters (the web), `limit` 1–50 (default 50,
-  `400 invalid_limit` otherwise). ChatSupportInbox::threads() reads the 200 newest threads of the filter (the web's scan),
-  the request's context filters them, then the page is cut. Rows: `{conversation, ticket, requester, requesterTickets,
+  `400 invalid_limit` otherwise). ChatSupportInbox::scan() reads the threads of the filter in batches of 200, newest
+  activity first, the search and the request's context filter them, until the page is full or 1,000 threads were read
+  (audit ZOZ-L1: a context's tickets behind newer tickets of other contexts are still found). The answer's `capped`
+  says that more tickets matched in the context than the page holds (computed only over tickets the context shows). Rows: `{conversation, ticket, requester, requesterTickets,
   supportContext}`: the client API's `conversation` object (as `GET conversations`), the web's full ticket block
   (ChatPresenter::ticket(): number, topic, status, requester, assignee, dates, readOnly), the requester `{uuid, name,
   email}` (the web's inbox row), the requester's ticket count, the page context the ticket keeps. Answer `{tickets,
-  counts: {open, topics, capped}}`: without a context the web's counters (ChatSupportInbox::countOpen(),
-  countByTopic()); in a context they are counted over the 200 newest open and the 200 newest waiting threads shown in
-  it, and `capped` tells whether a scan was full.
+  capped, counts: {open, topics, capped}}`: without a context the web's counters (ChatSupportInbox::countOpen(),
+  countByTopic()); in a context they are counted over the open and the waiting threads shown in it, at most 200 of
+  each, read the same way, and `capped` tells whether one of them reached 200 (never anything about other contexts).
 - **FR-CAI-007 One ticket**: `GET support/inbox/{uuid}` (`chat:read` + `chat:support`, read budget): a support
   conversation (a ticket or an intake draft holding a message, as the web's inbox lists them) shown in the context;
   else the audited `404`. Answer `{conversation, ticket, requester, requesterTickets, supportContext, otherTickets}`:
@@ -100,7 +104,8 @@ of `chat:read` / `chat:write`: a desktop token approved for chatting never gets 
   answers the state now. One `ChatClientApiWriteEvent` per request (also after a replay): `support_agent_status`,
   `support_agent_assign`, `support_agent_topic`.
 - **FR-CAI-013 Host ports**: the ticket events gain an optional `scope` (ChatSupportScope: `api` true and the request's
-  context key) when the change comes through the client API (null from the web, as before): a listener that reads the
+  context key) when the change comes through the client API (null for any other change: a web request, a PHP port, a
+  console or worker call; null never means a web session exists): a listener that reads the
   organisation open in a browser can tell. The topic provider and the directory get no argument (their interfaces stay).
   The default-assignee lookup does not run here (only when a draft becomes a ticket, 2.36).
 - **FR-CAI-014 Concurrency (also the web's)**: each keyed change runs in one unit of work whose first statement claims
@@ -127,7 +132,7 @@ of `chat:read` / `chat:write`: a desktop token approved for chatting never gets 
   otherwise): a host may give requesters the client without giving agents the inbox.
 - **Q2 Scope** (owner, Beacon, CLIENTS; the 2.36 audit's blast radius): recommended (built): a token scope of its own,
   `chat:support`, needed on every inbox route besides `chat:read` / `chat:write`. A long-lived desktop token approved for
-  chatting gets no inbox power; the host grants `chat:support` only when the person approves it (or only to agent
+  chatting gets no inbox routes (it keeps the web's access to tickets on the general routes unless Q12's switch is on); the host grants `chat:support` only when the person approves it (or only to agent
   devices). Alternative: `chat:write` alone (simpler, wider).
 - **Q3 Agents and contexts** (owner, Beacon): the web's agent check takes no context: an agent is an agent everywhere,
   and the web inbox shows every ticket. Recommended (built): the same check, plus the host's context policy per ticket
@@ -141,22 +146,36 @@ of `chat:read` / `chat:write`: a desktop token approved for chatting never gets 
 - **Q5 Resolve and reopen** (CLIENTS): the web dock's "resolve" button uses `conversations/{uuid}/resolve` (no line, only
   ChatSupportStatusChangedEvent, no row lock), the web's status route posts a line and dispatches every status event.
   Recommended (built): clients resolve and reopen through the status route only (one path, the row lock, the full
-  events); the dock's button is unchanged.
+  events). Audit ZOZ-L2 (built): the dock's buttons now use the same path for a ticket
+  (ChatSupportTickets::changeStatus() with `$onlyFrom`: resolve only from open or waiting, the statuses the button is
+  offered for; reopen only from resolved), and ChatService locks and re-reads the row for other support threads.
 - **Q6 Requester e-mail** (owner): the web's inbox rows carry the requester's e-mail (and its search matches it).
   Recommended (built): the same (parity; `chat:support` and the switch limit who gets it). The ticket's page context
   (path and label) is shown as on the web. Nothing else of the requester (no IP, no device).
 - **Q7 Inactive assignee** (owner): the web assigns any agent the directory finds, reachable or not. Recommended (built):
   the client refuses an assignee who is not reachable (`422 assignee`, the same answer), and the agent list leaves them
-  out.
+  out. Audit ZOZ-L3 (built): ChatSupportTickets::assign() refuses an unreachable assignee for every caller, and the
+  dock's assign answers `422 assignee` for a non-string or empty assignee (only `null` or no field unassigns).
 - **Q8 Separate routes** (CLIENTS): 2.36 Q8 kept `POST support/{uuid}/status` for requesters. Recommended (built): the
   agents' changes are under `support/inbox/{uuid}/…`, so the switch and the scope are explicit and the requester's route
   stays requester-only (an agent's own ticket through `support/{uuid}/status` is still a requester's reopen).
 - **Q9 Paging** (CLIENTS): the web's inbox has no cursor (50 rows of the 200 newest). Recommended (built): the same, with
   `limit`; a cursor needs a keyset over the filtered scan and can come later.
 - **Q10 Counters in a context** (owner): the web's counters count every ticket. Recommended (built): without a context
-  the web's counters; in a context counted over the 200 newest open and 200 newest waiting tickets shown there, with
-  `capped`, so no number reveals tickets of another context.
+  the web's counters; in a context counted over the open and waiting tickets shown there (at most 200 each, read in
+  batches up to 1,000 threads), with `capped` computed over those tickets only. Ticket numbers are global (audit
+  ZOZ-I4): the gaps between the numbers an agent sees show how many tickets were opened elsewhere, as on the web;
+  per-context numbering would be a later feature.
 - **Q11 Ticket events' scope** (owner, Beacon; 2.36 Q10): recommended (built): an optional `scope` on the five ticket
-  events (null from the web, ChatSupportScope with `api: true` and the context from the client API: 2.36's routes too).
+  events (null when the change did not come through the client API, ChatSupportScope with `api: true` and the context
+  from the client API: 2.36's routes too).
   ChatSupportTopicProviderInterface::topics() and ChatDirectoryInterface stay as they are (no BC break); the topic
   provider and the directory still run without a web session (documented).
+- **Q12 Agents' chatting tokens on the general routes** (owner; audit ZOZ-M1). **Decided by the owner (2026-12-23):
+  build the switch in 2.37.** `client_api.agent_tickets_need_support`, `false` by default in 2.x (BC), `true` by default
+  in 3.0, per profile and in the settings catalogue like the other client API switches. On, other people's support
+  conversations (tickets and intake drafts) need `chat:support` on every general client API route: they are left out
+  of lists and counts and a uuid answers the audited `404`; the person's own tickets and every other conversation are
+  unaffected. One rule: ChatClientVisibility::isVisible() (every route resolving a conversation asks it) and
+  ChatClientVisibility::listsAsAgent() (the agent branch of the lists), from ChatClientApiGuard::reachesOthersTickets();
+  no per-request state outside the request memo.

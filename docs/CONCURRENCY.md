@@ -159,15 +159,18 @@ by at most the number of concurrent writers. Nothing else is affected; PostgreSQ
 workers on MySQL, MariaDB and PostgreSQL.
 
 2.37 the agents' inbox (`POST support/inbox/{uuid}/status`, `/assign`, `/topic`, and the web's agent routes and
-`ChatSupportInboxInterface`, which share `ChatSupportTickets`): each keyed change claims its key as the unit's first
+`ChatSupportInboxInterface`, which share `ChatSupportTickets`; since 2.37 the dock's resolve and reopen buttons too: a
+ticket's button is `ChatSupportTickets::changeStatus()`, other support threads and `ChatMessagingInterface` lock the
+row and read it again in `ChatService` the same way, and a resolve only resolves an open or waiting row, a reopen only
+reopens a resolved one): each keyed change claims its key as the unit's first
 statement, then locks the ticket's row exclusively (`lockActivity()`, FOR UPDATE by primary key: a record lock, no gap
 lock), reads it again under that lock and decides on the fresh row; the bot line is an insert after the lock and no
 other locking read runs before it, and no lock is upgraded (the shared re-read follows the exclusive lock of the same
 row). Two agents assigning one ticket assign it once (one line, one event); a close and a reopen queue and both apply
 (the ticket ends in the status of its last line); a status change and an assignment queue and neither is lost.
 Assignment now has the keyed variant too. `ConcurrentWritersTest::testClientApiTwoAgentsAssignOneTicket`,
-`testClientApiAgentsAssignDifferentTickets`, `testClientApiCloseAgainstReopen` and `testClientApiStatusAgainstAssign`
-race two workers on MySQL, MariaDB and PostgreSQL. The inbox reads take no lock.
+`testClientApiAgentsAssignDifferentTickets`, `testClientApiCloseAgainstReopen`, `testClientApiStatusAgainstAssign`,
+`testClientApiTopicAgainstStatus` and `testDockResolveAgainstClose` race two workers on MySQL, MariaDB and PostgreSQL. The inbox reads take no lock.
 
 2.36 own support tickets (`POST support`, `POST support/{uuid}/topic`, `/resume`, `/status`, and the dock's support
 routes, which share `ChatSupportTickets`): each keyed write claims its key as the unit's first statement. Opening support

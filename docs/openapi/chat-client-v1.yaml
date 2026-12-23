@@ -2661,9 +2661,12 @@ paths:
       description: >-
         client_api.support and client_api.support_agents on, the token holds chat:support (403 insufficient_scope
         otherwise) and the person is a support agent (the audited 404 otherwise). The web's inbox: support threads holding
-        a message, newest activity first, filtered by status, topic and the requester's name or e-mail among the 200
-        newest threads of the filter that the request's context shows. counts: the web's numbers without a context; in a
-        context counted over the 200 newest open and waiting tickets it shows (capped when a scan was full).
+        a message, newest activity first, filtered by status, topic and the requester's name or e-mail, that the
+        request's context shows; the threads of the filter are read in batches of 200 until the page is full or 1,000
+        were read in the request (all contexts together). capped: more tickets matched in the context than the page
+        holds. counts: the web's numbers without a context; in a context counted over the open and the waiting tickets
+        it shows, at most 200 of each (capped when one reached 200). Every number and capped count only tickets the
+        context shows; ticket numbers are global.
       parameters:
         - $ref: '#/components/parameters/Context'
         - { name: status, in: query, required: false, schema: { type: string, enum: [open, waiting, resolved, closed, mine, unassigned, all], default: open }, description: 'Anything else is open, as the web.' }
@@ -2677,9 +2680,10 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [tickets, counts]
+                required: [tickets, capped, counts]
                 properties:
                   tickets: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/SupportInboxRow' } }
+                  capped: { type: boolean, description: 'More tickets matched in the context than the page holds.' }
                   counts:
                     type: object
                     required: [open, topics, capped]

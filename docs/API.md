@@ -1725,8 +1725,17 @@ topic changes (`ChatSupportTickets`, the web's lines, events and realtime update
 client API: an agent reads and changes other people's conversations. So every route needs **both switches**,
 `client_api.support` and **`client_api.support_agents`** (off by default; the build fails when it is on without
 `client_api.support`), and **the token scope `chat:support`** on top of `chat:read` (reads) or `chat:read` + `chat:write`
-(changes): a token approved for chatting has no inbox power, even when its person is an agent. Grant `chat:support` only
-to tokens approved for answering support.
+(changes). **`chat:support` gates these inbox routes only** (the inbox and its filters, counters, the requester's
+e-mail, the other tickets, the agents list, status, assignment and topic changes). It does **not** narrow the general
+routes: an agent's token with `chat:read` lists, reads and searches every ticket and every intake draft holding a message
+through `GET conversations` and its message routes (since 2.4), and with `chat:write` posts in them (since 2.5), as the
+agent does on the web, while **`client_api.agent_tickets_need_support`** is off (the 2.x default; it becomes the default
+in 3.0). Turn it on and other people's support conversations (tickets and intake drafts) need `chat:support` on every
+client API route: a support agent's token without it is a requester like any other there (those conversations are left
+out of its lists, counts, search, mentions and forwards, and their uuids answer the audited `404` on the conversation,
+messages, threads, files, reactions, send and edit routes); the person's own tickets and every other conversation are
+unchanged. With it off, treat every token of a support agent as a support credential. Grant `chat:support` only to
+tokens approved for answering support.
 
 **Who is an agent.** The web's check, `ChatAccessPolicyInterface::isSupportAgent()`, for the token's person on every
 request. Not an agent: the audited `404 not_found` on every route (after the switches and the scopes). Order of the
@@ -1780,15 +1789,21 @@ the web shows it to agents. Nothing else of the requester is exposed.
 
 ### `GET support/inbox?status=&topic=&q=&limit=`
 
-`{tickets, counts: {open, topics, capped}}`. `status`: `open` (default), `waiting`, `resolved`, `closed` (closed, or
+`{tickets, capped, counts: {open, topics, capped}}`. `status`: `open` (default), `waiting`, `resolved`, `closed` (closed, or
 resolved longer ago than `support.close_after_days`), `mine` (assigned to the caller), `unassigned` (open or waiting
 without an assignee), `all`; anything else is `open`, as the web. `topic`: a topic key, or `none` for tickets without
 one. `q`: matches the requester's name or e-mail (case-insensitive, cut to 80 characters). `limit` 1–50 (default 50;
-`400 invalid_limit` otherwise). Newest activity first; the 200 newest threads of the filter are read, then the search
-and the context filter them, then the page is cut (no cursor, as the web). Intake drafts that hold a message are listed
-as on the web (`ticket.number` null). `counts`: without a context the web's numbers (open tickets holding a message;
-open + waiting per topic, every configured topic listed); in a context counted over the 200 newest open and the 200
-newest waiting tickets it shows, `capped: true` when one of those scans was full.
+`400 invalid_limit` otherwise). Newest activity first. The threads of the filter are read in batches of 200, newest
+activity first, and the search and the context filter them, until the page is full or 1,000 threads were read in this
+request (all contexts together; no cursor, as the web). So a context's tickets are found behind newer tickets of other
+contexts, up to that bound; older ones stay reachable by uuid. `capped: true` when more tickets matched in the context
+than the page holds (computed only over tickets the context shows; it never says that the bound was reached). Intake
+drafts that hold a message are listed as on the web (`ticket.number` null). `counts`: without a context the web's
+numbers (open tickets holding a message; open + waiting per topic, every configured topic listed); in a context counted
+over the open and the waiting tickets it shows, at most 200 of each, read the same way (up to 1,000 threads per
+status); `capped: true` when one of the two reached 200. Every number, `capped` included, counts only tickets the
+context shows. Ticket numbers (`ticket.number`) are global, not per context: the gaps between the numbers an agent
+sees show how many tickets were opened elsewhere (as on the web, and for a requester across their own tickets).
 
 ### `GET support/inbox/{uuid}`
 
@@ -1816,7 +1831,9 @@ route (the dock's older `conversations/{uuid}/resolve` button is not offered).
 
 `assignee`: the public id of a support agent (1–190 visible characters), or `null` to unassign; the field is required.
 The person must be the directory's exact match (no look-alike), reachable and a support agent: anything else is `422
-assignee`, one answer for unknown, look-alike, inactive and "not an agent". The web's line and
+assignee`, one answer for unknown, look-alike, inactive and "not an agent" (since 2.37 the dock's `support/{uuid}/assign`
+has the same rules: a non-string or empty `assignee` is `422 assignee` there too, only `null` or no field unassigns).
+The web's line and
 `SupportTicketAssignedEvent`. The assignee already set: nothing written, `changed: false`. Answers `{conversation,
 ticket, changed, replayed}`.
 
@@ -1828,14 +1845,19 @@ is the requester's choice, 2.36). Answers `{conversation, ticket, changed, messa
 this request posted (a replay: the first request's line, while it exists).
 
 **Host ports.** The five ticket events carry a new optional `scope` (`ChatSupportScope`): `api: true` and the request's
-`contextKey` for a change made through the client API (2.36's routes included), null from the web. A listener that reads
+`contextKey` for a change made through the client API (2.36's routes included); null for any other change: a web
+request, but also a PHP port (`ChatSupportInboxInterface`, `ChatMessagingInterface`), a console command or a Messenger
+worker, so null never means that a web session exists. A listener that reads
 "the current organisation" from the web session must use it, or do nothing, for `api: true`. The topic provider and the
 directory keep their interfaces (no argument) and run without a web session here too.
 
 ### Concurrency
 
 Every change claims its key as the first statement of its unit of work; `ChatSupportTickets` then locks the ticket's row
-exclusively (`lockActivity()`), reads it again under that lock and decides on the fresh row, for the web's routes too: two
+exclusively (`lockActivity()`), reads it again under that lock and decides on the fresh row, for the web's routes too
+(the dock's status, assign and topic routes, and since 2.37 its resolve and reopen buttons: a ticket's button is a
+status change with its line and events; the resolve button only resolves an open or waiting ticket, the reopen button
+only reopens a resolved one): two
 agents assigning one ticket assign it once, a close and a reopen at the same moment both apply in turn (the ticket ends
 in the status of its last line), a status change never loses an assignment made a moment before, and a status, assignee
 or topic already set writes nothing. The bot line is inserted after the row lock; no other locking read runs before it.
