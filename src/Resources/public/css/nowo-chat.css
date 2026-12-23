@@ -33,12 +33,45 @@
   --nowo-chat-panel-width: 312px;
   --nowo-chat-font-size: 0.875rem;
   /* @mentions (1.7): the chip, the chip naming the viewer and a message that mentions the viewer. They derive from
-     the accent / warn tokens, so they follow the light / dark scheme; override them to match your palette. */
+     the accent / warn / surface tokens, so they follow the light / dark scheme; override them to match your palette.
+     2.39.1: the chips are opaque (mixed with the surface), so they read the same on every bubble, the accent bubble of
+     your own messages included; the -mine tokens only exist for hosts that want them different there. */
   --nowo-chat-mention: var(--nowo-chat-accent);
-  --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 14%, transparent);
-  --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 32%, transparent);
+  --nowo-chat-mention-text: var(--nowo-chat-mention);
+  --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 14%, var(--nowo-chat-surface));
+  --nowo-chat-mention-mine-text: var(--nowo-chat-mention-text);
+  --nowo-chat-mention-mine-bg: var(--nowo-chat-mention-bg);
+  --nowo-chat-mention-me-text: var(--nowo-chat-text);
+  --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 32%, var(--nowo-chat-surface));
   --nowo-chat-mentioned-bg: color-mix(in srgb, var(--nowo-chat-warn) 10%, transparent);
   --nowo-chat-mentioned-edge: var(--nowo-chat-warn);
+  /* 2.39.1: code in messages (inline and blocks) sits on a neutral panel with a 1px edge whoever wrote the message,
+     never tinted by the bubble; inline code has its own warm text colour. Links in other people's messages use the
+     link tokens (your own messages keep the text colour of the bubble, underlined). */
+  --nowo-chat-code-font-size: 0.875em;
+  --nowo-chat-code-line-height: 1.5;
+  --nowo-chat-code-bg: #f8f8f8;
+  --nowo-chat-code-border: #dddddd;
+  --nowo-chat-code-text: #1d1c1d;
+  --nowo-chat-code-inline-text: #c41a4f;
+  --nowo-chat-link-text: var(--nowo-chat-accent);
+  --nowo-chat-link-bg: color-mix(in srgb, var(--nowo-chat-accent) 6%, transparent);
+  --nowo-chat-link-mine-text: var(--nowo-chat-on-accent);
+}
+
+/* 2.39.1: more contrast asked (prefers-contrast: more), light scheme. The dark blocks below override it in dark. */
+@media (prefers-contrast: more) {
+  :where(:root) {
+    --nowo-chat-code-bg: #ffffff;
+    --nowo-chat-code-border: #595959;
+    --nowo-chat-code-text: #000000;
+    --nowo-chat-code-inline-text: #a3103f;
+    --nowo-chat-mention-text: var(--nowo-chat-accent-strong);
+    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 8%, var(--nowo-chat-surface));
+    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 24%, var(--nowo-chat-surface));
+    --nowo-chat-link-text: var(--nowo-chat-accent-strong);
+    --nowo-chat-link-bg: transparent;
+  }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -53,6 +86,15 @@
     --nowo-chat-danger: var(--nowo-ui-danger, #ef7466);
     --nowo-chat-warn: #f0b429;
     --nowo-chat-mist: #2b3a48;
+    --nowo-chat-code-bg: #222529;
+    --nowo-chat-code-border: #3b3d40;
+    --nowo-chat-code-text: #d1d2d3;
+    --nowo-chat-code-inline-text: #e8912d;
+    --nowo-chat-mention-text: var(--nowo-chat-mention);
+    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 14%, var(--nowo-chat-surface));
+    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 32%, var(--nowo-chat-surface));
+    --nowo-chat-link-text: var(--nowo-chat-accent);
+    --nowo-chat-link-bg: color-mix(in srgb, var(--nowo-chat-accent) 6%, transparent);
   }
 }
 
@@ -67,6 +109,43 @@
   --nowo-chat-danger: var(--nowo-ui-danger, #ef7466);
   --nowo-chat-warn: #f0b429;
   --nowo-chat-mist: #2b3a48;
+  --nowo-chat-code-bg: #222529;
+  --nowo-chat-code-border: #3b3d40;
+  --nowo-chat-code-text: #d1d2d3;
+  --nowo-chat-code-inline-text: #e8912d;
+  --nowo-chat-mention-text: var(--nowo-chat-mention);
+  --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 14%, var(--nowo-chat-surface));
+  --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 32%, var(--nowo-chat-surface));
+  --nowo-chat-link-text: var(--nowo-chat-accent);
+  --nowo-chat-link-bg: color-mix(in srgb, var(--nowo-chat-accent) 6%, transparent);
+}
+
+/* 2.39.1: more contrast asked, dark scheme (system dark unless forced light, or forced dark). */
+@media (prefers-contrast: more) and (prefers-color-scheme: dark) {
+  :where(:root:not([data-theme="light"])) {
+    --nowo-chat-code-bg: #111315;
+    --nowo-chat-code-border: #8a8d91;
+    --nowo-chat-code-text: #ffffff;
+    --nowo-chat-code-inline-text: #ffb366;
+    --nowo-chat-mention-text: var(--nowo-chat-accent-strong);
+    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 8%, var(--nowo-chat-surface));
+    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 24%, var(--nowo-chat-surface));
+    --nowo-chat-link-text: var(--nowo-chat-accent-strong);
+    --nowo-chat-link-bg: transparent;
+  }
+}
+@media (prefers-contrast: more) {
+  :where(:root[data-theme="dark"]) {
+    --nowo-chat-code-bg: #111315;
+    --nowo-chat-code-border: #8a8d91;
+    --nowo-chat-code-text: #ffffff;
+    --nowo-chat-code-inline-text: #ffb366;
+    --nowo-chat-mention-text: var(--nowo-chat-accent-strong);
+    --nowo-chat-mention-bg: color-mix(in srgb, var(--nowo-chat-accent) 8%, var(--nowo-chat-surface));
+    --nowo-chat-mention-me-bg: color-mix(in srgb, var(--nowo-chat-warn) 24%, var(--nowo-chat-surface));
+    --nowo-chat-link-text: var(--nowo-chat-accent-strong);
+    --nowo-chat-link-bg: transparent;
+  }
 }
 
 .nowo-chat {
@@ -880,26 +959,47 @@
 .nowo-chat-bubble ol {
   list-style: decimal;
 }
+/* 2.39.1: code on a neutral panel (the --nowo-chat-code-* tokens) in every bubble, your own messages included. */
 .nowo-chat-bubble code {
-  padding: 0 4px;
+  padding: 0.1em 0.3em;
+  border: 1px solid var(--nowo-chat-code-border);
   border-radius: calc(var(--nowo-chat-radius-control) / 2);
-  background: color-mix(in srgb, var(--nowo-chat-text) 10%, transparent);
-  font-size: 0.8125em;
+  background: var(--nowo-chat-code-bg);
+  color: var(--nowo-chat-code-inline-text);
+  font-size: var(--nowo-chat-code-font-size);
+  overflow-wrap: anywhere;
 }
 .nowo-chat-bubble pre {
   margin: 4px 0;
-  padding: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--nowo-chat-code-border);
   border-radius: var(--nowo-chat-radius-control);
-  background: color-mix(in srgb, var(--nowo-chat-text) 9%, transparent);
+  background: var(--nowo-chat-code-bg);
+  color: var(--nowo-chat-code-text);
+  font-size: var(--nowo-chat-code-font-size);
+  line-height: var(--nowo-chat-code-line-height);
+  white-space: pre;
+  overflow-wrap: normal;
   overflow-x: auto;
 }
 .nowo-chat-bubble pre code {
   padding: 0;
+  border: 0;
+  border-radius: 0;
   background: none;
+  color: inherit;
+  font-size: inherit;
+  overflow-wrap: normal;
 }
 .nowo-chat-bubble a {
   text-decoration: underline;
   text-underline-offset: 2px;
+}
+/* 2.39.1: plain Markdown links (the classed ones, references and cards, have their own rules). */
+.nowo-chat-bubble a:not([class]) {
+  border-radius: 2px;
+  background: var(--nowo-chat-link-bg);
+  color: var(--nowo-chat-link-text);
 }
 
 .nowo-chat-msg:not(.nowo-chat-msg--mine):not(.nowo-chat-msg--group-start) .nowo-chat-bubble {
@@ -913,9 +1013,9 @@
 .nowo-chat-msg--mine .nowo-chat-bubble a {
   color: inherit;
 }
-.nowo-chat-msg--mine .nowo-chat-bubble code,
-.nowo-chat-msg--mine .nowo-chat-bubble pre {
-  background: rgba(255, 255, 255, 0.16);
+.nowo-chat-msg--mine .nowo-chat-bubble a:not([class]) {
+  background: none;
+  color: var(--nowo-chat-link-mine-text);
 }
 
 .nowo-chat-msg--mine:not(.nowo-chat-msg--group-start) .nowo-chat-bubble {
@@ -1830,7 +1930,8 @@
   .nowo-chat-picker__results,
   .nowo-chat-emoji,
   .nowo-chat-composer__input,
-  .nowo-chat-filters {
+  .nowo-chat-filters,
+  .nowo-chat-bubble pre {
     scrollbar-width: thin;
     scrollbar-color: var(--nowo-ui-scrollbar-thumb, color-mix(in srgb, var(--nowo-chat-text) 28%, transparent)) var(--nowo-ui-scrollbar-track, transparent);
   }
@@ -1840,7 +1941,8 @@
 .nowo-chat-picker__results::-webkit-scrollbar,
 .nowo-chat-emoji::-webkit-scrollbar,
 .nowo-chat-composer__input::-webkit-scrollbar,
-.nowo-chat-filters::-webkit-scrollbar {
+.nowo-chat-filters::-webkit-scrollbar,
+.nowo-chat-bubble pre::-webkit-scrollbar {
   width: var(--nowo-ui-scrollbar-size, 6px);
   height: var(--nowo-ui-scrollbar-size, 6px);
 }
@@ -1849,7 +1951,8 @@
 .nowo-chat-picker__results::-webkit-scrollbar-button,
 .nowo-chat-emoji::-webkit-scrollbar-button,
 .nowo-chat-composer__input::-webkit-scrollbar-button,
-.nowo-chat-filters::-webkit-scrollbar-button {
+.nowo-chat-filters::-webkit-scrollbar-button,
+.nowo-chat-bubble pre::-webkit-scrollbar-button {
   display: none;
 }
 .nowo-chat-window__body::-webkit-scrollbar-thumb,
@@ -1857,7 +1960,8 @@
 .nowo-chat-picker__results::-webkit-scrollbar-thumb,
 .nowo-chat-emoji::-webkit-scrollbar-thumb,
 .nowo-chat-composer__input::-webkit-scrollbar-thumb,
-.nowo-chat-filters::-webkit-scrollbar-thumb {
+.nowo-chat-filters::-webkit-scrollbar-thumb,
+.nowo-chat-bubble pre::-webkit-scrollbar-thumb {
   border-radius: 999px;
   background: var(--nowo-ui-scrollbar-thumb, color-mix(in srgb, var(--nowo-chat-text) 28%, transparent));
 }
@@ -1866,7 +1970,8 @@
 .nowo-chat-picker__results::-webkit-scrollbar-thumb:hover,
 .nowo-chat-emoji::-webkit-scrollbar-thumb:hover,
 .nowo-chat-composer__input::-webkit-scrollbar-thumb:hover,
-.nowo-chat-filters::-webkit-scrollbar-thumb:hover {
+.nowo-chat-filters::-webkit-scrollbar-thumb:hover,
+.nowo-chat-bubble pre::-webkit-scrollbar-thumb:hover {
   background: var(--nowo-ui-scrollbar-thumb-hover, color-mix(in srgb, var(--nowo-chat-text) 45%, transparent));
 }
 .nowo-chat-window__body::-webkit-scrollbar-track,
@@ -2554,19 +2659,46 @@
   padding: 0 4px;
   border-radius: 4px;
   background: var(--nowo-chat-mention-bg);
-  color: var(--nowo-chat-mention);
+  color: var(--nowo-chat-mention-text);
   font-weight: 600;
   white-space: nowrap;
 }
 
-.nowo-chat-mention.is-me {
-  background: var(--nowo-chat-mention-me-bg);
-  color: inherit;
+/* 2.39.1: the same chip on your own (accent) bubble; the -mine tokens default to the chip above. */
+.nowo-chat-msg--mine .nowo-chat-mention {
+  background: var(--nowo-chat-mention-mine-bg);
+  color: var(--nowo-chat-mention-mine-text);
 }
 
-.nowo-chat-msg--mine .nowo-chat-mention {
-  background: color-mix(in srgb, var(--nowo-chat-on-accent) 22%, transparent);
-  color: inherit;
+.nowo-chat-mention.is-me,
+.nowo-chat-msg--mine .nowo-chat-mention.is-me {
+  background: var(--nowo-chat-mention-me-bg);
+  color: var(--nowo-chat-mention-me-text);
+}
+
+@media (forced-colors: active) {
+  .nowo-chat-bubble code,
+  .nowo-chat-bubble pre {
+    border-color: CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  .nowo-chat-bubble pre code {
+    border: 0;
+  }
+  .nowo-chat-mention {
+    border: 1px solid CanvasText;
+    background: Canvas;
+    color: CanvasText;
+  }
+  /* The viewer's own mention is the one highlight that carries meaning: keep it marked with the system pair. */
+  .nowo-chat-mention.is-me,
+  .nowo-chat-msg--mine .nowo-chat-mention.is-me {
+    forced-color-adjust: none;
+    border-color: HighlightText;
+    background: Highlight;
+    color: HighlightText;
+  }
 }
 
 .nowo-chat-msg--mentioned {

@@ -78,6 +78,7 @@
   - [Overridable templates](#overridable-templates)
   - [Forms](#forms)
 - [Theme tokens](#theme-tokens)
+  - [Code, mentions and links in messages](#code-mentions-and-links-in-messages)
   - [Bottom bars](#bottom-bars)
   - [Keeping content clear of the dock (1.23)](#keeping-content-clear-of-the-dock-123)
   - [Phones (1.23)](#phones-123)
@@ -2824,6 +2825,35 @@ Shapes and sizes are tokens too (defaults shown):
 | `--nowo-chat-window-width` / `--nowo-chat-panel-width` | `336px` / `312px` | conversation windows / list panel |
 | `--nowo-chat-font-size` | `0.875rem` | base text size of the dock |
 | `--nowo-ui-scrollbar-size` / `-thumb` / `-thumb-hover` / `-track` | `6px` / text colour at 28% / 45% / transparent | every scroller (the UiKit thin scrollbar tokens; the fallbacks apply when they are not set) |
+
+### Code, mentions and links in messages
+
+2.39.1: code (inline and blocks), @mention chips and plain links in a message body have their own tokens. They apply in
+every bubble (the dock, the full page, threads, message info), the same whoever wrote the message: code sits on a
+neutral panel with a 1px edge and is never tinted by the accent bubble of your own messages, and the chips are opaque.
+Light and dark follow the colour scheme (or `data-theme`); `prefers-contrast: more` gets stronger values; in forced-colors
+mode code and chips use `Canvas` / `CanvasText`, and a mention of the viewer `Highlight` / `HighlightText`. Every
+default pair below is at least 4.5:1 (checked by `theme-contrast.test.ts`). Define overrides on `:root` (or under the same
+`data-theme` / media query): the derived defaults are computed there.
+
+| Token | Light | Dark | More contrast (light / dark) | Used by |
+| --- | --- | --- | --- | --- |
+| `--nowo-chat-code-bg` | `#f8f8f8` | `#222529` | `#ffffff` / `#111315` | inline code and code blocks |
+| `--nowo-chat-code-border` | `#dddddd` | `#3b3d40` | `#595959` / `#8a8d91` | their 1px edge |
+| `--nowo-chat-code-text` | `#1d1c1d` (16.0:1) | `#d1d2d3` (10.2:1) | `#000000` (21:1) / `#ffffff` (18.6:1) | code blocks |
+| `--nowo-chat-code-inline-text` | `#c41a4f` (5.5:1) | `#e8912d` (6.2:1) | `#a3103f` (7.8:1) / `#ffb366` (10.5:1) | inline code |
+| `--nowo-chat-code-font-size` / `--nowo-chat-code-line-height` | `0.875em` / `1.5` | same | same | code (blocks scroll sideways, never wrap) |
+| `--nowo-chat-mention-text` | `var(--nowo-chat-mention)` = accent (5.2:1) | accent (5.0:1) | accent-strong (7.8:1 / 7.2:1) | mention chip text |
+| `--nowo-chat-mention-bg` | accent 14% on surface | accent 14% on surface | accent 8% on surface | mention chip (also search highlights, mention list hover) |
+| `--nowo-chat-mention-mine-text` / `-mine-bg` | the two above | same | same | the chip in your own messages (override only to differ there) |
+| `--nowo-chat-mention-me-text` | `var(--nowo-chat-text)` (11.9:1) | same (6.5:1) | same (12.8:1 / 8.0:1) | chip naming the viewer (`is-me`) |
+| `--nowo-chat-mention-me-bg` | warn 32% on surface | warn 32% on surface | warn 24% on surface | chip naming the viewer |
+| `--nowo-chat-link-text` | accent (5.3:1) | accent (5.1:1) | accent-strong (7.9:1 / 7.2:1) | plain links in other people's messages |
+| `--nowo-chat-link-bg` | accent 6%, translucent | same | `transparent` | their background |
+| `--nowo-chat-link-mine-text` | `var(--nowo-chat-on-accent)` (6.3:1) | same (7.1:1) | same | plain links in your own messages |
+
+The ratios are for the built-in palette (no UiKit tokens); with your own accent / surface, check them again. The
+`--nowo-chat-mention` token (1.7) still sets the chip text: `--nowo-chat-mention-text` defaults to it.
 
 ```css
 /* Square, flat look */

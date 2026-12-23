@@ -427,6 +427,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- **Mentions and code are readable in every theme.** In your own messages the mention chip (on-accent at 22% over the
+  accent bubble) and code (a white 16% overlay) had too little contrast, most of all in dark mode. Code now sits on a
+  neutral panel with a 1px edge in every bubble, inline code has its own text colour, code blocks use `0.875em` with
+  line-height `1.5` and scroll sideways, and mention chips are opaque, so they look the same whoever wrote the
+  message. Plain links in other people's messages get the accent colour. Every default pair is at least 4.5:1 in the
+  light, dark and `prefers-contrast: more` schemes; forced-colors mode uses system colours.
+
+### Changed
+
+- New theme tokens `--nowo-chat-code-bg`, `-code-border`, `-code-text`, `-code-inline-text`, `-code-font-size`,
+  `-code-line-height`, `--nowo-chat-mention-text`, `-mention-mine-bg`, `-mention-mine-text`, `-mention-me-text`,
+  `--nowo-chat-link-text`, `-link-bg`, `-link-mine-text`; `--nowo-chat-mention-bg` and `--nowo-chat-mention-me-bg`
+  mix with the surface instead of `transparent`. See UPGRADING, "To 2.39.1".
+
 ## [2.39.0] - 2026-12-23
 
 ### Added
