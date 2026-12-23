@@ -669,9 +669,12 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
      *
      * 2.36: `client_api.support` opens the own support ticket routes, exposed as `nowo_chat_kit.client_api.support`.
      *
+     * 2.37: `client_api.support_agents` (with `client_api.support`) opens the agents' inbox routes, exposed as
+     * `nowo_chat_kit.client_api.support_agents`.
+     *
      * 2.24: the host's web context resolver (`client_api.web_context_resolver`) and the context policy go on ChatWebContext.
      *
-     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, host_entries: bool, link_previews: bool, support: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
+     * @param array{principal_resolver: string|null, context_policy: string|null, web_context_resolver: string|null, token_revoker: string|null, writes: bool, contacts: bool|null, card_actions: bool, host_entries: bool, link_previews: bool, support: bool, support_agents: bool, prefix: string, context_header: string} $clientApi The processed `client_api` options
      * @param string $realtimeEvents The profile's `realtime_events`
      *
      * @throws InvalidConfigurationException When a context policy is configured with `realtime_events: full`
@@ -704,6 +707,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->setParameter(Configuration::ALIAS . '.client_api.host_entries', $clientApi['principal_resolver'] !== null && $clientApi['host_entries']);
         $container->setParameter(Configuration::ALIAS . '.client_api.link_previews', $clientApi['principal_resolver'] !== null && $clientApi['link_previews']);
         $container->setParameter(Configuration::ALIAS . '.client_api.support', $clientApi['principal_resolver'] !== null && $clientApi['support']);
+        $container->setParameter(Configuration::ALIAS . '.client_api.support_agents', $clientApi['principal_resolver'] !== null && $clientApi['support'] && $clientApi['support_agents']);
     }
 
     /**

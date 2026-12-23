@@ -948,6 +948,10 @@ final class Configuration implements ConfigurationInterface
                     ->info('2.36: the person\'s own support tickets through the client API (GET support/topics, GET support/tickets, POST support, POST support/{uuid}/topic, /resume, /status: open support, choose the draft\'s topic, continue or reopen one\'s own ticket). Off by default: turn it on once the support topic provider (ChatSupportTopicProviderInterface), the directory resolving a topic\'s default assignee and your listeners of the ticket events (SupportTicketCreatedEvent, SupportTicketAssignedEvent, SupportTicketStatusChangedEvent, SupportTicketReopenedEvent, ChatSupportStatusChangedEvent) work without the web session. Off: the routes answer 404 and me.features.support is false. The agents\' inbox is not part of it.')
                     ->defaultFalse()
                 ->end()
+                ->booleanNode('support_agents')
+                    ->info('2.37: the support agents\' inbox through the client API (GET support/inbox, GET support/inbox/{uuid}, GET support/agents, POST support/inbox/{uuid}/status, /assign, /topic: the inbox, an agent\'s status, assignment and topic changes of other people\'s tickets). Needs client_api.support. Off by default: the widest power of the client API. Turn it on once your listeners of the ticket events work without the web session (they get a ChatSupportScope with api: true), and grant the token scope chat:support only to tokens approved for answering support. Off: the routes answer 404 and me.features.supportInbox is false.')
+                    ->defaultFalse()
+                ->end()
                 ->scalarNode('prefix')
                     ->info('Path the API is mounted under (the API answers at <prefix>/chat/v1). Exposed as %nowo_chat_kit.client_api.v1_path_prefix% for security.yaml.')
                     ->defaultValue('/api')
@@ -1012,6 +1016,10 @@ final class Configuration implements ConfigurationInterface
             ->validate()
                 ->ifTrue(static fn (array $config): bool => $config['support'] === true && $config['principal_resolver'] === null)
                 ->thenInvalid('client_api.support needs client_api.principal_resolver (the API is off without it).')
+            ->end()
+            ->validate()
+                ->ifTrue(static fn (array $config): bool => $config['support_agents'] === true && $config['support'] !== true)
+                ->thenInvalid('client_api.support_agents needs client_api.support (the agents\' inbox comes with the requesters\' routes).')
             ->end();
 
         return $node;

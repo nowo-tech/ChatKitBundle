@@ -246,6 +246,7 @@ final readonly class ChatClientApiController
      * @param bool $hostEntries 2.35: `client_api.host_entries` (`me.features.hostEntries` with a card, action or slot provider)
      * @param bool $linkPreviewsEnabled 2.35: `client_api.link_previews` (`me.features.linkPreviews` with a provider)
      * @param bool $support 2.36: `client_api.support` (`me.features.support`)
+     * @param bool $supportAgents 2.37: `client_api.support_agents` (`me.features.supportInbox`)
      */
     public function __construct(
         private ChatClientApiGuard $guard,
@@ -304,6 +305,7 @@ final readonly class ChatClientApiController
         private bool $hostEntries = false,
         private bool $linkPreviewsEnabled = false,
         private bool $support = false,
+        private bool $supportAgents = false,
     ) {
     }
 
@@ -433,6 +435,11 @@ final readonly class ChatClientApiController
                 // the person's support writes (open, topic, resume, reopen: writes on and chat:write).
                 'support'      => $this->support,
                 'supportWrite' => $this->support && $this->offersMessageWrites($call),
+                // 2.37 (the agents' inbox, spec 022): both switches (`client_api.support_agents`, off by default), the
+                // token's `chat:support`, and the person is a support agent now; the agent's changes also need the writes
+                // on and chat:write.
+                'supportInbox'      => $this->offersSupportInbox($call),
+                'supportInboxWrite' => $this->offersSupportInbox($call) && $this->offersMessageWrites($call),
             ],
             'limits' => [
                 'conversationsPageMax' => self::CONVERSATIONS_PAGE_MAX,
@@ -466,6 +473,11 @@ final readonly class ChatClientApiController
                 'supportContextUrlMaxLength'   => ChatClientSupportController::CONTEXT_URL_MAX_LENGTH,
                 'supportContextLabelMaxLength' => ChatClientSupportController::CONTEXT_LABEL_MAX_LENGTH,
                 'supportTopicKeyMaxLength'     => ChatClientSupportController::TOPIC_KEY_MAX_LENGTH,
+                // 2.37 (the agents' inbox): the web's inbox page and search, the agent list, the assignee's public id.
+                'supportInboxPageMax'         => ChatClientSupportAgentController::PAGE_MAX,
+                'supportInboxSearchMaxLength' => ChatClientSupportAgentController::SEARCH_MAX_LENGTH,
+                'supportAgentsMax'            => ChatClientSupportAgentController::AGENTS_MAX,
+                'supportAssigneeMaxLength'    => ChatClientSupportAgentController::ASSIGNEE_MAX_LENGTH,
             ] + ($this->links instanceof ChatLinks && $this->links->isEnabled() ? [
                 // 2.35: the most pinned links of one conversation (`links.max_pinned`, runtime settings).
                 'pinnedLinksMax' => $this->links->maxPinned(),
@@ -1523,6 +1535,51 @@ final readonly class ChatClientApiController
     public function offersMessageWrites(ChatClientCall $call): bool
     {
         return $this->writable() && $call->principal->hasScope(ChatClientPrincipal::SCOPE_WRITE);
+    }
+
+    /**
+     * 2.37 (spec 022): whether the caller may use the agents' inbox now: `client_api.support` and
+     * `client_api.support_agents` on, the token holds `chat:support`, and the person is a support agent (the web's check).
+     *
+     * @param ChatClientCall $call The call
+     *
+     * @return bool True when offered
+     *
+     * @internal
+     */
+    public function offersSupportInbox(ChatClientCall $call): bool
+    {
+        return $this->support && $this->supportAgents && $call->principal->hasScope(ChatClientPrincipal::SCOPE_SUPPORT) && $this->access->isSupportAgent($call->principal->user);
+    }
+
+    /**
+     * 2.37 (spec 022): the `conversation` objects of `GET conversations` for conversations the caller may see in the
+     * request's context, in the given order (unread counts, mute and closed states, the last message).
+     *
+     * @param ChatClientCall $call The call
+     * @param list<ChatConversation> $conversations Conversations the caller may see in the request's context
+     *
+     * @return list<array<string, mixed>> The rows, in the given order
+     *
+     * @internal
+     */
+    public function presentConversationsFor(ChatClientCall $call, array $conversations): array
+    {
+        if ($conversations === []) {
+            return [];
+        }
+        $user             = $call->principal->user;
+        $ids              = array_map(static fn (ChatConversation $conversation): int => (int) $conversation->getId(), $conversations);
+        [$closed, $muted] = $this->participantStates($user, $ids);
+        $unread           = $this->messages->countUnreadByConversation((string) ChatUserReferences::key($user), $ids);
+        // One presentation of the whole list (one query for the last messages, one avatar and presence batch); `archived`
+        // is the caller's own state of each row.
+        $rows = $this->presentList($call, array_values($conversations), $unread, $muted, false);
+        foreach ($rows as $index => $row) {
+            $rows[$index]['archived'] = isset($closed[$ids[$index]]);
+        }
+
+        return $rows;
     }
 
     /**

@@ -86,6 +86,14 @@ final class ChatClientApiWriteEvent extends Event
     public const string SUPPORT_STATUS = 'support_status';
 
     /**
+     * 2.37 (the agents' inbox): an agent's status change, assignment and topic change of a ticket (`messageUuid` is null;
+     * never the assignee or the topic).
+     */
+    public const string SUPPORT_AGENT_STATUS = 'support_agent_status';
+    public const string SUPPORT_AGENT_ASSIGN = 'support_agent_assign';
+    public const string SUPPORT_AGENT_TOPIC  = 'support_agent_topic';
+
+    /**
      * @param string $action One of the constants of this class
      * @param string $tokenId The token's id from the principal (never the token)
      * @param string $userPublicId The public id of the token's person

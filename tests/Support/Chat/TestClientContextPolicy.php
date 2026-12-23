@@ -24,6 +24,9 @@ final class TestClientContextPolicy implements ChatClientContextPolicyInterface
     /** @var list<string> conversation uuids no context includes */
     public array $hidden = [];
 
+    /** @var array<string, string> 2.37: conversation uuid => the only context that includes it (a support desk per context) */
+    public array $onlyIn = [];
+
     /** @var list<ChatClientConversationRef> */
     public array $asked = [];
 
@@ -51,6 +54,9 @@ final class TestClientContextPolicy implements ChatClientContextPolicyInterface
         $this->principals[] = $principal;
         if (in_array($conversation->uuid, $this->hidden, true)) {
             return false;
+        }
+        if (isset($this->onlyIn[$conversation->uuid])) {
+            return $this->onlyIn[$conversation->uuid] === $contextKey;
         }
 
         return $conversation->kind !== 'channel' || ($contextKey === 'org:acme' && $conversation->channelKey === TestChannelProvider::KEY);

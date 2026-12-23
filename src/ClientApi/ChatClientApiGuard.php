@@ -266,12 +266,14 @@ final readonly class ChatClientApiGuard
      * @param Request $request The request
      * @param string $scope The scope the route needs ({@see ChatClientPrincipal::SCOPE_WRITE}: `chat:read` too)
      * @param string $budget {@see self::BUDGET_READ}, {@see self::BUDGET_ACTION}, {@see self::BUDGET_SEND} or another budget constant
+     * @param list<string> $alsoScopes 2.37: scopes the route needs on top (`chat:support`), checked with the route's own
+     *                                 (for a write: before any write, action or send budget)
      *
      * @throws ChatApiException The refusal (status, code and headers)
      *
      * @return ChatClientCall The call
      */
-    public function authenticate(Request $request, string $scope = ChatClientPrincipal::SCOPE_READ, string $budget = self::BUDGET_READ): ChatClientCall
+    public function authenticate(Request $request, string $scope = ChatClientPrincipal::SCOPE_READ, string $budget = self::BUDGET_READ, array $alsoScopes = []): ChatClientCall
     {
         $resolver = $this->resolver;
         $write    = $scope === ChatClientPrincipal::SCOPE_WRITE;
@@ -309,7 +311,7 @@ final readonly class ChatClientApiGuard
         if ($write) {
             // Audit ZCG-L2: a token without the write scopes is refused before it spends any write, action or send
             // budget (the send budget is the person's dock budget). The IP and token budgets above still throttle probing.
-            $this->requireScopes($principal, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE], $ipPrefix);
+            $this->requireScopes($principal, [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE, ...$alsoScopes], $ipPrefix);
         }
         if ($write && $budget !== self::BUDGET_TYPING && $this->writeLimiter instanceof RateLimiterFactoryInterface) {
             // 2.5: writes have a per-token budget of their own on top of the token's request budget.
@@ -321,7 +323,7 @@ final readonly class ChatClientApiGuard
         if ($search) {
             // 2.31 (audit ZOS-I1): the scope and the context first, as ZCG-L2 for writes: a token that may not search here
             // never spends the person's web search budget.
-            $this->requireScopes($principal, [$scope], $ipPrefix);
+            $this->requireScopes($principal, [$scope, ...$alsoScopes], $ipPrefix);
             $context = $this->context($principal, $header, $ipPrefix);
         }
         if (in_array($budget, [self::BUDGET_PREVIEW, self::BUDGET_PRESENCE, self::BUDGET_PRESENCE_OFF, self::BUDGET_CONTACTS, self::BUDGET_SEARCH], true)) {
@@ -337,7 +339,7 @@ final readonly class ChatClientApiGuard
             $this->consume($this->sendLimiter, 'nowo_chat_send_' . $person, $principal, $ipPrefix);
         }
         if (!$write && !$search) {
-            $this->requireScopes($principal, [$scope], $ipPrefix);
+            $this->requireScopes($principal, [$scope, ...$alsoScopes], $ipPrefix);
         }
 
         $call = new ChatClientCall($principal, $search ? $context : $this->context($principal, $header, $ipPrefix));

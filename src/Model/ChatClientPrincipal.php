@@ -28,6 +28,14 @@ final readonly class ChatClientPrincipal
      */
     public const string SCOPE_WRITE = 'chat:write';
 
+    /**
+     * 2.37 (spec 022): the support agents' inbox (`support/inbox`, `support/agents`, an agent's status, assignment and
+     * topic changes), together with {@see self::SCOPE_READ} (and {@see self::SCOPE_WRITE} for the changes), while the host
+     * turned it on (`client_api.support_agents`). Grant it only to a token approved for answering support: a token for
+     * chatting gets no inbox power, even when its person is a support agent.
+     */
+    public const string SCOPE_SUPPORT = 'chat:support';
+
     /** A token id or a context key: 1–128 visible ASCII characters (letters, digits, `.`, `_`, `:`, `-`), starting with a letter or digit. */
     public const string KEY_PATTERN = '/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/D';
 
