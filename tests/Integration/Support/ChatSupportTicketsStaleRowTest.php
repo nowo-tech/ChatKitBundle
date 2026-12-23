@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Integration\Support;
 
 use InvalidArgumentException;
+use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
@@ -93,6 +94,39 @@ final class ChatSupportTicketsStaleRowTest extends DatabaseTestCase
 
         self::assertFalse($tickets->changeStatus($ana, $ticket, SupportStatus::Open, false));
         self::assertSame($lines, $this->lines($ticket));
+    }
+
+    /**
+     * Audit ZOY-L1: "continue" with a draft another device opened as a ticket meanwhile moves none of that ticket's
+     * messages; the ticket asked for is continued as with no draft.
+     */
+    public function testADraftOpenedMeanwhileKeepsItsMessagesOnResume(): void
+    {
+        $tickets = $this->get(ChatSupportTickets::class);
+        $chat    = $this->get(ChatServiceInterface::class);
+        $ana     = $this->user('Ana');
+        $agent   = $this->user('Agent Bea');
+        $ticket  = $tickets->open($ana);
+        $tickets->chooseTopic($ana, $ticket, 'billing');
+        $tickets->changeStatus($agent, $ticket, SupportStatus::Resolved, true);
+        $draft = $tickets->open($ana);
+        self::assertTrue($draft->isSupportDraft());
+        self::assertNotSame($ticket->getId(), $draft->getId());
+        $chat->send($ana, $draft, 'typed before answering');
+        self::assertSame(1, $this->lines($draft));
+        // The other device chose a topic of the draft (number 9) while this request held it as a draft.
+        $this->em->getConnection()->executeStatement("UPDATE nowo_chat_conversation SET ticket_number = 9, ticket_topic = 'incident', support_status = 'open' WHERE id = ?", [$draft->getId()]);
+        self::assertTrue($draft->isSupportDraft(), 'the request\'s copy is stale');
+        $before = $this->lines($ticket);
+
+        $tickets->resume($ana, $ticket, $draft);
+
+        $this->em->clear();
+        $opened    = $this->em->find(ChatConversation::class, $draft->getId()) ?? self::fail('draft');
+        $continued = $this->em->find(ChatConversation::class, $ticket->getId()) ?? self::fail('ticket');
+        self::assertSame(1, $this->lines($opened), 'the other ticket keeps its messages');
+        self::assertSame($before + 1, $this->lines($continued), 'only the "continued" line');
+        self::assertSame(SupportStatus::Open, $continued->getSupportStatus());
     }
 
     private function lines(ChatConversation $conversation): int

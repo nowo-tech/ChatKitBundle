@@ -8,6 +8,7 @@ use Closure;
 use DateTimeImmutable;
 use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
+use Doctrine\ORM\EntityNotFoundException;
 use InvalidArgumentException;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
@@ -29,6 +30,7 @@ use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatIdempotencyConflict;
+use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
@@ -127,19 +129,26 @@ final readonly class ChatSupportTickets
      * @param array{url?: mixed, label?: mixed}|null $context Page the request comes from; null keeps the stored one
      * @param (Closure(): bool)|null $before The key's claim; false refuses the unit (ChatIdempotencyConflict)
      * @param (Closure(list<string>): void)|null $after The key's completion
+     * @param (Closure(ChatConversation): void)|null $shown 2.36: checks the conversation this call will write on (the
+     *                                                      unsaved draft when it creates one) before anything is
+     *                                                      written; it throws to refuse
      *
      * @throws ChatUserLookAlikeException As open()
      * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @return array{0: ChatConversation, 1: bool} The active ticket or the draft, and whether this call created the draft
      */
-    public function openKeyed(ChatUserInterface $owner, ?array $context = null, ?Closure $before = null, ?Closure $after = null): array
+    public function openKeyed(ChatUserInterface $owner, ?array $context = null, ?Closure $before = null, ?Closure $after = null, ?Closure $shown = null): array
     {
         $conversation = $this->peek($owner);
         $created      = !$conversation instanceof ChatConversation;
         // 2.36: a new draft is persisted inside the unit, after the key's claim: the runner flushes pending work on its
         // own before a unit, so a draft persisted earlier was written even when the claim then refused the unit.
         $conversation ??= ChatConversation::support($owner, $this->clock->now());
+        // 2.36 (audit ZOY-I2): the caller's check runs on the very conversation this call writes on, before the unit.
+        if ($shown instanceof Closure) {
+            $shown($conversation);
+        }
         $entityManager = $this->entityManager;
         $chat          = $this->chat;
         $participant   = null;
@@ -329,8 +338,11 @@ final readonly class ChatSupportTickets
                 throw new InvalidArgumentException('read_only');
             }
             $previous = $ticket->getSupportStatus() ?? SupportStatus::Open;
-            $draft    = $draft instanceof ChatConversation ? ChatKitWrites::attach($this->entityManager, $draft) : $draft;
-            if ($draft instanceof ChatConversation && $draft->isSupportDraft()) {
+            // 2.36 (audit ZOY-L1): the draft as committed now, under a shared lock taken after the ticket's (ticket
+            // first, then draft; a topic choice locks the draft and then the counter, never a ticket). A draft another
+            // request opened as a ticket meanwhile keeps its messages; the ticket is continued as with no draft.
+            $draft = $draft instanceof ChatConversation ? $this->lockedDraft($draft, $owner) : null;
+            if ($draft instanceof ChatConversation) {
                 $this->messages->moveAll($draft, $ticket);
             }
             $ticket->changeSupportStatus(SupportStatus::Open, $owner, $this->clock->now());
@@ -505,6 +517,26 @@ final readonly class ChatSupportTickets
         $this->notifier->supportStatusChanged($ticket);
 
         return $posted;
+    }
+
+    /**
+     * 2.36 (audit ZOY-L1): the draft read again with a locking read (shared), when it is still a draft of the owner;
+     * null when it was opened as a ticket, removed or is not the owner's.
+     */
+    private function lockedDraft(ChatConversation $draft, ChatUserInterface $owner): ?ChatConversation
+    {
+        try {
+            $draft = ChatKitWrites::attach($this->entityManager, $draft);
+            if ($draft->getId() === null) {
+                return null;
+            }
+            $this->entityManager->refresh($draft, LockMode::PESSIMISTIC_READ);
+        } catch (ChatNotFoundException|EntityNotFoundException) {
+            return null;
+        }
+        $draftOwner = $draft->getSupportOwner();
+
+        return $draft->isSupportDraft() && $draftOwner instanceof ChatUserInterface && ChatUserReferences::same($draftOwner, $owner) ? $draft : null;
     }
 
     /** 2.36: takes a new draft and its participant row out of the manager when they were not written. */
