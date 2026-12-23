@@ -152,6 +152,7 @@ default `X-Chat-Context`; Beacon uses `X-Beacon-Context`). A key is 1–128 char
   Nothing could check it. Without a policy, unbound tokens and no header, the API serves the person's whole chat:
   this is the host-without-tenants case.
 - A `context_policy` requires `realtime_events: ids`, otherwise the container build fails (see [Realtime](#realtime)).
+  So does 2.37's `client_api.agent_tickets_need_support`.
 - The API never writes the person's web context (a "current organization" stored on the server).
 - 2.24: the same policy can narrow the **web** chat lists (session API, dock and page) to the context the person chose
   in the host's header, through the optional `client_api.web_context_resolver`
@@ -443,8 +444,12 @@ Since 2.4.1, `POST <prefix>/chat/v1/logout` signs the client out. Only `POST` is
   whatever context the client shows. Clients ignore events of conversations they did not get from the API in the
   current context, and re-fetch through the API, which applies the context.
 - The profile option `realtime_events: ids` (Q-BD-13) keeps message content off the hub. **Hosts that use contexts must
-  set it**: a `context_policy` with `full` fails the container build (audit ZBW-L2). The web dock works with both
-  settings. In `ids` mode the hub carries:
+  set it**: a `context_policy` with `full` fails the container build (audit ZBW-L2). **The stream is not narrowed by
+  the token's scopes either**: `GET realtime` gives any `chat:read` token the person's topic, so a support agent's
+  chatting token receives the events of every ticket the agent is a recipient of. With `full` those events carry the
+  bodies of new ticket messages. 2.37: `client_api.agent_tickets_need_support` with `full` fails the container build
+  too (audit ZOZ-v-L1); without that switch, `ids` is recommended for every host that has support agents using the
+  client API. The web dock works with both settings. In `ids` mode the hub carries:
   - `message` / `message_updated`: `{conversationUuid, messageUuid, messageId, deleted}`, plus `threadRootUuid` for a
     thread reply. A reaction change is a `message_updated` hint, and so (2.8) is a typed card the host changed after it
     was posted (a call that ended): re-read the message and its `card` is rendered for the caller.
@@ -1734,7 +1739,8 @@ in 3.0). Turn it on and other people's support conversations (tickets and intake
 client API route: a support agent's token without it is a requester like any other there (those conversations are left
 out of its lists, counts, search, mentions and forwards, and their uuids answer the audited `404` on the conversation,
 messages, threads, files, reactions, send and edit routes); the person's own tickets and every other conversation are
-unchanged. With it off, treat every token of a support agent as a support credential. Grant `chat:support` only to
+unchanged. The switch needs `realtime_events: ids` (the build fails with `full`): the realtime topic is the person's,
+whatever the token's scopes, and only `ids` keeps the ticket bodies off it ([Realtime](#realtime)). With it off, treat every token of a support agent as a support credential. Grant `chat:support` only to
 tokens approved for answering support.
 
 **Who is an agent.** The web's check, `ChatAccessPolicyInterface::isSupportAgent()`, for the token's person on every
@@ -1742,6 +1748,12 @@ request. Not an agent: the audited `404 not_found` on every route (after the swi
 answers: `401` (token), `403 insufficient_scope` (no `chat:support`, or no `chat:write` for a change; before any budget
 of a change is spent), the context header checks, then `404` (a switch off, `client_api.writes` off for a change, not an
 agent), then the ticket.
+
+**Host cost of the context policy.** In a context, one `GET support/inbox` may ask `includes()` (with `VIEW` first) for
+up to about 3,000 threads: up to 1,000 for the list and up to 1,000 for each of the two counters (open, waiting), plus
+the requester's other tickets of `GET support/inbox/{uuid}`. Make `includes()` for `kind: support` answer from data
+already loaded or cached for the request (one lookup per ticket uuid, no remote call per ticket); the read budget
+bounds how often an agent can ask.
 
 **Only tickets the context shows.** Every ticket goes through `ChatVoter::VIEW` (agents view every support conversation,
 as on the web) and then the host's context policy (`includes()` with `kind: support` and the ticket's uuid): the inbox

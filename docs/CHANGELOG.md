@@ -431,7 +431,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **`client_api.agent_tickets_need_support`** (off by default in 2.x; the default becomes `true` in 3.0): other people's
   support conversations (tickets and intake drafts) need `chat:support` on every client API route; without it a support
   agent's token lists, opens and writes only the person's own tickets. One rule in `ChatClientVisibility`
-  (`ChatClientApiGuard::reachesOthersTickets()`).
+  (`ChatClientApiGuard::reachesOthersTickets()`). It needs `realtime_events: ids` (the container build fails with
+  `full`).
 - `ChatSupportScope` and an optional `scope` on `SupportTicketCreatedEvent`, `SupportTicketAssignedEvent`,
   `SupportTicketStatusChangedEvent`, `SupportTicketReopenedEvent` and `ChatSupportStatusChangedEvent`: `api: true` and the
   request's context for a change made through the client API (2.36's own-ticket routes too); null for any other change

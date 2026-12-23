@@ -176,7 +176,13 @@ option and one new token scope, both unused until you turn them on. Clear the ca
   agent's token without it lists, opens and writes only the person's own tickets, as a requester's token (other
   people's are left out of lists and counts, their uuids answer the audited `404`). Turn it on once every client that
   answers support holds a `chat:support` token (Beacon Desktop's tickets list included); until then treat every token
-  of a support agent as a support credential.
+  of a support agent as a support credential. **It needs `realtime_events: ids`**: with `full` the container build
+  fails, because `GET realtime` hands any `chat:read` token the person's topic, and with `full` an agent's chat token
+  would receive the bodies of new ticket messages there. Set `realtime_events: ids` whenever support agents use the
+  client API, with or without the switch (the web dock works with both).
+- **Context policies and the inbox.** In a context, one `GET support/inbox` may call `includes()` up to about 3,000
+  times (list and two counters, up to 1,000 threads each). Answer it for `kind: support` from request-local or cached
+  data.
 - **Your context policy** decides per ticket (`includes()` with `kind: support` and the ticket's uuid). The web's inbox
   shows every ticket to every agent; through the client API a ticket your policy leaves out of a context is neither
   listed nor counted there. If you run one support desk per organisation, answer `includes()` per ticket uuid (the

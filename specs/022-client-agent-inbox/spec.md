@@ -179,3 +179,6 @@ chatting token keeps the web's access to tickets there (since 2.4 / 2.5) unless 
   unaffected. One rule: ChatClientVisibility::isVisible() (every route resolving a conversation asks it) and
   ChatClientVisibility::listsAsAgent() (the agent branch of the lists), from ChatClientApiGuard::reachesOthersTickets();
   no per-request state outside the request memo.
+  Audit ZOZ-v-L1 (built): `GET realtime` hands any `chat:read` token the person's topic, so the switch requires
+  `realtime_events: ids` (the container build fails with `full`, as for a context policy): both options are fixed at
+  build time, so a per-request answer is not needed.
