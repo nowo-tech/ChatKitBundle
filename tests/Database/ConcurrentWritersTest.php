@@ -553,6 +553,35 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.36 (audit ZOY-L1): each person continues their resolved ticket from a client with their draft (which holds a
+     * message) while the dock chooses a topic of that draft: the draft is read again under a shared lock after the
+     * ticket's, so a draft opened meanwhile keeps its lines; every ticket holds exactly one "ticket opened" line.
+     */
+    public function testClientApiResumesAgainstATopicChoiceOfTheDraft(): void
+    {
+        $this->seedSupport(true, true);
+        [$a, $b] = $this->race('capisupresume', 'supdocktopic');
+        $this->assertClean($a, $b);
+        $this->assertTickets(2 * self::CALLS);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message WHERE body LIKE 'typed %'"), 'every typed message is kept');
+    }
+
+    /**
+     * 2.36 (audit ZOY-L1): people continue their tickets at once, each with a draft that holds a message (the move is
+     * an UPDATE of message rows in neighbouring index ranges; worker a even, worker b odd people): no deadlock, every
+     * draft emptied into its own ticket, every ticket open.
+     */
+    public function testClientApiResumesOfDifferentPeople(): void
+    {
+        $this->seedSupport(true, true);
+        [$a, $b] = $this->race('capisupresumeab', 'capisupresumeab');
+        $this->assertClean($a, $b);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_conversation WHERE kind = 'support' AND ticket_number IS NOT NULL AND support_status = 'open'"), 'every ticket continued');
+        self::assertSame(0, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message m JOIN nowo_chat_conversation c ON c.id = m.conversation_id WHERE c.kind = 'support' AND c.ticket_number IS NULL"), 'every draft emptied');
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne("SELECT COUNT(*) FROM nowo_chat_message m JOIN nowo_chat_conversation c ON c.id = m.conversation_id WHERE m.body LIKE 'typed %' AND c.ticket_number IS NOT NULL"), 'each typed message in a ticket');
+    }
+
+    /**
      * 2.33 (client API forward): one worker forwards messages while the other deletes them. Every call answers (a
      * forward after the delete is a 404), no lock cycle forms (the source is locked after the conversation), and every
      * copy is one 201 answer.
@@ -671,19 +700,24 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
-     * 2.36: `person<n>` with a support draft each (`$resolved`: a billing ticket an agent resolved), and the agent.
+     * 2.36: `person<n>` with a support draft each (`$resolved`: a billing ticket an agent resolved; `$draft`: and then
+     * a new draft holding the message `typed <n>`), and the agent.
      */
-    private function seedSupport(bool $resolved): void
+    private function seedSupport(bool $resolved, bool $withDraft = false): void
     {
         $this->seedPeople();
         $agent   = $this->user('Agent Zed');
         $tickets = $this->get(ChatSupportTickets::class);
+        $chat    = $this->get(ChatService::class);
         for ($i = 0; $i < self::CALLS; ++$i) {
             $person = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'person' . $i]) ?? self::fail('person' . $i);
             $draft  = $tickets->open($person);
             if ($resolved) {
                 $tickets->chooseTopic($person, $draft, 'billing');
                 $tickets->changeStatus($agent, $draft, SupportStatus::Resolved, true);
+            }
+            if ($withDraft) {
+                $chat->send($person, $tickets->open($person), 'typed ' . $i);
             }
         }
     }
