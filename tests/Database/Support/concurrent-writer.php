@@ -62,6 +62,12 @@ declare(strict_types=1);
  * `supdocktopic` chooses another topic of the same draft through the dock's path; `capisupreopen` reopens
  * `person<n>`'s resolved ticket through the client API (422 `read_only` accepted) while `supclose` has an agent close it.
  *
+ * 2.37 (the agents' inbox, REQ-RUNTIME-003): the agent tokens are `agent-a` (Agent Zed) for worker a and `agent-b` (Agent
+ * Yan) for worker b. `capiagassign` assigns `person<n>`'s ticket to Agent Zed in both workers with each worker's own keys
+ * (two agents assigning one ticket: one line); `capiagassignab` has worker a assign the even people's tickets to Agent
+ * Zed and worker b the odd ones to Agent Yan (different tickets and agents); `capiagclose` closes the ticket while
+ * `capiagreopen` reopens it; `capiagstatus` sets it waiting while the other worker runs `capiagassign`.
+ *
  * 2.6 (spec 259, REQ-RUNTIME-003): with the test card providers: `cardsend` sends a message with a typed card (canShare
  * asked outside the unit), `carddel` deletes Ana's newest message that still holds a card (card create against delete),
  * `cardread` reads the newest messages as Luis with their cards rendered (a reader against the deletions).
@@ -102,13 +108,13 @@ $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
 $threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
-$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst', 'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab'];
+$clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst', 'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab', 'capiagassign', 'capiagassignab', 'capiagclose', 'capiagreopen', 'capiagstatus'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
     in_array($mode, $menuModes, true)   => ['profiles' => ['default' => ['message_menu' => ['save' => ['enabled' => true, 'max_per_user' => $mode === 'savecap' ? 1 : 500], 'message_info' => ['enabled' => true]]]]],
     in_array($mode, $threadModes, true) => ['profiles' => ['default' => ['message_menu' => ['forward' => ['enabled' => true], 'threads' => ['enabled' => true], 'edit_history' => ['enabled' => true, 'max_revisions' => 200]]]]],
     in_array($mode, $clientModes, true) => ['profiles' => ['default' => [
-        'client_api'   => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'support' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
+        'client_api'   => ['principal_resolver' => TestClientPrincipalResolver::class, 'writes' => true, 'contacts' => true, 'support' => true, 'support_agents' => true, 'limits' => ['per_ip_per_minute' => 100_000, 'per_token_per_minute' => 100_000, 'writes_per_token_per_minute' => 100_000]],
         'limits'       => ['reads_per_minute' => 100_000, 'actions_per_minute' => 100_000, 'send_per_minute' => 100_000],
         'message_menu' => ['threads' => ['enabled' => true], 'save' => ['enabled' => true], 'forward' => ['enabled' => true]],
         // 2.32: every message of the pin race may be pinned.
@@ -235,6 +241,9 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'capilinkfirst', 'capiqrfirst' => $mode,
         // 2.36
         'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab' => $mode,
+        // 2.37
+        'capiagassign', 'capiagclose', 'capiagreopen', 'capiagstatus' => $mode,
+        'capiagassignab'                                              => $i < intdiv((int) $calls, 2) ? $mode : 'idle',
         // 2.6
         'cardsend' => 'cardsend',
         'carddel'  => 'carddel',
@@ -391,6 +400,24 @@ for ($i = 0; $i < (int) $calls; ++$i) {
                 $ticket = $rows[0] ?? throw new RuntimeException('ticket ' . $name);
                 $draft  = $rows[1] ?? throw new RuntimeException('draft ' . $name);
                 $api('POST', '/support/' . $ticket->getUuid() . '/resume', $name, json_encode(['draftUuid' => $draft->getUuid()], \JSON_THROW_ON_ERROR), $tag . '-' . $i);
+            })(),
+            // 2.37: an agent's changes of `person<n>`'s ticket through the client API (worker a: Agent Zed, b: Agent Yan).
+            'capiagassign', 'capiagassignab', 'capiagclose', 'capiagreopen', 'capiagstatus' => (static function () use ($api, $em, $testServices, $mode, $tag, $i): void {
+                $agentName = $tag === 'b' ? 'Agent Yan' : 'Agent Zed';
+                $token     = 'agent-' . $tag;
+                $tokens    = $testServices->get(TestClientPrincipalResolver::class);
+                assert($tokens instanceof TestClientPrincipalResolver);
+                $tokens->grant($token, $em()->getRepository(TestUser::class)->findOneBy(['name' => $agentName]) ?? throw new RuntimeException($agentName), [ChatClientPrincipal::SCOPE_READ, ChatClientPrincipal::SCOPE_WRITE, ChatClientPrincipal::SCOPE_SUPPORT], null, 'tok-' . $token);
+                $person         = $em()->getRepository(TestUser::class)->findOneBy(['name' => 'person' . ($mode === 'capiagassignab' ? 2 * $i + ($tag === 'b' ? 1 : 0) : $i)]) ?? throw new RuntimeException('person ' . $i);
+                $ticket         = $em()->getRepository(ChatConversation::class)->findOneBy(['kind' => 'support', 'supportOwner' => $person], ['id' => 'ASC']) ?? throw new RuntimeException('ticket ' . $i);
+                $assignee       = $em()->getRepository(TestUser::class)->findOneBy(['name' => $mode === 'capiagassignab' ? $agentName : 'Agent Zed']) ?? throw new RuntimeException('assignee');
+                [$route, $body] = match ($mode) {
+                    'capiagassign', 'capiagassignab' => ['assign', ['assignee' => $assignee->getChatPublicId()]],
+                    'capiagclose'                    => ['status', ['status' => 'closed']],
+                    'capiagreopen'                   => ['status', ['status' => 'open']],
+                    default                          => ['status', ['status' => 'waiting']],
+                };
+                $api('POST', '/support/inbox/' . $ticket->getUuid() . '/' . $route, $token, json_encode($body, \JSON_THROW_ON_ERROR), $tag . '-' . $i);
             })(),
             'supdocktopic', 'supclose' => (static function () use ($em, $testServices, $mode, $i): void {
                 $person = $em()->getRepository(TestUser::class)->findOneBy(['name' => 'person' . $i]) ?? throw new RuntimeException('person ' . $i);
