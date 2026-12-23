@@ -158,6 +158,17 @@ by at most the number of concurrent writers. Nothing else is affected; PostgreSQ
 `testClientApiFirstPinnedLinksOfDifferentConversations` and `testClientApiFirstQuickRepliesOfDifferentPeople` race two
 workers on MySQL, MariaDB and PostgreSQL.
 
+2.37 the agents' inbox (`POST support/inbox/{uuid}/status`, `/assign`, `/topic`, and the web's agent routes and
+`ChatSupportInboxInterface`, which share `ChatSupportTickets`): each keyed change claims its key as the unit's first
+statement, then locks the ticket's row exclusively (`lockActivity()`, FOR UPDATE by primary key: a record lock, no gap
+lock), reads it again under that lock and decides on the fresh row; the bot line is an insert after the lock and no
+other locking read runs before it, and no lock is upgraded (the shared re-read follows the exclusive lock of the same
+row). Two agents assigning one ticket assign it once (one line, one event); a close and a reopen queue and both apply
+(the ticket ends in the status of its last line); a status change and an assignment queue and neither is lost.
+Assignment now has the keyed variant too. `ConcurrentWritersTest::testClientApiTwoAgentsAssignOneTicket`,
+`testClientApiAgentsAssignDifferentTickets`, `testClientApiCloseAgainstReopen` and `testClientApiStatusAgainstAssign`
+race two workers on MySQL, MariaDB and PostgreSQL. The inbox reads take no lock.
+
 2.36 own support tickets (`POST support`, `POST support/{uuid}/topic`, `/resume`, `/status`, and the dock's support
 routes, which share `ChatSupportTickets`): each keyed write claims its key as the unit's first statement. Opening support
 then inserts the new draft and its participant row with no shared or locking read before them (two new people never

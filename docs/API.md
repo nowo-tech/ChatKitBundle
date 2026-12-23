@@ -55,6 +55,7 @@ CSRF, it is unversioned, and native clients must not use it.
   - [Link previews while writing](#link-previews-while-writing)
   - [Composer actions and menu entries](#composer-actions-and-menu-entries)
 - [Own tickets (2.36)](#own-tickets-236)
+- [Agents' inbox (2.37)](#agents-inbox-237)
   - [`POST support` `{context?}`](#post-support-context)
   - [`POST support/{uuid}/topic` `{topic}`](#post-supportuuidtopic-topic)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
@@ -113,6 +114,9 @@ Do not enable credentialed CORS on this path. Native clients do not need CORS.
 - Scope `chat:write` (2.5) opens the [write routes](#writes-25), together with `chat:read`, and only while the host turned
   them on (`client_api.writes: true`). ChatKit grants no scope: a token holds `chat:write` only when the host's resolver
   says so, so tokens approved for reading stay read-only.
+- Scope `chat:support` (2.37) opens the [agents' inbox](#agents-inbox-237), together with `chat:read` (and `chat:write`
+  for an agent's changes), only while the host turned on `client_api.support_agents` and only for a support agent.
+  Grant it only to tokens approved for answering support.
 - A disabled or anonymised account (the resolver returns `null`, or `ChatAccessPolicyInterface::isReachable()` is
   false) gets `401 invalid_token`: the client signs out (audit reason `account_inactive`).
 - 2.9: a **permission lost after pairing** (valid token, active account, but the person may not use the chat now: a plan
@@ -227,6 +231,12 @@ All paths are under `<prefix>/chat/v1`. All responses are sent with `Cache-Contr
 | `POST support/{uuid}/topic` `{topic}` (2.36, `chat:write`) | `{conversation, messages, replayed}` |
 | `POST support/{uuid}/resume` `{draftUuid?}` (2.36, `chat:write`) | `{conversation, replayed}` |
 | `POST support/{uuid}/status` `{status: "open"}` (2.36, `chat:write`) | `{conversation, changed, replayed}` |
+| `GET support/inbox?status=&topic=&q=&limit=` (2.37, `client_api.support_agents`, `chat:support`) | `{tickets, counts}`. See [Agents' inbox](#agents-inbox-237) |
+| `GET support/inbox/{uuid}` (2.37, `chat:support`) | `{conversation, ticket, requester, requesterTickets, supportContext, otherTickets}` |
+| `GET support/agents` (2.37, `chat:support`) | `{agents, truncated}` |
+| `POST support/inbox/{uuid}/status` `{status}` (2.37, `chat:write` + `chat:support`) | `{conversation, ticket, changed, replayed}` |
+| `POST support/inbox/{uuid}/assign` `{assignee}` (2.37, `chat:write` + `chat:support`) | `{conversation, ticket, changed, replayed}` |
+| `POST support/inbox/{uuid}/topic` `{topic}` (2.37, `chat:write` + `chat:support`) | `{conversation, ticket, changed, messages, replayed}` |
 
 How the routes behave:
 
@@ -1586,7 +1596,7 @@ person's ticket, an unknown or an out-of-context uuid is one audited `404 not_fo
 nothing more than any requester: through them an agent's token acts on the agent's own tickets only. The general
 conversation routes keep the access agents have on the web: an agent's token lists and reads every ticket, and every
 intake draft that holds a message (since 2.4), and writes in them (since 2.5). The agents' inbox, assignment and the
-other statuses come in 2.37. Reads need `chat:read` and spend the read budget; writes need `chat:write` (`403 insufficient_scope`),
+other statuses are 2.37 ([Agents' inbox](#agents-inbox-237)). Reads need `chat:read` and spend the read budget; writes need `chat:write` (`403 insufficient_scope`),
 `client_api.writes` on (`404` otherwise), an `Idempotency-Key` (scoped to the token, the request's context, the route and
 the conversation; the request hash covers the body), and spend the person's action budget (shared with the dock) and the
 token's write budget. Bodies are a JSON object of at most 4 KB (`400 invalid_json`), unknown fields `422
@@ -1706,6 +1716,129 @@ draft): a draft another request opened as a ticket meanwhile keeps its messages,
 draft. A new draft and its participant row are plain inserts with no locking read before
 them. Two opens racing with different keys may each create a draft (the dock has no unique draft per person; the newest
 one is used).
+
+## Agents' inbox (2.37)
+
+The support agents' side, as the web offers it: the inbox (`GET support/inbox` of the web, `ChatSupportInbox`), one
+ticket with the requester's other tickets, the agents a ticket may be assigned to, and an agent's status, assignment and
+topic changes (`ChatSupportTickets`, the web's lines, events and realtime updates). This is the widest power of the
+client API: an agent reads and changes other people's conversations. So every route needs **both switches**,
+`client_api.support` and **`client_api.support_agents`** (off by default; the build fails when it is on without
+`client_api.support`), and **the token scope `chat:support`** on top of `chat:read` (reads) or `chat:read` + `chat:write`
+(changes): a token approved for chatting has no inbox power, even when its person is an agent. Grant `chat:support` only
+to tokens approved for answering support.
+
+**Who is an agent.** The web's check, `ChatAccessPolicyInterface::isSupportAgent()`, for the token's person on every
+request. Not an agent: the audited `404 not_found` on every route (after the switches and the scopes). Order of the
+answers: `401` (token), `403 insufficient_scope` (no `chat:support`, or no `chat:write` for a change; before any budget
+of a change is spent), the context header checks, then `404` (a switch off, `client_api.writes` off for a change, not an
+agent), then the ticket.
+
+**Only tickets the context shows.** Every ticket goes through `ChatVoter::VIEW` (agents view every support conversation,
+as on the web) and then the host's context policy (`includes()` with `kind: support` and the ticket's uuid): the inbox
+leaves the others out, the counters do not count them, the requester's other tickets do not list them, and a route by
+their uuid is the audited `404`. The web's inbox has no context: the client is stricter wherever the host's policy splits
+support by context. A host with one support desk per organisation answers `includes()` per ticket uuid (the reference
+carries no requester); the agent check itself has no context (an agent is an agent in every context, as on the web).
+
+| `me.features` | `true` when |
+|---|---|
+| `supportInbox` | both switches on, the token holds `chat:support`, the person is a support agent now |
+| `supportInboxWrite` | `supportInbox`, `client_api.writes` on and the token holds `chat:write` |
+
+`me.limits` (always): `supportInboxPageMax` (50, the web's page), `supportInboxSearchMaxLength` (80),
+`supportAgentsMax` (200), `supportAssigneeMaxLength` (190).
+
+Changes need an `Idempotency-Key` (scoped to the token, the request's context, the route and the ticket; the request
+hash covers the body) and spend the person's action budget (shared with the dock) and the token's write budget. Bodies
+are a JSON object of at most 2 KB (`400 invalid_json`), unknown fields `422 unsupported_field`. A replay writes nothing
+and answers the ticket now with `replayed: true`; the same key with another body is `422 idempotency_mismatch`. One
+`ChatClientApiWriteEvent` per change request (also a replay): `support_agent_status`, `support_agent_assign`,
+`support_agent_topic`.
+
+**An inbox row**:
+
+```json
+{
+  "conversation": { "uuid": "…", "kind": "support", "title": "Ana", "unread": 2, "lastMessage": { … }, … },
+  "ticket": {
+    "uuid": "…", "number": "SUP-000042", "topic": "billing", "topicLabel": "Billing", "status": "open",
+    "requester": {"uuid": "…", "name": "Ana"}, "assignee": {"uuid": "…", "name": "Agent Bea"},
+    "createdAt": "…", "lastMessageAt": "…", "resolvedAt": null, "readOnly": false, …
+  },
+  "requester": {"uuid": "…", "name": "Ana", "email": "ana@example.com"},
+  "requesterTickets": 3,
+  "supportContext": {"url": "/billing/invoices", "label": "Invoices"}
+}
+```
+
+`conversation` is the object of `GET conversations` (an agent's title of a ticket is the requester's name). `ticket` is
+the web's full ticket block. `requester` carries the e-mail, as the web's inbox row (and its search). `requesterTickets`
+is the requester's ticket count, as on the web, without a context; **null in a request with a context** (it would count
+tickets of other contexts). `supportContext` is the page the request came from (a root-relative path and a label), as
+the web shows it to agents. Nothing else of the requester is exposed.
+
+### `GET support/inbox?status=&topic=&q=&limit=`
+
+`{tickets, counts: {open, topics, capped}}`. `status`: `open` (default), `waiting`, `resolved`, `closed` (closed, or
+resolved longer ago than `support.close_after_days`), `mine` (assigned to the caller), `unassigned` (open or waiting
+without an assignee), `all`; anything else is `open`, as the web. `topic`: a topic key, or `none` for tickets without
+one. `q`: matches the requester's name or e-mail (case-insensitive, cut to 80 characters). `limit` 1–50 (default 50;
+`400 invalid_limit` otherwise). Newest activity first; the 200 newest threads of the filter are read, then the search
+and the context filter them, then the page is cut (no cursor, as the web). Intake drafts that hold a message are listed
+as on the web (`ticket.number` null). `counts`: without a context the web's numbers (open tickets holding a message;
+open + waiting per topic, every configured topic listed); in a context counted over the 200 newest open and the 200
+newest waiting tickets it shows, `capped: true` when one of those scans was full.
+
+### `GET support/inbox/{uuid}`
+
+An inbox row plus `otherTickets`: the requester's other tickets shown in the context (ticket blocks, at most 10, newest
+activity first). A support conversation that is not shown, an empty intake draft, another kind or an unknown uuid is
+the audited `404`. There is no route by a requester's public id (the web's `?owner=`): an agent reaches a person's
+tickets only through a ticket the context shows.
+
+### `GET support/agents`
+
+`{agents: [{uuid, name}], truncated}`: the people a ticket may be assigned to: `ChatDirectoryInterface::supportAgents()`,
+each kept when it has a public id, is reachable and `isSupportAgent()` accepts it, at most 200 (`truncated` when the
+directory had more). The list has no context (as the web's agent check).
+
+### `POST support/inbox/{uuid}/status` `{status}`
+
+`open`, `waiting`, `resolved` or `closed` (anything else, or none: `422 status`), as an agent: an agent may reopen a
+closed or read-only ticket, as on the web. The web's line ("… set the ticket to …") and events
+(`SupportTicketStatusChangedEvent`; `SupportTicketReopenedEvent` back to open; `ChatSupportStatusChangedEvent` to or
+from resolved). The status already set: nothing written, `changed: false`. An intake draft is the audited `404` (its
+status is the requester's). Answers `{conversation, ticket, changed, replayed}`. Clients resolve and reopen through this
+route (the dock's older `conversations/{uuid}/resolve` button is not offered).
+
+### `POST support/inbox/{uuid}/assign` `{assignee}`
+
+`assignee`: the public id of a support agent (1–190 visible characters), or `null` to unassign; the field is required.
+The person must be the directory's exact match (no look-alike), reachable and a support agent: anything else is `422
+assignee`, one answer for unknown, look-alike, inactive and "not an agent". The web's line and
+`SupportTicketAssignedEvent`. The assignee already set: nothing written, `changed: false`. Answers `{conversation,
+ticket, changed, replayed}`.
+
+### `POST support/inbox/{uuid}/topic` `{topic}`
+
+Changes a ticket's topic (`422 topic` for a missing or unknown key) and posts the web's "topic changed" line; no event,
+as on the web. The topic already set: nothing written, `changed: false`. An intake draft is the audited `404` (its topic
+is the requester's choice, 2.36). Answers `{conversation, ticket, changed, messages, replayed}`: `messages` the line
+this request posted (a replay: the first request's line, while it exists).
+
+**Host ports.** The five ticket events carry a new optional `scope` (`ChatSupportScope`): `api: true` and the request's
+`contextKey` for a change made through the client API (2.36's routes included), null from the web. A listener that reads
+"the current organisation" from the web session must use it, or do nothing, for `api: true`. The topic provider and the
+directory keep their interfaces (no argument) and run without a web session here too.
+
+### Concurrency
+
+Every change claims its key as the first statement of its unit of work; `ChatSupportTickets` then locks the ticket's row
+exclusively (`lockActivity()`), reads it again under that lock and decides on the fresh row, for the web's routes too: two
+agents assigning one ticket assign it once, a close and a reopen at the same moment both apply in turn (the ticket ends
+in the status of its last line), a status change never loses an assignment made a moment before, and a status, assignee
+or topic already set writes nothing. The bot line is inserted after the row lock; no other locking read runs before it.
 
 ## Implementing the ports (Beacon)
 
