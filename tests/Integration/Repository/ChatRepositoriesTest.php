@@ -31,8 +31,10 @@ use Symfony\Component\DependencyInjection\ContainerInterface;
 use Symfony\Contracts\Service\ResetInterface;
 use Throwable;
 
+use function array_slice;
 use function assert;
 use function json_encode;
+use function range;
 
 /**
  * Repositories on SQLite: unique cardinalities, list scope, cursor pages, unread counts in one query, open
@@ -311,10 +313,22 @@ final class ChatRepositoriesTest extends DatabaseTestCase
         self::assertSame('unread', $repository->forUser($ana)->getSidebarState()['mode']);
         $this->em->getConnection()->executeStatement('UPDATE nowo_chat_user_settings SET sidebar_state = ? WHERE id = ?', [json_encode(['collapsed' => ['channels' => false, 'gone' => true], 'mode' => 'recent']), $row->getId()]);
         $again = $repository->mergeSidebarState($ana, ['dm' => true], null, ['channels', 'conversations', 'dm']);
-        self::assertSame(['collapsed' => ['dm' => true, 'channels' => false], 'mode' => 'recent'], $again->getSidebarState(), 'a section the viewer no longer has is dropped');
+        // 2.38 (spec 023): a section the viewer does not see now keeps its fold, after the visible ones.
+        self::assertSame(['collapsed' => ['dm' => true, 'channels' => false, 'gone' => true], 'mode' => 'recent'], $again->getSidebarState(), 'a section not visible now keeps its fold');
         self::assertSame($again, $repository->forUser($ana), 'the memo holds the stored row');
         // Only the mode: every stored fold is kept.
-        self::assertSame(['dm' => true, 'channels' => false], $repository->mergeSidebarState($ana, [], 'unread', [])->getSidebarState()['collapsed']);
+        self::assertSame(['dm' => true, 'channels' => false, 'gone' => true], $repository->mergeSidebarState($ana, [], 'unread', [])->getSidebarState()['collapsed']);
+        // At the key limit, the folds of sections not visible now go first; the ones sent and the visible ones stay.
+        $full = [];
+        foreach (range(1, ChatUserSettings::SIDEBAR_STATE_MAX_KEYS) as $i) {
+            $full['hidden' . $i] = true;
+        }
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_user_settings SET sidebar_state = ? WHERE id = ?', [json_encode(['collapsed' => ['channels' => true] + $full, 'mode' => 'recent']), $row->getId()]);
+        $repository->reset();
+        $capped = $repository->mergeSidebarState($ana, ['dm' => false], null, ['channels', 'dm'])->getSidebarState()['collapsed'];
+        self::assertCount(ChatUserSettings::SIDEBAR_STATE_MAX_KEYS, $capped);
+        self::assertSame(['dm' => false, 'channels' => true], array_slice($capped, 0, 2, true), 'sent first, then the visible sections');
+        self::assertArrayNotHasKey('hidden' . ChatUserSettings::SIDEBAR_STATE_MAX_KEYS, $capped, 'the last hidden fold is dropped');
 
         // A new person: the plain first write.
         $luis = $this->user('Luis');

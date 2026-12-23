@@ -164,7 +164,8 @@ class ChatUserSettingsRepository extends ServiceEntityRepository implements Rese
      * @param ChatUserInterface $user The person
      * @param array<string, bool> $sent The folds sent (keys already checked against the person's sections)
      * @param string|null $mode The Recent / Unread choice sent, or null to keep the stored one
-     * @param list<string> $known The person's foldable section keys: a stored key outside them is dropped once a fold is sent
+     * @param list<string> $known The person's foldable section keys now: 2.38 keeps a stored key outside them too (a
+     *                            section not visible now), after them, so only such keys are dropped at the key limit
      * @param (Closure(): bool)|null $before 2.34: first statement of the unit (an `Idempotency-Key`'s claim); false aborts it
      *                                       (ChatIdempotencyConflict)
      * @param (Closure(): void)|null $after 2.34: last statement of the unit (the key's completion)
@@ -181,11 +182,21 @@ class ChatUserSettingsRepository extends ServiceEntityRepository implements Rese
         $apply   = static function (ChatUserSettings $settings) use ($sent, $mode, $known): ChatUserSettings {
             $stored = $settings->getSidebarState();
             $merged = $sent;
+            // 2.38 (spec 023): the stored folds of sections the person does not see now (another context, a section the
+            // host hides for a while) are kept, after the sections they see: only when the stored keys exceed
+            // SIDEBAR_STATE_MAX_KEYS are the ones of hidden sections dropped first.
+            $hidden = [];
             foreach ($stored['collapsed'] as $key => $folded) {
-                if (($sent === [] || isset($known[$key])) && !isset($merged[$key])) {
+                if (isset($merged[$key])) {
+                    continue;
+                }
+                if ($sent === [] || isset($known[$key])) {
                     $merged[$key] = $folded;
+                } else {
+                    $hidden[$key] = $folded;
                 }
             }
+            $merged += $hidden;
             // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
             $settings->setSidebarState(array_slice($merged, 0, ChatUserSettings::SIDEBAR_STATE_MAX_KEYS, true), $mode ?? $stored['mode']);
 

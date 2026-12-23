@@ -252,7 +252,8 @@ final readonly class ChatClientForwardController
     {
         $conversation = $this->conversations->findOneByUuid($uuid);
         if (!$conversation instanceof ChatConversation || $conversation->getUuid() !== $uuid || !$this->visibility->isVisible($call, $conversation)) {
-            $this->guard->notFound($request, $call);
+            // 2.38 (spec 023): 403 feature_unavailable when only the host's client feature policy leaves it out.
+            $this->visibility->refuse($request, $call, $conversation, $uuid);
         }
         $message = $this->messages->findOneInConversation($conversation, $messageUuid);
         if (!$message instanceof ChatMessage || $message->getUuid() !== $messageUuid || !$this->voter->decide(ChatVoter::FORWARD, $message, $call->principal->user)) {

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\ClientApi;
 
+use Nowo\ChatKitBundle\Model\ChatClientFeatures;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 
 /**
@@ -20,10 +21,12 @@ final readonly class ChatClientCall
     /**
      * @param ChatClientPrincipal $principal The caller
      * @param string|null $contextKey The context of the request; null when the host has no tenants
+     * @param ChatClientFeatures $features 2.38 (spec 023): what the host's client feature policy allows this request
      */
     public function __construct(
         public ChatClientPrincipal $principal,
         public ?string $contextKey,
+        public ChatClientFeatures $features = new ChatClientFeatures(),
     ) {
     }
 }

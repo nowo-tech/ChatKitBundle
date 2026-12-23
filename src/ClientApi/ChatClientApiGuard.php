@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatClientApiWriteEvent;
 use Nowo\ChatKitBundle\Event\ChatClientLoggedOutEvent;
 use Nowo\ChatKitBundle\Http\ChatApiException;
+use Nowo\ChatKitBundle\Model\ChatClientFeatures;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Model\ChatClientRequest;
 use Nowo\ChatKitBundle\Port\ChatRequestContexts;
@@ -80,6 +81,11 @@ use const FILTER_VALIDATE_IP;
  *
  * 2.28: a search of people spends the person's contacts budget (`contacts_per_person_per_minute`) instead of the read
  * budget: each one asks the host's access policy about up to 101 people.
+ *
+ * 2.38 (spec 023): after the context, the host's client feature policy (ChatClientFeatureGate, once per request): a
+ * route whose feature it does not allow answers 403 `feature_unavailable` (`feature` names it; audited), a route the
+ * gate does not know too while the policy restricts anything, and a policy that throws refuses the request the same way
+ * (audit reason `feature_policy_failed`; fail closed). The answer goes on the call (ChatClientCall::$features).
  */
 final readonly class ChatClientApiGuard
 {
@@ -134,6 +140,9 @@ final readonly class ChatClientApiGuard
      */
     public const string BUDGET_TYPING = 'typing';
 
+    /** 2.38 (spec 023): the error code of a feature the host's client feature policy does not allow. */
+    public const string FEATURE_UNAVAILABLE = 'feature_unavailable';
+
     /**
      * @param ChatAccess $access Reachability of the token's person
      * @param RateLimiterFactoryInterface $ipLimiter Per-IP budget of the client API
@@ -156,6 +165,7 @@ final readonly class ChatClientApiGuard
      * @param RateLimiterFactoryInterface|null $searchLimiter 2.31: the person's message search budget (shared with the web search); null: none
      * @param bool $agentTicketsNeedSupport 2.37: other people's support conversations need the token scope `chat:support`
      *                                      on every route (`client_api.agent_tickets_need_support`)
+     * @param ChatClientFeatureGate $features 2.38: the host's client feature policy (default: a gate without a policy, every feature)
      */
     public function __construct(
         private ChatAccess $access,
@@ -177,7 +187,38 @@ final readonly class ChatClientApiGuard
         private ?RateLimiterFactoryInterface $contactsLimiter = null,
         private ?RateLimiterFactoryInterface $searchLimiter = null,
         private bool $agentTicketsNeedSupport = false,
+        private ChatClientFeatureGate $features = new ChatClientFeatureGate(),
     ) {
+    }
+
+    /**
+     * 2.38 (spec 023): 403 `feature_unavailable` (audited): the host's client feature policy does not allow this here.
+     *
+     * @param Request $request The request
+     * @param ChatClientCall $call The call
+     * @param string|null $feature The feature refused (in the body as `feature`); null: none named
+     *
+     * @throws ChatApiException Always
+     */
+    public function featureUnavailable(Request $request, ChatClientCall $call, ?string $feature = null): never
+    {
+        $this->deny(self::FEATURE_UNAVAILABLE, Response::HTTP_FORBIDDEN, $call->principal, self::ipPrefix($request->getClientIp()), [], null, '', $feature === null ? [] : ['feature' => $feature]);
+    }
+
+    /**
+     * 2.38 (spec 023): 403 `feature_unavailable` unless the call's policy allows the feature.
+     *
+     * @param Request $request The request
+     * @param ChatClientCall $call The call
+     * @param string $feature A ChatClientFeatures::FEATURES name
+     *
+     * @throws ChatApiException When the feature is not allowed
+     */
+    public function requireFeature(Request $request, ChatClientCall $call, string $feature): void
+    {
+        if (!$call->features->allows($feature)) {
+            $this->featureUnavailable($request, $call, $feature);
+        }
     }
 
     /**
@@ -359,7 +400,10 @@ final readonly class ChatClientApiGuard
             $this->requireScopes($principal, [$scope, ...$alsoScopes], $ipPrefix);
         }
 
-        $call = new ChatClientCall($principal, $search ? $context : $this->context($principal, $header, $ipPrefix));
+        $context  = $search ? $context : $this->context($principal, $header, $ipPrefix);
+        $features = $this->features($request, $principal, $context, $ipPrefix);
+
+        $call = new ChatClientCall($principal, $context, $features);
         $request->attributes->set(ChatClientCall::ATTRIBUTE, $call);
 
         return $call;
@@ -536,6 +580,27 @@ final readonly class ChatClientApiGuard
         }
 
         return $header;
+    }
+
+    /**
+     * 2.38 (spec 023): the host's client feature policy for this request, and the route's feature checked against it.
+     */
+    private function features(Request $request, ChatClientPrincipal $principal, ?string $context, ?string $ipPrefix): ChatClientFeatures
+    {
+        $features = $this->features->resolve($request, $principal, $context);
+        if (!$features instanceof ChatClientFeatures) {
+            // Fail closed: a policy that throws refuses the request (logged by the gate).
+            $this->deny(self::FEATURE_UNAVAILABLE, Response::HTTP_FORBIDDEN, $principal, $ipPrefix, [], 'feature_policy_failed');
+        }
+        if (!$features->restricted()) {
+            return $features;
+        }
+        $feature = ChatClientFeatureGate::featureOf($request->attributes->get('_route'));
+        if ($feature === null || ($feature !== ChatClientFeatureGate::BASE && !$features->allows($feature))) {
+            $this->deny(self::FEATURE_UNAVAILABLE, Response::HTTP_FORBIDDEN, $principal, $ipPrefix, [], null, '', $feature === null ? [] : ['feature' => $feature]);
+        }
+
+        return $features;
     }
 
     /**
