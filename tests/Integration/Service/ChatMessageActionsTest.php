@@ -42,6 +42,42 @@ final class ChatMessageActionsTest extends DatabaseTestCase
         ]]]];
     }
 
+    /**
+     * 2.38.1 (audit ZPD-I1): a keyed save or unsave reads the saved row again under the conversation's lock. Another
+     * device's change committed while it waited (written here by the unit's first statement, where the key is claimed)
+     * is seen, and the person ends with what this request asked for.
+     */
+    public function testKeyedSavesAndUnsavesReadTheRowAgainUnderTheLock(): void
+    {
+        $ana     = $this->user('Ana');
+        $luis    = $this->user('Luis');
+        $chat    = $this->get(ChatService::class);
+        $actions = $this->get(ChatMessageActions::class);
+        $message = $chat->send($luis, $chat->openDirect($ana, $luis), 'keep or drop');
+        $sql     = $this->em->getConnection();
+        $count   = static fn (): int => (int) $sql->fetchOne('SELECT COUNT(*) FROM nowo_chat_saved_message WHERE message_id = ?', [$message->getId()]);
+        $done    = static function (array $messages): void {
+            unset($messages);
+        };
+
+        // An unsave that found nothing to remove, while another device saves the message: the unsave still removes it.
+        $actions->markSaved($ana, $message, false, static function () use ($sql, $message, $ana): bool {
+            $sql->insert('nowo_chat_saved_message', ['saved_at' => '2026-12-23 10:00:00', 'message_id' => $message->getId(), 'user_id' => $ana->getId()]);
+
+            return true;
+        }, $done);
+        self::assertSame(0, $count(), 'unsaved');
+
+        // A save that found the row, while another device unsaves it: the save still saves it.
+        self::assertTrue($actions->markSaved($ana, $message, true));
+        $actions->markSaved($ana, $message, true, static function () use ($sql, $message): bool {
+            $sql->executeStatement('DELETE FROM nowo_chat_saved_message WHERE message_id = ?', [$message->getId()]);
+
+            return true;
+        }, $done);
+        self::assertSame(1, $count(), 'saved');
+    }
+
     public function testSavedPagesSkipHiddenRowsAndPage(): void
     {
         $ana     = $this->user('Ana');

@@ -384,6 +384,24 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.38.1 (audit ZPD-I4): both workers save and unsave the same message for the same person in turn, many times: every
+     * save meets the rows the unsaves left (not purged yet on MySQL / MariaDB). Before 2.38.1 two such saves deadlocked
+     * on their duplicate checks (409); now they queue on the conversation's row. Never two rows, every call answers.
+     */
+    public function testClientApiSavesAndUnsavesInTurn(): void
+    {
+        $this->seed();
+        $calls   = 10 * self::CALLS;
+        [$a, $b] = $this->race('capisaveflip', 'capisaveflip', $calls);
+        foreach ([$a, $b] as $writer) {
+            self::assertSame($calls, $writer['ok'], 'failures: ' . json_encode($writer['failures']));
+            self::assertSame(0, $writer['poisoned']);
+            self::assertSame(0, $writer['closed']);
+        }
+        self::assertLessThanOrEqual(1, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_saved_message'));
+    }
+
+    /**
      * 2.34 (the person): both workers add the same quick replies under the same keys at the same moment (a double tap,
      * a retry racing its first attempt): one row per key, never a duplicate.
      */
@@ -862,7 +880,7 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     /**
      * @return array{array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int}, array{ok: int, failures: array<string, int>, poisoned: int, closed: int, created?: int}}
      */
-    private function race(string $modeA, string $modeB = 'send'): array
+    private function race(string $modeA, string $modeB = 'send', int $calls = self::CALLS): array
     {
         // YB-2: warm the shared kernel cache of each mode's config first, one process at a time.
         foreach (array_unique([$modeA, $modeB]) as $mode) {
@@ -870,8 +888,8 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         }
 
         $start = (string) (microtime(true) + 2.0);
-        $a     = $this->start([$modeA, (string) self::CALLS, 'a', $start]);
-        $b     = $this->start([$modeB, (string) self::CALLS, 'b', $start]);
+        $a     = $this->start([$modeA, (string) $calls, 'a', $start]);
+        $b     = $this->start([$modeB, (string) $calls, 'b', $start]);
 
         return [$this->finish($a), $this->finish($b)];
     }

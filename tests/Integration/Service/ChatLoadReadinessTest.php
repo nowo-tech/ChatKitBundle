@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Integration\Service;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\Connection;
+use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
@@ -21,7 +23,10 @@ use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\TransactionContract\TransactionRunnerInterface;
+use Psr\Clock\ClockInterface as PsrClock;
 use ReflectionProperty;
+use Symfony\Component\Clock\Clock;
+use Symfony\Component\Clock\NativeClock;
 
 use function sprintf;
 use function str_pad;
@@ -58,6 +63,38 @@ final class ChatLoadReadinessTest extends DatabaseTestCase
         $this->em->refresh($dm);
         $chat->send($this->em->getRepository(TestUser::class)->findOneBy(['name' => 'Ana']) ?? self::fail('Ana'), $dm, 'late clock');
         self::assertSame($later->format('Y-m-d H:i:s'), (string) $this->em->getConnection()->fetchOne('SELECT last_message_at FROM nowo_chat_conversation WHERE id = ?', [$dm->getId()]));
+    }
+
+    /**
+     * 2.38.1 (the load-readiness race-writer flake): a delete reads its time inside its unit, after the conversation's
+     * lock, never before the wait. A reply committed while the delete waited was then newer than its root's deletion.
+     */
+    public function testTheDeletionTimeIsReadUnderTheLock(): void
+    {
+        $chat    = $this->get(ChatService::class);
+        $ana     = $this->user('Ana');
+        $message = $chat->send($ana, $chat->openDirect($ana, $this->user('Luis')), 'gone soon');
+        $manager = (new ReflectionProperty(ChatService::class, 'entityManager'))->getValue($chat);
+        self::assertInstanceOf(EntityManagerInterface::class, $manager);
+        $connection = $manager->getConnection();
+        // Inside a unit of work the clock reads 2030, outside it 2020.
+        Clock::set(new class($connection) implements PsrClock {
+            public function __construct(private readonly Connection $connection)
+            {
+            }
+
+            public function now(): DateTimeImmutable
+            {
+                return new DateTimeImmutable($this->connection->isTransactionActive() ? '2030-01-01 12:00:00' : '2020-01-01 12:00:00');
+            }
+        });
+        try {
+            $chat->delete($ana, $message);
+        } finally {
+            Clock::set(new NativeClock());
+        }
+
+        self::assertSame('2030-01-01 12:00:00', (string) $connection->fetchOne('SELECT deleted_at FROM nowo_chat_message WHERE id = ?', [$message->getId()]));
     }
 
     public function testANewMessageReopensTheArchivedRowsWithoutLoadingTheMembers(): void
