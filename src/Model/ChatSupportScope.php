@@ -9,7 +9,8 @@ namespace Nowo\ChatKitBundle\Model;
  * (SupportTicketCreatedEvent, SupportTicketAssignedEvent, SupportTicketStatusChangedEvent, SupportTicketReopenedEvent,
  * ChatSupportStatusChangedEvent): `api` is true for a change made through the client API (no web session: never read
  * the organisation open in a browser), `contextKey` the request's context (null: none named). The events carry null for
- * a change made from the web.
+ * a change that did not come through the client API: a web request, but also a PHP port (ChatSupportInboxInterface,
+ * ChatMessagingInterface), a console command or a Messenger worker. Null never means a web session exists.
  */
 final readonly class ChatSupportScope
 {

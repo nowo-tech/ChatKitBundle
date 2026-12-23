@@ -717,6 +717,12 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     /**
      * Marks the support thread resolved by the agent, notifies and dispatches ChatSupportStatusChangedEvent.
      *
+     * 2.37 (audit ZOZ-L2): decided on the row locked and read again in the unit of work (what another change committed
+     * meanwhile): only an open or waiting thread is resolved (the dock offers the button for those); a resolved or
+     * closed one is left as it is, with no update and no event. ChatApiController sends a ticket's button through
+     * ChatSupportTickets::changeStatus() (its line and ticket events); this is the path of other support threads and of
+     * ChatMessagingInterface.
+     *
      * @param ChatUserInterface $agent The support agent
      * @param ChatConversation $conversation The support thread
      */
@@ -724,19 +730,28 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     {
         // 1.30 (audit QD-M1): the refusal before the unit of work.
         $this->assertSupport($conversation);
-        $now          = $this->clock->now();
-        $conversation = $this->write(function () use ($agent, $conversation, $now): ChatConversation {
-            $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
+        $now                      = $this->clock->now();
+        [$conversation, $changed] = $this->write(function () use ($agent, $conversation, $now): array {
+            $conversation = $this->lockedSupport($conversation);
+            $status       = $conversation->getSupportStatus() ?? SupportStatus::Open;
+            if ($status !== SupportStatus::Open && $status !== SupportStatus::Waiting) {
+                return [$conversation, false];
+            }
             $conversation->resolve($agent, $now);
 
-            return $conversation;
+            return [$conversation, true];
         });
+        if (!$changed) {
+            return;
+        }
         $this->notifier->supportStatusChanged($conversation);
         $this->events?->dispatch(new ChatSupportStatusChangedEvent($conversation, $agent));
     }
 
     /**
-     * An agent reopens a resolved support thread (no-op when it is open).
+     * An agent reopens a resolved support thread (no-op when it is not resolved).
+     *
+     * 2.37 (audit ZOZ-L2): decided on the row locked and read again in the unit of work, as resolveSupport().
      *
      * @param ChatUserInterface $agent The support agent
      * @param ChatConversation $conversation The support thread
@@ -747,12 +762,18 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             return;
         }
         $this->assertSupport($conversation);
-        $conversation = $this->write(function () use ($conversation): ChatConversation {
-            $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
+        [$conversation, $changed] = $this->write(function () use ($conversation): array {
+            $conversation = $this->lockedSupport($conversation);
+            if (!$conversation->isResolved()) {
+                return [$conversation, false];
+            }
             $conversation->reopen();
 
-            return $conversation;
+            return [$conversation, true];
         });
+        if (!$changed) {
+            return;
+        }
         $this->notifier->supportStatusChanged($conversation);
         $this->events?->dispatch(new ChatSupportStatusChangedEvent($conversation, $agent));
     }
@@ -1428,10 +1449,21 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      *
      * @template T
      *
-     * @param callable(): T $work
-     *
      * @return T
      */
+    /**
+     * 2.37 (audit ZOZ-L2): inside a unit of work, the support thread attached, its row locked (`FOR UPDATE`, before any
+     * other statement on it) and read again under the lock (a locking read on the row already held: no upgrade).
+     */
+    private function lockedSupport(ChatConversation $conversation): ChatConversation
+    {
+        $conversation = ChatKitWrites::attach($this->entityManager, $conversation);
+        $this->conversations->lockActivity($conversation);
+        $this->entityManager->refresh($conversation, LockMode::PESSIMISTIC_READ);
+
+        return $conversation;
+    }
+
     private function write(callable $work): mixed
     {
         return ChatKitWrites::runRecovering($this->transactions, $this->entityManager, $work);

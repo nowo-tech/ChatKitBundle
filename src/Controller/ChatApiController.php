@@ -538,9 +538,12 @@ final class ChatApiController extends AbstractController
         $owner = $user;
         $asked = (string) $request->query->get('owner', '');
         if ($asked !== '' && $asked !== $user->getChatPublicId()) {
-            $owner = $this->access->isSupportAgent($user) ? $this->userByPublicId($asked) : null;
-            $this->deny(!$owner instanceof ChatUserInterface, 'not_found', Response::HTTP_NOT_FOUND);
-            assert($owner instanceof ChatUserInterface);
+            $this->deny(!$this->access->isSupportAgent($user), 'not_found', Response::HTTP_NOT_FOUND);
+            $owner = $this->userByPublicId($asked);
+            // 2.37 (audit ZOZ-I2): an unknown public id answers an empty list, as a person without tickets (no existence oracle).
+            if (!$owner instanceof ChatUserInterface) {
+                return $this->json(['tickets' => []]);
+            }
         }
 
         return $this->json(['tickets' => $this->tickets->tickets($owner)]);
@@ -638,7 +641,8 @@ final class ChatApiController extends AbstractController
     }
 
     /**
-     * An agent assigns a ticket (`assignee`: an agent's public id, or null to unassign). Not an agent → 422 `assignee`.
+     * An agent assigns a ticket (`assignee`: an agent's public id, or null to unassign). Not an agent, not reachable, not
+     * a string or empty → 422 `assignee`.
      *
      * @param string $uuid Ticket uuid
      * @param Request $request JSON body `{assignee}`
@@ -651,9 +655,14 @@ final class ChatApiController extends AbstractController
         $user   = $this->writer($request);
         $ticket = $this->findSupport($uuid);
         $this->deny(!$ticket->isTicket() || !$this->access->isSupportAgent($user), 'not_found', Response::HTTP_NOT_FOUND);
+        // 2.37 (audit ZOZ-L3): only null (or no field) unassigns; a non-string or empty assignee is refused, as an unknown,
+        // look-alike or unreachable one (ChatSupportTickets::assign() checks reachable and the role).
         $given    = $this->payload($request)['assignee'] ?? null;
-        $assignee = is_string($given) && $given !== '' ? $this->userByPublicId($given) : null;
-        $this->deny(is_string($given) && $given !== '' && !$assignee instanceof ChatUserInterface, 'assignee', Response::HTTP_UNPROCESSABLE_ENTITY);
+        $assignee = null;
+        if ($given !== null) {
+            $assignee = is_string($given) ? $this->userByPublicId($given) : null;
+            $this->deny(!$assignee instanceof ChatUserInterface, 'assignee', Response::HTTP_UNPROCESSABLE_ENTITY);
+        }
         try {
             $this->tickets->assign($user, $ticket, $assignee);
         } catch (InvalidArgumentException $exception) {
@@ -1746,7 +1755,13 @@ final class ChatApiController extends AbstractController
     {
         $user         = $this->writer($request);
         $conversation = $this->find($uuid, ChatVoter::RESOLVE);
-        $this->chat->resolveSupport($user, $conversation);
+        // 2.37 (audit ZOZ-L2): a ticket's button is a status change on its locked row (line, ticket events), only from
+        // open or waiting, the status the button is offered for; other support threads: ChatService, locked the same way.
+        if ($conversation->isTicket()) {
+            $this->tickets->changeStatus($user, $conversation, SupportStatus::Resolved, true, onlyFrom: [SupportStatus::Open, SupportStatus::Waiting]);
+        } else {
+            $this->chat->resolveSupport($user, $conversation);
+        }
 
         return $this->json(['conversation' => $this->present($conversation, $user)]);
     }
@@ -1764,7 +1779,12 @@ final class ChatApiController extends AbstractController
     {
         $user         = $this->writer($request);
         $conversation = $this->find($uuid, ChatVoter::RESOLVE);
-        $this->chat->reopenSupport($user, $conversation);
+        // 2.37 (audit ZOZ-L2): as resolve(), only from resolved.
+        if ($conversation->isTicket()) {
+            $this->tickets->changeStatus($user, $conversation, SupportStatus::Open, true, onlyFrom: [SupportStatus::Resolved]);
+        } else {
+            $this->chat->reopenSupport($user, $conversation);
+        }
 
         return $this->json(['conversation' => $this->present($conversation, $user)]);
     }

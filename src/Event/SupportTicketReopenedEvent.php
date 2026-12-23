@@ -21,7 +21,8 @@ final readonly class SupportTicketReopenedEvent
      * @param ChatConversation $ticket The reopened ticket
      * @param ChatUserInterface $by Who reopened it (the requester or an agent)
      * @param ChatSupportScope|null $scope 2.37 (spec 022): where the change came from (the client API: `api` true and the
-     *                                     request's context); null from the web
+     *                                     request's context); null when it did not come through the client API (a web request, a PHP port, a console or
+     *                                     worker call: never assume a web session)
      */
     public function __construct(
         /** @deprecated since 2.0, use the id getters (a private entity manager does not manage this entity); removed in 3.0 */
