@@ -382,6 +382,9 @@ chat:
     role_moderator: 'Um moderador alterou a função de um membro'
     # 2.21 (Explore / join).
     joined: '%actor% entrou no canal'
+    # 2.40 (spec 025): um canal reposto a partir do lixo.
+    restored: '%actor% repôs o canal'
+    restored_moderator: 'Um moderador repôs o canal'
   system_line_unknown: 'Alteração do canal'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Criar canal'
@@ -444,6 +447,23 @@ chat:
   channel_archived_badge: 'Arquivado'
   channel_private_badge: 'Privado'
   channel_joining: 'A entrar…'
+  # 2.40 (spec 025): delete a channel into the trash, Deleted channels, restore.
+  channel_delete: 'Apagar canal'
+  channel_delete_title: 'Apagar #%name%?'
+  channel_delete_confirm: 'Todos perdem este canal e as suas mensagens de imediato. Os administradores e moderadores podem repô-lo em Canais eliminados durante %days% dias; depois é eliminado de vez, com os seus ficheiros.'
+  channel_delete_type: 'Escreva o nome do canal para confirmar'
+  channel_delete_submit: 'Apagar canal'
+  channel_trash: 'Canais eliminados'
+  channel_trash_empty: 'Não há canais eliminados que possa repor.'
+  channel_trash_until: 'Pode ser reposto até %date%'
+  channel_restore: 'Repor'
+  channel_restore_label: 'Repor #%name%'
+  channel_restored: '#%name% está de volta.'
+  channel_restored_renamed: 'Reposto como #%name%: o nome antigo está ocupado.'
+  channel_error_channel_undeletable: 'Este canal não pode ser eliminado.'
+  channel_error_channel_busy: 'Uma importação está a escrever neste canal. Tente mais tarde.'
+  channel_error_name_mismatch: 'O nome não corresponde ao do canal.'
+  channel_error_not_found: 'Este canal já não existe.'
   mute: 'Silenciar conversa'
   unmute: 'Reativar notificações'
   muted: 'Silenciada'

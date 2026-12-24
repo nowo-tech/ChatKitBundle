@@ -75,6 +75,7 @@ final readonly class ChatChannelManager
 
     /**
      * @param int $maxRulesPerRequest `channels.max_rules_per_request`
+     * @param ChatChannelRowMap|null $rowMap The request's channel rows and rules (dropped under the lock)
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -92,6 +93,7 @@ final readonly class ChatChannelManager
         private ClockInterface $clock = new Clock(),
         ?TransactionRunnerInterface $transactions = null,
         private int $maxRulesPerRequest = 50,
+        private ?ChatChannelRowMap $rowMap = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -716,6 +718,10 @@ final readonly class ChatChannelManager
     {
         $this->lock($channel);
         $this->memo->reset();
+        // The rights as committed now: a demotion another request committed while this one waited for the lock (this
+        // manager and the request's row map may still hold the older rules).
+        $this->rowMap?->reset();
+        $this->rules->freshRulesOf($channel);
         if (!$this->voter->decide($attribute, $channel, $actor)) {
             throw ChatChannelActionException::forbidden();
         }
@@ -731,6 +737,10 @@ final readonly class ChatChannelManager
     {
         $channel = ChatKitWrites::attach($this->entityManager, $channel);
         $this->channels->lock($channel);
+        if ($channel->isDeleted()) {
+            // 2.40 (spec 025): deleted while the request waited for the lock: the channel is gone for everyone.
+            throw ChatChannelActionException::notFound();
+        }
         $this->conversations->lockActivity($channel->getConversation());
     }
 

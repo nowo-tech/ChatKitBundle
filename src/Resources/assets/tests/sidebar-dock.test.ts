@@ -184,6 +184,24 @@ describe('ChatDock sidebar', () => {
     expect(window.location.pathname).toBe('/chat/z');
   });
 
+  it('closes a deleted channel and drops its row, and only refreshes for one it does not show (2.40, spec 025)', async () => {
+    const { dock, q } = mountPage([summary('g', { kind: 'channel', title: '#general' })]);
+    await dock.start();
+    q('chat-sidebar-item-channels-general').click();
+    await flush();
+    expect(window.location.pathname).toBe('/chat/g');
+    const before = api.sidebar.mock.calls.length;
+    api.conversations.mockResolvedValue({ conversations: [], unreadTotal: 0 });
+    realtime?.onEvent({ type: 'channel_deleted', conversationUuid: 'g', channelUuid: 'ch-g' });
+    await flush();
+    expect(window.location.pathname).not.toBe('/chat/g');
+    expect(api.sidebar.mock.calls.length).toBeGreaterThan(before);
+    const again = api.sidebar.mock.calls.length;
+    realtime?.onEvent({ type: 'channel_deleted', conversationUuid: 'x', channelUuid: 'ch-x' });
+    await flush();
+    expect(api.sidebar.mock.calls.length).toBeGreaterThan(again);
+  });
+
   it('lists flat while a filter or a search is on, and keeps the last sections when the sidebar fails', async () => {
     const { dock, page, list } = mountPage([summary('a', { unread: 1 })]);
     await dock.start();

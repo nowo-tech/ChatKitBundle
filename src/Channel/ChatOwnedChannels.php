@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Channel;
 
 use LogicException;
 use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelDeletePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelExplorePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelVisibilityPolicyInterface;
@@ -57,6 +58,8 @@ final readonly class ChatOwnedChannels
      * @param bool $enabled `channels.enabled`
      * @param string $prefix `channels.key_prefix`
      * @param ChatChannelRowMap|null $rows 2.23.1: the request's channel rows and rules; null reads the database each time
+     * @param list<string> $undeletableNames 2.40: `channels.undeletable_names`
+     * @param int $trashDays 2.40: `channels.trash_days`
      */
     public function __construct(
         private ChatChannelRepository $channels,
@@ -69,6 +72,8 @@ final readonly class ChatOwnedChannels
         private ?ChatGroupSourceInterface $groups = null,
         private ?LoggerInterface $logger = null,
         ?ChatChannelRowMap $rows = null,
+        private array $undeletableNames = [],
+        private int $trashDays = 30,
     ) {
         $this->map = $rows ?? new ChatChannelRowMap($channels, $rules);
     }
@@ -256,8 +261,9 @@ final readonly class ChatOwnedChannels
     {
         $row = $this->owns($key) ? $this->map->byKey($key) : null;
 
-        // 2.25 (spec 011): a channel an import is writing does not exist for anyone until it is sealed.
-        return $row instanceof ChannelRow && !$row->isImporting() ? $row : null;
+        // 2.25 (spec 011): a channel an import is writing does not exist for anyone until it is sealed; 2.40 (spec
+        // 025): nor one in the trash.
+        return $row instanceof ChannelRow && !$row->isHidden() ? $row : null;
     }
 
     /**
@@ -269,7 +275,7 @@ final readonly class ChatOwnedChannels
     {
         $row = $this->enabled() ? $this->map->byUuid($uuid) : null;
 
-        return $row instanceof ChannelRow && $this->owns($row->getKey()) && !$row->isImporting() ? $row : null;
+        return $row instanceof ChannelRow && $this->owns($row->getKey()) && !$row->isHidden() ? $row : null;
     }
 
     /**
@@ -504,6 +510,41 @@ final readonly class ChatOwnedChannels
         $description = $row->getDescription();
 
         return new ChatChannel($row->getKey(), $row->getName(), $row->isArchived(), $description === null ? null : mb_substr($description, 0, ChatChannel::SUBTITLE_MAX_LENGTH));
+    }
+
+    /**
+     * 2.40 (spec 025): whether the channel may never be deleted: its name is one of `channels.undeletable_names`
+     * (compared by look-alike skeleton), or the optional ChatChannelDeletePolicyInterface of `channels.policy` marks
+     * it. A failing port answers "undeletable" (fail closed; the class only is logged). Never memoised.
+     *
+     * @param ChannelRow $channel The channel
+     */
+    public function isUndeletable(ChannelRow $channel): bool
+    {
+        $skeleton = ChatChannelName::skeleton($channel->getName());
+        foreach ($this->undeletableNames as $name) {
+            if (ChatChannelName::skeleton($name) === $skeleton) {
+                return true;
+            }
+        }
+        if (!$this->policy instanceof ChatChannelDeletePolicyInterface) {
+            return false;
+        }
+        try {
+            return $this->policy->isUndeletable($channel->getScopeKey(), $channel->getKey(), $channel->getUuid());
+        } catch (Throwable $failure) {
+            $this->logger?->warning('ChatKit: the channel delete policy failed; the channel cannot be deleted.', ['policy' => get_debug_type($this->policy), 'exception' => $failure::class]);
+
+            return true;
+        }
+    }
+
+    /**
+     * 2.40 (spec 025): days a deleted channel stays in the trash before the purge (`channels.trash_days`).
+     */
+    public function trashDays(): int
+    {
+        return $this->trashDays;
     }
 
     /**

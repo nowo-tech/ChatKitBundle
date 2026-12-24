@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.40.0 (unreleased)](#to-2400-unreleased)
 - [To 2.39.1 (unreleased)](#to-2391-unreleased)
 - [To 2.39.0 (unreleased)](#to-2390-unreleased)
 - [To 2.38.1](#to-2381)
@@ -156,6 +157,72 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
+## To 2.40.0 (unreleased)
+
+From **2.39.x**. A minor release (spec 025: delete a channel into a restorable trash). The schema gains **two nullable
+columns and one index** on `nowo_chat_channel`; apply them before deploying (Doctrine's schema tool or
+`doctrine:migrations:diff` produce the same DDL; with a `doctrine.table_name_prefix` the names change like every other
+ChatKit name):
+
+```sql
+-- MySQL
+ALTER TABLE nowo_chat_channel ADD deleted_at DATETIME DEFAULT NULL, ADD purge_started_at DATETIME DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
+
+-- MariaDB
+ALTER TABLE nowo_chat_channel ADD deleted_at DATETIME DEFAULT NULL, ADD purge_started_at DATETIME DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
+
+-- PostgreSQL
+ALTER TABLE nowo_chat_channel ADD deleted_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+ALTER TABLE nowo_chat_channel ADD purge_started_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
+
+-- SQLite
+ALTER TABLE nowo_chat_channel ADD COLUMN deleted_at DATETIME DEFAULT NULL;
+ALTER TABLE nowo_chat_channel ADD COLUMN purge_started_at DATETIME DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
+```
+
+Existing rows keep `NULL` (not deleted). `purge_started_at` is set by the purge's first unit for a channel: from
+then on it is never restorable, even if `channels.trash_days` is raised later. Nothing else changes until someone deletes a channel.
+
+What changes for hosts:
+
+- **Who may delete.** The channel's admins and the moderators of its scope (`ChatChannelPolicyInterface::isModerator()`;
+  for a private channel only moderators who are members of it)
+  see **Delete channel** in *Channel settings*; nobody else. Review your moderator rule if it is wider than the people
+  who may archive a channel for everyone: the same people may now delete it (restorable for `channels.trash_days`).
+- **Mark the channels that must stay.** List names in `channels.undeletable_names` (every scope, compared as
+  look-alikes), or implement the new `ChatChannelDeletePolicyInterface` on the `channels.policy` service for channels
+  your own rules pick (Beacon: the general channel and the project alert channels). A delete then answers
+  `409 channel_undeletable`. A decorator or proxy of the policy must implement and forward the interface.
+- **The purge.** `nowo:chat:purge` (schedule it daily, as before) now deletes the channels in the trash for longer than
+  `channels.trash_days` first, with their messages and files, bounded by `--max-batches`. A host that never runs it
+  keeps deleted channels hidden but stored.
+- **New enum cases.** `ChatChannelChange::Deleted`, `Restored` and `Purged`, `ChatChannelOrigin::System` (the purge,
+  with `ChatChannelCapacity::System` and a `null` actor). A listener of `ChatChannelChangedEvent` with an exhaustive
+  `match` on these enums must handle the new cases.
+- **`ChatChannelsInterface`** gains `deleteChannel()`, `restoreChannel()` and `trashedChannels()` (the interface may
+  grow in minors, as documented); a test double that implements it must add them.
+- **Hidden channels.** A channel in the trash is hidden like an importing one (`ChatChannel::isHidden()`): host code
+  that reads `nowo_chat_channel` directly should leave out rows with `deleted_at` set.
+- **Writes into a channel conversation** (messages, thread replies, buzzes) now take a shared lock on the channel row
+  before the conversation's row lock, as a forward does since 2.33. A host transaction that writes into ChatKit's
+  conversations through its own manager is not affected.
+
+What changes for clients and templates:
+
+- The channel view adds `permissions.delete` (web and client API). The client API has no delete route yet; a deleted
+  channel answers `404 not_found` everywhere and leaves every list.
+- New realtime event `channel_deleted` `{conversationUuid, channelUuid}` (ids only, in both `realtime_events` modes),
+  followed by `list`: drop the conversation. Clients that reject unknown event types should ignore it instead.
+- The dock configuration adds `channels.trashDays` and the endpoints `trash` and `restore`. New translation keys
+  `chat.channel_delete*`, `chat.channel_trash*`, `chat.channel_restore*`, `chat.channel_restored*`,
+  `chat.channel_error_channel_undeletable`, `chat.channel_error_channel_busy`, `chat.channel_error_name_mismatch`,
+  `chat.channel_error_not_found` and `chat.channel_line.restored` / `restored_moderator` (seven languages shipped).
+- `confirmDialog()` (the house modal) takes an optional `typeToConfirm: {label, expected}`; the field has
+  `data-part="confirm-type"`.
 ## To 2.39.1 (unreleased)
 
 From **2.39.0**. A patch release; no schema, configuration or template change. Only `css/nowo-chat.css` changes:

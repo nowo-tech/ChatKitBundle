@@ -727,7 +727,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * 2.19 (spec 010): what the dock needs for ChatKit-owned channels — whether the person may create one (the
      * *Create channel* entry and the `?new=channel` deep link) and the routes (empty while channels are off).
      *
-     * @return array{channels?: array{canCreate: bool, exploreFilterBar?: true, endpoints: array<string, string>}} 2.26: `exploreFilterBar` with `web_ui.explore.filter_bar`
+     * @return array{channels?: array{canCreate: bool, trashDays: int, exploreFilterBar?: true, endpoints: array<string, string>}} 2.26: `exploreFilterBar` with `web_ui.explore.filter_bar`; 2.40: `trashDays`
      */
     private function channelsConfig(ChatUserInterface $user): array
     {
@@ -742,6 +742,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
 
         return ['channels' => [
             'canCreate' => $canCreate,
+            // 2.40 (spec 025): how long a deleted channel can be restored.
+            'trashDays' => $this->ownedChannels->owned()->trashDays(),
         ] + ($this->exploreFilterBar ? ['exploreFilterBar' => true] : []) + [
             'endpoints' => [
                 'scopes'  => $this->urls->generate('nowo_chat_api_channel_scopes'),
@@ -757,6 +759,9 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
                 // 2.21: *Explore channels* and join (by channel uuid).
                 'explore' => $this->urls->generate('nowo_chat_api_channel_explore'),
                 'join'    => str_replace(self::PLACEHOLDER, '__uuid__', $this->urls->generate('nowo_chat_api_channel_join', ['channel' => self::PLACEHOLDER])),
+                // 2.40 (spec 025): *Deleted channels* and restore (the delete is `DELETE` on `channel`).
+                'trash'   => $this->urls->generate('nowo_chat_api_channel_trash'),
+                'restore' => $this->pattern('nowo_chat_api_channel_restore'),
             ],
         ]];
     }

@@ -770,16 +770,18 @@ export class ThreadView {
         if (block === null || actions === null || this.element.querySelector('[data-part="channel-settings"]') !== null) {
           return;
         }
-        const host = { api: this.host.api, endpoints: channels.endpoints, i18n: this.host.config.i18n };
+        const host = { api: this.host.api, endpoints: channels.endpoints, i18n: this.host.config.i18n, trashDays: channels.trashDays, locale: this.host.config.locale };
         const changed = (): void => this.host.conversationChanged({ ...this.summary });
+        // 2.40 (spec 025): a deleted channel's window closes.
+        const deleted = (): void => this.host.close(this.summary.uuid);
         const settingsLabel = t(this.host.config.i18n, 'channel_settings');
         const settings = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-window__channel-settings', 'data-part': 'channel-settings', 'aria-label': settingsLabel, title: settingsLabel, 'aria-haspopup': 'dialog' }, h('span', { 'aria-hidden': 'true', text: '⚙' }));
-        settings.addEventListener('click', () => void openChannelSettings(host, block.uuid, settings, changed).catch(() => undefined));
+        settings.addEventListener('click', () => void openChannelSettings(host, block.uuid, settings, changed, false, deleted).catch(() => undefined));
         actions.prepend(settings);
         if (block.myRole === 'admin' && !block.archived) {
           const addLabel = t(this.host.config.i18n, 'channel_add_members');
           const add = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-window__channel-add', 'data-part': 'channel-add', 'aria-label': addLabel, title: addLabel, 'aria-haspopup': 'dialog' }, h('span', { 'aria-hidden': 'true', text: '+' }));
-          add.addEventListener('click', () => void openChannelSettings(host, block.uuid, add, changed, true).catch(() => undefined));
+          add.addEventListener('click', () => void openChannelSettings(host, block.uuid, add, changed, true, deleted).catch(() => undefined));
           settings.after(add);
         }
       })

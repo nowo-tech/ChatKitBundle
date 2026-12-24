@@ -19,6 +19,24 @@ export interface ConfirmOptions {
   confirm: string;
   /** True for a destructive or hard to undo action (the action button is styled as such). */
   danger?: boolean;
+  /**
+   * 2.40 (spec 025): the person types this text again to enable the action (a channel's name before Delete). The field
+   * has the focus when the modal opens; the action stays disabled until the typed text matches (trimmed, a leading `#`
+   * dropped).
+   */
+  typeToConfirm?: { label: string; expected: string };
+}
+
+/**
+ * 2.40: whether the typed text is the expected one (trimmed, a leading `#` dropped on both sides).
+ *
+ * @param typed What the person typed.
+ * @param expected The text to match.
+ * @returns True when they match.
+ */
+export function typedMatches(typed: string, expected: string): boolean {
+  const clean = (text: string): string => text.trim().replace(/^#\s*/, '');
+  return clean(typed) !== '' && clean(typed) === clean(expected);
 }
 
 /**
@@ -42,20 +60,43 @@ export function confirmDialog(i18n: Record<string, string>, options: ConfirmOpti
     });
     const cancel = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(i18n, 'cancel') });
     const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'confirm-close', 'aria-label': t(i18n, 'close'), title: t(i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
+    const body = h('div', { class: 'nowo-chat-dialog__body' }, question);
+    let field: HTMLInputElement | null = null;
+    const typing = options.typeToConfirm;
+    if (typing !== undefined) {
+      // 2.40 (spec 025): type the name again; the action is enabled only once it matches.
+      const input = h('input', { type: 'text', class: 'nowo-chat-channel__name', id: `${id}-type`, autocomplete: 'off', spellcheck: 'false', 'aria-describedby': question.id, 'data-part': 'confirm-type' });
+      body.append(h('label', { class: 'nowo-chat-channel__label', for: input.id, text: typing.label }), input);
+      accept.disabled = true;
+      input.addEventListener('input', () => {
+        accept.disabled = !typedMatches(input.value, typing.expected);
+      });
+      input.addEventListener('keydown', (event) => {
+        if (event.key === 'Enter' && !accept.disabled) {
+          event.preventDefault();
+          accept.click();
+        }
+      });
+      field = input;
+    }
     const dialog = h(
       'dialog',
       { class: 'nowo-chat-dialog nowo-chat-channel nowo-chat-confirm', 'aria-labelledby': title.id, 'aria-describedby': question.id, 'data-part': 'confirm-dialog' },
       h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
-      h('div', { class: 'nowo-chat-dialog__body' }, question),
+      body,
       // Primary first (UiKit form actions).
       h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, accept, cancel),
     );
     let accepted = false;
     accept.addEventListener('click', () => {
+      if (accept.disabled) {
+        return;
+      }
       accepted = true;
       closeDialog(dialog);
     });
     dialog.addEventListener('close', () => resolve(accepted));
-    presentDialog(dialog, cancel, returnTo);
+    // Cancel is the safe choice; with a text to type, the field comes first.
+    presentDialog(dialog, field ?? cancel, returnTo);
   });
 }

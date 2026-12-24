@@ -13,4 +13,6 @@ enum ChatChannelOrigin: string
     case ClientApi = 'client_api';
     case Mcp       = 'mcp';
     case Import    = 'import';
+    // 2.40 (spec 025): the purge of the trash (no request, no actor).
+    case System = 'system';
 }

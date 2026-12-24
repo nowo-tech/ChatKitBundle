@@ -382,6 +382,9 @@ chat:
     role_moderator: 'Een moderator heeft de rol van een lid gewijzigd'
     # 2.21 (Explore / join).
     joined: '%actor% is lid geworden van het kanaal'
+    # 2.40 (spec 025): een kanaal teruggezet uit de prullenbak.
+    restored: '%actor% heeft het kanaal teruggezet'
+    restored_moderator: 'Een moderator heeft het kanaal teruggezet'
   system_line_unknown: 'Kanaalwijziging'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Kanaal aanmaken'
@@ -444,6 +447,23 @@ chat:
   channel_archived_badge: 'Gearchiveerd'
   channel_private_badge: 'Privé'
   channel_joining: 'Bezig met deelnemen…'
+  # 2.40 (spec 025): delete a channel into the trash, Deleted channels, restore.
+  channel_delete: 'Kanaal verwijderen'
+  channel_delete_title: '#%name% verwijderen?'
+  channel_delete_confirm: 'Iedereen verliest dit kanaal en zijn berichten meteen. De beheerders en moderators kunnen het %days% dagen lang terugzetten via Verwijderde kanalen; daarna wordt het definitief verwijderd, met zijn bestanden.'
+  channel_delete_type: 'Typ de kanaalnaam om te bevestigen'
+  channel_delete_submit: 'Kanaal verwijderen'
+  channel_trash: 'Verwijderde kanalen'
+  channel_trash_empty: 'Er zijn geen verwijderde kanalen die je kunt terugzetten.'
+  channel_trash_until: 'Terug te zetten tot %date%'
+  channel_restore: 'Terugzetten'
+  channel_restore_label: '#%name% terugzetten'
+  channel_restored: '#%name% is terug.'
+  channel_restored_renamed: 'Teruggezet als #%name%: de oude naam is al in gebruik.'
+  channel_error_channel_undeletable: 'Dit kanaal kan niet worden verwijderd.'
+  channel_error_channel_busy: 'Een import schrijft in dit kanaal. Probeer het later opnieuw.'
+  channel_error_name_mismatch: 'De naam komt niet overeen met de kanaalnaam.'
+  channel_error_not_found: 'Dit kanaal bestaat niet meer.'
   mute: 'Gesprek dempen'
   unmute: 'Dempen opheffen'
   muted: 'Gedempt'

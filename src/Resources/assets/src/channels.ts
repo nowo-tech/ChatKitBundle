@@ -14,7 +14,7 @@ import { h } from './dom';
 import { t } from './format';
 import { newIdempotencyKey } from './forward-dialog';
 import { closeDialog, presentDialog } from './message-info';
-import type { ChannelEndpoints, ChannelGroup, ChannelPerson, ChannelRule, ChannelView, ExploreChannel } from './types';
+import type { ChannelEndpoints, ChannelGroup, ChannelPerson, ChannelRule, ChannelView, ExploreChannel, TrashedChannel } from './types';
 
 /** What the dialogs need from the dock. */
 export interface ChannelsHost {
@@ -23,6 +23,10 @@ export interface ChannelsHost {
   i18n: Record<string, string>;
   /** 2.26: the dock's icons (the filter bar's icon-only buttons); absent: a text glyph. */
   icon?: (name: string, size?: number) => Element;
+  /** 2.40: days a deleted channel can be restored (`channels.trashDays`). */
+  trashDays?: number;
+  /** 2.40: the dock's locale (dates of *Deleted channels*). */
+  locale?: string;
 }
 
 /** 2.26 (`web_ui.explore.filter_bar`): options of Explore channels. */
@@ -280,9 +284,10 @@ export async function openCreateChannelDialog(host: ChannelsHost, returnTo: HTML
  * @param returnTo Element focused again when the dialog closes.
  * @param changed Called after every change (the window refreshes its header).
  * @param focusMembers True to start in *Add members*.
+ * @param deleted 2.40: called after the channel was deleted (the window closes).
  * @returns The open dialog.
  */
-export async function openChannelSettings(host: ChannelsHost, uuid: string, returnTo: HTMLElement | null, changed: () => void, focusMembers = false): Promise<HTMLDialogElement> {
+export async function openChannelSettings(host: ChannelsHost, uuid: string, returnTo: HTMLElement | null, changed: () => void, focusMembers = false, deleted?: () => void): Promise<HTMLDialogElement> {
   const id = `nowo-chat-channel-${Date.now()}`;
   let channel = (await host.api.channelRead<{ channel: ChannelView }>(channelUrl(host.endpoints.channel, uuid))).channel;
   const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_settings') });
@@ -351,6 +356,8 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
   const adding = h('section', { class: 'nowo-chat-channel__adding', 'data-part': 'channel-adding' }, h('h3', { class: 'nowo-chat-channel__subtitle', text: t(host.i18n, 'channel_add_members') }), picker.element, add);
   const archive = h('button', { type: 'button', class: 'nowo-chat-channel__archive', 'data-part': 'channel-archive' });
   const leave = h('button', { type: 'button', class: 'nowo-chat-channel__leave', 'data-part': 'channel-leave', text: t(host.i18n, 'channel_leave') });
+  // 2.40 (spec 025): into the trash (admins and moderators; never an undeletable channel).
+  const remove = h('button', { type: 'button', class: 'nowo-chat-channel__leave nowo-chat-confirm__danger', 'data-part': 'channel-delete', text: t(host.i18n, 'channel_delete'), hidden: true });
   const close = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(host.i18n, 'close') });
   const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'channel-close', 'aria-label': t(host.i18n, 'close'), title: t(host.i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
   const dialog = h(
@@ -358,7 +365,7 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
     { class: 'nowo-chat-dialog nowo-chat-dialog--md nowo-chat-channel', 'aria-labelledby': title.id, 'data-part': 'channel-settings-dialog' },
     h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
     h('div', { class: 'nowo-chat-dialog__body' }, banner, details, h('h3', { class: 'nowo-chat-channel__subtitle', text: t(host.i18n, 'channel_members') }), members, adding, status),
-    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, archive, leave, close),
+    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, archive, leave, remove, close),
   );
 
   const act = async (work: () => Promise<unknown>): Promise<void> => {
@@ -410,6 +417,7 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
     archive.hidden = !channel.permissions.archive;
     archive.textContent = t(host.i18n, channel.archived ? 'channel_unarchive' : 'channel_archive');
     leave.hidden = !channel.permissions.leave;
+    remove.hidden = channel.permissions.delete !== true;
     banner.hidden = !channel.archived;
     banner.textContent = channel.archived ? t(host.i18n, 'channel_archived_banner') : '';
     await paintMembers();
@@ -482,6 +490,32 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
       }
     });
   });
+  remove.addEventListener('click', () => {
+    const name = channel.name;
+    // 2.40 (spec 025, D2): the house modal; the channel's name typed again enables Delete.
+    void confirmDialog(host.i18n, {
+      title: t(host.i18n, 'channel_delete_title', { name }),
+      message: t(host.i18n, 'channel_delete_confirm', { days: host.trashDays ?? 30 }),
+      confirm: t(host.i18n, 'channel_delete_submit'),
+      danger: true,
+      typeToConfirm: { label: t(host.i18n, 'channel_delete_type'), expected: name },
+    }, remove).then((yes) => {
+      if (!yes) {
+        return;
+      }
+      status.textContent = '';
+      host.api
+        .channelWrite('DELETE', channelUrl(host.endpoints.channel, uuid), { name })
+        .then(() => {
+          closeDialog(dialog);
+          changed();
+          deleted?.();
+        })
+        .catch((error: unknown) => {
+          status.textContent = channelError(host.i18n, error);
+        });
+    });
+  });
 
   await refresh();
   presentDialog(dialog, focusMembers && !adding.hidden ? picker.element.querySelector('input') ?? close : name.disabled ? close : name, returnTo);
@@ -509,6 +543,9 @@ export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | 
   const more = h('button', { type: 'button', class: 'nowo-chat-channel__more', 'data-part': 'channel-explore-more', text: t(host.i18n, 'channel_explore_more'), hidden: true });
   const close = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(host.i18n, 'close') });
   const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'channel-close', 'aria-label': t(host.i18n, 'close'), title: t(host.i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
+  // 2.40 (spec 025): *Deleted channels*, on top of Explore.
+  const trash = h('button', { type: 'button', class: 'nowo-chat-channel__more', 'data-part': 'channel-trash-open', 'aria-haspopup': 'dialog', text: t(host.i18n, 'channel_trash'), hidden: host.endpoints.trash === undefined });
+  trash.addEventListener('click', () => void openDeletedChannels(host, trash));
   // 2.26 (`web_ui.explore.filter_bar`): the Account select (more than one explorable scope), Include archived and the
   // icon-only filter / clear buttons; the search keeps its own label.
   const account = h('select', { class: 'nowo-chat-channel__select', id: `${id}-account`, 'data-part': 'channel-explore-account' }, h('option', { value: '', text: t(host.i18n, 'channel_explore_all_accounts') }));
@@ -530,7 +567,7 @@ export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | 
     { class: `nowo-chat-dialog ${bar ? 'nowo-chat-dialog--wide' : 'nowo-chat-dialog--md'} nowo-chat-channel`, 'aria-labelledby': title.id, closedby: 'any', 'data-part': 'channel-explore-dialog' },
     h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
     bar ? h('div', { class: 'nowo-chat-dialog__body' }, filters, list, more, status) : h('div', { class: 'nowo-chat-dialog__body' }, label, search, list, more, status),
-    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, close),
+    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, trash, close),
   );
   let cursor: string | null = null;
   let generation = 0;
@@ -640,5 +677,76 @@ export function openExploreChannels(host: ChannelsHost, returnTo: HTMLElement | 
 
   presentDialog(dialog, search, returnTo);
   void load(true);
+  return dialog;
+}
+
+/**
+ * 2.40 (spec 025): builds and opens *Deleted channels* — the channels in the trash the person may restore (their admins
+ * and the scope's moderators), newest deletion first, each with the date it can be restored until and **Restore**. A
+ * restored channel leaves the list; its new name is said when the old one was taken meanwhile.
+ *
+ * @param host The dock.
+ * @param returnTo Element focused again when the dialog closes.
+ * @param restored Called after a restore (the dock refreshes its list).
+ * @returns The open dialog.
+ */
+export async function openDeletedChannels(host: ChannelsHost, returnTo: HTMLElement | null, restored: () => void = () => undefined): Promise<HTMLDialogElement> {
+  const id = `nowo-chat-trash-${Date.now()}`;
+  const title = h('h2', { class: 'nowo-chat-channel__title', id: `${id}-title`, text: t(host.i18n, 'channel_trash') });
+  const list = h('ul', { class: 'nowo-chat-channel__explore', role: 'list', 'data-part': 'channel-trash-list', 'aria-labelledby': title.id });
+  const status = h('p', { class: 'nowo-chat-channel__status', role: 'status', 'data-part': 'channel-status' });
+  const close = h('button', { type: 'button', class: 'nowo-chat-channel__cancel', 'data-part': 'dialog-cancel', text: t(host.i18n, 'close') });
+  const cross = h('button', { type: 'button', class: 'nowo-chat-icon-btn nowo-chat-dialog__close', 'data-part': 'channel-close', 'aria-label': t(host.i18n, 'close'), title: t(host.i18n, 'close') }, h('span', { 'aria-hidden': 'true', text: '×' }));
+  const dialog = h(
+    'dialog',
+    { class: 'nowo-chat-dialog nowo-chat-dialog--md nowo-chat-channel', 'aria-labelledby': title.id, closedby: 'any', 'data-part': 'channel-trash-dialog' },
+    h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
+    h('div', { class: 'nowo-chat-dialog__body' }, list, status),
+    h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, close),
+  );
+  const empty = (): void => {
+    if (list.childElementCount === 0) {
+      list.replaceChildren(h('li', { class: 'nowo-chat-channel__hint', 'data-part': 'channel-trash-empty', text: t(host.i18n, 'channel_trash_empty') }));
+    }
+  };
+  const row = (channel: TrashedChannel): HTMLElement => {
+    const until = new Date(channel.purgeAt).toLocaleDateString(host.locale, { dateStyle: 'medium' });
+    const head = h('p', { class: 'nowo-chat-channel__explore-head' }, h('span', { class: 'nowo-chat-channel__explore-name', text: `#${channel.name}` }));
+    if (channel.visibility === 'private') {
+      head.append(h('span', { class: 'nowo-chat-channel__badge', 'data-part': 'channel-badge-private', text: t(host.i18n, 'channel_private_badge') }));
+    }
+    const restore = h('button', { type: 'button', class: 'nowo-chat-channel__submit', 'data-part': 'channel-restore', 'aria-label': t(host.i18n, 'channel_restore_label', { name: channel.name }), text: t(host.i18n, 'channel_restore') });
+    const item = h('li', { class: 'nowo-chat-channel__explore-row', 'data-part': 'channel-trash-row' }, head, h('p', { class: 'nowo-chat-channel__hint', text: t(host.i18n, 'channel_trash_until', { date: until }) }), restore);
+    restore.addEventListener('click', () => {
+      const url = host.endpoints.restore;
+      if (url === undefined) {
+        return;
+      }
+      restore.disabled = true;
+      status.textContent = '';
+      host.api
+        .channelWrite<{ channel: ChannelView; renamed: boolean }>('POST', channelUrl(url, channel.uuid), {})
+        .then((answer) => {
+          item.remove();
+          status.textContent = t(host.i18n, answer.renamed ? 'channel_restored_renamed' : 'channel_restored', { name: answer.channel.name });
+          empty();
+          close.focus();
+          restored();
+        })
+        .catch((error: unknown) => {
+          status.textContent = channelError(host.i18n, error);
+          restore.disabled = false;
+        });
+    });
+    return item;
+  };
+  presentDialog(dialog, close, returnTo);
+  try {
+    const page = await host.api.channelRead<{ channels: TrashedChannel[] }>(host.endpoints.trash ?? '');
+    list.replaceChildren(...page.channels.map(row));
+    empty();
+  } catch (error) {
+    status.textContent = channelError(host.i18n, error);
+  }
   return dialog;
 }

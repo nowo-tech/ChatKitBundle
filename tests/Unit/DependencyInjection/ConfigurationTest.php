@@ -90,6 +90,8 @@ final class ConfigurationTest extends TestCase
                 'import_source'         => null,
                 'discovery_source'      => null,
                 'max_rules_per_request' => 50,
+                'trash_days'            => 30,
+                'undeletable_names'     => [],
             ],
             'import' => [
                 'enabled'       => false,

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { confirmDialog } from '../src/confirm-dialog';
+import { confirmDialog, typedMatches } from '../src/confirm-dialog';
 
 const i18n = { cancel: 'Cancel', close: 'Close' };
 
@@ -52,5 +52,42 @@ describe('confirmation modal (2.39, spec 024)', () => {
     const escape = confirmDialog(i18n, { title: 'Leave', message: 'Leave?', confirm: 'Leave' }, null);
     modal().dispatchEvent(new Event('close'));
     await expect(escape).resolves.toBe(false);
+  });
+
+  it('enables the action only once the expected text is typed, with the field focused (2.40, spec 025)', async () => {
+    const answer = confirmDialog(i18n, { title: 'Delete #Ops?', message: 'Gone for everyone.', confirm: 'Delete channel', danger: true, typeToConfirm: { label: 'Type the channel name', expected: 'Ops' } }, null);
+    const dialog = modal();
+    const field = dialog.querySelector<HTMLInputElement>('[data-part="confirm-type"]');
+    const accept = dialog.querySelector<HTMLButtonElement>('[data-part="confirm-accept"]');
+    if (field === null || accept === null) {
+      throw new Error('no field');
+    }
+    expect(document.activeElement).toBe(field);
+    expect(dialog.querySelector(`label[for="${field.id}"]`)?.textContent).toBe('Type the channel name');
+    expect(field.getAttribute('aria-describedby')).toBe(dialog.querySelector('p')?.id);
+    expect(accept.disabled).toBe(true);
+    // A disabled action does nothing, Enter and a synthetic click included.
+    accept.click();
+    accept.dispatchEvent(new MouseEvent('click'));
+    expect(document.querySelector('[data-part="confirm-dialog"]')).not.toBeNull();
+    field.value = 'ops';
+    field.dispatchEvent(new Event('input'));
+    expect(accept.disabled).toBe(true);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    expect(document.querySelector('[data-part="confirm-dialog"]')).not.toBeNull();
+    field.value = ' #Ops ';
+    field.dispatchEvent(new Event('input'));
+    expect(accept.disabled).toBe(false);
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+    field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    await expect(answer).resolves.toBe(true);
+  });
+
+  it('compares the typed text trimmed, without a leading #, and never empty', () => {
+    expect(typedMatches('#Ops', 'Ops')).toBe(true);
+    expect(typedMatches('# Ops', '#Ops')).toBe(true);
+    expect(typedMatches('ops', 'Ops')).toBe(false);
+    expect(typedMatches('', '')).toBe(false);
+    expect(typedMatches('#', '')).toBe(false);
   });
 });

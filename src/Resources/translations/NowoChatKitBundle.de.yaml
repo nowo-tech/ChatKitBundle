@@ -382,6 +382,9 @@ chat:
     role_moderator: 'Ein Moderator hat die Rolle eines Mitglieds geändert'
     # 2.21 (Explore / join).
     joined: '%actor% ist dem Kanal beigetreten'
+    # 2.40 (spec 025): ein aus dem Papierkorb wiederhergestellter Kanal.
+    restored: '%actor% hat den Kanal wiederhergestellt'
+    restored_moderator: 'Ein Moderator hat den Kanal wiederhergestellt'
   system_line_unknown: 'Kanaländerung'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Kanal erstellen'
@@ -444,6 +447,23 @@ chat:
   channel_archived_badge: 'Archiviert'
   channel_private_badge: 'Privat'
   channel_joining: 'Wird beigetreten…'
+  # 2.40 (spec 025): delete a channel into the trash, Deleted channels, restore.
+  channel_delete: 'Kanal löschen'
+  channel_delete_title: '#%name% löschen?'
+  channel_delete_confirm: 'Alle verlieren diesen Kanal und seine Nachrichten sofort. Seine Admins und Moderatoren können ihn %days% Tage lang unter Gelöschte Kanäle wiederherstellen; danach wird er mit seinen Dateien endgültig gelöscht.'
+  channel_delete_type: 'Gib zur Bestätigung den Kanalnamen ein'
+  channel_delete_submit: 'Kanal löschen'
+  channel_trash: 'Gelöschte Kanäle'
+  channel_trash_empty: 'Es gibt keine gelöschten Kanäle, die du wiederherstellen kannst.'
+  channel_trash_until: 'Wiederherstellbar bis %date%'
+  channel_restore: 'Wiederherstellen'
+  channel_restore_label: '#%name% wiederherstellen'
+  channel_restored: '#%name% ist wieder da.'
+  channel_restored_renamed: 'Als #%name% wiederhergestellt: der alte Name ist vergeben.'
+  channel_error_channel_undeletable: 'Dieser Kanal kann nicht gelöscht werden.'
+  channel_error_channel_busy: 'Ein Import schreibt gerade in diesen Kanal. Versuche es später erneut.'
+  channel_error_name_mismatch: 'Der Name stimmt nicht mit dem Kanalnamen überein.'
+  channel_error_not_found: 'Diesen Kanal gibt es nicht mehr.'
   mute: 'Unterhaltung stummschalten'
   unmute: 'Stummschaltung aufheben'
   muted: 'Stumm'

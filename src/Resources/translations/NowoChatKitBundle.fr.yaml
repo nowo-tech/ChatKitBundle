@@ -382,6 +382,9 @@ chat:
     role_moderator: 'Un modérateur a modifié le rôle d''un membre'
     # 2.21 (Explore / join).
     joined: '%actor% a rejoint le canal'
+    # 2.40 (spec 025) : un canal sorti de la corbeille.
+    restored: '%actor% a restauré le canal'
+    restored_moderator: 'Un modérateur a restauré le canal'
   system_line_unknown: 'Modification du canal'
   # 2.19 (spec 010): the Create channel and Channel settings dialogs.
   channel_create: 'Créer un canal'
@@ -444,6 +447,23 @@ chat:
   channel_archived_badge: 'Archivé'
   channel_private_badge: 'Privé'
   channel_joining: 'Connexion au canal…'
+  # 2.40 (spec 025): delete a channel into the trash, Deleted channels, restore.
+  channel_delete: 'Supprimer le canal'
+  channel_delete_title: 'Supprimer #%name% ?'
+  channel_delete_confirm: 'Tout le monde perd ce canal et ses messages immédiatement. Ses administrateurs et modérateurs peuvent le restaurer depuis Canaux supprimés pendant %days% jours ; ensuite il est supprimé définitivement, avec ses fichiers.'
+  channel_delete_type: 'Saisissez le nom du canal pour confirmer'
+  channel_delete_submit: 'Supprimer le canal'
+  channel_trash: 'Canaux supprimés'
+  channel_trash_empty: 'Aucun canal supprimé que vous puissiez restaurer.'
+  channel_trash_until: 'Restaurable jusqu’au %date%'
+  channel_restore: 'Restaurer'
+  channel_restore_label: 'Restaurer #%name%'
+  channel_restored: '#%name% est de retour.'
+  channel_restored_renamed: 'Restauré sous le nom #%name% : son ancien nom est pris.'
+  channel_error_channel_undeletable: 'Ce canal ne peut pas être supprimé.'
+  channel_error_channel_busy: 'Une importation écrit dans ce canal. Réessayez plus tard.'
+  channel_error_name_mismatch: 'Le nom ne correspond pas à celui du canal.'
+  channel_error_not_found: 'Ce canal n’existe plus.'
   mute: 'Mettre la conversation en sourdine'
   unmute: 'Réactiver les notifications'
   muted: 'En sourdine'

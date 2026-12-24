@@ -16,6 +16,9 @@ use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
  * 2.39 (spec 024): when a later run points a channel key at another channel, a `channel_was` row remembers the previous
  * channel (`container_id` = `target_id` = its row id); a message already mapped in one of the key's previous channels
  * is not written again (`duplicatesElsewhere`).
+ *
+ * 2.40 (spec 025): while a channel is in the trash its `channel` and `channel_was` rows are parked
+ * (`trash_channel`, `trash_was`), so they no longer hold the key.
  */
 #[ORM\Entity(repositoryClass: ChatImportRefRepository::class)]
 #[ORM\Table(name: 'nowo_chat_import_ref')]
@@ -29,6 +32,15 @@ class ChatImportRef
 
     /** 2.39 (spec 024): a channel a channel key pointed at before a later run chose another target. */
     public const string CHANNEL_WAS = 'channel_was';
+
+    /**
+     * 2.40 (spec 025, D4): a `channel` mapping parked while its channel is in the trash (`container_id` = the channel's
+     * row id, so the key is free for a new import); a restore turns it back into `channel` when the key is still free.
+     */
+    public const string TRASHED_CHANNEL = 'trash_channel';
+
+    /** 2.40 (spec 025, D4): a `channel_was` row parked while its channel is in the trash. */
+    public const string TRASHED_WAS = 'trash_was';
 
     #[ORM\Id]
     #[ORM\GeneratedValue]
@@ -138,6 +150,21 @@ class ChatImportRef
         $this->import = $run;
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->targetId = $targetId;
+    }
+
+    /**
+     * 2.40 (spec 025): changes the kind and the container of a channel mapping (parked while its channel is in the
+     * trash, bound again on restore).
+     *
+     * @param string $kind `channel`, `channel_was`, `trash_channel` or `trash_was`
+     * @param int $containerId 0 for `channel`; the channel row id otherwise
+     */
+    public function park(string $kind, int $containerId): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->kind = $kind;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->containerId = $containerId;
     }
 
     /**

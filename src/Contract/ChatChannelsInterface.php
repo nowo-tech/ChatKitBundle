@@ -114,6 +114,40 @@ interface ChatChannelsInterface
     public function archive(ChatUserInterface $actor, string $channelUuid, bool $archived = true, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array;
 
     /**
+     * 2.40 (spec 025): puts the channel in the trash (its admins and the scope's moderators; the channel's name typed
+     * again). It disappears for everyone at once; the same people may restore it until it is purged
+     * (`channels.trash_days`).
+     *
+     * @param string $confirmName The channel's name, typed again (422 `name_mismatch` otherwise)
+     *
+     * @throws ChatChannelActionException `not_found`, `manage_forbidden`, `channel_undeletable`, `channel_busy`,
+     *                                    `name_mismatch`
+     *
+     * @return array{uuid: string, deletedAt: string, purgeAt: string}
+     */
+    public function deleteChannel(ChatUserInterface $actor, string $channelUuid, string $confirmName, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array;
+
+    /**
+     * 2.40 (spec 025): takes a channel out of the trash (its admins and the scope's moderators, until the purge). Its
+     * name comes back when it is still free; otherwise the first free `name-2`, `name-3` … (`renamed: true`).
+     *
+     * @throws ChatChannelActionException `not_found`, `channel_conflict`
+     *
+     * @return array{channel: array<string, mixed>, renamed: bool} The `channel` view
+     */
+    public function restoreChannel(ChatUserInterface $actor, string $channelUuid, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array;
+
+    /**
+     * 2.40 (spec 025): the channels in the trash the person may restore, newest deletion first.
+     *
+     * @param string|null $scope One of the person's scopes; null: every one
+     * @param int $limit At most this many (1–100)
+     *
+     * @return list<array{uuid: string, name: string, visibility: string, scope: string, deletedAt: string, purgeAt: string}>
+     */
+    public function trashedChannels(ChatUserInterface $actor, ?string $scope = null, int $limit = 50): array;
+
+    /**
      * The person leaves the channel.
      *
      * @throws ChatChannelActionException
