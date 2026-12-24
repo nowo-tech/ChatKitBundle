@@ -33,6 +33,7 @@
   - [Grouped sidebar hooks (2.26)](#grouped-sidebar-hooks-226)
     - [How the host application adopts it](#how-the-host-application-adopts-it)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
+  - [Deleting a channel (2.40)](#deleting-a-channel-240)
 - [Importing chat history (2.25)](#importing-chat-history-225)
   - [Importing into an existing channel (2.39)](#importing-into-an-existing-channel-239)
 - [Client API for native clients (2.4)](#client-api-for-native-clients-24)
@@ -1357,6 +1358,23 @@ nowo_chat_kit:
   reference, their capacity and the origin) and `ChatChannelDeniedEvent` for your audit log.
 - **Import:** `bin/console nowo:chat:channels:import [--dry-run] [--batch=100] [--after-key=…]` moves your channels in
   through `ChatChannelImportSourceInterface`, keeping keys and uuids (so messages, mutes, read state and links stay).
+
+### Deleting a channel (2.40)
+
+*Channel settings* → **Delete channel** puts a ChatKit-owned channel in a trash for `channels.trash_days` (30 by
+default); its admins restore it from **Explore channels** → **Deleted channels**, and the daily `nowo:chat:purge`
+deletes it for good afterwards. Host code uses the facade:
+
+```php
+$channels->deleteChannel($actor, $channelUuid, 'ops');      // the channel's name, typed again
+$channels->trashedChannels($actor, 'org:acme');             // what the actor may restore
+$channels->restoreChannel($actor, $channelUuid);            // ['channel' => …, 'renamed' => bool]
+```
+
+Who: the channel's admins and the moderators of its scope; for a **private** channel a moderator must be a member of
+it (anyone else gets `404 not_found`, as for an unknown channel). Mark the channels that must stay with
+`channels.undeletable_names` or a `ChatChannelDeletePolicyInterface` on `channels.policy` (a rename does not escape
+the port, which identifies channels by key and uuid). See [API.md](API.md#channel-delete-and-trash-240).
 
 ## Importing chat history (2.25)
 

@@ -186,34 +186,38 @@ committed `js/nowo-chat.js` and `css/nowo-chat.css` change (run `assets:install`
 
 ## To 2.40.0 (unreleased)
 
-From **2.39.x**. A minor release (spec 025: delete a channel into a restorable trash). The schema gains **one nullable
-column and one index** on `nowo_chat_channel`; apply them before deploying (Doctrine's schema tool or
+From **2.39.x**. A minor release (spec 025: delete a channel into a restorable trash). The schema gains **two nullable
+columns and one index** on `nowo_chat_channel`; apply them before deploying (Doctrine's schema tool or
 `doctrine:migrations:diff` produce the same DDL; with a `doctrine.table_name_prefix` the names change like every other
 ChatKit name):
 
 ```sql
 -- MySQL
-ALTER TABLE nowo_chat_channel ADD deleted_at DATETIME DEFAULT NULL;
+ALTER TABLE nowo_chat_channel ADD deleted_at DATETIME DEFAULT NULL, ADD purge_started_at DATETIME DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
 
 -- MariaDB
-ALTER TABLE nowo_chat_channel ADD deleted_at DATETIME DEFAULT NULL;
+ALTER TABLE nowo_chat_channel ADD deleted_at DATETIME DEFAULT NULL, ADD purge_started_at DATETIME DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
 
 -- PostgreSQL
 ALTER TABLE nowo_chat_channel ADD deleted_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+ALTER TABLE nowo_chat_channel ADD purge_started_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
 
 -- SQLite
 ALTER TABLE nowo_chat_channel ADD COLUMN deleted_at DATETIME DEFAULT NULL;
+ALTER TABLE nowo_chat_channel ADD COLUMN purge_started_at DATETIME DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_channel_deleted ON nowo_chat_channel (deleted_at);
 ```
 
-Existing rows keep `NULL` (not deleted). Nothing else changes until someone deletes a channel.
+Existing rows keep `NULL` (not deleted). `purge_started_at` is set by the purge's first unit for a channel: from
+then on it is never restorable, even if `channels.trash_days` is raised later. Nothing else changes until someone deletes a channel.
 
 What changes for hosts:
 
-- **Who may delete.** The channel's admins and the moderators of its scope (`ChatChannelPolicyInterface::isModerator()`)
+- **Who may delete.** The channel's admins and the moderators of its scope (`ChatChannelPolicyInterface::isModerator()`;
+  for a private channel only moderators who are members of it)
   see **Delete channel** in *Channel settings*; nobody else. Review your moderator rule if it is wider than the people
   who may archive a channel for everyone: the same people may now delete it (restorable for `channels.trash_days`).
 - **Mark the channels that must stay.** List names in `channels.undeletable_names` (every scope, compared as

@@ -2022,7 +2022,9 @@ other channel routes); the client API has no delete route yet. Host code and MCP
 | `GET channels/trash` | `?scope=&limit=` (1–100, default 50) | `{channels: [{uuid, name, visibility, scope, deletedAt, purgeAt}]}`, newest deletion first | — |
 | `POST channels/{uuid}/restore` | — | `{channel, renamed}` | `404 not_found`, `409 channel_conflict` |
 
-- **Who.** The channel's admins and the moderators of its scope; `permissions.delete` of the channel view says it
+- **Who.** The channel's admins and the moderators of its scope (for a private channel, only moderators who are
+  members of it: anyone else gets `404 not_found`, as for an unknown channel; the same rule decides restore and the
+  trash list); `permissions.delete` of the channel view says it
   (`false` for an undeletable channel). Anyone else who can see the channel gets `403 manage_forbidden`; a channel the
   caller cannot see is `404 not_found`, before the body is read.
 - **The name.** `name` is compared with the channel's name after the usual normalisation (trimmed, a leading `#`
@@ -2032,7 +2034,8 @@ other channel routes); the client API has no delete route yet. Host code and MCP
 - **Gone everywhere.** From the delete on, the channel and its conversation answer `404 not_found` on every web and
   client API route (reads and writes) and leave every list, count, search, mention and saved list. A message that
   waited for the delete is refused with `404 not_found`.
-- **Restore.** Until `purgeAt` (`deletedAt` + `channels.trash_days`), by the same people. A channel nobody may restore,
+- **Restore.** Until `purgeAt` (`deletedAt` + `channels.trash_days`), by the same people, and never once the purge has
+  begun on the channel. A channel nobody may restore,
   one past `purgeAt` and an unknown uuid answer the same `404 not_found`. `renamed: true` means the old name was taken
   meanwhile and the channel came back as `name-2` (or the next free number). Import keys come back only where they are
   still free.

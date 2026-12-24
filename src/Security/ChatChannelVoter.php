@@ -27,8 +27,8 @@ use function in_array;
  * | JOIN | public, not archived, scope in explorableScopesOf() (2.22), not a member yet, reachable (2.21) |
  * | LEAVE | a person rule names the user |
  * | MANAGE, ARCHIVE | an admin who is still a member in scope; the scope's moderator |
- * | DELETE (2.40) | the same as MANAGE, on a channel that is not undeletable (ChatOwnedChannels::isUndeletable()) nor being imported |
- * | RESTORE (2.40) | on a channel in the trash: the same as MANAGE (its rules stay while it is in the trash) |
+ * | DELETE (2.40) | the same as MANAGE, on a channel that is not undeletable (ChatOwnedChannels::isUndeletable()) nor being imported; a private channel only as one of its members |
+ * | RESTORE (2.40) | on a channel in the trash: the same as DELETE's people (its rules stay while it is in the trash) |
  *
  * 2.40 (spec 025): a channel in the trash grants nothing but RESTORE.
  *
@@ -96,6 +96,9 @@ final class ChatChannelVoter extends Voter
         }
         $membership = $this->channels->membershipOf($user, $subject);
         $manages    = static fn (ChatOwnedChannels $channels): bool => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $channels->isModerator($user, $subject);
+        // 2.40 (spec 025, Q-025-14): delete and restore a private channel only as one of its members (the import target
+        // rule); a moderator outside it may still archive or manage it.
+        $removes = static fn (ChatOwnedChannels $channels): bool => (!$subject->isPrivate() || $membership instanceof ChatChannelRule) && $manages($channels);
 
         return match ($attribute) {
             // 2.22: a public channel is visible to a non-member only in an explorable scope (members keep it).
@@ -104,9 +107,10 @@ final class ChatChannelVoter extends Voter
             // 2.21: also reachable now (a person the host made unreachable cannot join).
             self::JOIN => !$membership instanceof ChatChannelRule && !$subject->isPrivate() && !$subject->isArchived()
                 && $this->channels->isExplorable($user, $subject->getScopeKey()) && $this->channels->isReachable($user),
-            self::LEAVE  => $membership instanceof ChatChannelRule && $membership->isPerson(),
-            self::DELETE => !$subject->isImporting() && $manages($this->channels) && !$this->channels->isUndeletable($subject),
-            default      => $manages($this->channels), // MANAGE, ARCHIVE, RESTORE
+            self::LEAVE   => $membership instanceof ChatChannelRule && $membership->isPerson(),
+            self::DELETE  => !$subject->isImporting() && $removes($this->channels) && !$this->channels->isUndeletable($subject),
+            self::RESTORE => $removes($this->channels),
+            default       => $manages($this->channels), // MANAGE, ARCHIVE
         };
     }
 }

@@ -510,6 +510,8 @@ jobs:
           - { name: 'Postgres 17 default, DBAL 3', url: 'postgresql://postgres:ci-not-secret@127.0.0.1:5432/race?serverVersion=17&charset=utf8', generation: '', dbal: '^3.8.2' }
           - { name: 'MariaDB 11.4, DBAL 4', url: 'mysql://root:ci-not-secret@127.0.0.1:3307/race?serverVersion=11.4.0-MariaDB&charset=utf8mb4', generation: '', dbal: '' }
           - { name: 'MariaDB 11.4, DBAL 3', url: 'mysql://root:ci-not-secret@127.0.0.1:3307/race?serverVersion=11.4.0-MariaDB&charset=utf8mb4', generation: '', dbal: '^3.8.2' }
+          # 2.40: MariaDB 11.8 checks snapshot isolation (innodb_snapshot_isolation on by default).
+          - { name: 'MariaDB 11.8, DBAL 4', url: 'mysql://root:ci-not-secret@127.0.0.1:3308/race?serverVersion=11.8.0-MariaDB&charset=utf8mb4', generation: '', dbal: '' }
     services:
       mysql:
         image: ${{ needs.changes.outputs.mode != 'light' && 'mysql:8.4' || '' }}
@@ -526,6 +528,15 @@ jobs:
           MARIADB_ROOT_PASSWORD: ci-not-secret
           MARIADB_DATABASE: race
         ports: ['3307:3306']
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mariadb118:
+        image: ${{ needs.changes.outputs.mode != 'light' && 'mariadb:11.8' || '' }}
+        env:
+          MARIADB_ROOT_PASSWORD: ci-not-secret
+          MARIADB_DATABASE: race
+        ports: ['3308:3306']
         options: >-
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
           --health-interval 5s --health-timeout 5s --health-retries 30

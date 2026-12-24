@@ -374,9 +374,12 @@ final readonly class ChatChannelTrash
             }
             $this->entityManager->refresh($channel);
             $deletedAt = $channel->getDeletedAt();
-            if (!$deletedAt instanceof DateTimeImmutable || $deletedAt > $cutoff) {
+            if (!$deletedAt instanceof DateTimeImmutable || ($deletedAt > $cutoff && !$channel->isPurging())) {
                 return null;
             }
+            // From the first unit on the channel is never restorable: part of it may be gone already.
+            $channel->startPurge($this->clock->now());
+            $this->entityManager->flush();
             $conversation   = $channel->getConversation();
             $conversationId = (int) $conversation->getId();
             $this->conversations->lockActivity($conversation);
@@ -487,6 +490,10 @@ final readonly class ChatChannelTrash
 
             throw ChatChannelActionException::forbidden();
         }
+        if (!$channel->isImporting() && !$this->owned->isUndeletable($channel) && !$this->voter->decide(ChatChannelVoter::DELETE, $channel, $actor)) {
+            // Q-025-14: a private channel the moderator is not a member of (the same answer as an unknown channel).
+            throw ChatChannelActionException::notFound();
+        }
         if ($this->owned->isUndeletable($channel)) {
             throw new ChatChannelActionException('channel_undeletable', 409);
         }
@@ -518,7 +525,7 @@ final readonly class ChatChannelTrash
     {
         $deletedAt = $row->getDeletedAt();
 
-        return $deletedAt instanceof DateTimeImmutable && $this->purgeAt($deletedAt) > $now && $this->voter->decide(ChatChannelVoter::RESTORE, $row, $actor);
+        return $deletedAt instanceof DateTimeImmutable && !$row->isPurging() && $this->purgeAt($deletedAt) > $now && $this->voter->decide(ChatChannelVoter::RESTORE, $row, $actor);
     }
 
     /**

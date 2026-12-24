@@ -26,6 +26,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatConversationDeletedEvent;
+use Nowo\ChatKitBundle\Model\ChatBotIdentity;
 use Nowo\ChatKitBundle\Port\ChatChannelPort;
 use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
@@ -160,6 +161,11 @@ final class ChatChannelTrashTest extends ChannelTestCase
         self::assertRefused('manage_forbidden', 403, static fn (): mixed => $trash->delete($bea, $public, 'Ops', ChatChannelOrigin::Web));
         self::assertRefused('not_found', 404, static fn (): mixed => $trash->delete($bea, $private, 'Board', ChatChannelOrigin::Web));
         self::assertSame(['manage_forbidden', 'manage_forbidden'], array_map(static fn (ChatChannelDeniedEvent $event): string => $event->error, $denied->events));
+        // Q-025-14: a moderator who is not a member of a private channel cannot delete it (the answer of an unknown one).
+        $facade = $this->get(ChatChannelsInterface::class);
+        self::assertFalse($facade->get($mod, $private->getUuid())['permissions']['delete']);
+        self::assertRefused('not_found', 404, static fn (): mixed => $trash->delete($mod, $private, 'Board', ChatChannelOrigin::Web));
+        self::assertFalse($this->em->find(ChatChannel::class, $private->getId())?->isDeleted() ?? true);
 
         $trash->delete($mod, $public, 'Ops', ChatChannelOrigin::Mcp);
         self::assertSame(ChatChannelCapacity::Moderator, $heard->events[0]->actorCapacity);
@@ -197,7 +203,7 @@ final class ChatChannelTrashTest extends ChannelTestCase
         self::assertTrue($ops->isDeleted());
     }
 
-    public function testARestoreBringsTheChannelBackUnderAFreeNameAndOnlyForItsAdminsAndModerators(): void
+    public function testARestoreBringsTheChannelBackUnderAFreeNameAndOnlyForItsAdminsAndModeratorsWhoAreMembers(): void
     {
         $ana     = $this->user('Ana');
         $luis    = $this->user('Luis');
@@ -208,10 +214,17 @@ final class ChatChannelTrashTest extends ChannelTestCase
         $uuid    = $channel->getUuid();
         $facade->deleteChannel($ana, $uuid, 'Ops');
 
-        // *Deleted channels*: the admin and the moderator see it; a member and an outsider do not.
-        self::assertSame([$uuid], array_column($facade->trashedChannels($ana), 'uuid'));
-        self::assertSame([$uuid], array_column($facade->trashedChannels($mod, 'org:acme', 1), 'uuid'));
+        // A private channel the moderator is a member of.
+        $board = $this->createChannel($ana, 'Board', ChatChannelVisibility::Private, [$mod->getChatPublicId() => ChatChannelRole::Member]);
+        $facade->deleteChannel($mod, $board->getUuid(), 'Board');
+
+        // *Deleted channels*: the admin sees it; a moderator only as a member of the private channel (Q-025-14); a member
+        // and an outsider do not.
+        self::assertSame([$board->getUuid(), $uuid], array_column($facade->trashedChannels($ana), 'uuid'));
+        self::assertSame([$board->getUuid()], array_column($facade->trashedChannels($mod, 'org:acme'), 'uuid'));
         self::assertSame([], $facade->trashedChannels($mod, 'org:other'));
+        self::assertRefused('not_found', 404, static fn (): mixed => $facade->restoreChannel($mod, $uuid));
+        self::assertFalse($facade->restoreChannel($mod, $board->getUuid())['renamed']);
         self::assertSame([], $facade->trashedChannels($luis));
         self::assertSame([], $facade->trashedChannels($bea));
         $row = $facade->trashedChannels($ana)[0];
@@ -304,6 +317,64 @@ final class ChatChannelTrashTest extends ChannelTestCase
         self::assertNotContains('my words', array_column($privacy->export($luis)['messages'], 'text'));
     }
 
+    public function testThePersonsFilesOfATrashedChannelAreExportedUntilThePurgeAndNothingIsLeftAfterIt(): void
+    {
+        $ana          = $this->user('Ana');
+        $luis         = $this->user('Luis');
+        $channel      = $this->createChannel($ana, 'Ops', ChatChannelVisibility::Private, [$luis->getChatPublicId() => ChatChannelRole::Member]);
+        $conversation = $channel->getConversation()->getUuid();
+        $message      = $this->get(ChatService::class)->send($luis, $channel->getConversation(), 'my words');
+        $this->attachment($channel->getConversation(), $luis, $message);
+        $this->get(ChatChannelsInterface::class)->deleteChannel($ana, $channel->getUuid(), 'Ops');
+        $privacy = $this->get(ChatPersonalData::class);
+
+        $export = $privacy->export($luis);
+        self::assertContains('my words', array_column($export['messages'], 'text'));
+        self::assertContains($conversation, array_column($export['attachments'] ?? self::fail('no attachments'), 'conversation_uuid'), 'D5: the files too, until the purge');
+
+        $this->ageTrash($channel, 31);
+        $this->get(ChatChannelTrash::class)->purge(10, 10);
+        $this->em->clear();
+        $export = $privacy->export($this->em->find(TestUser::class, $luis->getId()) ?? self::fail('no user'));
+        self::assertNotContains('my words', array_column($export['messages'], 'text'));
+        self::assertNotContains($conversation, array_column($export['attachments'] ?? self::fail('no attachments'), 'conversation_uuid'), 'nothing is left after the purge');
+    }
+
+    public function testAChannelWhosePurgeBeganIsNeverRestorableAgainAndItsPurgeEnds(): void
+    {
+        $ana     = $this->user('Ana');
+        $channel = $this->createChannel($ana, 'Ops');
+        $root    = $this->get(ChatService::class)->send($ana, $channel->getConversation(), 'root');
+        $this->get(ChatThreads::class)->reply($ana, $root, 'reply', 'reply-1');
+        $facade = $this->get(ChatChannelsInterface::class);
+        $facade->deleteChannel($ana, $channel->getUuid(), 'Ops');
+        $this->ageTrash($channel, 31);
+        $trash = $this->get(ChatChannelTrash::class);
+        self::assertSame(['channels' => 0, 'messages' => 1], $trash->purge(10, 1), 'a run cut after its first unit');
+
+        // `channels.trash_days` raised since: the deletion is inside the window again, but part of the channel is gone.
+        $this->ageTrash($channel, 1);
+        self::assertSame([], $facade->trashedChannels($ana));
+        self::assertRefused('not_found', 404, static fn (): mixed => $facade->restoreChannel($ana, $channel->getUuid()));
+        self::assertSame(1, $trash->purge(10, 10)['channels'], 'the purge that began ends');
+    }
+
+    public function testABotCardIntoATrashedChannelIsRefused(): void
+    {
+        $ana     = $this->user('Ana');
+        $channel = $this->createChannel($ana, 'Ops');
+        $this->get(ChatChannelsInterface::class)->deleteChannel($ana, $channel->getUuid(), 'Ops');
+        $lines = $this->get(ChatMessageRepository::class)->count(['conversation' => $channel->getConversation()->getId()]);
+
+        try {
+            $this->get(ChatService::class)->postBotCard($channel->getConversation(), new ChatBotIdentity('deploys', 'Deploys'), 'Deployed');
+            self::fail('a card into a channel in the trash');
+        } catch (ChatNotFoundException $gone) {
+            self::assertSame('not_found', $gone->getMessage());
+        }
+        self::assertSame($lines, $this->get(ChatMessageRepository::class)->count(['conversation' => $channel->getConversation()->getId()]));
+    }
+
     public function testThePurgeDeletesTheChannelItsMessagesAndFilesInBoundedUnitsAndOnlyPastTheWindow(): void
     {
         $ana     = $this->user('Ana');
@@ -382,9 +453,9 @@ final class ChatChannelTrashTest extends ChannelTestCase
         self::assertTrue($views->channel($ops, $ana)['permissions']['delete']);
 
         // Without a delete policy only the configured names mark a channel.
-        $plain = new ReflectionClass($owned)->newInstanceWithoutConstructor();
+        $plain = (new ReflectionClass($owned))->newInstanceWithoutConstructor();
         foreach (['undeletableNames' => ['general'], 'policy' => null] as $name => $value) {
-            new ReflectionProperty(ChatOwnedChannels::class, $name)->setValue($plain, $value);
+            (new ReflectionProperty(ChatOwnedChannels::class, $name))->setValue($plain, $value);
         }
         self::assertFalse($plain->isUndeletable($ops));
         $general = $this->createChannel($ana, 'Genera1');
