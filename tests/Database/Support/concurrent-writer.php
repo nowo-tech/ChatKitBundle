@@ -109,7 +109,7 @@ require dirname(__DIR__, 3) . '/vendor/autoload.php';
 $warm                           = str_starts_with((string) $mode, 'warm-');
 $mode                           = $warm ? substr((string) $mode, 5) : $mode;
 $menuModes                      = ['menu', 'savecap', 'unread', 'readonly', 'optout'];
-$threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot'];
+$threadModes                    = ['forward', 'thread', 'edit', 'delreply', 'delroot', 'bcast', 'bcastab'];
 $clientModes                    = ['capisend', 'capireact', 'capichat', 'capidirect', 'capidirectkey', 'capiunread', 'capiread', 'capithread', 'capipin', 'capisave', 'capisaveflip', 'capifwd', 'capifwddel', 'capifwd2', 'capiqr', 'capiqrcap', 'capiset', 'capilinkcap', 'capilinkkey', 'capilinkedit', 'capilinkdel', 'linkdockdel', 'capilinkfirst', 'capiqrfirst', 'capisupfirst', 'capisupkey', 'capisuptopic', 'supdocktopic', 'capisupreopen', 'supclose', 'capisupresume', 'capisupresumeab', 'capiagassign', 'capiagassignab', 'capiagclose', 'capiagreopen', 'capiagstatus', 'capiagtopic', 'dockresolve'];
 $cardModes                      = ['cardsend', 'carddel', 'cardread'];
 $kernel                         = new TestKernel(match (true) {
@@ -206,7 +206,11 @@ for ($i = 0; $i < (int) $calls; ++$i) {
         'optout'   => 'optout',
         'forward'  => 'forward',
         'thread'   => 'thread',
-        'edit'     => 'edit',
+        // 2.42 (spec 027): broadcast replies — both people in one thread (every other call plain), or two people in two
+        // conversations.
+        'bcast'   => $i % 2 === 0 ? 'bcast' : 'thread',
+        'bcastab' => 'bcastab',
+        'edit'    => 'edit',
         // 1.36 (audit UB-4): both workers delete the same replies; one deletes the root while the other replies.
         'delreply' => 'delreply',
         'delroot'  => $i === intdiv((int) $calls, 2) ? 'delroot' : 'idle',
@@ -269,9 +273,17 @@ for ($i = 0; $i < (int) $calls; ++$i) {
             'unsave'  => $menu->markSaved($luis, $last(), false),
             'unread'  => $menu->markUnreadFrom($luis, $last()),
             // Each call another of the first messages; over the cap the service refuses (a soft cap, docs/CONCURRENCY.md).
-            'savecap'  => $menu->markSaved($luis, $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm], ['id' => 'ASC']) ?? throw new RuntimeException('first'), true),
-            'forward'  => $forwarder->forward($luis, $first(), [['conversationUuid' => $dm->getUuid()]], null, 'one-forward'),
-            'thread'   => $threads->reply($tag === 'a' ? $ana : $luis, $first(), $tag . ' reply ' . $i, $tag . '-' . $i),
+            'savecap' => $menu->markSaved($luis, $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $dm], ['id' => 'ASC']) ?? throw new RuntimeException('first'), true),
+            'forward' => $forwarder->forward($luis, $first(), [['conversationUuid' => $dm->getUuid()]], null, 'one-forward'),
+            'thread'  => $threads->reply($tag === 'a' ? $ana : $luis, $first(), $tag . ' reply ' . $i, $tag . '-' . $i),
+            'bcast'   => $threads->reply($tag === 'a' ? $ana : $luis, $first(), $tag . ' loud ' . $i, $tag . '-' . $i, broadcast: true),
+            'bcastab' => (static function () use ($threads, $em, $tag, $i): void {
+                $users  = $em()->getRepository(TestUser::class);
+                $author = $users->findOneBy(['name' => $tag === 'a' ? 'luis' : 'bea']) ?? throw new RuntimeException('author');
+                $room   = $em()->getRepository(ChatConversation::class)->findBy(['kind' => 'direct'], ['id' => 'ASC'])[$tag === 'a' ? 0 : 1] ?? throw new RuntimeException('room');
+                $root   = $em()->getRepository(ChatMessage::class)->findOneBy(['conversation' => $room], ['id' => 'ASC']) ?? throw new RuntimeException('root');
+                $threads->reply($author, $root, $tag . ' loud ' . $i, $tag . '-' . $i, broadcast: true);
+            })(),
             'edit'     => $chat->edit($first(), $tag . ' edit ' . $i),
             'delreply' => $chat->delete($ana, $em()->getRepository(ChatMessage::class)->findBy(['threadRoot' => $first()], ['id' => 'ASC'])[$i] ?? throw new RuntimeException('reply')),
             'delroot'  => $chat->delete($ana, $first()),

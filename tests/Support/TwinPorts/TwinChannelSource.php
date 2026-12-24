@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Tests\Support\TwinPorts;
 
 use Nowo\ChatKitBundle\Contract\ChatChannelMentionPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelSourceInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelThreadReplyPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelWritePolicyInterface;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatRequestContext;
@@ -16,7 +17,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
  * 1.27: the test channel provider behind the framework-free twin ONLY (plus the companions, as a DDD host writes them):
  * same answers as TestChannelProvider; the page channel is decided from ChatRequestContext::$path.
  */
-final readonly class TwinChannelSource implements ChatChannelSourceInterface, ChatChannelWritePolicyInterface, ChatChannelMentionPolicyInterface
+final readonly class TwinChannelSource implements ChatChannelSourceInterface, ChatChannelWritePolicyInterface, ChatChannelMentionPolicyInterface, ChatChannelThreadReplyPolicyInterface
 {
     public function __construct(private TestChannelProvider $provider)
     {
@@ -55,5 +56,10 @@ final readonly class TwinChannelSource implements ChatChannelSourceInterface, Ch
     public function canMentionAll(ChatUserInterface $user, ChatChannel $channel, int $memberCount): bool
     {
         return $this->provider->canMentionAll($user, $channel, $memberCount);
+    }
+
+    public function canReplyInThread(ChatUserInterface $user, ChatChannel $channel): bool
+    {
+        return $this->provider->canReplyInThread($user, $channel);
     }
 }

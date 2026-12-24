@@ -472,7 +472,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
     /**
      * 1.35: the message menu for the client and the template (defaults when the extension is built without it).
      *
-     * @return array{order: list<string>, items: array<string, bool>, quick: list<string>, picker: bool, quoteMaxLength: int, saveDockEntry: bool, forwardMaxTargets: int, editHistory: bool}
+     * @return array{order: list<string>, items: array<string, bool>, quick: list<string>, picker: bool, quoteMaxLength: int, saveDockEntry: bool, forwardMaxTargets: int, editHistory: bool, threadBroadcast: bool}
      */
     private function menuConfig(): array
     {
@@ -507,6 +507,8 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
             // 1.36
             'forwardMaxTargets' => $runtime?->limit(ChatKitSettings::FORWARD_MAX_TARGETS) ?? (int) ($menu['forward']['max_targets'] ?? 5),
             'editHistory'       => ($menu['edit_history']['enabled'] ?? false) === true,
+            // 2.42 (spec 027): "Also send to #channel" in the thread pane (the thread's `canBroadcast` decides per root).
+            'threadBroadcast' => ($menu['threads']['enabled'] ?? false) === true && ($menu['threads']['broadcast'] ?? true) === true,
         ];
     }
 

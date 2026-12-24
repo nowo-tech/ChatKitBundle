@@ -66,7 +66,7 @@ final class ConfigurationTest extends TestCase
                 'save'            => ['enabled' => false, 'max_per_user' => 500, 'dock_entry' => true],
                 'message_info'    => ['enabled' => false, 'read_times' => true, 'per_person_max_members' => 20, 'own_messages_only' => true],
                 'forward'         => ['enabled' => false, 'max_targets' => 5, 'from_support' => false],
-                'threads'         => ['enabled' => false],
+                'threads'         => ['enabled' => false, 'broadcast' => true],
                 'edit_history'    => ['enabled' => false, 'max_revisions' => 20],
                 'order'           => Configuration::MESSAGE_MENU_ITEMS,
             ],

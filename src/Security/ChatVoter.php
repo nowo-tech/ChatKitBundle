@@ -27,7 +27,7 @@ use function in_array;
  * Every chat permission. Controllers ask this voter; they never decide inline.
  *
  * Conversation attributes: VIEW, SEND, MODERATE, RESOLVE. Message attributes: EDIT, DELETE, REACT; 1.35: SAVE,
- * MARK_UNREAD, INFO; 1.36: FORWARD, THREAD, HISTORY.
+ * MARK_UNREAD, INFO; 1.36: FORWARD, THREAD, HISTORY; 2.42: THREAD_BROADCAST.
  *
  * @extends Voter<string, ChatConversation|ChatMessage>
  */
@@ -59,8 +59,15 @@ final class ChatVoter extends Voter
     /** 1.36: read the previous texts of the message (`message_menu.edit_history`). */
     public const string HISTORY = 'nowo_chat.message.history';
 
+    /**
+     * 2.42 (spec 027): reply in the message's thread and also send the reply to the conversation's timeline ("Also send
+     * to #channel"): THREAD, plus posting in the conversation (B1: never in a reply-only channel), the option on, and a
+     * channel or direct conversation (not support).
+     */
+    public const string THREAD_BROADCAST = 'nowo_chat.message.thread_broadcast';
+
     private const array CONVERSATION_ATTRIBUTES = [self::VIEW, self::SEND, self::MODERATE, self::RESOLVE];
-    private const array MESSAGE_ATTRIBUTES      = [self::EDIT, self::DELETE, self::REACT, self::SAVE, self::MARK_UNREAD, self::INFO, self::FORWARD, self::THREAD, self::HISTORY];
+    private const array MESSAGE_ATTRIBUTES      = [self::EDIT, self::DELETE, self::REACT, self::SAVE, self::MARK_UNREAD, self::INFO, self::FORWARD, self::THREAD, self::HISTORY, self::THREAD_BROADCAST];
 
     /**
      * Builds the voter from the access checks and a clock (edit window).
@@ -140,7 +147,7 @@ final class ChatVoter extends Voter
         // 2.25 (spec 011, Q-I-3 / Q-I-15): nobody edits an imported message or marks it unread; its mapped author may
         // delete it at any time; a placeholder root takes no action but replies.
         $imported = $message->isImported();
-        if ($message->isImportPlaceholder() && $attribute !== self::THREAD) {
+        if ($message->isImportPlaceholder() && $attribute !== self::THREAD && $attribute !== self::THREAD_BROADCAST) {
             return false;
         }
 
@@ -156,7 +163,11 @@ final class ChatVoter extends Voter
             self::FORWARD => $this->options?->forwardEnabled() === true && $message->isPinnable()
                 && (!$conversation->isSupport() || $this->options->forwardFromSupport()) && $this->canView($conversation, $user),
             // 1.36: a thread under a shown text message of the main timeline (a reply's thread is its root's).
-            self::THREAD  => $this->options?->threadsEnabled() === true && ChatThreads::rootOf($message)->canStartThread() && $this->canSend($conversation, $user),
+            // 2.42 (spec 027, B1): a host reply-only channel lets a member who may not post reply in its threads.
+            self::THREAD => $this->options?->threadsEnabled() === true && ChatThreads::rootOf($message)->canStartThread() && $this->canReply($conversation, $user),
+            // 2.42 (spec 027): the channel's own posting policy is asked again (a reply-only member never broadcasts).
+            self::THREAD_BROADCAST => $this->options?->threadBroadcastEnabled() === true && ChatThreads::rootOf($message)->canStartThread()
+                && ChatThreads::broadcastable($conversation) && $this->canSend($conversation, $user),
             self::HISTORY => $this->history?->enabled() === true && $this->canView($conversation, $user) && $this->history->mayRead($user, $message),
             // 1.24: system lines take no reactions either.
             default => !$message->isBuzz() && !$message->isSystem() && $this->canSend($conversation, $user), // REACT
@@ -176,6 +187,16 @@ final class ChatVoter extends Voter
     private function canView(ChatConversation $conversation, ChatUserInterface $user): bool
     {
         return $this->access->canView($conversation, $user);
+    }
+
+    /**
+     * 2.42 (spec 027, B1): whether the user may reply in the conversation's threads: posting rights, or a host
+     * reply-only channel (ChatChannelThreadReplyPolicyInterface).
+     */
+    private function canReply(ChatConversation $conversation, ChatUserInterface $user): bool
+    {
+        return $this->canSend($conversation, $user)
+            || ($conversation->isChannel() && $this->access->canReplyInChannelThreads($user, (string) $conversation->getChannelKey()));
     }
 
     private function canSend(ChatConversation $conversation, ChatUserInterface $user): bool

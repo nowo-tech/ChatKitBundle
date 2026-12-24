@@ -342,6 +342,8 @@ final readonly class ChatNotifier
             ? ['messageUuid' => $message->getUuid(), 'messageId' => $message->getId(), 'deleted' => $message->isDeleted()]
                 // A thread reply names its root (an id): clients update the thread, not the timeline.
                 + ($message->getThreadRoot() instanceof ChatMessage ? ['threadRootUuid' => $message->getThreadRoot()->getUuid()] : [])
+                // 2.42 (spec 027, C1): the flag only (no excerpt, no author), also on a deleted broadcast reply.
+                + ($message->isThreadBroadcast() ? ['threadBroadcast' => true] : [])
             : ['message' => $this->presenter->message($message, null, $reactions, null, false, $this->attachmentViews?->stubs([$message])[(int) $message->getId()] ?? ($this->attachmentViews instanceof ChatAttachmentViews ? [] : null))];
         $this->publisher->publish($type, ['conversationUuid' => $conversation->getUuid()] + $payload, $this->recipients->of($conversation));
     }

@@ -200,6 +200,16 @@ back whole, its claim too, and runs again on the winner's row (`200`). A retry r
 answers its status. `ConcurrentWritersTest::testClientApiConcurrentOpensOfOnePair` and
 `testClientApiConcurrentOpensUnderOneKey` run both with two worker processes on the three databases.
 
+2.42 broadcast thread replies (spec 027): one row, written in the reply's unit under the existing lock order (the
+channel row shared, then the conversation row `FOR UPDATE`, the root read again under it, then the files by id). A
+broadcast reply also bumps the conversation and the author's read cursor as a send does, inside the same lock. The flag
+is set on insert only and never updated afterwards (an edit does not touch it), so there is no lost update. The Slack
+re-import marks an existing imported reply false to true under its row lock (`PESSIMISTIC_WRITE`, ascending ids, after
+the conversation), read again under the lock, never cleared. Timeline reads use two index branches (`thread_root_id IS
+NULL` and the `(conversation_id, thread_broadcast, id)` index) merged in PHP or with `UNION ALL`, never an `OR`.
+`ConcurrentWritersTest::testBroadcastRepliesOfTwoPeopleInOneThread` and
+`testBroadcastRepliesOfDifferentPeopleInDifferentConversations` race two workers on MySQL, MariaDB and PostgreSQL.
+
 2.4 client API: its only write is the read mark (`POST <prefix>/chat/v1/conversations/{uuid}/read`). It goes through
 `ChatService::markRead()`, the same unit as the web UI. The participant row is locked (`PESSIMISTIC_WRITE`) and the
 cursor only moves forward, so two devices never lose an update or move it back. A lock conflict answers `409` with

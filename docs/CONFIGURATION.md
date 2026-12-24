@@ -230,6 +230,7 @@ nowo_chat_kit:
 | `profiles.<name>.message_menu.forward.max_targets` | int 1–20 | `5` | 1.36: conversations one forward may go to. Each target counts against the send rate limit. |
 | `profiles.<name>.message_menu.forward.from_support` | bool | `false` | 1.36: messages of support tickets may be forwarded out. Forwarding **into** a ticket is for agents only, whatever this says. |
 | `profiles.<name>.message_menu.threads.enabled` | bool | `false` | 1.36: **Reply in thread** — one-level threads under a message. Replies stay out of the main timeline and its unread badge. Stores thread read state: off by default. |
+| `profiles.<name>.message_menu.threads.broadcast` | bool | `true` | 2.42 (spec 027): **Also send to #channel** in the thread pane (needs `threads.enabled`): a reply also shows in the conversation's timeline, one message. Off: `broadcast: true` is refused (`422 broadcast_not_allowed`). |
 | `profiles.<name>.message_menu.edit_history.enabled` | bool | `false` | 1.36: keep the previous texts of edited messages; the author and moderators read them (`GET …/revisions`), everyone sees the edit times in message info. Stores data: off by default. |
 | `profiles.<name>.message_menu.edit_history.max_revisions` | int 1–200 | `20` | 1.36: previous texts kept per message; older ones are dropped in the same write. |
 | `profiles.<name>.message_menu.order` | list | `reply, thread, quote, forward, copy_text, copy_link, save, mark_unread, pin, info, edit, delete` | 1.35: order of the menu items; a subset hides the others. Separators go between groups (reply/thread/quote/forward · copy_text…pin · info/edit · delete). 1.36 added `thread` and `forward`. 2.6: `slot:<key>` places a host message menu slot (`ChatMessageMenuSlotProviderInterface`); slots not listed come last. |
@@ -552,6 +553,7 @@ default profile.
 | `message_menu.forward.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.forward.enabled` | wiring or display switch, read when the container is built |
 | `message_menu.forward.from_support` | bool | `false` | no | yes | `profiles.*.message_menu.forward.from_support` | wiring or display switch, read when the container is built |
 | `message_menu.threads.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.threads.enabled` | wiring or display switch, read when the container is built |
+| `message_menu.threads.broadcast` | bool | `true` | no | yes | `profiles.*.message_menu.threads.broadcast` | wiring or display switch, read when the container is built |
 | `message_menu.edit_history.enabled` | bool | `false` | no | yes | `profiles.*.message_menu.edit_history.enabled` | wiring or display switch, read when the container is built |
 | `message_menu.order` | list | (see below) | no | yes | `profiles.*.message_menu.order` | wiring or display switch, read when the container is built |
 | `status_presets.quick` | list | (see below) | no | yes | `profiles.*.status_presets.quick` | wiring or display switch, read when the container is built |

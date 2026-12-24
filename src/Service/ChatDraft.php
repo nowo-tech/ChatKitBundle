@@ -24,6 +24,7 @@ final readonly class ChatDraft
      * @param bool $cardApi 2.6 (audit ZCI-M1): written through the client API (card `canShare()` scope)
      * @param bool $allowEmpty 2.7 (spec 259): the text may be empty (the message carries files)
      * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin); null: typed by a person
+     * @param bool $broadcast 2.42 (spec 027): a thread reply also shown in the conversation's timeline (with `$threadRoot` only)
      */
     public function __construct(
         public ChatConversation $conversation,
@@ -34,6 +35,7 @@ final readonly class ChatDraft
         public bool $cardApi = false,
         public bool $allowEmpty = false,
         public ?string $origin = null,
+        public bool $broadcast = false,
     ) {
     }
 }

@@ -140,6 +140,10 @@ export interface ChatMessage {
   threadRootUuid?: string;
   /** 1.36: a thread root: its replies. */
   thread?: { count: number; lastReplyAt: string | null };
+  /** 2.42 (spec 027): a thread reply also sent to the conversation: shown in the timeline and in its thread. */
+  threadBroadcast?: true;
+  /** 2.42 (spec 027): "replied to a thread" of a broadcast reply (absent once it is deleted). */
+  threadContext?: ThreadContext;
   /** 2.20 (CK-MCP-ORIGIN): written through an agent (`mcp`, `api`, …); absent when a person typed it. */
   origin?: string;
   /** 2.20: the latest edit was made through an agent; absent otherwise. */
@@ -169,6 +173,25 @@ export interface ThreadPage {
   replyCount: number;
   readUpTo: number | null;
   following: boolean;
+  /** 2.42 (spec 027): the viewer may also send a reply to the conversation (a hint; the send decides). */
+  canBroadcast?: boolean;
+}
+
+/** 2.42 (spec 027): what a thread reply carries besides its text. */
+export interface ThreadReplyExtra {
+  /** Draft uuids (clean files of the viewer in this conversation). */
+  attachments?: string[];
+  /** Also send the reply to the conversation ("Also send to #channel"). */
+  broadcast?: boolean;
+}
+
+/** 2.42 (spec 027): the root of a broadcast reply, as the timeline's context line shows it. */
+export interface ThreadContext {
+  rootUuid: string;
+  author: { name: string; publicId: string | null } | null;
+  excerpt: string | null;
+  deleted: boolean;
+  placeholder?: true;
 }
 
 /** 1.36: a conversation (or a person for a new direct conversation) the forward picker offers. */
@@ -383,6 +406,8 @@ export interface MessageMenuSettings {
   forwardMaxTargets?: number;
   /** 1.36: edit history is kept (the info dialog lists the edits). */
   editHistory?: boolean;
+  /** 2.42 (spec 027): "Also send to #channel" is offered in the thread pane. */
+  threadBroadcast?: boolean;
 }
 
 /** 1.35: one person of message info. */

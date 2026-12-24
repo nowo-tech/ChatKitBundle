@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Security;
 
 use Closure;
 use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelThreadReplyPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelWritePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatDirectoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPolicyInterface;
@@ -276,6 +277,23 @@ final class ChatAccess implements ResetInterface
             && ($channel = $this->channel($key)) instanceof ChatChannel
             && !$channel->readOnly
             && (!($policy = Ports::companion($this->channelProvider)) instanceof ChatChannelWritePolicyInterface || $policy->canWrite($user, $channel)));
+    }
+
+    /**
+     * 2.42 (spec 027, B1): whether the user may reply in the threads of a channel they may not write in (a reply-only
+     * channel: the provider's ChatChannelThreadReplyPolicyInterface grants it). Never for a read-only channel, never
+     * when the user may not use it. Memoized for the request, like canWriteChannel().
+     *
+     * @param ChatUserInterface $user The user to check
+     * @param string $key Channel key
+     */
+    public function canReplyInChannelThreads(ChatUserInterface $user, string $key): bool
+    {
+        return (bool) $this->memo('reply:' . $this->memoKey($user) . ':' . $key, fn (): bool => $this->canUseChannel($user, $key)
+            && ($channel = $this->channel($key)) instanceof ChatChannel
+            && !$channel->readOnly
+            && ($policy = Ports::companion($this->channelProvider)) instanceof ChatChannelThreadReplyPolicyInterface
+            && $policy->canReplyInThread($user, $channel));
     }
 
     /**

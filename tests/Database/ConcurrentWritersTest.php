@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Database;
 
 use Doctrine\DBAL\ParameterType;
+use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatChannel;
+use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
 use Nowo\ChatKitBundle\Support\ChatSupportTickets;
@@ -18,6 +20,8 @@ use Nowo\ChatKitBundle\Tests\Database\Support\LoadDatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use RuntimeException;
 
+use function array_filter;
+use function array_map;
 use function array_unique;
 use function is_resource;
 use function json_decode;
@@ -148,6 +152,59 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     }
 
     /**
+     * 2.42 (spec 027): two people broadcast (and reply) in one thread at once: the count holds, every broadcast reply
+     * is flagged once and is in the timeline, the plain ones are not, and the reader's unread count is the timeline's.
+     */
+    public function testBroadcastRepliesOfTwoPeopleInOneThread(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('bcast', 'bcast');
+        $this->assertClean($a, $b);
+        $root = $this->connection()->fetchAssociative('SELECT id, conversation_id, thread_reply_count FROM nowo_chat_message WHERE thread_root_id IS NULL ORDER BY id LIMIT 1');
+        self::assertIsArray($root);
+        self::assertSame(2 * self::CALLS, (int) $root['thread_reply_count']);
+        self::assertSame(self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND thread_broadcast = ?', [$root['id'], true], [ParameterType::INTEGER, ParameterType::BOOLEAN]));
+        $this->em->clear();
+        $conversation = $this->em->find(ChatConversation::class, (int) $root['conversation_id']) ?? self::fail('conversation');
+        $page         = $this->get(ChatMessageRepository::class)->findPage($conversation, 500);
+        self::assertCount(1 + self::CALLS, $page, 'the root and every broadcast reply');
+        // Ana's unread: Luis's broadcast replies after her own last broadcast (a broadcast moves its author's read cursor,
+        // as a send does); her own and the plain replies never count.
+        $ana      = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        $luis     = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'luis']) ?? self::fail('luis');
+        $cursor   = (int) $this->connection()->fetchOne('SELECT COALESCE(last_read_message_id, 0) FROM nowo_chat_participant WHERE conversation_id = ? AND user_id = ?', [$root['conversation_id'], ChatUserReferences::key($ana)]);
+        $expected = (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE conversation_id = ? AND thread_broadcast = ? AND author_id = ? AND id > ?', [$root['conversation_id'], true, ChatUserReferences::key($luis), $cursor], [ParameterType::INTEGER, ParameterType::BOOLEAN, ParameterType::STRING, ParameterType::INTEGER]);
+        self::assertGreaterThan(0, $cursor);
+        $unread = $this->get(ChatMessageRepository::class)->countUnreadByConversation((string) ChatUserReferences::key($ana), [(int) $root['conversation_id']]);
+        self::assertSame($expected, $unread[(int) $root['conversation_id']] ?? 0);
+    }
+
+    /**
+     * 2.42 (spec 027): two people broadcast in two conversations at once: neither waits for nor touches the other.
+     */
+    public function testBroadcastRepliesOfDifferentPeopleInDifferentConversations(): void
+    {
+        $this->seed();
+        $ana  = $this->em->getRepository(TestUser::class)->findOneBy(['name' => 'ana']) ?? self::fail('ana');
+        $bea  = $this->user('bea');
+        $chat = $this->get(ChatService::class);
+        $chat->send($ana, $chat->openDirect($ana, $bea), 'seed two');
+        [$a, $b] = $this->race('bcastab', 'bcastab');
+        $this->assertClean($a, $b);
+        foreach ($this->connection()->fetchAllAssociative('SELECT id, thread_reply_count FROM nowo_chat_message WHERE thread_root_id IS NULL ORDER BY id') as $root) {
+            self::assertSame(self::CALLS, (int) $root['thread_reply_count']);
+            self::assertSame(self::CALLS, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND thread_broadcast = ?', [$root['id'], true], [ParameterType::INTEGER, ParameterType::BOOLEAN]));
+        }
+        // Ana has read neither: each conversation counts its broadcast replies (the plain timeline rule plus branch B).
+        $this->em->clear();
+        $ids    = array_map('intval', $this->connection()->fetchFirstColumn("SELECT id FROM nowo_chat_conversation WHERE kind = 'direct' ORDER BY id"));
+        $unread = $this->get(ChatMessageRepository::class)->countUnreadByConversation((string) ChatUserReferences::key($ana), $ids);
+        foreach ($ids as $id) {
+            self::assertSame(self::CALLS, $unread[$id] ?? 0);
+        }
+    }
+
+    /**
      * 1.36: concurrent edits of one message: each previous text is kept once, none is lost.
      */
     public function testConcurrentEditsKeepEveryPreviousText(): void
@@ -194,6 +251,27 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         self::assertNotNull($root['deleted_at']);
         self::assertSame((int) $root['thread_reply_count'], (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ?', [$root['id']]));
         self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND created_at > ?', [$root['id'], $root['deleted_at']]));
+    }
+
+    /**
+     * 2.42 (audit ZPN-5): broadcast replies racing the deletion of their root: none lands after it, the count matches,
+     * and the timeline keeps exactly the live broadcast replies (their context row says the root is gone).
+     */
+    public function testBroadcastRepliesAgainstTheDeletionOfTheirRoot(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('bcast', 'delroot');
+        $this->assertClean($a, $b);
+        $root = $this->connection()->fetchAssociative('SELECT id, conversation_id, thread_reply_count, deleted_at FROM nowo_chat_message WHERE thread_root_id IS NULL ORDER BY id LIMIT 1');
+        self::assertIsArray($root);
+        self::assertNotNull($root['deleted_at']);
+        self::assertSame((int) $root['thread_reply_count'], (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ?', [$root['id']]));
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND created_at > ?', [$root['id'], $root['deleted_at']]));
+        $live = (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND thread_broadcast = ? AND deleted_at IS NULL', [$root['id'], true], [ParameterType::INTEGER, ParameterType::BOOLEAN]);
+        $this->em->clear();
+        $conversation = $this->em->find(ChatConversation::class, (int) $root['conversation_id']) ?? self::fail('conversation');
+        $page         = $this->get(ChatMessageRepository::class)->findPage($conversation, 500);
+        self::assertCount($live, array_filter($page, static fn (ChatMessage $message): bool => $message->isThreadBroadcast()));
     }
 
     /**

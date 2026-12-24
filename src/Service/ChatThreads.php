@@ -10,6 +10,7 @@ use Doctrine\ORM\EntityManagerInterface;
 use InvalidArgumentException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentRefused;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatThreadRead;
 use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
@@ -69,6 +70,25 @@ final readonly class ChatThreads
     }
 
     /**
+     * 2.42 (spec 027): whether a thread reply may also be sent to the timeline (`message_menu.threads.broadcast`).
+     */
+    public function broadcastEnabled(): bool
+    {
+        return $this->options->threadBroadcastEnabled();
+    }
+
+    /**
+     * 2.42 (spec 027, Q-027-2): the conversations whose replies may be broadcast: channels and direct conversations
+     * (a support conversation's timeline drives its status, which a reply must not do).
+     *
+     * @param ChatConversation $conversation The conversation
+     */
+    public static function broadcastable(ChatConversation $conversation): bool
+    {
+        return $conversation->isChannel() || $conversation->isDirect();
+    }
+
+    /**
      * The root of the thread a message belongs to (itself for a main-timeline message).
      *
      * @param ChatMessage $message The message
@@ -114,34 +134,49 @@ final readonly class ChatThreads
      * @param bool $cardApi 2.6 (audit ZCI-M1): written through the client API (card `canShare()` scope)
      * @param list<string> $attachments 2.14.1: draft uuids (unique), in order; refused while attachments are off
      * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin); null: typed by a person
+     * @param bool $broadcast 2.42 (spec 027): also send the reply to the conversation's timeline (the caller checks ChatVoter::THREAD_BROADCAST)
+     * @param (Closure(): void)|null $authorize 2.42 (audit ZPN-8): the caller's rights checks for a new reply (broadcast, files); skipped when the key replays an earlier reply, so a retry answers that reply
      *
-     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, `not_threadable`, `idempotency_mismatch`, (2.6) `card_not_allowed`, (2.20) `invalid_origin`
+     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, `not_threadable`, `idempotency_mismatch`, (2.6) `card_not_allowed`, (2.20) `invalid_origin`, (2.42) `broadcast_not_allowed`
      * @throws ChatAttachmentRefused (2.14.1) `too_many_attachments`, `attachment_not_ready`, `attachment_invalid`, `attachments_not_allowed`
      *
      * @return array{ChatMessage, bool} The reply, and whether an earlier request with the key created it
      */
-    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false, array $attachments = [], ?string $origin = null): array
+    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false, array $attachments = [], ?string $origin = null, bool $broadcast = false, ?Closure $authorize = null): array
     {
         ChatMessageOrigin::check($origin);
         $root = self::rootOf($root);
         if (!$root->canStartThread()) {
             throw new InvalidArgumentException('not_threadable');
         }
+        // 2.42 (spec 027): never in a support conversation, never while the option is off (the voter says the rest).
+        if ($broadcast && (!$this->broadcastEnabled() || !self::broadcastable($root->getConversation()))) {
+            throw new InvalidArgumentException('broadcast_not_allowed');
+        }
         $files = $this->attachments;
         if ($attachments !== [] && !$files instanceof ChatAttachments) {
             throw new ChatAttachmentRefused(ChatAttachmentRefused::INVALID);
         }
-        $draft = new ChatDraft($root->getConversation(), $body, $root, null, $cardContext, $cardApi, false, $origin);
+        $draft = new ChatDraft($root->getConversation(), $body, $root, null, $cardContext, $cardApi, false, $origin, $broadcast);
         // A reply without files keeps 2.14.0's hash (a key replayed across the upgrade still matches); 2.20: one with an
         // origin adds it, so a replay with another origin is a mismatch.
         $request = $attachments === [] ? ['thread', $root->getUuid(), $body] : ['thread', $root->getUuid(), $body, $attachments];
+        // 2.42: a broadcast adds its marker (a plain reply keeps 2.41's hash; another flag under one key is a mismatch).
+        if ($broadcast) {
+            $request[] = 'broadcast';
+        }
         if ($origin !== null) {
             $request[] = 'origin:' . $origin;
+        }
+        $hash = ChatIdempotency::hash($request);
+        // 2.42 (audit ZPN-8): a replay answers the reply it created, whatever the sender may do now.
+        if ($authorize instanceof Closure && !$this->idempotency->hasRun($author, $key, $hash)) {
+            $authorize();
         }
         [$messages, $replayed] = $this->idempotency->run(
             $author,
             $key,
-            ChatIdempotency::hash($request),
+            $hash,
             fn (Closure $before, Closure $after): array => $attachments === [] || !$files instanceof ChatAttachments
                 ? $this->chat->post($author, [$draft], $before, $after)
                 : $files->postWith($author, $draft, $attachments, $before, $after),

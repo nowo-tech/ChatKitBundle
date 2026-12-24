@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Import;
 use DateInterval;
 use DateTimeImmutable;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\LockMode;
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
@@ -44,6 +45,7 @@ use function array_slice;
 use function array_values;
 use function count;
 use function in_array;
+use function ksort;
 use function preg_match;
 use function preg_replace;
 use function preg_replace_callback;
@@ -267,10 +269,15 @@ final readonly class ChatImportChunkWriter
         $people     = [];
         $last       = null;
         $newest     = $runChannel->getNewestCreatedAt();
+        $toMark     = [];
         foreach ($messages as $index => $message) {
             $existing = $byExternal[$message->externalId] ?? null;
             if ($existing instanceof ChatMessage ? !$existing->isImportPlaceholder() : isset($mapped[$message->externalId])) {
-                // Held already (or purged by retention since, or twice in the chunk): a re-run changes nothing.
+                // Held already (or purged by retention since, or twice in the chunk): a re-run changes nothing, except
+                // 2.42 (spec 027, B2): a reply the source "also sent to the channel" is marked (false to true only).
+                if ($message->broadcast && $existing instanceof ChatMessage && $existing->getThreadRoot() instanceof ChatMessage && !$existing->isThreadBroadcast()) {
+                    $toMark[(int) $existing->getId()] = $existing;
+                }
                 ++$duplicates;
 
                 continue;
@@ -339,8 +346,10 @@ final readonly class ChatImportChunkWriter
                     $newRefs[$parent]    = $root;
                     $this->add($counts, 'placeholders');
                 }
-                $row->replyIn($root);
+                // 2.42 (spec 027): the source's "also sent to the channel" reply (ignored on a top-level message).
+                $row->replyIn($root, $message->broadcast);
                 $this->add($counts, 'replies');
+                $this->add($counts, 'broadcastCreated', $message->broadcast ? 1 : 0);
             } else {
                 $this->add($counts, 'messages');
                 if ($newest instanceof DateTimeImmutable && $message->createdAt < $newest) {
@@ -375,6 +384,17 @@ final readonly class ChatImportChunkWriter
         }
         // The ids of the new rows, then their mappings (the unique key is the last line against a racing run).
         $this->entityManager->flush();
+        // 2.42 (spec 027, B2): the existing replies to mark, after the chunk's inserts (the house rule: no locking read
+        // before an insert in the same unit; audit ZPN-8), each locked by id in ascending order, read again under the
+        // lock, then marked false to true only: a tombstone, an erased row or one marked meanwhile is left as it is.
+        if ($toMark !== []) {
+            ksort($toMark);
+            foreach ($toMark as $existing) {
+                $this->entityManager->refresh($existing, LockMode::PESSIMISTIC_WRITE);
+                $this->add($counts, 'broadcastMarked', $existing->markImportedBroadcast() ? 1 : 0);
+            }
+            $this->entityManager->flush();
+        }
         // Audit ZMP-M1: each reaction through its own savepoint, once its message has an id. A schema whose emoji column
         // folds emoji (MySQL / MariaDB `_unicode_ci`, before the UPGRADING ALTER) refuses a person's second emoji: it is
         // dropped and counted instead of failing the chunk.

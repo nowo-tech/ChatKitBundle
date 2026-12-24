@@ -128,7 +128,9 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
             // The person's own "message preview" choice (off: no text on lock screens), read on the shown path only.
             $level = ChatPreviewLevel::Sender;
         }
-        $preview = new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid());
+        // 2.42 (spec 027): the routing flag at every level (never the root's excerpt or author).
+        $broadcast = $message->isThreadBroadcast();
+        $preview   = new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid(), threadBroadcast: $broadcast);
         if ($level === ChatPreviewLevel::None) {
             return $preview;
         }
@@ -137,7 +139,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
         $sender = $message->isSystem() ? null : $this->sender($message, $conversation, $locale);
         $place  = $this->place($conversation);
         if ($level === ChatPreviewLevel::Sender) {
-            return new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid(), $sender, $place);
+            return new ChatNotificationPreview($level, $message->getUuid(), $conversation->getUuid(), $sender, $place, threadBroadcast: $broadcast);
         }
 
         return new ChatNotificationPreview(
@@ -148,6 +150,7 @@ final readonly class ChatNotificationPreviews implements ChatNotificationPreview
             $place,
             $this->text($message, $conversation, $viewer, $sender, $locale, $contextKey),
             count($this->attachments?->forMessages([$message])[(int) $message->getId()] ?? []),
+            $broadcast,
         );
     }
 

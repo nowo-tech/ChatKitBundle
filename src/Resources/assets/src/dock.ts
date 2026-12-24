@@ -1705,8 +1705,9 @@ export class ChatDock implements ThreadHost {
         this.windows.get(event.conversationUuid)?.update(message);
         return;
       }
-      if (message.threadRootUuid !== undefined) {
+      if (message.threadRootUuid !== undefined && message.threadBroadcast !== true) {
         // 1.36: a thread reply stays out of the timeline, the list and the badge (its followers get the `thread` event).
+        // 2.42 (spec 027): a broadcast reply goes on as a conversation message: one badge, one sound, one preview.
         this.windows.get(event.conversationUuid)?.merge([message], false);
         return;
       }

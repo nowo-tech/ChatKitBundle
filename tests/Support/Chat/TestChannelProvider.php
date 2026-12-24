@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Tests\Support\Chat;
 
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelMentionPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelThreadReplyPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelWritePolicyInterface;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -18,8 +19,10 @@ use Symfony\Component\HttpFoundation\Request;
  *
  * 1.24: also `room:archive` (read only, with a subtitle and an icon; never listed, opened by key), and the optional
  * policies: names starting with "Reader" read but never write, names starting with "Lead" may use @channel / @here.
+ *
+ * 2.42 (spec 027, B1): names starting with "Replier" may not post but may reply in threads.
  */
-final class TestChannelProvider implements ChatChannelPort, ChatChannelWritePolicyInterface, ChatChannelMentionPolicyInterface
+final class TestChannelProvider implements ChatChannelPort, ChatChannelWritePolicyInterface, ChatChannelMentionPolicyInterface, ChatChannelThreadReplyPolicyInterface
 {
     public const string KEY = 'project:acme';
 
@@ -70,7 +73,12 @@ final class TestChannelProvider implements ChatChannelPort, ChatChannelWritePoli
 
     public function canWrite(ChatUserInterface $user, ChatChannel $channel): bool
     {
-        return !str_starts_with($user->getChatDisplayName(), 'Reader');
+        return !str_starts_with($user->getChatDisplayName(), 'Reader') && !str_starts_with($user->getChatDisplayName(), 'Replier');
+    }
+
+    public function canReplyInThread(ChatUserInterface $user, ChatChannel $channel): bool
+    {
+        return str_starts_with($user->getChatDisplayName(), 'Replier');
     }
 
     public function canMentionAll(ChatUserInterface $user, ChatChannel $channel, int $memberCount): bool

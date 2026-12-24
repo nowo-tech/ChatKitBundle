@@ -365,7 +365,8 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
     {
         $attach = $this->attaching($author, $draft->conversation, $uuids, $after, $draft->cardContext) ?? $after;
 
-        return $this->chat->post($author, [new ChatDraft($draft->conversation, $draft->body, $draft->threadRoot, $draft->forwardOf, $draft->cardContext, $draft->cardApi, $uuids !== [])], $before, $attach);
+        // 2.42 (spec 027, FR-013): the draft's origin and broadcast flag go through (2.14.1 to 2.41 dropped the origin).
+        return $this->chat->post($author, [new ChatDraft($draft->conversation, $draft->body, $draft->threadRoot, $draft->forwardOf, $draft->cardContext, $draft->cardApi, $uuids !== [], $draft->origin, $draft->broadcast)], $before, $attach);
     }
 
     /**

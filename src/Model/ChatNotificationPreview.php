@@ -15,6 +15,9 @@ use Nowo\ChatKitBundle\Enum\ChatPreviewLevel;
  *   `{type: support}`);
  * - `text`: also `text` (at most {@see self::TEXT_MAX_LENGTH} characters, #references the viewer may not open as the
  *   neutral "not visible", null for a message of files only) and `attachments` (how many files, never their names).
+ *
+ * 2.42 (spec 027): at every level, `threadBroadcast: true` on a thread reply also sent to the conversation (absent
+ * otherwise), so a click can open the timeline or the thread; never the root's excerpt or author (B3).
  */
 final readonly class ChatNotificationPreview
 {
@@ -29,6 +32,7 @@ final readonly class ChatNotificationPreview
      * @param array{type: string, name?: string}|null $place Where it was written (`sender` and `text`)
      * @param string|null $text The text as the viewer may read it (`text`)
      * @param int $attachments How many files the message has (`text`; 0 otherwise)
+     * @param bool $threadBroadcast 2.42: a thread reply also sent to the conversation (every level)
      */
     public function __construct(
         public ChatPreviewLevel $level,
@@ -38,13 +42,14 @@ final readonly class ChatNotificationPreview
         public ?array $place = null,
         public ?string $text = null,
         public int $attachments = 0,
+        public bool $threadBroadcast = false,
     ) {
     }
 
     /**
      * The JSON body of the client API (without `ok`).
      *
-     * @return array{level: string, messageUuid: string, conversationUuid: string, sender: string|null, place: array{type: string, name?: string}|null, text: string|null, attachments: int}
+     * @return array{level: string, messageUuid: string, conversationUuid: string, sender: string|null, place: array{type: string, name?: string}|null, text: string|null, attachments: int, threadBroadcast?: true}
      */
     public function toArray(): array
     {
@@ -56,6 +61,6 @@ final readonly class ChatNotificationPreview
             'place'            => $this->place,
             'text'             => $this->text,
             'attachments'      => $this->attachments,
-        ];
+        ] + ($this->threadBroadcast ? ['threadBroadcast' => true] : []);
     }
 }

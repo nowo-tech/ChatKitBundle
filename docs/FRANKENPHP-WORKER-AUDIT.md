@@ -305,3 +305,16 @@ with no resetter, forty rounds: info, the Saved list and its context never leak 
 
 `ChatClientApiForwardTest::testOneKernelServesManyCallers` serves two people and two contexts in turn on one kernel with no
 resetter, thirty rounds: the picker of one context or person never shows another's conversations.
+
+## 2.42.0 additions: thread broadcast (2026-12-24)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatThreads::reply()` (`broadcast`) | readonly; the flag is an argument, the draft and the hash are locals | Safe |
+| `ChatService::postAll()` | the lock list and the stored message are locals of one call | Safe |
+| `ChatAccess::canReplyInChannelThreads()` | memoised in the request memo (reset at the request boundary, like `canWriteChannel()`) | Safe |
+| `ChatPresenter` / `ChatThreadContextView` | the context is built per message and per reader; nothing kept | Safe |
+| `ChatImportChunkWriter` (re-mark) | the rows to mark are a local of one chunk | Safe |
+
+`ChatThreadBroadcastApiTest` serves several people in turn on one kernel (`disableReboot()`): each reader's context and
+`canBroadcast` are their own.

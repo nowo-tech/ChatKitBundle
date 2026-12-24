@@ -18,13 +18,13 @@ import { builtinIcon, h } from './dom';
 import { exactTimeLabel, startsGroup, t, timeLabel } from './format';
 import { stripReservedAttributes } from './message-menu';
 import { newIdempotencyKey } from './forward-dialog';
-import type { AttachmentStub, ChatMessage, ThreadPage } from './types';
+import type { AttachmentStub, ChatMessage, ThreadPage, ThreadReplyExtra } from './types';
 import { messageOrigin, originBadge } from './origin';
 
 /** What the panel needs from the API client. */
 export interface ThreadApi {
   thread(uuid: string, messageUuid: string, cursor?: { before?: number; after?: number }): Promise<ThreadPage>;
-  threadReply(uuid: string, messageUuid: string, body: string, key: string): Promise<{ message: ChatMessage; root: ChatMessage }>;
+  threadReply(uuid: string, messageUuid: string, body: string, key: string, extra?: ThreadReplyExtra): Promise<{ message: ChatMessage; root: ChatMessage }>;
   threadRead(uuid: string, messageUuid: string, messageId: number): Promise<void>;
 }
 
@@ -51,6 +51,18 @@ export interface ThreadComposer {
   onSubmit(submit: () => void): void;
   /** The text box changed outside typing (cleared, restored): counter and send button follow. */
   changed(): void;
+  /** 2.42 (spec 027, Q-026-2): the composer's files (the channel's tray: upload, scan, "send when ready"); absent while attachments are off. */
+  tray?: ThreadComposerFiles;
+}
+
+/** 2.42: what the pane needs from the composer's file tray (AttachmentTray). */
+export interface ThreadComposerFiles {
+  readonly hasFiles: boolean;
+  readonly ready: boolean;
+  readonly rejected: boolean;
+  readonly uuids: string[];
+  waitUntilReady(): Promise<boolean>;
+  reset(): void;
 }
 
 /** localStorage key of the docked pane's width (px), 2.41. */
@@ -122,6 +134,13 @@ export interface ThreadPanelOptions {
   composer?: ThreadComposer;
   /** 2.41: a reply to show and highlight once loaded (a copied link of a reply). */
   highlight?: string;
+  /**
+   * 2.42 (spec 027): "Also send to #channel" is offered (`menu.threadBroadcast`); the box shows only when the thread
+   * says `canBroadcast`. The label names the conversation ("Also send to #ops", "Also send to Bea").
+   */
+  broadcast?: boolean;
+  /** 2.42: a reply was sent (a broadcast one joins the timeline too). */
+  replied?: (message: ChatMessage) => void;
 }
 
 /** The open thread pane of a conversation window. */
@@ -149,6 +168,9 @@ export class ThreadPanel {
   private firstPaint = true;
   private highlight: string | null;
   private open = true;
+  /** 2.42 (spec 027): the "Also send to #channel" box (null while not offered). */
+  private readonly broadcastBox: HTMLInputElement | null = null;
+  private readonly broadcastRow: HTMLElement | null = null;
 
   /**
    * Builds the pane, shows it and loads the thread.
@@ -196,6 +218,19 @@ export class ThreadPanel {
     }
     this.composerElement.classList.add('nowo-chat-thread-panel__composer');
     this.composerElement.hidden = !options.canSend;
+    if (options.broadcast === true) {
+      // 2.42 (spec 027): a native checkbox, unchecked on open and after every send, shown once the thread allows it.
+      const name = label === '' ? t(i18n, 'thread_title') : label;
+      this.broadcastBox = h('input', { type: 'checkbox', class: 'nowo-chat-thread-panel__broadcast-box', id: `${id}-broadcast`, 'data-part': 'thread-broadcast-box', 'aria-describedby': `${id}-broadcast-hint` });
+      this.broadcastRow = h(
+        'div',
+        { class: 'nowo-chat-thread-panel__broadcast', 'data-part': 'thread-broadcast', hidden: true },
+        this.broadcastBox,
+        h('label', { for: `${id}-broadcast`, text: t(i18n, 'thread_broadcast', { name }) }),
+        h('span', { class: 'nowo-chat-sr-only', id: `${id}-broadcast-hint`, text: t(i18n, 'thread_broadcast_hint', { name }) }),
+      );
+      this.composerElement.append(this.broadcastRow);
+    }
     const docked = options.mount !== undefined;
     this.resizer = docked
       ? h('div', {
@@ -266,6 +301,7 @@ export class ThreadPanel {
     try {
       const page = await api.thread(conversationUuid, this.rootUuid, before === undefined ? {} : { before });
       this.paintRoot(page.root);
+      this.setBroadcastable(page.canBroadcast === true);
       this.readUpTo = Math.max(this.readUpTo, page.readUpTo ?? 0);
       const height = this.body.scrollHeight;
       const top = this.body.scrollTop;
@@ -590,6 +626,31 @@ export class ThreadPanel {
     });
   }
 
+  /** 2.42 (spec 027, C3): reads the thread's `canBroadcast` again (after a refused broadcast). */
+  private async refreshBroadcastable(): Promise<void> {
+    try {
+      const page = await this.options.api.thread(this.options.conversationUuid, this.rootUuid, {});
+      this.setBroadcastable(page.canBroadcast === true);
+    } catch {
+      // The box stays hidden.
+    }
+  }
+
+  /**
+   * 2.42 (spec 027): shows or hides the "Also send to #channel" box (unticked when hidden).
+   *
+   * @param allowed The thread's `canBroadcast`.
+   */
+  private setBroadcastable(allowed: boolean): void {
+    if (this.broadcastRow === null || this.broadcastBox === null) {
+      return;
+    }
+    this.broadcastRow.hidden = !allowed;
+    if (!allowed) {
+      this.broadcastBox.checked = false;
+    }
+  }
+
   private markRead(): void {
     const newest = this.replies.at(-1)?.id ?? 0;
     if (newest > this.readUpTo) {
@@ -602,7 +663,9 @@ export class ThreadPanel {
     const { api, conversationUuid, i18n } = this.options;
     const composer = this.options.composer;
     const body = (composer?.encode() ?? this.input.value).trim();
-    if (body === '' || this.sending || this.send.disabled) {
+    const tray = composer?.tray;
+    // 2.42 (Q-026-2): a reply of files only is allowed, as a send.
+    if ((body === '' && tray?.hasFiles !== true) || this.sending || (body !== '' && this.send.disabled)) {
       return;
     }
     // 2.6 (audit ZCI-L4): the host may warn first; sendAnyway() sends the text as it is now.
@@ -613,13 +676,21 @@ export class ThreadPanel {
         this.input.value = '';
       }
     };
-    if (!force && this.options.beforeSend?.(body, () => void this.submit(true), clear, this.input.closest('form') ?? this.input) === true) {
+    if (!force && body !== '' && this.options.beforeSend?.(body, () => void this.submit(true), clear, this.input.closest('form') ?? this.input) === true) {
       return;
     }
-    // The same text keeps its key: a retry after a lost answer is one reply.
-    if (this.key === null || this.keyText !== body) {
+    // 2.42: send when ready — every file clean first; a blocked or failed one is removed by the person.
+    if (tray?.hasFiles === true && !tray.ready && (tray.rejected || !(await tray.waitUntilReady()))) {
+      this.status.textContent = t(i18n, 'attachment.blocked');
+      return;
+    }
+    const files = tray?.uuids ?? [];
+    const broadcast = this.broadcastRow?.hidden === false && this.broadcastBox?.checked === true;
+    // The same reply (text, files, flag) keeps its key: a retry after a lost answer is one reply.
+    const fingerprint = JSON.stringify([body, files, broadcast]);
+    if (this.key === null || this.keyText !== fingerprint) {
       this.key = newIdempotencyKey();
-      this.keyText = body;
+      this.keyText = fingerprint;
     }
     this.sending = true;
     this.send.disabled = true;
@@ -628,17 +699,34 @@ export class ThreadPanel {
     form?.setAttribute('aria-busy', 'true');
     this.status.textContent = '';
     try {
-      const { message, root } = await api.threadReply(conversationUuid, this.rootUuid, body, this.key);
+      const { message, root } = await api.threadReply(conversationUuid, this.rootUuid, body, this.key, { attachments: files, broadcast });
       this.key = null;
       // Audit ZPJ-1: text typed while it was sending stays in the box.
       if ((composer?.encode() ?? this.input.value).trim() === body) {
         clear();
       }
+      tray?.reset();
+      if (this.broadcastBox !== null) {
+        this.broadcastBox.checked = false;
+      }
       this.receive({ ...message, mine: true });
       this.paintRoot(root);
       this.options.rootChanged?.(root);
+      this.options.replied?.({ ...message, mine: true });
     } catch (error) {
-      this.status.textContent = t(i18n, error instanceof ChatApiError && ['too_long', 'rate_limited', 'read_only'].includes(error.code) ? error.code : 'error');
+      const code = error instanceof ChatApiError ? error.code : '';
+      if (code === 'broadcast_not_allowed') {
+        // 2.42 (spec 027, C3): rights changed since the thread was loaded: nothing was sent; the text and files stay,
+        // the box goes (a fresh look at the thread decides whether it comes back).
+        this.key = null;
+        this.setBroadcastable(false);
+        this.status.textContent = t(i18n, 'thread_broadcast_refused');
+        void this.refreshBroadcastable();
+      } else if (code === 'attachment_not_ready' || code === 'attachment_invalid' || code === 'too_many_attachments' || code === 'attachments_not_allowed') {
+        this.status.textContent = t(i18n, 'attachment.error');
+      } else {
+        this.status.textContent = t(i18n, ['too_long', 'rate_limited', 'read_only'].includes(code) ? code : 'error');
+      }
     } finally {
       this.sending = false;
       form?.removeAttribute('aria-busy');

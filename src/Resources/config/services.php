@@ -52,6 +52,7 @@ use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMentionInboxInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageActionsInterface;
+use Nowo\ChatKitBundle\Contract\ChatMessageActionsWithBroadcastInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageActionsWithOriginInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessagingWithOriginInterface;
@@ -383,6 +384,7 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(ChatServiceWithOriginInterface::class, ChatService::class);
     $services->alias(ChatMessagingWithOriginInterface::class, ChatMessaging::class);
     $services->alias(ChatMessageActionsWithOriginInterface::class, ChatMessageMenu::class);
+    $services->alias(ChatMessageActionsWithBroadcastInterface::class, ChatMessageMenu::class);
     // 1.27: the same service by public uuid, answering with views (REQ-ARCH-001 rule 1; DDD hosts).
     $services->alias(ChatMessagingInterface::class, ChatMessaging::class);
     // 2.2 (DDD-host checklist B1/B7/B8): host query ports — read models, access by uuid and the support inbox by id.

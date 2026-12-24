@@ -545,6 +545,7 @@ final readonly class ChatMessageSearch
             ChatSearchText::segments($snippet, $words),
             // The badge follows the message view: written by an agent, or its current text edited by one.
             $message->getOrigin() ?? $message->getEditedOrigin(),
+            $message->isThreadBroadcast(),
         );
     }
 

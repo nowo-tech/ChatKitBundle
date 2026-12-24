@@ -5197,6 +5197,61 @@ body.nowo-chat-dock-shown.nowo-chat-dock-reserve {
   font-size: 0.75rem;
   font-style: italic;
 }
+/* 2.42 (spec 027): the timeline's copy of a reply also sent to the conversation ("replied to a thread: excerpt"). */
+.nowo-chat-msg__broadcast-row {
+  margin: 0 0 2px;
+  min-width: 0;
+}
+.nowo-chat-msg__broadcast-context {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--nowo-chat-muted);
+  font: inherit;
+  font-size: 0.75rem;
+  text-align: start;
+  cursor: pointer;
+}
+.nowo-chat-msg__broadcast-context:hover .nowo-chat-msg__broadcast-label,
+.nowo-chat-msg__broadcast-context:focus-visible .nowo-chat-msg__broadcast-label {
+  text-decoration: underline;
+}
+.nowo-chat-msg__broadcast-excerpt {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.nowo-chat-msg__broadcast-excerpt::before {
+  content: '\201C';
+}
+.nowo-chat-msg__broadcast-excerpt::after {
+  content: '\201D';
+}
+.nowo-chat-msg__broadcast {
+  margin: 0 0 2px;
+  color: var(--nowo-chat-muted);
+  font-size: 0.75rem;
+}
+.nowo-chat-thread-panel__broadcast {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-basis: 100%;
+  padding: 4px 2px 0;
+  font-size: 0.8125rem;
+}
+.nowo-chat-thread-panel__broadcast[hidden] {
+  display: none;
+}
+.nowo-chat-thread-panel__broadcast-box {
+  margin: 0;
+  accent-color: var(--nowo-chat-accent, currentColor);
+}
 .nowo-chat-msg__thread {
   display: inline-flex;
   align-items: center;

@@ -27,6 +27,8 @@ final readonly class ChatImportMessage
      * @param bool $pinned Pinned in the source
      * @param ChatUserInterface|null $pinnedBy Who pinned it, when mapped
      * @param list<ChatUserInterface> $mentionable The people whose `@[name](publicId)` tokens stay mentions
+     * @param bool $broadcast 2.42 (spec 027): a reply the source also sent to the channel (shown in the timeline too);
+     *                        ignored on a top-level message; a re-run marks an already-imported reply (false to true only)
      *
      * @throws ChatImportException `invalid_external_id`
      */
@@ -42,6 +44,7 @@ final readonly class ChatImportMessage
         public bool $pinned = false,
         public ?ChatUserInterface $pinnedBy = null,
         public array $mentionable = [],
+        public bool $broadcast = false,
     ) {
         if (!ChatImportRules::isExternalId($externalId) || ($threadParentExternalId !== null && !ChatImportRules::isExternalId($threadParentExternalId))) {
             throw new ChatImportException(ChatImportException::INVALID_EXTERNAL_ID);

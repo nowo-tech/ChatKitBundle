@@ -62,9 +62,10 @@ final readonly class ChatMessaging implements ChatMessagingWithOriginInterface
         self::MARK_UNREAD => ChatVoter::MARK_UNREAD,
         self::INFO        => ChatVoter::INFO,
         // 1.36
-        self::FORWARD => ChatVoter::FORWARD,
-        self::THREAD  => ChatVoter::THREAD,
-        self::HISTORY => ChatVoter::HISTORY,
+        self::FORWARD          => ChatVoter::FORWARD,
+        self::THREAD           => ChatVoter::THREAD,
+        self::THREAD_BROADCAST => ChatVoter::THREAD_BROADCAST,
+        self::HISTORY          => ChatVoter::HISTORY,
     ];
 
     /**
@@ -107,7 +108,7 @@ final readonly class ChatMessaging implements ChatMessagingWithOriginInterface
         if (!$conversation instanceof ChatConversation) {
             return false;
         }
-        if (in_array($action, [self::EDIT, self::DELETE, self::REACT, self::SAVE, self::MARK_UNREAD, self::INFO, self::FORWARD, self::THREAD, self::HISTORY], true)) {
+        if (in_array($action, [self::EDIT, self::DELETE, self::REACT, self::SAVE, self::MARK_UNREAD, self::INFO, self::FORWARD, self::THREAD, self::HISTORY, self::THREAD_BROADCAST], true)) {
             $message = $messageUuid === null ? null : $this->findMessage($conversation, $messageUuid);
 
             return $message instanceof ChatMessage && $this->voter->decide(self::ATTRIBUTES[$action], $message, $actor);

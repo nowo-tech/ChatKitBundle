@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Channel;
 
 use Nowo\ChatKitBundle\Contract\ChatChannelMentionPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelThreadReplyPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelWritePolicyInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel as ChannelRow;
 use Nowo\ChatKitBundle\Model\ChatChannel;
@@ -32,7 +33,7 @@ use function get_debug_type;
  *
  * @internal
  */
-final readonly class ChatChannelResolver implements ChatChannelPort, ChatChannelWritePolicyInterface, ChatChannelMentionPolicyInterface
+final readonly class ChatChannelResolver implements ChatChannelPort, ChatChannelWritePolicyInterface, ChatChannelMentionPolicyInterface, ChatChannelThreadReplyPolicyInterface
 {
     /**
      * @param ChatChannelPort $inner The host's port (or ChatKit's null port)
@@ -149,6 +150,23 @@ final readonly class ChatChannelResolver implements ChatChannelPort, ChatChannel
         $policy = Ports::companion($this->inner);
 
         return !$policy instanceof ChatChannelWritePolicyInterface || $policy->canWrite($user, $channel);
+    }
+
+    /**
+     * 2.42 (spec 027, B1): owned channels never (every member writes; archived: nobody); other keys: the host's
+     * reply-only policy, when it has one.
+     *
+     * @param ChatUserInterface $user The member
+     * @param ChatChannel $channel The channel
+     */
+    public function canReplyInThread(ChatUserInterface $user, ChatChannel $channel): bool
+    {
+        if ($this->owned->owns($channel->key)) {
+            return false;
+        }
+        $policy = Ports::companion($this->inner);
+
+        return $policy instanceof ChatChannelThreadReplyPolicyInterface && $policy->canReplyInThread($user, $channel);
     }
 
     /**
