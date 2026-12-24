@@ -127,12 +127,16 @@ final readonly class ChatMessageMenu implements ChatMessageActionsWithBroadcastI
             throw new ChatNotFoundException('message', $messageUuid);
         }
         $this->assertKey($idempotencyKey);
-        // 2.42 (spec 027): the voter decides who may also send to the conversation (never silently a plain reply).
-        if ($broadcast && !$this->voter->decide(ChatVoter::THREAD_BROADCAST, $root, $actor)) {
-            throw new InvalidArgumentException('broadcast_not_allowed');
-        }
+        // 2.42 (spec 027): the voter decides who may also send to the conversation (never silently a plain reply);
+        // audit ZPN-8: not asked again for a replay of the key.
+        $voter     = $this->voter;
+        $authorize = static function () use ($voter, $root, $actor, $broadcast): void {
+            if ($broadcast && !$voter->decide(ChatVoter::THREAD_BROADCAST, $root, $actor)) {
+                throw new InvalidArgumentException('broadcast_not_allowed');
+            }
+        };
 
-        return ChatMessageView::of($this->threads->reply($actor, $root, $body, $idempotencyKey, origin: $origin, broadcast: $broadcast)[0], $this->markdown);
+        return ChatMessageView::of($this->threads->reply($actor, $root, $body, $idempotencyKey, origin: $origin, broadcast: $broadcast, authorize: $authorize)[0], $this->markdown);
     }
 
     /**

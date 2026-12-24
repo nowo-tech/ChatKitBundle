@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Tests\Database\Support\LoadDatabaseTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use RuntimeException;
 
+use function array_filter;
 use function array_map;
 use function array_unique;
 use function is_resource;
@@ -250,6 +251,27 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
         self::assertNotNull($root['deleted_at']);
         self::assertSame((int) $root['thread_reply_count'], (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ?', [$root['id']]));
         self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND created_at > ?', [$root['id'], $root['deleted_at']]));
+    }
+
+    /**
+     * 2.42 (audit ZPN-5): broadcast replies racing the deletion of their root: none lands after it, the count matches,
+     * and the timeline keeps exactly the live broadcast replies (their context row says the root is gone).
+     */
+    public function testBroadcastRepliesAgainstTheDeletionOfTheirRoot(): void
+    {
+        $this->seed();
+        [$a, $b] = $this->race('bcast', 'delroot');
+        $this->assertClean($a, $b);
+        $root = $this->connection()->fetchAssociative('SELECT id, conversation_id, thread_reply_count, deleted_at FROM nowo_chat_message WHERE thread_root_id IS NULL ORDER BY id LIMIT 1');
+        self::assertIsArray($root);
+        self::assertNotNull($root['deleted_at']);
+        self::assertSame((int) $root['thread_reply_count'], (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ?', [$root['id']]));
+        self::assertSame(0, (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND created_at > ?', [$root['id'], $root['deleted_at']]));
+        $live = (int) $this->connection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_message WHERE thread_root_id = ? AND thread_broadcast = ? AND deleted_at IS NULL', [$root['id'], true], [ParameterType::INTEGER, ParameterType::BOOLEAN]);
+        $this->em->clear();
+        $conversation = $this->em->find(ChatConversation::class, (int) $root['conversation_id']) ?? self::fail('conversation');
+        $page         = $this->get(ChatMessageRepository::class)->findPage($conversation, 500);
+        self::assertCount($live, array_filter($page, static fn (ChatMessage $message): bool => $message->isThreadBroadcast()));
     }
 
     /**

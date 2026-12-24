@@ -478,6 +478,29 @@ class ChatMessageRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.42 (audit ZPN-3): the newest live broadcast replies of a root (their timeline lines show the root's excerpt), to
+     * publish them again when the root is edited or deleted.
+     *
+     * @param ChatMessage $root The root
+     * @param int $limit At most this many, newest first
+     *
+     * @return list<ChatMessage>
+     */
+    public function findLiveBroadcastReplies(ChatMessage $root, int $limit): array
+    {
+        /** @var list<ChatMessage> $rows */
+        $rows = $this->createQueryBuilder('m')
+            ->where('m.threadRoot = :root AND m.threadBroadcast = true AND m.deletedAt IS NULL')
+            ->setParameter('root', $root)
+            ->orderBy('m.id', 'DESC')
+            ->setMaxResults($limit)
+            ->getQuery()
+            ->getResult();
+
+        return $rows;
+    }
+
+    /**
      * 1.36: counts a new (or deleted) reply on its root in one statement, under the conversation's lock (the unit of
      * work of every reply takes it first): concurrent replies never lose a count.
      *

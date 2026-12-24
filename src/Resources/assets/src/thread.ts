@@ -1428,6 +1428,9 @@ export class ThreadView {
       }
     } else {
       this.threadPanel?.updateRoot(message);
+      if (message.deleted) {
+        this.rootDeleted(message.uuid);
+      }
     }
     const index = this.messages.findIndex((item) => item.id === message.id);
     if (index < 0) {
@@ -1446,6 +1449,28 @@ export class ThreadView {
       node.replaceWith(this.renderMessage(merged, node.classList.contains('nowo-chat-msg--group-start')));
     }
     this.host.messagesChanged(this.summary.uuid, this.messages, this.hasMore, []);
+  }
+
+  /**
+   * 2.42 (audit ZPN-3): a root was deleted (by its author or a moderator): the context rows of its broadcast replies in
+   * the timeline stop showing its excerpt at once (the server also publishes those replies again, with their new context).
+   *
+   * @param rootUuid The deleted root's uuid.
+   */
+  private rootDeleted(rootUuid: string): void {
+    this.messages.forEach((item, index) => {
+      const context = item.threadContext;
+      if (item.threadBroadcast !== true || context === undefined || context.rootUuid !== rootUuid || context.deleted) {
+        return;
+      }
+      const repainted: ChatMessage = { ...item, threadContext: { ...context, author: null, excerpt: null, deleted: true } };
+      this.messages[index] = repainted;
+      this.touchedDuringReread?.add(item.id);
+      const node = this.log.querySelector<HTMLElement>(`[data-id="${item.id}"]`);
+      if (node !== null && this.editing !== item.id) {
+        node.replaceWith(this.renderMessage(repainted, node.classList.contains('nowo-chat-msg--group-start')));
+      }
+    });
   }
 
   /**

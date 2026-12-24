@@ -348,7 +348,9 @@ paths:
         exactly as on send (2.7 to 2.14.0 accepted it and dropped the files). 2.42 (spec 027): `broadcast: true` also
         shows the reply in the conversation's timeline (403 feature_unavailable when a host feature policy withholds threadBroadcast;
         422 invalid_broadcast when it is not a boolean; 422 broadcast_not_allowed with the option off, in a support conversation
-        or without the right to post there; nothing is written). The flag is part of the idempotency fingerprint.
+        or without the right to post there; nothing is written). The flag is part of the idempotency fingerprint. A member a
+        host reply-only channel lets reply writes text only (403 read_only with attachments). A replayed key answers its
+        reply before the broadcast and attachments checks.
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -3414,6 +3416,7 @@ components:
             name: { type: string, description: The channel's name (channel only) }
         text: { type: [string, 'null'], maxLength: 100, description: "The text as the caller may read it (text; null for files only). A card of a secret type reads a generic line, never its title" }
         attachments: { type: integer, minimum: 0, description: How many files (text; 0 otherwise) }
+        threadBroadcast: { type: boolean, const: true, description: "2.42.0 (spec 027): a thread reply also sent to the conversation, at every level (absent otherwise). Never the root's excerpt or author" }
     Error:
       type: object
       required: [ok, error, request_id]

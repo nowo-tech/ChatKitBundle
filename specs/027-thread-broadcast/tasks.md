@@ -19,6 +19,16 @@ Built on `feat/thread-broadcast` (2026-12-24). T011 as run: PHPUnit unit (`ChatT
 channel, option off, idempotency, realtime, search, export, delete), import (`ChatImporterBroadcastTest`), races
 (`ConcurrentWritersTest::testBroadcastReplies…`, two workers) on MySQL 8.4, MariaDB 11.4 and PostgreSQL 16 (the
 functional broadcast tests run there too); Vitest (`thread-broadcast.test.ts`); Playwright
-(`demo/symfony8/e2e/tests/thread-broadcast-242.spec.ts`). Not added: a dedicated trash / purge test for broadcast
-replies (the rows are ordinary messages of the conversation; the 2.40 trash tests cover their removal) and a migration
-CI job (UPGRADING's DDL was measured by hand, see the spec).
+(`demo/symfony8/e2e/tests/thread-broadcast-242.spec.ts`).
+
+- [x] T013 Audit ZPN fixes: UPGRADING large-table path measured again (INSTANT refused after dropping FULLTEXT; drop →
+  `INPLACE, LOCK=NONE` → online index → search rebuild, which blocks writes; gh-ost / pt-osc the only zero-block path,
+  with when to choose it); files on a thread reply need SEND (reply-only members, old drafts: `403 read_only`); a
+  replayed key answers before the broadcast and files checks; a root's edit or delete publishes its newest broadcast
+  replies again (and the web client clears the excerpt at once on delete); notification preview `threadBroadcast`;
+  bot-card root without author id in `ChatThreadContextView`; import marks after the chunk's insert flush. Tests
+  added (`ChatThreadBroadcastReviewTest`: web files, reply-only drafts on both routes, replay, support over HTTP,
+  `403 feature_unavailable`, paging across both branches with `hasMore`, preview, republish, export / purge once;
+  `ConcurrentWritersTest::testBroadcastRepliesAgainstTheDeletionOfTheirRoot`; Vitest root delete / edit repaint).
+  Trash is covered by the 2.40 trash tests (a broadcast reply is an ordinary reply row there); no migration CI job
+  (UPGRADING's DDL measured by hand).

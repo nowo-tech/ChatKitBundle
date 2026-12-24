@@ -168,9 +168,11 @@ From **2.41.x**. A minor release (spec 027: "Also send to #channel" and files in
 correctly `false`, and 2.41 code still running during a rolling deploy inserts `false` too.
 
 ```sql
--- MySQL / MariaDB, WITHOUT the 1.37 search FULLTEXT index: instant column, online index
+-- MySQL / MariaDB, table that NEVER had the 1.37 search FULLTEXT index: instant column, online index
 ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
 CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
+-- INSTANT fails (ERROR 1845) if the table ever had the search index, even after it was dropped (InnoDB keeps the
+-- hidden FTS_DOC_ID column): use ALGORITHM=INPLACE, LOCK=NONE there (an online rebuild; writes continue).
 
 -- MySQL, WITH the search FULLTEXT index (choose (a), (b) or (c) below)
 ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL;   -- COPY: rebuild, writes wait
@@ -190,16 +192,37 @@ CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_
 ```
 
 **MySQL / MariaDB hosts with message search** (the FULLTEXT index on `search_text`, 1.37). Measured on 2026-12-24
-(MySQL 8.0.46 and 8.4, MariaDB 11.4.14): with that index InnoDB cannot add any column online — `ALGORITHM=INSTANT` is
-refused (MySQL `ERROR 1846`, MariaDB `ERROR 1845`), MySQL accepts only `COPY`, MariaDB at best `INPLACE, LOCK=SHARED`;
-either way the table is rebuilt and **writes wait** for it. The new index is always online. Choose one:
+(MySQL 8.0.46 and 8.4, MariaDB 11.4.14), for a table created with that index and for one that got it later through
+`nowo:chat:search-index --force`:
+
+| Statement | MySQL 8.0 / 8.4 | MariaDB 11.4 |
+| --- | --- | --- |
+| `ADD … ALGORITHM=INSTANT`, FULLTEXT index present | refused (`ERROR 1846`) | refused (`ERROR 1845`) |
+| `ADD … ALGORITHM=INPLACE, LOCK=NONE`, FULLTEXT index present | refused (COPY only) | refused (`LOCK=SHARED` at best) |
+| `ADD … ALGORITHM=INSTANT` after `DROP INDEX` of the FULLTEXT index | **refused (`ERROR 1845`)**: the hidden `FTS_DOC_ID` column stays | **refused (`ERROR 1845`)** |
+| `ADD … ALGORITHM=INPLACE, LOCK=NONE` after `DROP INDEX` of the FULLTEXT index | works (online rebuild, writes continue) | works |
+| `CREATE INDEX idx_nowo_chat_message_broadcast … ALGORITHM=INPLACE LOCK=NONE` | works | works |
+| `CREATE FULLTEXT INDEX …` (rebuilding search) | writes wait (`LOCK=SHARED`) | writes wait (`LOCK=SHARED`) |
+
+With the search index in place, adding the column rebuilds the table and **writes wait** for it. Choose one:
 
 - **(a) A maintenance window** (small or medium tables): the statements above.
-- **(b) No write block, search off meanwhile** (large tables): drop the search FULLTEXT index, add the column with
-  `ALGORITHM=INSTANT`, create the new index online, then rebuild search with `bin/console nowo:chat:search-index --force`
-  (`bin/console nowo:chat:search-index` prints the index name and its DDL first). Search answers without matches until
-  the rebuild finishes; nothing else is affected.
-- **(c) An online schema tool** (gh-ost, pt-online-schema-change) for very large tables.
+- **(b) Short write block, search off meanwhile** (large tables):
+  1. drop the search FULLTEXT index (`bin/console nowo:chat:search-index` prints its name and DDL);
+  2. `ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INPLACE, LOCK=NONE;`
+     (an online rebuild: writes continue);
+  3. `CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;`
+  4. `bin/console nowo:chat:search-index --force` to rebuild search. **Writes wait while the FULLTEXT index builds**
+     (both engines allow only `LOCK=SHARED` for it), and search answers without matches until it finishes.
+- **(c) An online schema tool** (gh-ost, pt-online-schema-change): the only way that **never** blocks writes. Run the
+  column **and** the broadcast index as one migration on the shadow table, so the FULLTEXT index is copied (not
+  dropped) and search keeps working throughout. Check on staging that the tool version you use handles a table with a
+  FULLTEXT index.
+
+**Choosing between (b) and (c).** There is no fixed threshold: what matters is how long writes wait during step 4 of
+(b). Measure it on a restored copy of production, on staging hardware like production, by timing
+`bin/console nowo:chat:search-index --force`. As a rough guide: below about 1M messages (about 1 GB for the table), (b)
+fits a short window; above about 5M messages or several GB, use (c); in between, measure first.
 
 Then:
 

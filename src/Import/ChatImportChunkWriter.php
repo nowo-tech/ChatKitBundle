@@ -382,16 +382,19 @@ final readonly class ChatImportChunkWriter
             $last = $message->externalId;
             ++$imported;
         }
-        // 2.42 (spec 027, B2): the existing replies to mark, each locked by id in ascending order (after the channel, the
-        // conversation and the guests), read again under the lock, then marked false to true only: a tombstone, an
-        // erased row or one marked meanwhile is left as it is.
-        ksort($toMark);
-        foreach ($toMark as $existing) {
-            $this->entityManager->refresh($existing, LockMode::PESSIMISTIC_WRITE);
-            $this->add($counts, 'broadcastMarked', $existing->markImportedBroadcast() ? 1 : 0);
-        }
         // The ids of the new rows, then their mappings (the unique key is the last line against a racing run).
         $this->entityManager->flush();
+        // 2.42 (spec 027, B2): the existing replies to mark, after the chunk's inserts (the house rule: no locking read
+        // before an insert in the same unit; audit ZPN-8), each locked by id in ascending order, read again under the
+        // lock, then marked false to true only: a tombstone, an erased row or one marked meanwhile is left as it is.
+        if ($toMark !== []) {
+            ksort($toMark);
+            foreach ($toMark as $existing) {
+                $this->entityManager->refresh($existing, LockMode::PESSIMISTIC_WRITE);
+                $this->add($counts, 'broadcastMarked', $existing->markImportedBroadcast() ? 1 : 0);
+            }
+            $this->entityManager->flush();
+        }
         // Audit ZMP-M1: each reaction through its own savepoint, once its message has an id. A schema whose emoji column
         // folds emoji (MySQL / MariaDB `_unicode_ci`, before the UPGRADING ALTER) refuses a person's second emoji: it is
         // dropped and counted instead of failing the chunk.

@@ -132,7 +132,8 @@ Why a boolean and not the alternatives (Q-027-1):
   the wrong default. Unsafe.
 - **A boolean with a constant default**: no backfill (every existing row is correctly `false`), old code that keeps
   running during the deploy inserts `false` (correct), and adding it is metadata only on PostgreSQL 11+ and, without
-  the search FULLTEXT index, on MySQL 8 / MariaDB (`ALGORITHM=INSTANT`; with that index see the measured table below).
+  on MySQL 8 / MariaDB tables that never had the search FULLTEXT index (`ALGORITHM=INSTANT`; otherwise see the measured
+  table below).
 
 **Index**: `idx_nowo_chat_message_broadcast (conversation_id, thread_broadcast, id)` (see
 [Timeline queries](#timeline-queries-and-indexes)).
@@ -149,15 +150,19 @@ schema tool and `doctrine:migrations:diff` produce the same DDL without the algo
 | `ADD thread_broadcast … , ALGORITHM=INSTANT`, **with** the FULLTEXT index | refused (`ERROR 1846`, "one FULLTEXT index creation at a time") | refused (`ERROR 1845`) |
 | `ADD … , ALGORITHM=INPLACE, LOCK=NONE`, with the FULLTEXT index | refused (only `COPY`) | refused (`LOCK=SHARED` needed) |
 | `ADD … , ALGORITHM=INPLACE, LOCK=SHARED`, with the FULLTEXT index | refused (only `COPY`) | OK (rebuild, writes wait) |
+| `ADD … , ALGORITHM=INSTANT` after `DROP INDEX` of the FULLTEXT index (ZPN-1) | refused (`ERROR 1845`: hidden `FTS_DOC_ID` stays) | refused (`ERROR 1845`) |
+| `ADD … , ALGORITHM=INPLACE, LOCK=NONE` after `DROP INDEX` of the FULLTEXT index (ZPN-1) | OK (online rebuild) | OK (online rebuild) |
+| `CREATE FULLTEXT INDEX …` (search rebuild) (ZPN-1) | writes wait (`LOCK=SHARED`) | writes wait (`LOCK=SHARED`) |
 | `ADD …` with no clause, with the FULLTEXT index | OK (`COPY`: rebuild, writes wait) | OK (rebuild, writes wait) |
 | `CREATE INDEX … ALGORITHM=INPLACE LOCK=NONE` (FULLTEXT present or not) | OK (online) | OK (online) |
 
-So the column is instant where the search index is absent; where it exists (every MySQL / MariaDB host that uses message
+So the column is instant only where the search index never existed; where it exists (every MySQL / MariaDB host that uses message
 search, since search there needs it), adding any column rebuilds the table and blocks writes for the rebuild, because
 InnoDB rebuilds the FULLTEXT index with it. The index itself is always online.
 
 ```sql
--- MySQL / MariaDB, without the search FULLTEXT index: instant column, online index
+-- MySQL / MariaDB, table that never had the search FULLTEXT index: instant column, online index
+-- (INSTANT fails, ERROR 1845, if it ever had it: use ALGORITHM=INPLACE, LOCK=NONE)
 ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
 CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
 
@@ -165,9 +170,12 @@ CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_
 -- (a) a maintenance window: the rebuild blocks writes while it copies the table
 ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL;            -- MySQL: COPY
 --     MariaDB may state it: ALTER TABLE … ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INPLACE, LOCK=SHARED;
--- (b) no write block, search off meanwhile: drop the FULLTEXT index, add the column instantly, rebuild the index
---     (DROP INDEX <search index> ON nowo_chat_message; ALTER … ALGORITHM=INSTANT; bin/console nowo:chat:search-index --force)
--- (c) an online schema tool (gh-ost, pt-online-schema-change) for very large tables
+-- (b) short write block, search off meanwhile: DROP INDEX <search index> ON nowo_chat_message;
+--     ALTER … ADD thread_broadcast …, ALGORITHM=INPLACE, LOCK=NONE; the index below; bin/console nowo:chat:search-index --force
+--     (writes wait while the FULLTEXT index rebuilds)
+-- (c) an online schema tool (gh-ost, pt-online-schema-change): the only zero-block path; column + index in one
+--     shadow-table migration, FULLTEXT copied, search keeps working. Choose by timing step (b)'s search rebuild on a
+--     restored copy (rough guide: < ~1M messages (b), > ~5M (c), measure in between)
 CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
 
 -- PostgreSQL: the column is metadata only (11+); build the index outside a transaction on a large table
@@ -297,8 +305,9 @@ A broadcast reply is **one channel message** and **one thread reply**, and every
 - **Idempotency**: the request hash gains `'broadcast'` only when the flag is true (`['thread', root, body, (files),
   'broadcast', (origin)]`), so a 2.41 key replayed across the upgrade still matches, and the same key with a different
   flag is `422 idempotency_mismatch`.
-- **Toggling after send: not in v1** (Q-027-4). The edit routes (`PATCH …/messages/{m}` web and client API,
-  `ChatMessaging::edit()`) do not read a `broadcast` field; a client that sends one gets the edit and no flag change.
+- **Toggling after send: not in v1** (Q-027-4). No edit changes the flag. The client API `PATCH …/messages/{m}`
+  **refuses** a `broadcast` field (`422 unsupported_field`, the 2.5 unknown-field rule; corrected after audit ZPN-6);
+  the web `PATCH` and `ChatMessaging::edit()` do not read it (the edit happens, the flag stays).
   Reason: a later toggle would change unread counts, notifications and the timeline order retroactively.
 
 ## Search, export and personal data
@@ -597,7 +606,7 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 | Q-027-1 | Column shape? | `thread_broadcast BOOLEAN NOT NULL DEFAULT FALSE` + index `(conversation_id, thread_broadcast, id)`. No backfill; safe during a rolling deploy. Not a nullable `broadcast_at` (no information), not an `in_timeline` column (backfill, unsafe default). |
 | Q-027-2 | Support conversations? | Not in v1 (`422 broadcast_not_allowed`): a timeline message drives the support status machine. |
 | Q-027-3 | Direct conversations? | Yes, "Also send to {name}". |
-| Q-027-4 | Toggle after send? | No in v1. Edit routes ignore a `broadcast` field (no error, no change). |
+| Q-027-4 | Toggle after send? | No in v1. No edit changes the flag; the client API edit refuses a `broadcast` field (`422 unsupported_field`), the web edit does not read it (ZPN-6). |
 | Q-027-5 | A deleted broadcast reply in the timeline? | Removed from the timeline (no tombstone there); tombstone in the thread as any reply. |
 | Q-027-6 | What does the context line show? | "replied to a thread:" + an 80-character plain-text excerpt of the root (`search_text`); null for a deleted, placeholder, bot-card or card-holding root. |
 | Q-027-7 | Does reading the line in the channel move the thread cursor? | No in v1; the channel read marks its mentions read; opening the thread moves the thread cursor. |
@@ -612,7 +621,7 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 | Q-027-16 | Thread field in the attach policy scope? | No in v1: the pane asks the same `mayAttach()` as the channel composer. |
 | Q-027-17 | Import: flag on a top-level message, or a re-run with a changed flag? | Ignored on a top-level message. **Revised after Beacon's review (B2)**: a re-import finds the imported reply by its import key and marks it `false → true` (never a duplicate, never `true → false`, import only, row locked and re-read); `broadcastReplies` counts `created` and `marked` separately. |
 | Q-027-18 | Reply-only channels (Beacon's system alert channels: reply in threads, no posting)? | Add the optional host port `ChatChannelThreadReplyPolicyInterface::canReplyInThread()` in 2.42: it grants THREAD when `canWrite()` refuses; THREAD_BROADCAST still needs `canWrite()`, so `canBroadcast` is false and `broadcast: true` is `422 broadcast_not_allowed`. Without the port, 2.41's rule (no reply). |
-| Q-027-19 | MySQL / MariaDB hosts with the search FULLTEXT index (the column cannot be added online there: measured)? | Document the three ways in UPGRADING (maintenance window; drop the FULLTEXT index, `ALGORITHM=INSTANT`, `nowo:chat:search-index --force`; or an online schema tool) and recommend (b) for large tables, (a) for small ones; the new index always `ALGORITHM=INPLACE LOCK=NONE`. |
+| Q-027-19 | MySQL / MariaDB hosts with the search FULLTEXT index (the column cannot be added online there: measured)? | Document the three ways in UPGRADING (maintenance window; drop the FULLTEXT index, `ALGORITHM=INPLACE, LOCK=NONE`, online index, `nowo:chat:search-index --force` with writes waiting during the FULLTEXT rebuild (corrected after ZPN-1: INSTANT stays refused); or an online schema tool, the only zero-block path) and choose by measuring the search rebuild; the new index always `ALGORITHM=INPLACE LOCK=NONE`. |
 
 ## Tests plan
 
@@ -687,4 +696,6 @@ Where the build (feat/thread-broadcast) settles what the draft left open or diff
 - **Files with a broadcast**: a reply with files may be broadcast like any other (one message, its files in both places).
 - **Import counts**: flat `broadcastCreated` / `broadcastMarked`.
 - **Online DDL (Q-027-19)**: on MySQL / MariaDB with the search FULLTEXT index the column cannot be added online
-  (measured); UPGRADING documents the three ways.
+  (measured); UPGRADING documents the three ways. Corrected after the ZPN audit: INSTANT is refused even after the
+  FULLTEXT index is dropped, so (b) is drop → `INPLACE, LOCK=NONE` → online index → search rebuild (which blocks writes
+  while it builds); only (c) never blocks writes.

@@ -135,13 +135,14 @@ final readonly class ChatThreads
      * @param list<string> $attachments 2.14.1: draft uuids (unique), in order; refused while attachments are off
      * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin); null: typed by a person
      * @param bool $broadcast 2.42 (spec 027): also send the reply to the conversation's timeline (the caller checks ChatVoter::THREAD_BROADCAST)
+     * @param (Closure(): void)|null $authorize 2.42 (audit ZPN-8): the caller's rights checks for a new reply (broadcast, files); skipped when the key replays an earlier reply, so a retry answers that reply
      *
      * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, `not_threadable`, `idempotency_mismatch`, (2.6) `card_not_allowed`, (2.20) `invalid_origin`, (2.42) `broadcast_not_allowed`
      * @throws ChatAttachmentRefused (2.14.1) `too_many_attachments`, `attachment_not_ready`, `attachment_invalid`, `attachments_not_allowed`
      *
      * @return array{ChatMessage, bool} The reply, and whether an earlier request with the key created it
      */
-    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false, array $attachments = [], ?string $origin = null, bool $broadcast = false): array
+    public function reply(ChatUserInterface $author, ChatMessage $root, string $body, string $key, ?string $cardContext = null, bool $cardApi = false, array $attachments = [], ?string $origin = null, bool $broadcast = false, ?Closure $authorize = null): array
     {
         ChatMessageOrigin::check($origin);
         $root = self::rootOf($root);
@@ -167,10 +168,15 @@ final readonly class ChatThreads
         if ($origin !== null) {
             $request[] = 'origin:' . $origin;
         }
+        $hash = ChatIdempotency::hash($request);
+        // 2.42 (audit ZPN-8): a replay answers the reply it created, whatever the sender may do now.
+        if ($authorize instanceof Closure && !$this->idempotency->hasRun($author, $key, $hash)) {
+            $authorize();
+        }
         [$messages, $replayed] = $this->idempotency->run(
             $author,
             $key,
-            ChatIdempotency::hash($request),
+            $hash,
             fn (Closure $before, Closure $after): array => $attachments === [] || !$files instanceof ChatAttachments
                 ? $this->chat->post($author, [$draft], $before, $after)
                 : $files->postWith($author, $draft, $attachments, $before, $after),

@@ -1198,8 +1198,18 @@ final readonly class ChatClientApiController
         // 2.42 (spec 027, B1): a host reply-only channel lets a member who may not post reply in threads.
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user) && !$this->voter->decide(ChatVoter::THREAD, $message, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $this->deny(!$this->voter->decide(ChatVoter::THREAD, $message, $user), 'not_threadable', Response::HTTP_UNPROCESSABLE_ENTITY);
-        $this->deny($broadcast && !$this->voter->decide(ChatVoter::THREAD_BROADCAST, $message, $user), 'broadcast_not_allowed', Response::HTTP_UNPROCESSABLE_ENTITY);
-        [$reply, $replayed] = $this->writing(static fn (): array => $threads->reply($user, $message, $text, self::scopedKey($call, $conversation, $key), $call->contextKey, true, $files, broadcast: $broadcast));
+        // 2.42 (audit ZPN-2, ZPN-8): files need posting rights (a reply-only member writes text only, even with drafts
+        // uploaded before); both checks are skipped for a replay of the key.
+        $voter     = $this->voter;
+        $authorize = static function () use ($voter, $conversation, $message, $user, $files, $broadcast): void {
+            if ($files !== [] && !$voter->decide(ChatVoter::SEND, $conversation, $user)) {
+                throw new ChatApiException('read_only', Response::HTTP_FORBIDDEN);
+            }
+            if ($broadcast && !$voter->decide(ChatVoter::THREAD_BROADCAST, $message, $user)) {
+                throw new ChatApiException('broadcast_not_allowed', Response::HTTP_UNPROCESSABLE_ENTITY);
+            }
+        };
+        [$reply, $replayed] = $this->writing(static fn (): array => $threads->reply($user, $message, $text, self::scopedKey($call, $conversation, $key), $call->contextKey, true, $files, broadcast: $broadcast, authorize: $authorize));
         $root               = ChatThreads::rootOf($reply);
         $this->guard->written($request, $call, ChatClientApiWriteEvent::THREAD_REPLY, $conversation->getUuid(), $reply->getUuid(), $replayed);
         $rows = $this->presentMessages($call, [$reply, $root], $this->cardActions($call));

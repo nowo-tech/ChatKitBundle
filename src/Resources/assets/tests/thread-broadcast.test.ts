@@ -199,6 +199,22 @@ describe('thread broadcast in a conversation window (2.42)', () => {
     expect(text(missing)).toBe('replied to a thread:Original message not imported');
   });
 
+  it('ZPN-3: a deleted root clears the excerpt of its broadcast lines at once; an edited one repaints from the server copy', async () => {
+    const root = msg({ html: '<p>Deploy at five?</p>' });
+    const other = msg();
+    const loud = msg({ threadRootUuid: root.uuid, threadBroadcast: true, threadContext: { rootUuid: root.uuid, author: { name: 'Ana', publicId: 'a' }, excerpt: 'Deploy at five?', deleted: false } });
+    const elsewhere = msg({ threadRootUuid: other.uuid, threadBroadcast: true, threadContext: { rootUuid: other.uuid, author: null, excerpt: 'kept', deleted: false } });
+    const ctx = setup([root, other, loud, elsewhere], root);
+    await ctx.view.load();
+    const text = (line: ChatMessage): string | null | undefined => ctx.view.element.querySelector(`[data-id="${line.id}"] [data-part="thread-broadcast-context"]`)?.textContent;
+    // An edit: the server publishes the broadcast line again with the new excerpt.
+    ctx.view.update({ ...loud, threadContext: { rootUuid: root.uuid, author: { name: 'Ana', publicId: 'a' }, excerpt: 'Deploy at six?', deleted: false } });
+    expect(text(loud)).toBe('replied to a thread:Deploy at six?');
+    ctx.view.update({ ...root, deleted: true, html: '' });
+    expect(text(loud)).toBe('replied to a thread:Original message deleted');
+    expect(text(elsewhere)).toBe('replied to a thread:kept');
+  });
+
   it('realtime: a broadcast reply joins the timeline, a plain one does not, a deleted broadcast leaves it', async () => {
     const root = msg();
     const ctx = setup([root], root);

@@ -53,7 +53,8 @@ final readonly class ChatThreadContextView
 
         return new self(
             $root->getUuid(),
-            $deleted || $placeholder ? null : $root->getAuthor()?->getChatPublicId(),
+            // Audit ZPN-7: a bot card root names no person (as the presenter's `publicId: null`).
+            $deleted || $placeholder || $root->isBotCard() ? null : $root->getAuthor()?->getChatPublicId(),
             self::excerptOf($root),
             $deleted,
             $placeholder,

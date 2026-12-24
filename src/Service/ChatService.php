@@ -89,6 +89,9 @@ use function ksort;
  */
 final readonly class ChatService implements ChatServiceWithOriginInterface
 {
+    /** 2.42 (audit ZPN-3): broadcast replies published again after their root changes (the newest; older lines repaint on reload). */
+    private const int BROADCAST_REPUBLISH_MAX = 50;
+
     private TransactionRunnerInterface $transactions;
 
     /**
@@ -499,6 +502,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             return;
         }
         $this->notifier->messageUpdated($message, $this->reactionsOf($message));
+        $this->republishBroadcasts($message);
         if ($added !== []) {
             $this->events?->dispatch(new ChatMentionEvent($message, $added, $message->getConversation(), true));
         }
@@ -583,6 +587,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $this->attachmentCleanup?->afterCommit();
         }
         $this->notifier->messageUpdated($message);
+        $this->republishBroadcasts($message);
         $root = $message->getThreadRoot();
         if ($root instanceof ChatMessage) {
             $this->notifier->messageUpdated($root, $this->reactionsOf($root));
@@ -1334,6 +1339,27 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
                     $this->threadReads->claim($root, $follower, $now);
                 }
             }
+        }
+    }
+
+    /**
+     * 2.42 (audit ZPN-3): after a root is edited or deleted, its live broadcast replies are published again, so open
+     * timelines repaint their context row (the new excerpt, or "deleted") instead of keeping the old text.
+     *
+     * @param ChatMessage $message The edited or deleted message (nothing happens unless it is a root with replies)
+     */
+    private function republishBroadcasts(ChatMessage $message): void
+    {
+        if ($message->getThreadRoot() instanceof ChatMessage || $message->getThreadReplyCount() < 1 || !$this->messageRepository instanceof ChatMessageRepository) {
+            return;
+        }
+        $replies = $this->messageRepository->findLiveBroadcastReplies($message, self::BROADCAST_REPUBLISH_MAX);
+        if ($replies === []) {
+            return;
+        }
+        $reactions = $this->reactionRepository->summaryFor(array_map(static fn (ChatMessage $reply): int => (int) $reply->getId(), $replies));
+        foreach ($replies as $reply) {
+            $this->notifier->messageUpdated($reply, $reactions[(int) $reply->getId()] ?? []);
         }
     }
 

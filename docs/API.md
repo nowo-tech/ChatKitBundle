@@ -328,7 +328,7 @@ client what this server offers (`send`, `threadReply`, `reactions`, `editOwn`, `
 | Write | Route | Rule (same as the web UI) |
 |---|---|---|
 | Send | `POST conversations/{uuid}/messages` `{text}` | `ChatVoter::SEND`: read-only channels (`ChatChannel::$readOnly`, `ChatChannelWritePolicyInterface`), blocked direct messages (`canWriteDirect()`), closed tickets → `403 read_only` |
-| Thread reply | `POST conversations/{uuid}/messages/{messageUuid}/thread` `{text}` | SEND, then `ChatVoter::THREAD` (a shown text message of the main timeline) → `422 not_threadable`. A reply's uuid replies in its root's thread. `404` while threads are off. 2.14.1: `attachments` as on send (2.7–2.14.0 dropped them) |
+| Thread reply | `POST conversations/{uuid}/messages/{messageUuid}/thread` `{text}` | SEND, then `ChatVoter::THREAD` (a shown text message of the main timeline) → `422 not_threadable`. A reply's uuid replies in its root's thread. `404` while threads are off. 2.14.1: `attachments` as on send (2.7–2.14.0 dropped them). 2.42: a member a host reply-only channel lets reply without posting rights writes text only: `attachments` → `403 read_only` (not checked for a replayed key) |
 | Reaction | `PUT` / `DELETE …/messages/{messageUuid}/reactions/{emoji}` | SEND, then `ChatVoter::REACT` (no line, buzz or tombstone) → `422 not_reactable`. The emoji is URL-encoded UTF-8 (at most 64 bytes) and must be in `me.reactions.accepted` → `422 invalid_reaction` (also for bytes that are not UTF-8; the router may answer `404` first) |
 | Edit own | `PATCH …/messages/{messageUuid}` `{text}` | SEND, then `ChatVoter::EDIT`: own message, within `limits.editWindowSeconds` (15 min), not a buzz or tombstone → `403 edit_forbidden` |
 | Delete own | `DELETE …/messages/{messageUuid}` | `ChatVoter::DELETE`: own message within the window → `403 delete_forbidden`. One's own message that is already deleted answers its tombstone again |
@@ -594,6 +594,8 @@ access **now** and applies the host's maximum.
   at most 100 characters (grapheme clusters, the 100th an ellipsis when cut), #references the caller may not open as
   the neutral "not visible" placeholder, `null` for a message of files only — and `attachments`, the number of files
   (never their names).
+- **2.42: `threadBroadcast: true`** at every level on a thread reply also sent to the conversation (absent otherwise):
+  a click may open the conversation or the thread. The root's excerpt and author are never in the preview.
 - **The effective level.** `level` in the answer is the stricter of the requested level and the host's maximum for the
   conversation, from `Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface::maximumFor($viewer,
   $conversation, $contextKey)` (default: no maximum). A client asking `text` where the maximum is `none` gets no sender,
@@ -2067,7 +2069,8 @@ not a copy — the same uuid, reactions, edits and delete in both places.
   or holds a `#reference`). It is in timeline pages, `GET …/messages/{messageUuid}`, the thread's replies, search
   (one hit, `threadBroadcast: true`) and the write answer. A deleted broadcast reply leaves the timeline and stays as a
   tombstone in the thread.
-- **Not changed later**: an edit ignores the flag; it cannot be set or cleared after the send. A broadcast reply is
+- **Not changed later**: the flag cannot be set or cleared after the send. The client API edit (`PATCH …/messages/{m}`)
+  refuses a `broadcast` field (`422 unsupported_field`, like any unknown field); the web edit does not read it. A broadcast reply is
   never pinned. Reading the conversation does not move the thread's read cursor.
 - **Realtime**: see [Realtime](#realtime): the `message` hint carries `threadBroadcast: true`.
 

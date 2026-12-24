@@ -1373,10 +1373,15 @@ final class ChatApiController extends AbstractController
         $files = $this->attachmentUuids($payload['attachments'] ?? null);
         $this->deny($files === null || ($files !== [] && !$this->attachments instanceof ChatAttachments), ChatAttachmentRefused::INVALID, Response::HTTP_UNPROCESSABLE_ENTITY);
         assert($files !== null);
-        $this->deny($broadcast && !$this->isGranted(ChatVoter::THREAD_BROADCAST, $root), 'broadcast_not_allowed', Response::HTTP_UNPROCESSABLE_ENTITY);
         $this->deny(!$this->sendLimiter->create('nowo_chat_send_' . $user->getChatPublicId())->consume()->isAccepted(), 'rate_limited', Response::HTTP_TOO_MANY_REQUESTS);
+        // 2.42 (audit ZPN-2, ZPN-8): files need posting rights (a reply-only member of a host channel writes text only,
+        // even with drafts uploaded before); both checks are skipped for a replay of the key.
+        $authorize = function () use ($root, $files, $broadcast): void {
+            $this->deny($files !== [] && !$this->isGranted(ChatVoter::SEND, $root->getConversation()), ChatAttachmentRefused::READ_ONLY, Response::HTTP_FORBIDDEN);
+            $this->deny($broadcast && !$this->isGranted(ChatVoter::THREAD_BROADCAST, $root), 'broadcast_not_allowed', Response::HTTP_UNPROCESSABLE_ENTITY);
+        };
         try {
-            [$reply, $replayed] = $threads->reply($user, $root, (string) ($payload['body'] ?? ''), $key, attachments: $files, broadcast: $broadcast);
+            [$reply, $replayed] = $threads->reply($user, $root, (string) ($payload['body'] ?? ''), $key, attachments: $files, broadcast: $broadcast, authorize: $authorize);
         } catch (ChatAttachmentRefused $refused) {
             throw new ChatApiException($refused->error, $refused->status, $refused);
         } catch (InvalidArgumentException $exception) {

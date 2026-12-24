@@ -464,11 +464,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   text only in 2.42).
 - Slack import: `ChatImportMessage::$broadcast`; a re-import marks an already-imported reply (false to true only,
   under the row lock, never a duplicate), counted `broadcastCreated` / `broadcastMarked`.
+- Client API notification preview: `threadBroadcast: true` on a broadcast reply (every level; never the root's text).
+- Editing or deleting a root publishes its newest live broadcast replies again, so open timelines repaint their
+  context row; the web client also clears it at once when the root is deleted.
+- Files on a thread reply need posting rights (a reply-only member writes text only: `403 read_only`); a replayed
+  `Idempotency-Key` answers its reply before the broadcast and files checks run.
 
 ### Fixed
 
-- `ChatAttachments::postWith()` dropped the draft's `origin` (a message with files written through an agent lost its
-  "via agent" badge).
+- A thread reply with files lost its `origin` (`ChatAttachments::postWith()` did not pass it on), so such a reply
+  written by host code through `ChatThreads::reply()` with an origin showed no "via agent" badge. Present since
+  2.20.0; no route of the bundle combined files and an origin on a thread reply.
 
 ### Tests
 
