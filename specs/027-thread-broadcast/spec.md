@@ -1,7 +1,8 @@
 # Feature specification: "Also send to #channel" and files in the thread composer (2.42.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Draft (spec and API contract only; no production code yet)
+**Status**: Draft (spec and API contract only; no production code yet). Beacon and CLIENTS accepted Q-027-1 … Q-027-17
+(2026-12-24) and their review points C1–C3, B1–B6 are folded in; the owner's answer is pending.
 **Request**: owner, 2026-12-23: the two follow-ups of the thread pane, Q-026-1 ("Also send to #channel": a broadcast
 flag on the reply itself, one message, not a copy) and Q-026-2 (attachments in the thread composer through the existing
 upload pipeline). **Builds on**: 1.36 threads, 2.7 / 2.14.1 attachments ([spec 006](../006-attachments/spec.md)), 2.25
@@ -85,7 +86,7 @@ Read from the code at `v2.41.0`:
 | # | Decision |
 | --- | --- |
 | D1 | One message, a flag on the reply (`thread_broadcast`), never a second copied row (owner, Q-026-1). |
-| D2 | The flag is set at send and never changed afterwards in v1 (Q-027-4). |
+| D2 | The flag is set at send and never changed afterwards in v1 (Q-027-4). Single exception: an idempotent re-import may mark an already-imported reply `false → true`, through the import only (B2, Q-027-17). |
 | D3 | A broadcast reply is a full member of both lists: the thread (as every reply) and the timeline (as a top-level message, minus pin). |
 | D4 | Counted once: one unread, one push per person, one digest entry, one `ChatMessageSentEvent`, one mention row per person. |
 | D5 | Files in the pane reuse the channel's pipeline unchanged: same endpoints, scan, quarantine, limits and attach policy. |
@@ -127,32 +128,56 @@ Why a boolean and not the alternatives (Q-027-1):
   backfill of every existing row, and old code that is still running during a rolling deploy would insert replies with
   the wrong default. Unsafe.
 - **A boolean with a constant default**: no backfill (every existing row is correctly `false`), old code that keeps
-  running during the deploy inserts `false` (correct), and adding it is a metadata-only change on MySQL 8.0.12+
-  (`ALGORITHM=INSTANT`), MariaDB 10.3+ and PostgreSQL 11+.
+  running during the deploy inserts `false` (correct), and adding it is metadata only on PostgreSQL 11+ and, without
+  the search FULLTEXT index, on MySQL 8 / MariaDB (`ALGORITHM=INSTANT`; with that index see the measured table below).
 
 **Index**: `idx_nowo_chat_message_broadcast (conversation_id, thread_broadcast, id)` (see
 [Timeline queries](#timeline-queries-and-indexes)).
 
 Migration (as in UPGRADING; with `doctrine.table_name_prefix` the names change like every other ChatKit name; Doctrine's
-schema tool and `doctrine:migrations:diff` produce the same DDL):
+schema tool and `doctrine:migrations:diff` produce the same DDL without the algorithm clauses).
+
+**Measured on 2026-12-24** (`mysql:8.0.46`, `mysql:8.4`, `mariadb:11.4.14`, an InnoDB table shaped like
+`nowo_chat_message`, with and without the 1.37 search `FULLTEXT` index on `search_text`):
+
+| Statement | MySQL 8.0 / 8.4 | MariaDB 11.4 |
+| --- | --- | --- |
+| `ADD thread_broadcast … , ALGORITHM=INSTANT`, **no** FULLTEXT index | OK (metadata only) | OK (metadata only) |
+| `ADD thread_broadcast … , ALGORITHM=INSTANT`, **with** the FULLTEXT index | refused (`ERROR 1846`, "one FULLTEXT index creation at a time") | refused (`ERROR 1845`) |
+| `ADD … , ALGORITHM=INPLACE, LOCK=NONE`, with the FULLTEXT index | refused (only `COPY`) | refused (`LOCK=SHARED` needed) |
+| `ADD … , ALGORITHM=INPLACE, LOCK=SHARED`, with the FULLTEXT index | refused (only `COPY`) | OK (rebuild, writes wait) |
+| `ADD …` with no clause, with the FULLTEXT index | OK (`COPY`: rebuild, writes wait) | OK (rebuild, writes wait) |
+| `CREATE INDEX … ALGORITHM=INPLACE LOCK=NONE` (FULLTEXT present or not) | OK (online) | OK (online) |
+
+So the column is instant where the search index is absent; where it exists (every MySQL / MariaDB host that uses message
+search, since search there needs it), adding any column rebuilds the table and blocks writes for the rebuild, because
+InnoDB rebuilds the FULLTEXT index with it. The index itself is always online.
 
 ```sql
--- MySQL / MariaDB
-ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL;
-CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id);
+-- MySQL / MariaDB, without the search FULLTEXT index: instant column, online index
+ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
+CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
 
--- PostgreSQL (on a large table, build the index outside a transaction: CREATE INDEX CONCURRENTLY …)
+-- MySQL / MariaDB, with the search FULLTEXT index (choose one; Q-027-19):
+-- (a) a maintenance window: the rebuild blocks writes while it copies the table
+ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL;            -- MySQL: COPY
+--     MariaDB may state it: ALTER TABLE … ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INPLACE, LOCK=SHARED;
+-- (b) no write block, search off meanwhile: drop the FULLTEXT index, add the column instantly, rebuild the index
+--     (DROP INDEX <search index> ON nowo_chat_message; ALTER … ALGORITHM=INSTANT; bin/console nowo:chat:search-index --force)
+-- (c) an online schema tool (gh-ost, pt-online-schema-change) for very large tables
+CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
+
+-- PostgreSQL: the column is metadata only (11+); build the index outside a transaction on a large table
 ALTER TABLE nowo_chat_message ADD thread_broadcast BOOLEAN DEFAULT false NOT NULL;
-CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id);
+CREATE INDEX CONCURRENTLY idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id);
 
 -- SQLite
 ALTER TABLE nowo_chat_message ADD COLUMN thread_broadcast BOOLEAN DEFAULT 0 NOT NULL;
 CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id);
 ```
 
-**Backfill: none.** Existing replies stay plain replies. The index build reads the whole table once (online on InnoDB:
-`INPLACE, LOCK=NONE`; `CONCURRENTLY` on PostgreSQL). The column must exist before the 2.42 code is deployed; the index
-should exist before the first broadcast (without it the broadcast branch scans by `conversation_id` only).
+**Backfill: none.** Existing replies stay plain replies. The column must exist before the 2.42 code is deployed; the
+index should exist before the first broadcast (without it the broadcast branch scans by `conversation_id` only).
 
 ## Who may broadcast
 
@@ -160,15 +185,28 @@ New voter attribute `ChatVoter::THREAD_BROADCAST` on the **root** (a reply's uui
 also exposed as `ChatMessagingInterface::can(…, 'thread_broadcast')`:
 
 ```
-THREAD_BROADCAST = THREAD (threads on, root can start a thread, canSend on the conversation)
+THREAD_BROADCAST = THREAD (threads on, root can start a thread, the person may reply)
+                 AND canSend on the conversation (B1: the channel's own posting policy, asked again here,
+                     never inferred from THREAD)
                  AND message_menu.threads.broadcast is on
                  AND the conversation is a channel or a direct conversation (not support)
 ```
+
+**Reply-only channels (B1).** Beacon has system-only alert channels where people may answer an alert in its thread but
+may not post in the channel. In 2.41 that mode does not exist: THREAD requires `canSend()`, so whoever may not post may
+not reply either. 2.42 adds it as an optional host port (Q-027-18):
+`ChatChannelThreadReplyPolicyInterface::canReplyInThread(ChatUserInterface $user, ChatChannel $channel): bool`, a
+companion of `ChatChannelWritePolicyInterface`, asked only when `canWrite()` refuses and the channel is not archived or
+in the trash. When it grants, THREAD is granted (reply box in the pane, reply routes accept) but THREAD_BROADCAST is not:
+`canBroadcast` is false, the checkbox is hidden and `broadcast: true` answers `422 broadcast_not_allowed`. Without the
+port, 2.41's rule stands (no reply, no broadcast). ChatKit-owned channels never use it (every member writes; archived:
+nobody).
 
 | Conversation | Broadcast |
 | --- | --- |
 | Channel the person may write (owned or host channel) | Yes — the default: anyone who can reply can broadcast (owner). |
 | Read-only channel, archived owned channel, host announcement channel where the person may not post (`ChatChannelWritePolicyInterface` refuses) | No: THREAD already refuses (no reply box). A reply there is `403 read_only`. |
+| Host reply-only channel (`canWrite()` refuses, `canReplyInThread()` grants; B1) | No: replies allowed, `canBroadcast: false`, `broadcast: true` is `422 broadcast_not_allowed`. |
 | Channel in the trash (2.40) | No: `404 not_found` (in the unit, as every write). |
 | Channel archived while the reply waited | `403 read_only` before the unit; a race is closed by the unit's trash lock and the voter run before it (as replies today). |
 | Direct conversation the person may write | Yes; label "Also send to {name}" (Q-027-3). |
@@ -180,6 +218,14 @@ THREAD_BROADCAST = THREAD (threads on, root can start a thread, canSend on the c
 
 `broadcast: true` from a caller without THREAD_BROADCAST is refused, never silently downgraded to a plain reply
 (`422 broadcast_not_allowed`; client API: `403 feature_unavailable` when the feature policy denies `threadBroadcast`).
+
+`canBroadcast` is a hint read when the thread was loaded. Rights can change before the send (a role removed, the channel
+archived or turned reply-only, the option switched off), so `422 broadcast_not_allowed` can answer a send whose
+`canBroadcast` was true (C3). Nothing is written (the whole reply is refused, not sent without the flag); the client
+shows a calm notice ("Not sent to the channel"), keeps the text and files in the composer, unticks the box and lets the
+person send it as a plain reply. The voter runs before the unit, as for every send and reply today; inside the unit the
+trash lock and the root re-read catch a delete committed during the wait, as for every reply (no new under-lock right
+check in v1).
 
 ## Timeline queries and indexes
 
@@ -259,8 +305,15 @@ A broadcast reply is **one channel message** and **one thread reply**, and every
   (`threadRootUuid` set) (Q-027-12). The retention cutoff by root date is unchanged.
 - **Personal data export** (`ChatPersonalData`): an authored broadcast reply gains `"thread_broadcast": true` (only on
   those rows, so other rows keep their shape). Erasure: unchanged (tombstone, the flag stays and the line leaves the timeline).
-- **Host read model** (`ChatQuery::page()` / `ChatMessageView`): the timeline page follows the new queries;
-  `ChatMessageView` gains `public bool $threadBroadcast = false` as the last constructor parameter.
+- **Host read model** (`ChatQuery::page()` / `ChatMessageView`, B5): the timeline page follows the new queries;
+  `ChatMessageView` gains, as its last constructor parameters, `public bool $threadBroadcast = false` and
+  `public ?ChatThreadContextView $threadContext = null` (`rootUuid`, `authorPublicId|null`, `excerpt|null`, `deleted`;
+  public ids only, like the rest of the view; set only on broadcast replies). `ChatMessageView::of()` fills both, so
+  events (`ChatMessageSentEvent` listeners), `ChatQuery` and the host ports see what the client API sees.
+- **Trash and purge (B4)**: a channel moved to the trash (2.40) hides its broadcast replies with the rest of the
+  conversation; its purge deletes each broadcast reply once (one row: its files, mentions, reactions and links once).
+  The GDPR export lists an authored broadcast reply once (one `messages` entry, with `thread_broadcast: true`), never as
+  a timeline message plus a reply.
 - **Files panel, links panel, saved, message info**: unchanged (they already include replies). Message info of a
   broadcast reply reads the channel's read cursors like a timeline message.
 
@@ -273,12 +326,21 @@ The host maps the source's "also sent to the channel" reply (`subtype: thread_br
 - Honoured only on a reply; on a top-level message it is ignored (that message is in the timeline anyway).
 - A reply whose parent is not imported yet gets the placeholder root as today; the flag is set on the reply. In the
   timeline its context line reads "Original message not imported" until the parent fills the placeholder.
-- Set on the first write of the row; a resumed run that finds the row already imported changes nothing (idempotent by
-  external id, as every imported field).
+- **Re-import marks existing rows (B2)**: an idempotent re-run (or a later delta) that sends `broadcast: true` for a reply
+  already imported finds it by its import key (the `(scope, source, external id)` mapping) and **sets** the flag on that
+  row; it never creates a second row. Only `false → true`, only through the import facade, only on a live imported reply
+  (a tombstone, an erased row or a top-level row is left as it is). `broadcast: false` never clears a flag. This is the
+  single exception to "never changed after send" (D2). Under the house rules the chunk locks the existing message rows
+  (by id, ascending, after the channel, the conversation and the guests: the chunk's existing order), reads the flag,
+  `thread_root_id` and `deleted_at` again under the lock, then writes
+  `UPDATE … SET thread_broadcast = true WHERE id = ? AND thread_broadcast = false`.
+  The marked row enters the timeline at its own id position; it is at or below the import read floor, so it is read for
+  everyone; no event, push or realtime publish (import rule); clients see it on their next load.
 - No side effect: the import's rule holds (no event, push, unread, realtime); rows up to the import read floor are read,
   branch B included.
 - The seal recomputes thread counters as today (a broadcast reply is a reply); the run report counts
-  `broadcastReplies`.
+  `broadcastReplies` as two numbers: `created` (new rows written with the flag) and `marked` (existing rows set
+  `false → true`); rows already flagged count in neither.
 - Edits and deletes after import: as for any imported reply (no edit; the mapped author may delete it, so it leaves both places).
 
 ## Contract
@@ -293,7 +355,11 @@ The host maps the source's "also sent to the channel" reply (`subtype: thread_br
 - `ChatVoter::THREAD_BROADCAST`; `ChatMessagingInterface::THREAD_BROADCAST = 'thread_broadcast'` for `can()`.
 - New companion port `ChatMessageActionsWithBroadcastInterface extends ChatMessageActionsWithOriginInterface`:
   `replyInThread(…, ?string $origin = null, bool $broadcast = false)`; `ChatMessageMenu` implements it (Q-027-15).
-- `ChatMessageView::$threadBroadcast`, `ChatMessageSearchHit::$threadBroadcast`, `ChatImportMessage::$broadcast`.
+- `ChatMessageView::$threadBroadcast` and `ChatMessageView::$threadContext` (new `ChatThreadContextView`: `rootUuid`,
+  `authorPublicId`, `excerpt`, `deleted`), `ChatMessageSearchHit::$threadBroadcast`, `ChatImportMessage::$broadcast`.
+- New optional host port `ChatChannelThreadReplyPolicyInterface::canReplyInThread(ChatUserInterface, ChatChannel): bool`
+  (B1, Q-027-18), a companion of the channel source / write policy found with `Ports::companion()`.
+- Import run report: `broadcastReplies: {created, marked}` (B2).
 - Configuration: `nowo_chat_kit.message_menu.threads.broadcast` (bool, default `true`: offered whenever threads are
   on; Q-027-9). Runtime-settings aware like the other `message_menu` switches.
 
@@ -322,14 +388,25 @@ The host maps the source's "also sent to the channel" reply (`subtype: thread_br
   - `threadContext: {rootUuid, author: {name, publicId|null}|null, excerpt: string|null, deleted: bool}` — **only** on
     broadcast replies. `excerpt` is the root's viewer-neutral plain text (`search_text`), cut at 80 characters on a word
     boundary; `null` when the root is deleted, an import placeholder, a bot card, or holds typed cards (Q-027-6).
+    Computed **per reader, per request** (C2): a deleted root gives `deleted: true`, `author: null`, `excerpt: null`;
+    a root whose author account is gone gives `author: null`; a guest author gives its guest name and `publicId: null`.
+    The root is always in the same conversation as the reply, so a reader who may see the reply may see the root; a
+    reader who may not see the conversation never gets the message at all. The author is never shown beyond what the
+    root itself would show that reader.
   - `threadRootUuid` stays as today (set on every reply, broadcast or not).
-- `GET /conversations/{uuid}/messages` (timeline page) **includes broadcast replies** at their id position. A client
+- `GET /conversations/{uuid}/messages` (timeline page) **includes broadcast replies** at their own position and with the
+  same cursor and paging as every message (C2): `before` / `after` ids, `limit`, `hasMore`. ChatKit orders the timeline by
+  id, which is the reply's own `createdAt` order for live messages (imported rows keep spec 011's "ordering stays by id"
+  rule). A client
   must place a message with `threadBroadcast: true` in the timeline **and** in the thread; a message with
   `threadRootUuid` and no `threadBroadcast` stays thread-only (2.41 rule).
 - `GET …/thread` gains `canBroadcast: bool`; its replies carry `threadBroadcast` where set.
 - Conversation objects: `unreadCount`, `lastMessage` (preview) and `lastMessageAt` now count/show broadcast replies.
-- Realtime (`ids` mode): the `message` / `message_updated` payload gains `threadBroadcast: true` next to
-  `threadRootUuid` on those messages. `full` mode: the message object above. `thread` event unchanged.
+- Realtime (`ids` mode, C1): the `message` / `message_updated` payload gains **only** `threadBroadcast: true` next to
+  `threadRootUuid` and `deleted` on those messages (no excerpt, no author: the client fetches the message). The
+  `message_updated` of a **deleted** broadcast reply still carries `threadBroadcast: true` (the flag stays on the
+  tombstone), so a live client drops the timeline line without a refetch. `full` mode: the message object above
+  (for a deleted one, `threadContext` is omitted). `thread` event unchanged.
 - Notification preview (`GET notifications/preview/{m}`) of a broadcast reply carries the flag; no new route.
 - All of the above is additive. OpenAPI (`docs/openapi/chat-client-v1.yaml`) gains the fields with `since: 2.42.0`.
 
@@ -347,6 +424,9 @@ lost and nothing is counted twice (Q-027-10).
   counter are unchanged. `aria-describedby` names the effect ("Also posts this reply in #ops").
 - The pending reply shows in the pane at once (as today); the timeline line appears from the server's answer or the
   realtime event (no optimistic timeline line).
+- `422 broadcast_not_allowed` (C3): the pane drops the pending line, shows a calm inline notice "Not sent to the channel"
+  (`chat.thread_broadcast_refused`, polite live region, no error styling), keeps the text and the files in the composer,
+  unticks the box and hides it when a fresh `GET …/thread` says `canBroadcast: false`.
 - In the pane a broadcast reply shows a small marker "Also sent to #ops" (`data-part="thread-broadcast-marker"`).
 
 **Channel line** (`thread.ts` `renderMessage`):
@@ -361,9 +441,10 @@ lost and nothing is counted twice (Q-027-10).
 - `ThreadView.merge()` / `update()` and `dock.ts`: a message with `threadBroadcast` goes to the timeline (badge, list
   preview, sound — once) **and** to an open pane (`threadPanel.receive()`); a deleted one is removed from the timeline
   and tombstoned in the pane. The pane's `receive()` never plays a sound or counts.
-- Translations (seven languages): `chat.thread_broadcast` ("Also send to %name%"), `thread_broadcast_hint`,
-  `thread_broadcast_sent` ("Also sent to %name%"), `thread_broadcast_context` ("replied to a thread:"),
-  `thread_broadcast_root_deleted`, `thread_broadcast_root_missing`.
+- Translations: the six keys in **all seven** languages of the bundle (B6): `chat.thread_broadcast` ("Also send to
+  %name%"), `thread_broadcast_hint`, `thread_broadcast_sent` ("Also sent to %name%"), `thread_broadcast_context`
+  ("replied to a thread:"), `thread_broadcast_root_deleted`, `thread_broadcast_root_missing`; plus
+  `thread_broadcast_refused` ("Not sent to the channel", C3) — seven keys in total.
 - Light, dark and more-contrast themes through tokens; forced colours keep the context row's border.
 
 ## Files in the thread composer
@@ -406,7 +487,12 @@ lost and nothing is counted twice (Q-027-10).
 - **FR-010** Pane checkbox, marker, channel context row, menus and routing as in [Web UI](#web-ui).
 - **FR-011** Files in the pane as in [Files in the thread composer](#files-in-the-thread-composer); the web thread route
   accepts `attachments`.
-- **FR-012** `ChatImportMessage::$broadcast` mapped as in [Import mapping](#import-mapping).
+- **FR-012** `ChatImportMessage::$broadcast` mapped as in [Import mapping](#import-mapping), including the `false → true`
+  re-mark of an existing imported reply (B2).
+- **FR-015** Reply-only channels through `ChatChannelThreadReplyPolicyInterface` (B1): reply yes, broadcast no.
+- **FR-016** `threadContext` per reader, never in push, digest, e-mail, preview or forward (B3, C2); `ids` realtime
+  carries only the flag, also on a deleted broadcast reply (C1).
+- **FR-017** `422 broadcast_not_allowed` after a stale `canBroadcast` keeps the composer's text and files (C3).
 - **FR-013** `ChatAttachments::postWith()` carries `origin` and `broadcast`.
 - **FR-014** Idempotency hash gains `broadcast` only when true.
 
@@ -444,7 +530,10 @@ Races:
 - **Same key twice** (two tabs, Desktop retry): the claim serialises them; the second replays; a different flag is
   `idempotency_mismatch`.
 - **Import**: the chunk unit's lock order is unchanged (channel, conversation, guests); the flag is one more column of
-  the insert.
+  the insert. Marking an existing imported reply (B2) locks its row after those (`FOR UPDATE` by id, ascending), reads it
+  again under the lock and updates it with a guarded statement; a native delete of that reply racing the chunk takes the
+  conversation lock first, so the chunk either sees the tombstone (and leaves it) or the delete sees the flag (and the
+  line leaves the timeline). Two runs of one channel are already serialised (`run_busy` / `channel_busy`).
 
 `ConcurrentWritersTest` (two workers, MySQL 8.4, MariaDB 11.4, PostgreSQL 16) gains: broadcast replies against root
 deletes; broadcast replies and plain sends of one channel at once (activity, unread counters of two senders, no
@@ -467,11 +556,17 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 - **Authorization**: THREAD_BROADCAST on the server for every write path (web, client API, host port); the UI hint is
   never trusted. The client API's ZCG-I4 check (the root's conversation is the authorised one) stays before the voter.
 - **No privilege gain**: broadcasting needs the same right as posting in the conversation; a person who may reply but
-  not post (none today; a future host policy) would be refused, not downgraded.
+  not post (a host reply-only channel, B1) is refused, never downgraded.
 - **Context line leaks**: `threadContext` is built from the root of the **same** conversation the reader is presented
   (same visibility); the excerpt is the viewer-neutral `search_text` (no #reference titles resolved for someone else, no
   card bodies: cards give `null`), so it never shows more than the root itself would. A root the reader cannot see does
   not exist (same conversation). Deleted / placeholder roots expose nothing.
+- **Context stays inside the conversation (B3)**: `threadContext` and its excerpt are computed only when a reply is
+  presented in its own conversation to someone who may read it. They are never part of a Web Push payload, a digest, an
+  e-mail or a notification preview (those keep their 2.41 text: the reply's own body under `push_preview`, or the
+  generic line). A forward copies the reply's text only: the copy is a new top-level message without `threadContext`
+  (excerpt never travels). A quote is the reply's text put into a composer by the client; no context is added. So a
+  private channel's root text never reaches a non-member through a broadcast.
 - **Notification fan-out abuse**: broadcasting reaches every member, like a top-level message; it spends the same send
   budget (`nowo_chat_send_*` limiter, client `BUDGET_SEND`) once. `@channel` / `@here` follow the mention policy.
 - **Files**: unchanged trust boundary: mandatory scan, quarantine, ownership and conversation checks under the lock;
@@ -510,21 +605,49 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 | Q-027-14 | Grouping in the timeline? | A broadcast line always starts a new author group (it carries a context row). |
 | Q-027-15 | Host port? | Yes: companion `ChatMessageActionsWithBroadcastInterface` (`replyInThread(…, broadcast: true)`), so Beacon's agent tools can broadcast; no change to existing interfaces. |
 | Q-027-16 | Thread field in the attach policy scope? | No in v1: the pane asks the same `mayAttach()` as the channel composer. |
-| Q-027-17 | Import: flag on a top-level message, or a re-run with a changed flag? | Ignored on a top-level message; set on first write only (idempotent by external id); counted as `broadcastReplies`. |
+| Q-027-17 | Import: flag on a top-level message, or a re-run with a changed flag? | Ignored on a top-level message. **Revised after Beacon's review (B2)**: a re-import finds the imported reply by its import key and marks it `false → true` (never a duplicate, never `true → false`, import only, row locked and re-read); `broadcastReplies` counts `created` and `marked` separately. |
+| Q-027-18 | Reply-only channels (Beacon's system alert channels: reply in threads, no posting)? | Add the optional host port `ChatChannelThreadReplyPolicyInterface::canReplyInThread()` in 2.42: it grants THREAD when `canWrite()` refuses; THREAD_BROADCAST still needs `canWrite()`, so `canBroadcast` is false and `broadcast: true` is `422 broadcast_not_allowed`. Without the port, 2.41's rule (no reply). |
+| Q-027-19 | MySQL / MariaDB hosts with the search FULLTEXT index (the column cannot be added online there: measured)? | Document the three ways in UPGRADING (maintenance window; drop the FULLTEXT index, `ALGORITHM=INSTANT`, `nowo:chat:search-index --force`; or an online schema tool) and recommend (b) for large tables, (a) for small ones; the new index always `ALGORITHM=INPLACE LOCK=NONE`. |
 
 ## Tests plan
 
 - **PHPUnit unit**: `ChatMessage::replyIn()` flag and invariant; `ChatVoter::THREAD_BROADCAST` matrix (channel writable,
   read-only, archived, host announcement refused, trashed, direct writable / not, support, option off, threads off);
   `ChatThreads::reply()` hash with and without the flag; `ChatAttachments::postWith()` keeps origin and flag;
-  presenter `threadBroadcast` / `threadContext` (deleted, placeholder, bot card, cards → null excerpt); client API row
-  optional fields.
+  presenter `threadBroadcast` / `threadContext` (deleted root → `deleted: true`, `author: null`, `excerpt: null`; gone
+  author; guest author; placeholder, bot card, cards → null excerpt); client API row optional fields;
+  `ChatMessageView::of()` fills `threadBroadcast` and `threadContext` (B5); push payload, digest and notification
+  preview of a broadcast reply hold no excerpt or root author (B3); a forward of a broadcast reply has no
+  `threadContext` (B3).
+- **Reply-only channel (B1)**: a host channel whose `canWrite()` refuses and `canReplyInThread()` grants: the person's
+  thread reply is accepted (201), `canBroadcast` is false, `broadcast: true` is `422 broadcast_not_allowed` with nothing
+  written, `can(…, 'thread_broadcast')` is false, the pane hides the checkbox; without the port the reply is
+  `403 read_only` (2.41).
+- **Rights changed after load (C3)**: `canBroadcast` true, then the role is removed (or the option switched off, or the
+  channel archived) before the send: `422 broadcast_not_allowed` (archived: `403 read_only`), nothing written; Vitest:
+  the pane shows "Not sent to the channel", keeps text and files, unticks the box.
 - **PHPUnit integration (MySQL 8.4, MariaDB 11.4, PostgreSQL 16, SQLite)**: the five timeline queries with mixed rows
   (top-level, plain replies, broadcast, deleted broadcast, import floor); `EXPLAIN` checks that branch B uses
   `idx_nowo_chat_message_broadcast`; unread counts (author excluded, look-alike exact comparisons); list previews; mark
   unread from a broadcast line; mentions marked read by a channel read; push recipients (one per person, muted,
   already read); digest once; events once; delete / edit updates; erasure; export field; import chunk with broadcast
   replies, placeholders and a resumed run; schema tool diff equals the UPGRADING SQL.
+- **Import re-mark (B2)**: a re-run sending `broadcast: true` for an already-imported plain reply marks it (one row, no
+  duplicate, report `marked: 1`, `created: 0`); a second identical run counts nothing; `broadcast: false` on a flagged
+  row leaves it flagged; a tombstoned or erased imported reply is not marked; a top-level row is ignored; the marked
+  row is in the timeline page and read for everyone; the guarded `UPDATE` touches only `false` rows; a concurrent native
+  delete of that reply against the chunk (two workers, three databases) ends with the tombstone out of the timeline.
+- **Trash, purge and export (B4)**: a channel with broadcast replies moved to the trash: they leave every list, count
+  and search; restored: back once; purged: each reply row, file, mention and reaction deleted once (counts in
+  `ChatChannelChangedEvent` / the purge report count the message once); the author's GDPR export lists each broadcast
+  reply once.
+- **Paging and realtime (C1, C2)**: timeline pages across a broadcast reply with `before` / `after` give every message
+  once, in id order, `hasMore` correct; the `ids` payload carries only `threadBroadcast` (no excerpt, no author); the
+  `message_updated` of a deleted broadcast reply carries `threadBroadcast: true`; `full` payload of a deleted one has no
+  `threadContext`.
+- **Migration (B6)**: a CI job applies the UPGRADING statements on MySQL 8.4 and MariaDB 11.4 to a table with and
+  without the search FULLTEXT index (instant without it; the documented fallback with it; the index online), and on
+  PostgreSQL 16 with `CREATE INDEX CONCURRENTLY`.
 - **Controllers**: web `POST …/thread` with `broadcast` and `attachments` (codes: `invalid_broadcast`,
   `broadcast_not_allowed`, `read_only`, `not_found` trashed, file errors, `idempotency_mismatch`); client API same plus
   `feature_unavailable`, `features.threadBroadcast`, `canBroadcast`.
