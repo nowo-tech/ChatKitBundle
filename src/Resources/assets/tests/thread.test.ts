@@ -1343,7 +1343,7 @@ describe('ThreadView', () => {
         expect(article(root.id).querySelector('[data-part="thread-summary"]')?.classList.contains('is-unread')).toBe(false);
         const reply = msg({ uuid: 'reply', threadRootUuid: 'root' });
         ctx.view.merge([reply], true);
-        expect(ctx.view.element.querySelector(`[data-id="${reply.id}"]`)).toBeNull();
+        expect(ctx.view.element.querySelector(`[data-part="log"] [data-id="${reply.id}"]`)).toBeNull();
         expect(document.querySelector(`.nowo-chat-thread-panel [data-id="${reply.id}"]`)).not.toBeNull();
         ctx.view.update({ ...reply, edited: true });
         // A `thread` event while the panel is open keeps it read; the root's count follows.
@@ -1353,16 +1353,24 @@ describe('ThreadView', () => {
         ctx.view.threadChanged('unknown', 1, null);
         // "Reply in thread" from the menu reopens it; closing it drops the panel.
         item(article(root.id), 'thread').click();
-        await vi.waitFor(() => expect(document.querySelectorAll('dialog.nowo-chat-thread-panel')).toHaveLength(1));
+        await vi.waitFor(() => expect(document.querySelectorAll('aside.nowo-chat-thread-panel')).toHaveLength(1));
+        // 2.41: a pane inside the window, not a modal dialog.
+        expect(ctx.view.element.querySelector(':scope > aside.nowo-chat-thread-panel')).not.toBeNull();
+        expect(ctx.view.element.classList.contains('has-thread-pane')).toBe(true);
         (document.querySelector('[data-part="thread-close"]') as HTMLButtonElement).click();
+        expect(ctx.view.element.classList.contains('has-thread-pane')).toBe(false);
+        // Focus goes back to the root's "N replies" button.
+        expect(document.activeElement).toBe(article(root.id).querySelector('[data-part="thread-summary"]'));
         ctx.view.threadChanged('root', 4, null);
         expect(article(root.id).querySelector('[data-part="thread-summary"]')?.classList.contains('is-unread')).toBe(true);
         // The panel's reply repaints the root through rootChanged.
         item(article(root.id), 'thread').click();
-        await vi.waitFor(() => expect(document.querySelector('dialog.nowo-chat-thread-panel')).not.toBeNull());
+        await vi.waitFor(() => expect(document.querySelector('aside.nowo-chat-thread-panel')).not.toBeNull());
         const threadReply = vi.fn().mockResolvedValue({ message: msg({ uuid: 'r2', threadRootUuid: 'root' }), root: { ...root, thread: { count: 5, lastReplyAt: null } } });
         Object.assign(ctx.host.api, { threadReply });
-        (document.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement).value = 'hi';
+        const replyBox = document.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement;
+        replyBox.value = 'hi';
+        replyBox.dispatchEvent(new Event('input'));
         (document.querySelector('[data-part="thread-send"]') as HTMLButtonElement).click();
         await vi.waitFor(() => expect(article(root.id).querySelector('[data-part="thread-summary"]')?.textContent).toContain('5 replies'));
       });

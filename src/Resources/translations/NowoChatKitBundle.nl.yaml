@@ -263,6 +263,13 @@ chat:
   thread_replies_count: '%count% antwoorden'
   thread_last_reply: 'laatste antwoord %time%'
   thread_new_replies: 'nieuwe antwoorden'
+  # 2.41 (spec 026): the thread pane.
+  thread_in: 'Thread in %name%'
+  thread_close: 'Thread sluiten'
+  thread_back: 'Terug naar %name%'
+  thread_resize: 'Breedte van het threadpaneel aanpassen'
+  thread_show_in: 'Tonen in %name%'
+  thread_reply_placeholder: 'Antwoorden…'
   info_edits: 'Wijzigingen'
   info_show_history: 'Vorige teksten tonen'
   info_replaced_at: 'Vervangen %time%'

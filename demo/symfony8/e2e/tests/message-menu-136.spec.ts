@@ -2,7 +2,7 @@ import { test, expect, type Page, type Locator } from '@playwright/test';
 
 /**
  * 1.36 — forward, threads and edit history on the desktop (1280 × 720): Forward picks a conversation in the dialog
- * (Escape closes it), Reply in thread opens the thread panel and the root counts the reply, and message info lists the
+ * (Escape closes it), Reply in thread opens the thread pane (2.41: non-modal) and the root counts the reply, and message info lists the
  * edits with the previous text for the author. The demo enables the three items.
  */
 test.describe.configure({ timeout: 60_000 });
@@ -71,8 +71,10 @@ test.describe('message menu (1.36)', () => {
   test('Reply in thread opens the panel; the root counts the reply', async ({ page }) => {
     const message = await mine(page, 'Thread root');
     await open(page, message, 'Reply in thread');
-    const panel = page.getByRole('dialog', { name: 'Thread' });
+    // 2.41: a non-modal pane next to the conversation (the complementary landmark "Thread in Bob Lee").
+    const panel = page.getByRole('complementary', { name: 'Thread in Bob Lee' });
     await expect(panel).toBeVisible();
+    await expect(page.locator('dialog.nowo-chat-thread-panel')).toHaveCount(0);
     const input = panel.getByRole('textbox', { name: 'Reply in thread' });
     await expect(input).toBeFocused();
     await input.fill('First reply');
@@ -84,6 +86,12 @@ test.describe('message menu (1.36)', () => {
     await expect(page.locator('.nowo-chat-msg', { hasText: 'First reply' })).toHaveCount(0);
     const summary = message.locator('[data-part="thread-summary"]');
     await expect(summary).toContainText('1 reply');
+    await summary.click();
+    await expect(panel).toBeVisible();
+    // Escape gives focus back to the "1 reply" button that opened it.
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
+    await expect(summary).toBeFocused();
     await summary.click();
     await expect(panel).toBeVisible();
     await expect(panel.locator('[data-part="thread-reply"]', { hasText: 'First reply' })).toBeVisible();

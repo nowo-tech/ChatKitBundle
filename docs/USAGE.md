@@ -95,6 +95,7 @@
 - [Message menu and context menu](#message-menu-and-context-menu)
   - [Message menu (1.35)](#message-menu-135)
   - [Forward, threads and edit history (1.36)](#forward-threads-and-edit-history-136)
+    - [Thread pane (2.41)](#thread-pane-241)
 - [Links](#links)
 - [Message search (1.37)](#message-search-137)
   - [SearchKit palette (1.37)](#searchkit-palette-137)
@@ -3361,7 +3362,48 @@ comment. `POST …/forward {targets: [{conversationUuid} | {contactUuid}], comme
 - `ChatThreadReplyEvent` is dispatched after the commit, and `ChatMessageSentEvent::threadRootUuid()` tells a reply
   apart.
 
-The thread opens in a panel: a side panel on wide screens, a full-height sheet on phones.
+The thread opens in the thread pane (2.41, below).
+
+#### Thread pane (2.41)
+
+*(2.41, [spec 026](../specs/026-thread-pane/spec.md))* The thread opens in a **non-modal pane** inside the conversation
+window, an `<aside>` labelled "Thread in #channel" (a complementary landmark; nothing is dimmed and focus is not trapped):
+
+- **Full-page chat.** The pane docks at the right edge of the conversation, which narrows next to it and stays readable,
+  scrollable and usable. Drag the divider, or focus it and press ← / → (Shift: bigger steps), Home or End to resize it;
+  the width is kept in this browser (`localStorage` key `nowo-chat-thread-pane-width`). Below 580 px of conversation
+  width (a container query on the conversation column) it behaves as in the dock.
+- **Floating dock, phones.** The pane slides over the conversation window, with a back arrow ("Back to #channel").
+- **Header.** "Thread", the conversation's name (`#name`, or the person's name in a direct conversation) as a link that
+  shows the root in the conversation, and a labelled close button.
+- **Content.** The root in full (avatar, name, time, reactions, files, actions), a "N replies" line, then the replies
+  drawn as the channel's own message lines: avatars, names, times, grouping of consecutive replies, hover actions and
+  the message menu (react, edit, delete, copy link, quote, save …; never Pin, Reply in thread or Mark unread there),
+  reactions, files, code and mentions. Replies start at the top, the reply box is pinned at the bottom, and the pane
+  opens on the latest reply.
+- **Reply box.** A copy of the conversation's composer: format toolbar and shortcuts, quick replies, emoji, @mentions,
+  #references, the viewer's send key and its hint, the counter. Thread replies are text only: no files button, cards
+  or composer actions.
+- **Keyboard.** Opening focuses the reply box; Escape closes the pane (after an open mention list, emoji picker, editor
+  or menu has used it) and focus returns to the root's "N replies" button. A copied link of a reply
+  (`?message=<reply uuid>`) opens the pane at that reply, highlighted.
+- **Motion.** The slide-in runs only with `prefers-reduced-motion: no-preference` (or `html[data-motion="full"]`); the
+  docked pane never animates.
+
+Restyle it with these tokens (set them on `:root`, `.nowo-chat` or the page):
+
+| Token | Default | What |
+|-------|---------|------|
+| `--nowo-chat-thread-pane-width` | `min(440px, 40vw)` | Docked width (the divider overrides it on the window element) |
+| `--nowo-chat-thread-pane-min-width` | `300px` | Narrowest docked pane |
+| `--nowo-chat-thread-pane-channel-min-width` | `280px` | Narrowest conversation left next to it |
+| `--nowo-chat-thread-pane-divider` | `var(--nowo-chat-border)` | The divider and the "N replies" line |
+| `--nowo-chat-thread-pane-divider-active` | `var(--nowo-chat-accent)` | The divider while hovered, focused or dragged |
+| `--nowo-chat-thread-pane-divider-hit` | `8px` | The divider's pointer area |
+
+Hooks: `.nowo-chat-window.has-thread-pane`, `[data-part="thread-panel"]` and its parts (`thread-root`,
+`thread-count`, `thread-replies`, `thread-composer`, `thread-resizer` …), `.nowo-chat-msg--thread-root` and
+`[data-thread-role="root" | "reply"]` on the lines.
 
 **Edit history.** Each edit keeps the text it replaced (up to `edit_history.max_revisions` per message, in the edit's
 own write). Message info lists the edit times (`edits: [{editedAt}]`). `GET …/revisions` →

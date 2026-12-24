@@ -1,7 +1,8 @@
 import { test, expect, type Page } from '@playwright/test';
 
 /**
- * 1.36 — on a phone (390 × 844): the forward dialog and the thread panel are full-height sheets.
+ * 1.36 — on a phone (390 × 844): the forward dialog is a full-height sheet; 2.41: the thread pane covers the whole
+ * conversation, with a back arrow.
  */
 test.describe.configure({ timeout: 60_000 });
 
@@ -26,19 +27,28 @@ test('the forward dialog and the thread panel fill the phone screen', async ({ p
   const mine = page.locator('.nowo-chat-msg--mine:not(.nowo-chat-msg--pending)', { hasText: text });
   await expect(mine.locator('[data-part="menu"]')).toBeAttached();
   const viewport = page.viewportSize()!;
-  for (const [item, name] of [['Forward', 'Forward message'], ['Reply in thread', 'Thread']] as const) {
+  const conversation = page.locator('.nowo-chat-pagemode .nowo-chat-window');
+  for (const [item, name] of [['Forward', 'Forward message'], ['Reply in thread', 'Thread in Bob Lee']] as const) {
     await mine.scrollIntoViewIfNeeded();
     await page.waitForTimeout(1000);
     await mine.locator('.nowo-chat-bubble').click({ button: 'right' });
     const sheet = page.locator('.nowo-ui-context-menu--sheet');
     await expect(sheet).toBeVisible();
     await sheet.getByRole('menuitem', { name: item, exact: true }).click();
-    const dialog = page.getByRole('dialog', { name });
+    // 2.41: the thread is a pane over the whole conversation (with a back arrow), the forward dialog a full sheet.
+    const dialog = item === 'Forward' ? page.getByRole('dialog', { name }) : page.getByRole('complementary', { name });
     await expect(dialog).toBeVisible();
     await page.evaluate(() => Promise.all(document.getAnimations().map((a) => a.finished.catch(() => undefined))));
     const box = (await dialog.boundingBox())!;
-    expect(Math.round(box.width)).toBe(viewport.width);
-    expect(Math.round(box.height)).toBe(viewport.height);
+    if (item === 'Forward') {
+      expect(Math.round(box.width)).toBe(viewport.width);
+      expect(Math.round(box.height)).toBe(viewport.height);
+    } else {
+      const frame = (await conversation.boundingBox())!;
+      expect(Math.abs(box.width - frame.width)).toBeLessThanOrEqual(2);
+      expect(Math.abs(box.height - frame.height)).toBeLessThanOrEqual(2);
+      await expect(dialog.getByRole('button', { name: 'Back to Bob Lee' })).toBeVisible();
+    }
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
   }

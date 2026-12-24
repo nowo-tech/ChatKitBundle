@@ -29,7 +29,7 @@ const api = (over: Partial<ThreadApi> = {}): ThreadApi => ({
   ...over,
 });
 
-const replies = (panel: ThreadPanel): string[] => [...panel.dialog.querySelectorAll('[data-part="thread-replies"] [data-part="thread-reply"]')].map((row) => (row as HTMLElement).dataset.id ?? '');
+const replies = (panel: ThreadPanel): string[] => [...panel.element.querySelectorAll('[data-part="thread-replies"] [data-part="thread-reply"]')].map((row) => (row as HTMLElement).dataset.id ?? '');
 
 describe('thread panel (1.36)', () => {
   afterEach(() => {
@@ -40,7 +40,7 @@ describe('thread panel (1.36)', () => {
     const client = api({ thread: vi.fn().mockResolvedValue(page({ replies: [message(5, { threadRootUuid: 'm-1', origin: 'mcp' }), message(7, { threadRootUuid: 'm-1', editedOrigin: 'mcp', deleted: true }), message(8, { threadRootUuid: 'm-1' })], hasMore: false })) });
     const panel = new ThreadPanel({ api: client, i18n: { ...i18n, 'origin.agent': 'via agent', 'origin.sr': 'By an agent (%label%)' }, locale: 'en', conversationUuid: 'c', message: root, canSend: true, maxLength: 100, returnTo: document.body, closed: vi.fn(), originLabels: { mcp: 'Assistant' } });
     await vi.waitFor(() => expect(replies(panel)).toEqual(['5', '7', '8']));
-    const badges = panel.dialog.querySelectorAll<HTMLElement>('.nowo-chat-origin-badge');
+    const badges = panel.element.querySelectorAll<HTMLElement>('.nowo-chat-origin-badge');
     expect(badges).toHaveLength(1);
     expect(badges[0]?.closest('[data-id]')?.getAttribute('data-id')).toBe('5');
     expect(badges[0]?.parentElement?.classList.contains('nowo-chat-thread-panel__author')).toBe(true);
@@ -55,17 +55,17 @@ describe('thread panel (1.36)', () => {
     document.body.append(opener);
     const panel = new ThreadPanel({ api: client, i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: true, maxLength: 100, returnTo: opener, closed });
     await vi.waitFor(() => expect(replies(panel)).toEqual(['5', '7']));
-    expect(panel.dialog.querySelector('[data-part="thread-count"]')?.textContent).toBe('2 replies');
+    expect(panel.element.querySelector('[data-part="thread-count"]')?.textContent).toBe('2 replies');
     expect(client.threadRead).toHaveBeenCalledWith('c', 'm-1', 7);
-    expect(panel.dialog.querySelector('[data-part="thread-replies"]')?.textContent).toContain('edited');
-    const older = panel.dialog.querySelector('[data-part="thread-older"]') as HTMLButtonElement;
+    expect(panel.element.querySelector('[data-part="thread-replies"]')?.textContent).toContain('edited');
+    const older = panel.element.querySelector('[data-part="thread-older"]') as HTMLButtonElement;
     expect(older.hidden).toBe(false);
     vi.mocked(client.thread).mockResolvedValueOnce(page({ replies: [message(3, { threadRootUuid: 'm-1', deleted: true, mine: true })], hasMore: false, root: { ...root, thread: { count: 1, lastReplyAt: null } } }));
     older.click();
     await vi.waitFor(() => expect(replies(panel)).toEqual(['3', '5', '7']));
     expect(older.hidden).toBe(true);
-    expect(panel.dialog.querySelector('[data-part="thread-count"]')?.textContent).toBe('1 reply');
-    expect(panel.dialog.querySelector('[data-id="3"]')?.textContent).toContain('You deleted');
+    expect(panel.element.querySelector('[data-part="thread-count"]')?.textContent).toBe('1 reply');
+    expect(panel.element.querySelector('[data-id="3"]')?.textContent).toContain('You deleted');
     expect(client.thread).toHaveBeenLastCalledWith('c', 'm-1', { before: 5 });
     panel.close();
     expect(closed).toHaveBeenCalled();
@@ -85,8 +85,8 @@ describe('thread panel (1.36)', () => {
     expect(client.threadRead).toHaveBeenCalledWith('c', 'm-1', 8);
     panel.updateRoot({ ...root, uuid: 'other' });
     panel.updateRoot({ ...root, html: '<p>edited root</p>' });
-    expect(panel.dialog.querySelector('[data-part="thread-root"]')?.textContent).toContain('edited root');
-    expect((panel.dialog.querySelector('.nowo-chat-thread-panel__composer') as HTMLElement).hidden).toBe(true);
+    expect(panel.element.querySelector('[data-part="thread-root"]')?.textContent).toContain('edited root');
+    expect((panel.element.querySelector('.nowo-chat-thread-panel__composer') as HTMLElement).hidden).toBe(true);
   });
 
   it('sends a reply once per text (the key survives a failed try)', async () => {
@@ -98,9 +98,9 @@ describe('thread panel (1.36)', () => {
     const rootChanged = vi.fn();
     const panel = new ThreadPanel({ api: api({ threadReply: reply }), i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: true, maxLength: 100, returnTo: null, rootChanged });
     await vi.waitFor(() => expect(replies(panel)).toEqual(['5', '7']));
-    const input = panel.dialog.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement;
-    const send = panel.dialog.querySelector('[data-part="thread-send"]') as HTMLButtonElement;
-    const status = panel.dialog.querySelector('[data-part="thread-status"]') as HTMLElement;
+    const input = panel.element.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement;
+    const send = panel.element.querySelector('[data-part="thread-send"]') as HTMLButtonElement;
+    const status = panel.element.querySelector('[data-part="thread-status"]') as HTMLElement;
     send.click();
     expect(reply).not.toHaveBeenCalled();
     input.value = 'hi';
@@ -127,12 +127,12 @@ describe('thread panel (1.36)', () => {
     const bare = message(1);
     const panel = new ThreadPanel({ api: api({ threadRead, thread: vi.fn().mockResolvedValue(page({ root: bare })) }), i18n, locale: 'en', conversationUuid: 'c', message: bare, canSend: true, maxLength: 100, returnTo: null });
     await vi.waitFor(() => expect(threadRead).toHaveBeenCalled());
-    expect(panel.dialog.querySelector('[data-part="thread-count"]')?.textContent).toBe('0 replies');
+    expect(panel.element.querySelector('[data-part="thread-count"]')?.textContent).toBe('0 replies');
   });
 
   it('says when the thread cannot load', async () => {
     const panel = new ThreadPanel({ api: api({ thread: vi.fn().mockRejectedValue(new Error('x')) }), i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: true, maxLength: 100, returnTo: null });
-    await vi.waitFor(() => expect(panel.dialog.querySelector('[data-part="thread-status"]')?.textContent).toBe('Error'));
+    await vi.waitFor(() => expect(panel.element.querySelector('[data-part="thread-status"]')?.textContent).toBe('Error'));
   });
 
   it('renders files through the host and keeps a files-only reply free of an empty bubble (2.15)', async () => {
@@ -141,7 +141,7 @@ describe('thread panel (1.36)', () => {
     const renderFiles = vi.fn((files: unknown[]) => Object.assign(document.createElement('ul'), { className: 'files', textContent: String(files.length) }));
     const panel = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ replies: [reply], hasMore: false })) }), i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: false, maxLength: 100, returnTo: null, renderFiles });
     await vi.waitFor(() => expect(replies(panel)).toEqual(['5']));
-    const row = panel.dialog.querySelector('[data-part="thread-replies"] [data-id="5"]') as HTMLElement;
+    const row = panel.element.querySelector('[data-part="thread-replies"] [data-id="5"]') as HTMLElement;
     expect(row.querySelector('ul.files')?.textContent).toBe('1');
     expect((row.querySelector('[data-part="bubble"]') as HTMLElement).hidden).toBe(true);
     expect(renderFiles).toHaveBeenCalledTimes(1);
@@ -150,7 +150,7 @@ describe('thread panel (1.36)', () => {
     // Without a renderer the files are not shown and the bubble stays.
     const bare = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ replies: [reply], hasMore: false })) }), i18n, locale: 'en', conversationUuid: 'c', message: root, canSend: false, maxLength: 100, returnTo: null });
     await vi.waitFor(() => expect(replies(bare)).toEqual(['5']));
-    expect((bare.dialog.querySelector('[data-id="5"] [data-part="bubble"]') as HTMLElement).hidden).toBe(false);
+    expect((bare.element.querySelector('[data-id="5"] [data-part="bubble"]') as HTMLElement).hidden).toBe(false);
     bare.close();
   });
 
@@ -162,11 +162,11 @@ describe('thread panel (1.36)', () => {
     const cardActionOptions = vi.fn().mockResolvedValue([]);
     const panel = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ root: cardRoot, replies: [reply], hasMore: false })) }), i18n: { ...i18n, card_action_forbidden: 'Not allowed' }, locale: 'en', conversationUuid: 'c', message: cardRoot, canSend: false, maxLength: 100, returnTo: null, cardActions: { runCardAction, cardActionOptions } });
     await vi.waitFor(() => expect(replies(panel)).toEqual(['5']));
-    const status = panel.dialog.querySelector('[data-part="thread-status"]') as HTMLElement;
-    (panel.dialog.querySelector('[data-id="5"] [data-card-run]') as HTMLButtonElement).click();
+    const status = panel.element.querySelector('[data-part="thread-status"]') as HTMLElement;
+    (panel.element.querySelector('[data-id="5"] [data-card-run]') as HTMLButtonElement).click();
     await vi.waitFor(() => expect(status.textContent).toBe('Resolved'));
     expect(runCardAction.mock.calls[0]?.[0]).toEqual({ conversation: 'c', message: 'm-5', type: 'alert', id: 'a1', action: 'resolve' });
-    (panel.dialog.querySelector('[data-part="thread-root"] [data-card-run]') as HTMLButtonElement).click();
+    (panel.element.querySelector('[data-part="thread-root"] [data-card-run]') as HTMLButtonElement).click();
     await vi.waitFor(() => expect(status.textContent).toBe('Not allowed'));
     expect(runCardAction.mock.calls[1]?.[0]).toEqual({ conversation: 'c', message: 'm-1', type: 'alert', id: 'a1', action: 'resolve' });
     panel.close();
@@ -174,7 +174,7 @@ describe('thread panel (1.36)', () => {
     // Without the host's card actions the buttons stay unwired (as before 2.18).
     const bare = new ThreadPanel({ api: api({ thread: vi.fn().mockResolvedValue(page({ root: cardRoot, replies: [reply], hasMore: false })) }), i18n, locale: 'en', conversationUuid: 'c', message: cardRoot, canSend: false, maxLength: 100, returnTo: null });
     await vi.waitFor(() => expect(replies(bare)).toEqual(['5']));
-    (bare.dialog.querySelector('[data-id="5"] [data-card-run]') as HTMLButtonElement).click();
+    (bare.element.querySelector('[data-id="5"] [data-card-run]') as HTMLButtonElement).click();
     expect(runCardAction).toHaveBeenCalledTimes(2);
     bare.close();
   });
