@@ -457,6 +457,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The thread panel is no longer `body > dialog.nowo-chat-thread-panel`: it is `aside.nowo-chat-thread-panel` inside the
   conversation window (see UPGRADING, *To 2.41.0*). Reply and Quote from a line of the pane write into the pane's reply
   box.
+- Audit ZPJ follow-ups (unreleased code, no GHSA): while a thread reply is sending, the pane keeps Send off and sends
+  nothing more (typing on no longer turned it back on, so a second Enter sent the text twice), and the box is emptied
+  only if it still holds the text that was sent; closing the pane while one of its lines is edited ends that edit, so
+  the channel's copy of the line repaints again; the pane's copy of the composer has ids of its own (`<id>-thread`)
+  and no field names.
 
 ### Tests
 

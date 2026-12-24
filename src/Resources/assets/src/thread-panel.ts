@@ -144,6 +144,8 @@ export class ThreadPanel {
   private readonly mount: HTMLElement;
   private key: string | null = null;
   private keyText = '';
+  /** 2.41 (audit ZPJ-1): a reply is on its way; another submit waits for it. */
+  private sending = false;
   private firstPaint = true;
   private highlight: string | null;
   private open = true;
@@ -600,7 +602,7 @@ export class ThreadPanel {
     const { api, conversationUuid, i18n } = this.options;
     const composer = this.options.composer;
     const body = (composer?.encode() ?? this.input.value).trim();
-    if (body === '' || this.send.disabled) {
+    if (body === '' || this.sending || this.send.disabled) {
       return;
     }
     // 2.6 (audit ZCI-L4): the host may warn first; sendAnyway() sends the text as it is now.
@@ -619,18 +621,27 @@ export class ThreadPanel {
       this.key = newIdempotencyKey();
       this.keyText = body;
     }
+    this.sending = true;
     this.send.disabled = true;
+    // The copied composer keeps Send off while this is set, even as the user types on.
+    const form = composer?.element ?? null;
+    form?.setAttribute('aria-busy', 'true');
     this.status.textContent = '';
     try {
       const { message, root } = await api.threadReply(conversationUuid, this.rootUuid, body, this.key);
       this.key = null;
-      clear();
+      // Audit ZPJ-1: text typed while it was sending stays in the box.
+      if ((composer?.encode() ?? this.input.value).trim() === body) {
+        clear();
+      }
       this.receive({ ...message, mine: true });
       this.paintRoot(root);
       this.options.rootChanged?.(root);
     } catch (error) {
       this.status.textContent = t(i18n, error instanceof ChatApiError && ['too_long', 'rate_limited', 'read_only'].includes(error.code) ? error.code : 'error');
     } finally {
+      this.sending = false;
+      form?.removeAttribute('aria-busy');
       this.send.disabled = false;
       composer?.changed();
       this.input.focus({ preventScroll: true });

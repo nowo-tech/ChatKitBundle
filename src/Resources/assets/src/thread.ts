@@ -2895,12 +2895,61 @@ export class ThreadView {
         if (this.threadPanel === panel) {
           this.threadPanel = null;
         }
+        this.endPaneEdit();
       },
     });
     this.threadPanel = panel;
     const root = this.messages.find((candidate) => candidate.uuid === rootUuid);
     if (root !== undefined && known?.unread === true) {
       this.update(root);
+    }
+  }
+
+  /**
+   * 2.41 (audit ZPJ-3): the pane's copy of the composer gets ids of its own (`<id>-thread`), and the labels and ARIA
+   * references inside it follow; field names are dropped (the copy is never submitted as a form).
+   *
+   * @param form The copied composer.
+   */
+  private static ownIds(form: HTMLElement): void {
+    const renamed = new Map<string, string>();
+    for (const element of [form, ...form.querySelectorAll<HTMLElement>('[id]')]) {
+      if (element.id !== '') {
+        renamed.set(element.id, `${element.id}-thread`);
+        element.id = `${element.id}-thread`;
+      }
+    }
+    for (const element of [form, ...form.querySelectorAll<HTMLElement>('[name]')]) {
+      element.removeAttribute('name');
+    }
+    form.querySelectorAll<HTMLLabelElement>('label[for]').forEach((label) => {
+      label.htmlFor = renamed.get(label.htmlFor) ?? label.htmlFor;
+    });
+    for (const attribute of ['aria-describedby', 'aria-labelledby', 'aria-controls']) {
+      for (const element of [form, ...form.querySelectorAll<HTMLElement>(`[${attribute}]`)]) {
+        const value = element.getAttribute(attribute);
+        if (value !== null) {
+          element.setAttribute(attribute, value.split(/\s+/).map((id) => renamed.get(id) ?? id).join(' '));
+        }
+      }
+    }
+  }
+
+  /**
+   * 2.41 (audit ZPJ-2): the pane closed while one of its lines was being edited: the edit ends with it, and the
+   * channel's copy of the line (left alone while it was edited) is painted again from the current message. An edit in
+   * the channel itself goes on.
+   */
+  private endPaneEdit(): void {
+    const editing = this.editing;
+    if (editing === null || this.log.querySelector(`.is-editing[data-id="${editing}"]`) !== null) {
+      return;
+    }
+    this.editing = null;
+    const current = this.messages.find((message) => message.id === editing);
+    const node = this.log.querySelector<HTMLElement>(`[data-id="${editing}"]`);
+    if (current !== undefined && node !== null) {
+      node.replaceWith(this.renderMessage(current, node.classList.contains('nowo-chat-msg--group-start')));
     }
   }
 
@@ -2930,6 +2979,7 @@ export class ThreadView {
         element.dataset.part = `thread-${name}`;
       }
     }
+    ThreadView.ownIds(form);
     const input = part<HTMLTextAreaElement>(form, 'thread-input');
     const send = part<HTMLButtonElement>(form, 'thread-send');
     const counter = form.querySelector<HTMLElement>('[data-part="thread-counter"]');
@@ -2944,7 +2994,8 @@ export class ThreadView {
     let submit = (): void => undefined;
     const changed = (): void => {
       const length = input.value.trim().length;
-      send.disabled = length === 0 || length > config.maxLength || !this.summary.canSend;
+      // Audit ZPJ-1: the pane marks the form busy while a reply is sending.
+      send.disabled = length === 0 || length > config.maxLength || !this.summary.canSend || form.getAttribute('aria-busy') === 'true';
       if (counter !== null) {
         const remaining = config.maxLength - input.value.length;
         counter.hidden = remaining > 200;

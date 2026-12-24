@@ -211,4 +211,71 @@ describe('thread pane in a conversation window (2.41)', () => {
     await vi.waitFor(() => expect(ctx.view.element.querySelector('[data-part="thread-panel"]')?.getAttribute('aria-label')).toBe('Thread in Luis'));
     expect(ctx.api.thread).toHaveBeenCalledWith('c1', 'elsewhere', {});
   });
+  it('audit ZPJ-1: one reply per send while it is on its way, and what was typed meanwhile stays', async () => {
+    const root = msg({ thread: { count: 0, lastReplyAt: null } });
+    const ctx = setup(root, []);
+    let answer: (value: unknown) => void = () => undefined;
+    const reply = msg({ threadRootUuid: root.uuid, mine: true, authorUuid: 'me' });
+    ctx.api.threadReply.mockImplementationOnce(() => new Promise((resolve) => {
+      answer = resolve;
+    }));
+    const pane = await openPane(ctx, root);
+    const form = pane.querySelector('[data-part="thread-composer"]') as HTMLFormElement;
+    const box = form.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement;
+    const send = form.querySelector('[data-part="thread-send"]') as HTMLButtonElement;
+    box.value = 'first';
+    box.dispatchEvent(new Event('input'));
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(ctx.api.threadReply).toHaveBeenCalledTimes(1));
+    expect(form.getAttribute('aria-busy')).toBe('true');
+    // Typing on while it sends keeps Send off, and Enter or the submit event sends nothing more.
+    box.value = 'first and more';
+    box.dispatchEvent(new Event('input'));
+    expect(send.disabled).toBe(true);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    form.dispatchEvent(new Event('submit', { cancelable: true }));
+    expect(ctx.api.threadReply).toHaveBeenCalledTimes(1);
+    answer({ message: reply, root: { ...root, thread: { count: 1, lastReplyAt: null } } });
+    await vi.waitFor(() => expect(form.hasAttribute('aria-busy')).toBe(false));
+    expect(box.value).toBe('first and more');
+    expect(send.disabled).toBe(false);
+    // Unchanged text is cleared as before.
+    box.value = 'second';
+    box.dispatchEvent(new Event('input'));
+    send.click();
+    await vi.waitFor(() => expect(ctx.api.threadReply).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() => expect(box.value).toBe(''));
+  });
+
+  it('audit ZPJ-2: closing the pane while its root is edited ends the edit, and the channel line repaints again', async () => {
+    const root = msg({ mine: true, authorUuid: 'me', html: '<p>root</p>', thread: { count: 0, lastReplyAt: null } });
+    const ctx = setup(root, []);
+    const pane = await openPane(ctx, root);
+    (pane.querySelector('[data-part="thread-root"] [data-part="edit"]') as HTMLButtonElement).click();
+    expect(pane.querySelector('[data-part="thread-root"] form textarea')).not.toBeNull();
+    (pane.querySelector('[data-part="thread-close"]') as HTMLButtonElement).click();
+    expect(pane.isConnected).toBe(false);
+    ctx.view.update({ ...root, html: '<p>changed</p>' });
+    expect(ctx.view.element.querySelector(`[data-part="log"] [data-id="${root.id}"] [data-part="bubble"]`)?.textContent).toBe('changed');
+    // An edit in the channel itself goes on when a pane closes.
+    (ctx.view.element.querySelector(`[data-part="log"] [data-id="${root.id}"] [data-part="edit"]`) as HTMLButtonElement).click();
+    const editor = ctx.view.element.querySelector(`[data-part="log"] [data-id="${root.id}"] form textarea`);
+    expect(editor).not.toBeNull();
+    const again = await openPane(ctx, root);
+    (again.querySelector('[data-part="thread-close"]') as HTMLButtonElement).click();
+    ctx.view.update({ ...root, html: '<p>later</p>' });
+    expect(ctx.view.element.querySelector(`[data-part="log"] [data-id="${root.id}"] form textarea`)).toBe(editor);
+  });
+
+  it('audit ZPJ-3: the pane composer has ids of its own, its labels follow, and its fields have no names', async () => {
+    const root = msg({ thread: { count: 0, lastReplyAt: null } });
+    const ctx = setup(root, []);
+    const pane = await openPane(ctx, root);
+    const form = pane.querySelector('[data-part="thread-composer"]') as HTMLFormElement;
+    const ids = [...document.querySelectorAll<HTMLElement>('[id]')].map((element) => element.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect((form.querySelector('[data-part="thread-input"]') as HTMLTextAreaElement).id).toMatch(/-thread$/);
+    expect([form, ...form.querySelectorAll('[name]')].filter((element) => element.hasAttribute('name'))).toEqual([]);
+    form.querySelectorAll<HTMLLabelElement>('label[for]').forEach((label) => expect(form.querySelector(`#${CSS.escape(label.htmlFor)}`)).not.toBeNull());
+  });
 });
