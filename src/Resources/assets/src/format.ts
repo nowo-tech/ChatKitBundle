@@ -232,6 +232,8 @@ export interface GroupedMessage {
   authorUuid: string | null;
   createdAt: string;
   authorBot?: string;
+  /** 2.42: a broadcast reply in the timeline (it carries a context row and starts its own group). */
+  threadBroadcast?: true;
   /** 2.25: an imported guest author (no uuid). */
   authorGuest?: { id: string; source: string };
   authorName?: string | null;
@@ -249,7 +251,8 @@ export function startsGroup(
   current: GroupedMessage,
 ): boolean {
   // 2.16: a bot card never joins another author's group (nor a deleted user's, who has no uuid either).
-  if (previous === undefined || previous.authorUuid !== current.authorUuid || previous.authorBot !== current.authorBot) {
+  // 2.42 (spec 027, Q-027-14): a broadcast reply always starts a new group (its context row heads it).
+  if (previous === undefined || current.threadBroadcast === true || previous.authorUuid !== current.authorUuid || previous.authorBot !== current.authorBot) {
     return true;
   }
   // 2.25 (audit ZMP-M2): imported guests have no uuid either: two guests (or a guest and a deleted user) are two groups.

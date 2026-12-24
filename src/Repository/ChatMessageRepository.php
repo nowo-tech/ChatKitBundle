@@ -8,8 +8,10 @@ use Closure;
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\ORM\Query;
+use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
@@ -28,9 +30,12 @@ use Nowo\ChatKitBundle\Enum\ConversationKind;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
 use function array_reverse;
+use function array_slice;
 use function array_unique;
 use function array_values;
 use function count;
+use function ksort;
+use function max;
 use function strtr;
 
 /**
@@ -139,27 +144,54 @@ class ChatMessageRepository extends ServiceEntityRepository
      */
     public function findPage(ChatConversation $conversation, int $limit, ?int $beforeId = null, ?int $afterId = null): array
     {
-        $qb = $this->createQueryBuilder('m');
-        $this->refs->join($qb, 'm.author', 'a');
-        // 1.36: thread replies are not part of the main timeline.
-        $qb->where('m.conversation = :conversation AND m.threadRoot IS NULL')
-            ->setParameter('conversation', $conversation)
-            ->setMaxResults($limit);
-        if ($afterId !== null) {
-            /** @var list<ChatMessage> $newer */
-            $newer = $qb->andWhere('m.id > :after')->setParameter('after', $afterId)
-                ->orderBy('m.id', 'ASC')->getQuery()->getResult();
-
-            return $newer;
+        // 1.36: thread replies are not part of the main timeline; 2.42 (spec 027): broadcast replies are. Two
+        // index-friendly branches (never an OR across the two columns), merged by id.
+        $rows = [];
+        foreach ([false, true] as $broadcast) {
+            $qb = $this->createQueryBuilder('m');
+            $this->refs->join($qb, 'm.author', 'a');
+            $this->timelineBranch($qb, $broadcast)
+                ->andWhere('m.conversation = :conversation')
+                ->setParameter('conversation', $conversation)
+                ->setMaxResults($limit);
+            if ($afterId !== null) {
+                $qb->andWhere('m.id > :after')->setParameter('after', $afterId)->orderBy('m.id', 'ASC');
+            } else {
+                if ($beforeId !== null) {
+                    $qb->andWhere('m.id < :before')->setParameter('before', $beforeId);
+                }
+                $qb->orderBy('m.id', 'DESC');
+            }
+            /** @var list<ChatMessage> $branch */
+            $branch = $qb->getQuery()->getResult();
+            foreach ($branch as $message) {
+                $rows[(int) $message->getId()] = $message;
+            }
         }
-        if ($beforeId !== null) {
-            $qb->andWhere('m.id < :before')->setParameter('before', $beforeId);
+        ksort($rows);
+        $rows = array_values($rows);
+
+        // The newest `limit` (older page) or the oldest `limit` after the cursor (catch-up), oldest first.
+        return $afterId !== null ? array_slice($rows, 0, $limit) : array_slice($rows, max(0, count($rows) - $limit));
+    }
+
+    /**
+     * 2.42 (spec 027): one branch of the main timeline: top-level messages (`thread_root_id IS NULL`, the unread index's
+     * prefix) or broadcast replies that are not deleted (`idx_nowo_chat_message_broadcast`). Every timeline query runs
+     * both and merges them, so neither ever needs an OR across the two columns.
+     *
+     * @param QueryBuilder $qb A query on alias `m`
+     * @param bool $broadcast The broadcast branch
+     */
+    private function timelineBranch(QueryBuilder $qb, bool $broadcast): QueryBuilder
+    {
+        if (!$broadcast) {
+            return $qb->andWhere('m.threadRoot IS NULL');
         }
 
-        /** @var list<ChatMessage> $rows */
-        $rows = $qb->orderBy('m.id', 'DESC')->getQuery()->getResult();
-
-        return array_reverse($rows);
+        // The root comes with the page (the context line never loads one root per row).
+        return $qb->andWhere('m.threadBroadcast = true AND m.threadRoot IS NOT NULL AND m.deletedAt IS NULL')
+            ->leftJoin('m.threadRoot', 'tr')->addSelect('tr');
     }
 
     /**
@@ -172,14 +204,21 @@ class ChatMessageRepository extends ServiceEntityRepository
      */
     public function findIdBefore(ChatConversation $conversation, int $messageId): ?int
     {
-        $id = $this->createQueryBuilder('m')->select('MAX(m.id)')
-            ->where('m.conversation = :conversation AND m.id < :id AND m.threadRoot IS NULL')
-            ->setParameter('conversation', $conversation)
-            ->setParameter('id', $messageId)
-            ->getQuery()
-            ->getSingleScalarResult();
+        // 2.42 (spec 027): the larger of the two timeline branches (broadcast replies are timeline messages).
+        $best = null;
+        foreach (['m.threadRoot IS NULL', 'm.threadBroadcast = true AND m.threadRoot IS NOT NULL AND m.deletedAt IS NULL'] as $branch) {
+            $id = $this->createQueryBuilder('m')->select('MAX(m.id)')
+                ->where('m.conversation = :conversation AND m.id < :id AND ' . $branch)
+                ->setParameter('conversation', $conversation)
+                ->setParameter('id', $messageId)
+                ->getQuery()
+                ->getSingleScalarResult();
+            if ($id !== null && ($best === null || (int) $id > $best)) {
+                $best = (int) $id;
+            }
+        }
 
-        return $id === null ? null : (int) $id;
+        return $best;
     }
 
     /**
@@ -191,8 +230,19 @@ class ChatMessageRepository extends ServiceEntityRepository
      */
     public function findLatest(ChatConversation $conversation): ?ChatMessage
     {
-        // 1.36: of the main timeline (a thread reply is not the conversation's newest message).
-        return $this->findOneBy(['conversation' => $conversation, 'threadRoot' => null], ['id' => 'DESC']);
+        // 1.36: of the main timeline (a thread reply is not the conversation's newest message); 2.42: a broadcast one is.
+        $latest = $this->findOneBy(['conversation' => $conversation, 'threadRoot' => null], ['id' => 'DESC']);
+        /** @var list<ChatMessage> $broadcast */
+        $broadcast = $this->createQueryBuilder('m')
+            ->where('m.conversation = :conversation AND m.threadBroadcast = true AND m.threadRoot IS NOT NULL AND m.deletedAt IS NULL')
+            ->setParameter('conversation', $conversation)
+            ->orderBy('m.id', 'DESC')
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getResult();
+        $candidate = $broadcast[0] ?? null;
+
+        return $candidate instanceof ChatMessage && (!$latest instanceof ChatMessage || (int) $candidate->getId() > (int) $latest->getId()) ? $candidate : $latest;
     }
 
     /**
@@ -222,21 +272,24 @@ class ChatMessageRepository extends ServiceEntityRepository
         $exact       = $this->refs->isIdMode() && $em->getConnection()->getDatabasePlatform() instanceof AbstractMySQLPlatform;
         $sameUser    = $exact ? ' AND CAST(p.user_id AS BINARY) = CAST(:user AS BINARY)' : '';
         $otherAuthor = $exact ? 'CAST(m.author_id AS BINARY) <> CAST(:user AS BINARY)' : 'm.author_id <> :user';
-        $rows        = $em->getConnection()->fetchAllAssociative(
-            'SELECT m.conversation_id AS cid, COUNT(m.id) AS n
+        // 2.42 (spec 027): two branches in one statement (top-level messages, broadcast replies), never an OR across
+        // `thread_root_id` and `thread_broadcast`: each keeps its own index.
+        $branch = static fn (string $timeline): string => 'SELECT m.conversation_id AS cid, COUNT(m.id) AS n
                FROM ' . $messages . ' m
           LEFT JOIN ' . $participants . ' p ON p.conversation_id = m.conversation_id AND p.user_id = :user' . $sameUser . '
                JOIN ' . $conversations . ' c ON c.id = m.conversation_id
               WHERE m.conversation_id IN (:ids)
-                AND m.thread_root_id IS NULL
+                AND ' . $timeline . '
                 AND m.deleted_at IS NULL
                 AND (m.author_id IS NULL OR ' . $otherAuthor . ')
                 AND m.id > COALESCE(p.last_read_message_id, 0)
                 AND m.id > COALESCE(c.import_floor_message_id, 0)
-           GROUP BY m.conversation_id',
+           GROUP BY m.conversation_id';
+        $rows = $em->getConnection()->fetchAllAssociative(
+            'SELECT u.cid AS cid, SUM(u.n) AS n FROM (' . $branch('m.thread_root_id IS NULL') . ' UNION ALL ' . $branch('m.thread_broadcast = :broadcast AND m.thread_root_id IS NOT NULL') . ') u GROUP BY u.cid',
             // 1.24: in `doctrine.user_reference: id` the user columns hold the id as text.
-            ['user' => $this->refs->sqlValue($userId), 'ids' => $conversationIds],
-            ['ids' => ArrayParameterType::INTEGER],
+            ['user' => $this->refs->sqlValue($userId), 'ids' => $conversationIds, 'broadcast' => true],
+            ['ids' => ArrayParameterType::INTEGER, 'broadcast' => ParameterType::BOOLEAN],
         );
         $counts = [];
         foreach ($rows as $row) {
@@ -258,13 +311,22 @@ class ChatMessageRepository extends ServiceEntityRepository
         if ($conversationIds === []) {
             return [];
         }
-        $latestIds = $this->createQueryBuilder('m2')
-            ->select('MAX(m2.id)')
-            ->where('IDENTITY(m2.conversation) IN (:ids) AND m2.threadRoot IS NULL')
-            ->groupBy('m2.conversation')
-            ->setParameter('ids', $conversationIds)
-            ->getQuery()
-            ->getSingleColumnResult();
+        // 2.42 (spec 027): the newest of each conversation over both timeline branches.
+        $newest = [];
+        foreach (['m2.threadRoot IS NULL', 'm2.threadBroadcast = true AND m2.threadRoot IS NOT NULL AND m2.deletedAt IS NULL'] as $branch) {
+            /** @var list<array{cid: int|string, latest: int|string}> $found */
+            $found = $this->createQueryBuilder('m2')
+                ->select('IDENTITY(m2.conversation) AS cid', 'MAX(m2.id) AS latest')
+                ->where('IDENTITY(m2.conversation) IN (:ids) AND ' . $branch)
+                ->groupBy('m2.conversation')
+                ->setParameter('ids', $conversationIds)
+                ->getQuery()
+                ->getArrayResult();
+            foreach ($found as $row) {
+                $newest[(int) $row['cid']] = max($newest[(int) $row['cid']] ?? 0, (int) $row['latest']);
+            }
+        }
+        $latestIds = array_values($newest);
         if ($latestIds === []) {
             return [];
         }

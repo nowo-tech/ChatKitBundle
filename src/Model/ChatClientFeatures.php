@@ -34,7 +34,7 @@ final readonly class ChatClientFeatures
      */
     public const array FEATURES = [
         'realtime', 'send', 'threadReply', 'reactions', 'editOwn', 'deleteOwn', 'search', 'conversationSearch',
-        'attachments', 'threadAttachments', 'cards', 'notificationPreviews', 'desktopPresence', 'previews', 'filesTab',
+        'attachments', 'threadAttachments', 'threadBroadcast', 'cards', 'notificationPreviews', 'desktopPresence', 'previews', 'filesTab',
         'unfurls', 'unfurlRemove', 'links', 'mute', 'close', 'members', 'references', 'mentions', 'channelManagement',
         'channelCreate', 'channelExplore', 'contacts', 'openDirect', 'cardActions', 'markUnread', 'threadRead',
         'messageInfo', 'editHistory', 'saved', 'save', 'pins', 'pin', 'messageLinks', 'forward', 'person', 'status',
@@ -68,6 +68,8 @@ final readonly class ChatClientFeatures
         'supportInbox'      => 'support',
         'supportInboxWrite' => 'supportInbox',
         'threadAttachments' => 'attachments',
+        // 2.42 (spec 027): "Also send to #channel" is a thread reply.
+        'threadBroadcast' => 'threadReply',
     ];
 
     /** @var array<string, int>|null */

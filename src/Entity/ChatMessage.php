@@ -29,6 +29,7 @@ use const DATE_ATOM;
 #[ORM\Index(name: 'idx_nowo_chat_message_unread', columns: ['conversation_id', 'thread_root_id', 'id', 'author_id', 'deleted_at'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_created', columns: ['created_at'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_guest', columns: ['guest_author_id'])]
+#[ORM\Index(name: 'idx_nowo_chat_message_broadcast', columns: ['conversation_id', 'thread_broadcast', 'id'])]
 class ChatMessage
 {
     use PublicIdTrait;
@@ -128,6 +129,14 @@ class ChatMessage
     /** 1.36: when the newest reply of the thread was sent (only on a root). */
     #[ORM\Column(name: 'thread_last_reply_at', nullable: true)]
     private ?DateTimeImmutable $threadLastReplyAt = null;
+
+    /**
+     * 2.42 (spec 027): a thread reply also sent to the conversation's timeline ("Also send to #channel"): one row, shown
+     * in its thread and in the timeline. Set when the reply is written (or, through the import only, false to true on an
+     * imported reply); never on a top-level message.
+     */
+    #[ORM\Column(name: 'thread_broadcast', options: ['default' => false])]
+    private bool $threadBroadcast = false;
 
     /** 1.36: the message this one forwards (null when it is not a forward, or the source is gone). */
     #[ORM\ManyToOne(targetEntity: self::class)]
@@ -456,10 +465,38 @@ class ChatMessage
      *
      * @param self $root The root (a main-timeline text message of the same conversation)
      */
-    public function replyIn(self $root): void
+    public function replyIn(self $root, bool $broadcast = false): void
     {
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->threadRoot = $root->threadRoot ?? $root;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->threadBroadcast = $broadcast;
+    }
+
+    /**
+     * 2.42 (spec 027): whether this thread reply is also shown in the conversation's timeline (never true on a
+     * top-level message).
+     */
+    public function isThreadBroadcast(): bool
+    {
+        return $this->threadBroadcast && $this->threadRoot instanceof self;
+    }
+
+    /**
+     * 2.42 (spec 027, B2): an import re-run marks an already-imported reply as broadcast (false to true only). The
+     * importer calls it under the row's lock, after reading it again.
+     *
+     * @return bool Whether the flag changed
+     */
+    public function markImportedBroadcast(): bool
+    {
+        if ($this->threadBroadcast || !$this->threadRoot instanceof self || $this->isDeleted() || !$this->isImported()) {
+            return false;
+        }
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->threadBroadcast = true;
+
+        return true;
     }
 
     /**

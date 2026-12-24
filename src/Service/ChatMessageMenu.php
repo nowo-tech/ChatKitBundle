@@ -5,7 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Service;
 
 use InvalidArgumentException;
-use Nowo\ChatKitBundle\Contract\ChatMessageActionsWithOriginInterface;
+use Nowo\ChatKitBundle\Contract\ChatMessageActionsWithBroadcastInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
@@ -24,7 +24,7 @@ use const DATE_ATOM;
  * 1.35: default ChatMessageActionsInterface (aliased to it): loads the conversation and the message by their public
  * uuids, compared byte for byte, authorizes with ChatVoter and calls ChatMessageActions. Stateless.
  */
-final readonly class ChatMessageMenu implements ChatMessageActionsWithOriginInterface
+final readonly class ChatMessageMenu implements ChatMessageActionsWithBroadcastInterface
 {
     /**
      * @param ChatMessageActions $actions The message menu's actions
@@ -118,7 +118,7 @@ final readonly class ChatMessageMenu implements ChatMessageActionsWithOriginInte
     /**
      * {@inheritDoc}
      */
-    public function replyInThread(ChatUserInterface $actor, string $conversationUuid, string $messageUuid, string $body, string $idempotencyKey, ?string $origin = null): ChatMessageView
+    public function replyInThread(ChatUserInterface $actor, string $conversationUuid, string $messageUuid, string $body, string $idempotencyKey, ?string $origin = null, bool $broadcast = false): ChatMessageView
     {
         // 2.20: an origin outside the slug rule is refused before anything else.
         ChatMessageOrigin::check($origin);
@@ -127,8 +127,12 @@ final readonly class ChatMessageMenu implements ChatMessageActionsWithOriginInte
             throw new ChatNotFoundException('message', $messageUuid);
         }
         $this->assertKey($idempotencyKey);
+        // 2.42 (spec 027): the voter decides who may also send to the conversation (never silently a plain reply).
+        if ($broadcast && !$this->voter->decide(ChatVoter::THREAD_BROADCAST, $root, $actor)) {
+            throw new InvalidArgumentException('broadcast_not_allowed');
+        }
 
-        return ChatMessageView::of($this->threads->reply($actor, $root, $body, $idempotencyKey, origin: $origin)[0], $this->markdown);
+        return ChatMessageView::of($this->threads->reply($actor, $root, $body, $idempotencyKey, origin: $origin, broadcast: $broadcast)[0], $this->markdown);
     }
 
     /**

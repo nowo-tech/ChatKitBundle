@@ -1,6 +1,6 @@
 /** Chat JSON API client. Every call stays on the page (fetch) — nothing navigates or reloads. */
 import { clearChatStorage } from './state';
-import type { AttachmentPreview, AttachmentStub, CardActionOption, CardActionTarget, LinkUnfurl, SharedFilesPage, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationList, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SidebarState, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadSummary } from './types';
+import type { AttachmentPreview, AttachmentStub, CardActionOption, CardActionTarget, LinkUnfurl, SharedFilesPage, AutoReply, ChatConfig, ChatMessage, ChatPrefs, ChatStatus, Contact, ConversationList, ConversationSlots, ConversationSummary, ForwardTarget, LinkPreview, LinksPage, Member, MessageInfo, MessageRevision, OwnStatus, PeerStatus, PinnedLink, PinnedLinksState, QuickReply, Reactions, Reader, Reference, ReferenceType, SidebarSection, SidebarState, SupportContext, SupportStatus, SupportTicket, ThreadPage, ThreadReplyExtra, ThreadSummary } from './types';
 
 /** Error of a chat API call that answered with a non-2xx status (the HTTP status and the JSON `error` code). */
 export class ChatApiError extends Error {
@@ -329,10 +329,16 @@ export class ChatApi {
    * @param messageUuid The root.
    * @param body Reply text.
    * @param key The `Idempotency-Key`.
+   * @param extra 2.42 (spec 027): the reply's files (draft uuids) and whether it is also sent to the conversation.
    * @returns The reply and its root.
    */
-  async threadReply(uuid: string, messageUuid: string, body: string, key: string): Promise<{ message: ChatMessage; root: ChatMessage }> {
-    return this.request('POST', this.messageUrl('thread', uuid, messageUuid), { body }, { 'Idempotency-Key': key });
+  async threadReply(uuid: string, messageUuid: string, body: string, key: string, extra: ThreadReplyExtra = {}): Promise<{ message: ChatMessage; root: ChatMessage }> {
+    return this.request(
+      'POST',
+      this.messageUrl('thread', uuid, messageUuid),
+      { body, ...((extra.attachments ?? []).length > 0 ? { attachments: extra.attachments } : {}), ...(extra.broadcast === true ? { broadcast: true } : {}) },
+      { 'Idempotency-Key': key },
+    );
   }
 
   /**

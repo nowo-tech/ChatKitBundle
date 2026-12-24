@@ -399,7 +399,7 @@ describe('ThreadView cards and slots (2.6)', () => {
     expect(threadReply).not.toHaveBeenCalled();
     expect(seen.map((detail) => [detail.kind, detail.text])).toEqual([['edit', 'password hunter2'], ['thread', 'token abc']]);
     seen[1]?.sendAnyway();
-    await vi.waitFor(() => expect(threadReply).toHaveBeenCalledWith('c1', 'own', 'token abc', expect.any(String)));
+    await vi.waitFor(() => expect(threadReply).toHaveBeenCalledWith('c1', 'own', 'token abc', expect.any(String), { attachments: [], broadcast: false }));
   });
 
   it('fits host templates without the composer tools or the slot model item', async () => {

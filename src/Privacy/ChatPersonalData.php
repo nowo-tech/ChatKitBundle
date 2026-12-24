@@ -176,7 +176,9 @@ final readonly class ChatPersonalData
             'origin'            => $message->getOrigin(),
             'edited_origin'     => $message->getEditedOrigin(),
             // 2.25 (spec 011): an imported message names its source (only on those rows).
-        ] + ($message->getImport() === null ? [] : ['imported' => $message->getImport()['source']]), static fn (ChatMessage $message): bool => !$message->getDeletedAt() instanceof DateTimeImmutable && ChatUserReferences::same($message->getAuthor(), $user));
+        ] + ($message->getImport() === null ? [] : ['imported' => $message->getImport()['source']])
+            // 2.42 (spec 027, B4): a broadcast reply is one entry, marked (other rows keep their shape).
+            + ($message->isThreadBroadcast() ? ['thread_broadcast' => 'true'] : []), static fn (ChatMessage $message): bool => !$message->getDeletedAt() instanceof DateTimeImmutable && ChatUserReferences::same($message->getAuthor(), $user));
         $settings = $this->settings->forUser($user);
         $now      = $this->clock->now();
         // 1.10: messages the user pinned (any author), oldest pin first.

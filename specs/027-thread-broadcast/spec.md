@@ -1,8 +1,10 @@
 # Feature specification: "Also send to #channel" and files in the thread composer (2.42.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Draft (spec and API contract only; no production code yet). Beacon and CLIENTS accepted Q-027-1 … Q-027-17
-(2026-12-24) and their review points C1–C3, B1–B6 are folded in; the owner's answer is pending.
+**Status**: Accepted and built on `feat/thread-broadcast` (2.42.0, unreleased). Beacon and CLIENTS accepted Q-027-1 …
+Q-027-17 (2026-12-24) and their review points C1–C3, B1–B6 are folded in; the owner accepted every recommendation
+(2026-12-24, "Si, a todo"), Q-027-18 and Q-027-19 included. [Implementation notes](#implementation-notes-242) list
+where the build differs from the first draft.
 **Request**: owner, 2026-12-23: the two follow-ups of the thread pane, Q-026-1 ("Also send to #channel": a broadcast
 flag on the reply itself, one message, not a copy) and Q-026-2 (attachments in the thread composer through the existing
 upload pipeline). **Builds on**: 1.36 threads, 2.7 / 2.14.1 attachments ([spec 006](../006-attachments/spec.md)), 2.25
@@ -32,6 +34,7 @@ pane ([spec 026](../026-thread-pane/spec.md)). **Tasks**: [`tasks.md`](tasks.md)
 - [Out of scope](#out-of-scope)
 - [Questions and decisions](#questions-and-decisions)
 - [Tests plan](#tests-plan)
+- [Implementation notes (2.42)](#implementation-notes-242)
 
 ## Summary
 
@@ -303,7 +306,7 @@ A broadcast reply is **one channel message** and **one thread reply**, and every
 - **Search**: one row, one hit (no duplicate). `ChatMessageSearchHit` gains `threadBroadcast` (true only on those rows;
   the API's hit shape gains the field only when true). Opening a hit opens the thread at the reply, as for every reply
   (`threadRootUuid` set) (Q-027-12). The retention cutoff by root date is unchanged.
-- **Personal data export** (`ChatPersonalData`): an authored broadcast reply gains `"thread_broadcast": true` (only on
+- **Personal data export** (`ChatPersonalData`): an authored broadcast reply gains `"thread_broadcast": "true"` (only on
   those rows, so other rows keep their shape). Erasure: unchanged (tombstone, the flag stays and the line leaves the timeline).
 - **Host read model** (`ChatQuery::page()` / `ChatMessageView`, B5): the timeline page follows the new queries;
   `ChatMessageView` gains, as its last constructor parameters, `public bool $threadBroadcast = false` and
@@ -312,7 +315,7 @@ A broadcast reply is **one channel message** and **one thread reply**, and every
   events (`ChatMessageSentEvent` listeners), `ChatQuery` and the host ports see what the client API sees.
 - **Trash and purge (B4)**: a channel moved to the trash (2.40) hides its broadcast replies with the rest of the
   conversation; its purge deletes each broadcast reply once (one row: its files, mentions, reactions and links once).
-  The GDPR export lists an authored broadcast reply once (one `messages` entry, with `thread_broadcast: true`), never as
+  The GDPR export lists an authored broadcast reply once (one `messages` entry, with `thread_broadcast: "true"`), never as
   a timeline message plus a reply.
 - **Files panel, links panel, saved, message info**: unchanged (they already include replies). Message info of a
   broadcast reply reads the channel's read cursors like a timeline message.
@@ -359,7 +362,7 @@ The host maps the source's "also sent to the channel" reply (`subtype: thread_br
   `authorPublicId`, `excerpt`, `deleted`), `ChatMessageSearchHit::$threadBroadcast`, `ChatImportMessage::$broadcast`.
 - New optional host port `ChatChannelThreadReplyPolicyInterface::canReplyInThread(ChatUserInterface, ChatChannel): bool`
   (B1, Q-027-18), a companion of the channel source / write policy found with `Ports::companion()`.
-- Import run report: `broadcastReplies: {created, marked}` (B2).
+- Import chunk counts (flat keys, as every other count): `broadcastCreated`, `broadcastMarked` (B2).
 - Configuration: `nowo_chat_kit.message_menu.threads.broadcast` (bool, default `true`: offered whenever threads are
   on; Q-027-9). Runtime-settings aware like the other `message_menu` switches.
 
@@ -380,14 +383,15 @@ The host maps the source's "also sent to the channel" reply (`subtype: thread_br
   `ChatClientFeaturePolicyInterface` like every feature). `features.threadAttachments` already exists (2.15.2).
 - `POST /conversations/{uuid}/messages/{m}/thread` body: `{text, cards?, attachments?, broadcast?: bool}`.
   - absent or `false`: 2.41 behaviour;
-  - `true`: needs `features.threadBroadcast` (`403 feature_unavailable` otherwise) and THREAD_BROADCAST
-    (`422 broadcast_not_allowed`); `422 invalid_broadcast` for a non-boolean.
+  - `true`: `403 feature_unavailable` when a host feature policy withholds `threadBroadcast`; THREAD_BROADCAST
+    (`422 broadcast_not_allowed`, also with the option off); `422 invalid_broadcast` for a non-boolean.
   - Response unchanged in shape: `{message, root, replayed}`; `message.threadBroadcast: true`.
 - Message object (every list: messages page, thread, message, search, mentions, saved, pins, realtime `full` payload):
   - `threadBroadcast: true` — **only** on broadcast replies (absent otherwise, so other messages keep 2.41's shape);
-  - `threadContext: {rootUuid, author: {name, publicId|null}|null, excerpt: string|null, deleted: bool}` — **only** on
+  - `threadContext: {rootUuid, author: {name, publicId|null}|null, excerpt: string|null, deleted: bool, placeholder?: true}` — **only** on
     broadcast replies. `excerpt` is the root's viewer-neutral plain text (`search_text`), cut at 80 characters on a word
-    boundary; `null` when the root is deleted, an import placeholder, a bot card, or holds typed cards (Q-027-6).
+    boundary; `null` when the root is deleted, an import placeholder, a bot card, or holds any `#reference` token
+    (typed cards included, Q-027-6). `placeholder: true` marks an import placeholder root.
     Computed **per reader, per request** (C2): a deleted root gives `deleted: true`, `author: null`, `excerpt: null`;
     a root whose author account is gone gives `author: null`; a guest author gives its guest name and `publicId: null`.
     The root is always in the same conversation as the reply, so a reader who may see the reply may see the root; a
@@ -541,7 +545,7 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 
 ## Worker mode (FrankenPHP)
 
-- No new service state: the flag lives on the entity, the option is read per call (runtime settings), the voter and
+- No new service state: the flag lives on the entity, the option is plain configuration (not a runtime setting), the voter and
   `ChatThreads` stay stateless.
 - The roots fetched for context lines come with the page's query (`addSelect`), never from a memo; the presenter's
   existing primes (avatars, badges) are per call and reset as today.
@@ -574,7 +578,8 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 - **Idempotency**: the flag is part of the hash; a replay cannot turn a plain reply into a broadcast.
 - **Input**: `broadcast` strictly boolean; unknown values refused; no new free-text field.
 - **Import**: the flag is host-supplied through the host-only facade; no HTTP surface.
-- **Audit**: no new audit event; `ChatClientApiWriteEvent::THREAD_REPLY` gains `broadcast: bool` in its context.
+- **Audit**: no new audit event. (The first draft added `broadcast` to `ChatClientApiWriteEvent`'s context; not built in
+  2.42: the event's shape is unchanged.)
 - REQ-SEC-006 (look-alike users): no new user-column comparison; branch B reuses the exact comparisons of the unread SQL.
 
 ## Out of scope
@@ -660,3 +665,26 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 - **Playwright** (`demo/symfony8/e2e`): `thread-broadcast-242.spec.ts` (send with the box ticked, the line in the
   channel, click the context, edit and delete in both places, a second member's unread badge) and
   `thread-pane-files-242.spec.ts` (upload, scan, send, blocked file).
+
+## Implementation notes (2.42)
+
+Where the build (feat/thread-broadcast) settles what the draft left open or differs from it:
+
+- **Mapping**: the bundle maps with PHP attributes (there is no XML mapping): `ChatMessage::$threadBroadcast`
+  (`thread_broadcast`, default false) and the index attribute `idx_nowo_chat_message_broadcast`.
+- **Export**: the personal-data export writes `thread_broadcast: "true"` (a string, like the export's other markers).
+- **Context**: `threadContext.placeholder: true` on an import placeholder root; the excerpt is null as soon as the root
+  holds a `#reference` token of any type (its title would depend on the reader).
+- **Configuration**: `message_menu.threads.broadcast` is plain bundle configuration, not runtime-settings aware.
+- **Reply-only members (B1)**: text replies only in 2.42 — files (uploads need SEND), reactions and edits still need
+  the right to post.
+- **Client API with the option off**: `broadcast: true` answers `422 broadcast_not_allowed` (as the web route);
+  `403 feature_unavailable` is for a host feature policy that withholds `threadBroadcast`.
+- **Audit event**: `ChatClientApiWriteEvent` is unchanged (no `broadcast` context).
+- **Pane files**: the files button and tray (upload, scan, "send when ready", the realtime `attachment` states). Drop
+  and paste are not built: the conversation's composer has neither (it never had); both composers would get them
+  together in a later minor.
+- **Files with a broadcast**: a reply with files may be broadcast like any other (one message, its files in both places).
+- **Import counts**: flat `broadcastCreated` / `broadcastMarked`.
+- **Online DDL (Q-027-19)**: on MySQL / MariaDB with the search FULLTEXT index the column cannot be added online
+  (measured); UPGRADING documents the three ways.

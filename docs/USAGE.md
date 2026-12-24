@@ -96,6 +96,7 @@
   - [Message menu (1.35)](#message-menu-135)
   - [Forward, threads and edit history (1.36)](#forward-threads-and-edit-history-136)
     - [Thread pane (2.41)](#thread-pane-241)
+    - [Also send to #channel (2.42)](#also-send-to-channel-242)
 - [Links](#links)
 - [Message search (1.37)](#message-search-137)
   - [SearchKit palette (1.37)](#searchkit-palette-137)
@@ -3382,8 +3383,8 @@ window, an `<aside>` labelled "Thread in #channel" (a complementary landmark; no
   reactions, files, code and mentions. Replies start at the top, the reply box is pinned at the bottom, and the pane
   opens on the latest reply.
 - **Reply box.** A copy of the conversation's composer: format toolbar and shortcuts, quick replies, emoji, @mentions,
-  #references, the viewer's send key and its hint, the counter. Thread replies are text only: no files button, cards
-  or composer actions.
+  #references, the viewer's send key and its hint, the counter. 2.42: with attachments on, the files button and tray
+  too (the same upload, scan and limits as the conversation's). No cards or composer actions.
 - **Keyboard.** Opening focuses the reply box; Escape closes the pane (after an open mention list, emoji picker, editor
   or menu has used it) and focus returns to the root's "N replies" button. A copied link of a reply
   (`?message=<reply uuid>`) opens the pane at that reply, highlighted.
@@ -3404,6 +3405,30 @@ Restyle it with these tokens (set them on `:root`, `.nowo-chat` or the page):
 Hooks: `.nowo-chat-window.has-thread-pane`, `[data-part="thread-panel"]` and its parts (`thread-root`,
 `thread-count`, `thread-replies`, `thread-composer`, `thread-resizer` …), `.nowo-chat-msg--thread-root` and
 `[data-thread-role="root" | "reply"]` on the lines.
+
+#### Also send to #channel (2.42)
+
+*(2.42, [spec 027](../specs/027-thread-broadcast/spec.md))* The pane's composer has a native checkbox **"Also send to
+#channel"** ("Also send to Ana Ruiz" in a direct conversation; never in support conversations). It is unchecked when
+the pane opens and after every send, and shows only when `GET …/thread` answers `canBroadcast` (the viewer may post in
+the conversation). A reply sent with it ticked is **one message** in two places:
+
+- in its thread, marked "Also sent to #channel" (`[data-part="thread-broadcast-marker"]`);
+- in the conversation's timeline, at its time, as a new author group headed by a context row "replied to a thread:
+  *excerpt of the root*" (`[data-part="thread-broadcast-context"]`, a button that opens the thread at the reply). The
+  excerpt is at most 80 characters of plain text; a deleted root says "Original message deleted", an import placeholder
+  "Original message not imported", and a root holding a `#reference` shows no excerpt.
+
+It counts once for unread, the badge, the sound and previews. Reactions and edits are shared; deleting it removes it
+from the timeline and leaves a tombstone in the thread. It is never pinned, and the flag cannot be set or cleared
+after the send (an edit ignores it). Reading the conversation does not move the thread's read cursor.
+
+Configuration: `message_menu.threads.broadcast` (default `true`, needs `threads.enabled`). Rights: the voter attribute
+`ChatVoter::THREAD_BROADCAST` (`ChatMessagingInterface::THREAD_BROADCAST`): the reply's rights plus the right to post in
+the conversation. A host channel companion implementing `ChatChannelThreadReplyPolicyInterface` may let members who
+cannot post reply in threads (text only in 2.42); they never get the checkbox. From PHP,
+`ChatMessageActionsWithBroadcastInterface::replyInThread(…, broadcast: true)` or
+`ChatThreads::reply(…, broadcast: true)`.
 
 **Edit history.** Each edit keeps the text it replaced (up to `edit_history.max_revisions` per message, in the edit's
 own write). Message info lists the edit times (`edits: [{editedAt}]`). `GET …/revisions` →

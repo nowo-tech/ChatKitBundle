@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.42.0 (unreleased)](#to-2420-unreleased)
 - [To 2.41.0 (unreleased)](#to-2410-unreleased)
 - [To 2.40.0 (unreleased)](#to-2400-unreleased)
 - [To 2.39.1 (unreleased)](#to-2391-unreleased)
@@ -157,6 +158,78 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.42.0 (unreleased)
+
+From **2.41.x**. A minor release (spec 027: "Also send to #channel" and files in the thread pane). The schema gains
+**one column and one index** on `nowo_chat_message`; apply them **before** deploying the 2.42 code (with a
+`doctrine.table_name_prefix` the names change like every other ChatKit name; Doctrine's schema tool and
+`doctrine:migrations:diff` produce the same DDL without the algorithm clauses). **No backfill**: every existing row is
+correctly `false`, and 2.41 code still running during a rolling deploy inserts `false` too.
+
+```sql
+-- MySQL / MariaDB, WITHOUT the 1.37 search FULLTEXT index: instant column, online index
+ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
+CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
+
+-- MySQL, WITH the search FULLTEXT index (choose (a), (b) or (c) below)
+ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL;   -- COPY: rebuild, writes wait
+CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
+
+-- MariaDB, WITH the search FULLTEXT index (choose (a), (b) or (c) below)
+ALTER TABLE nowo_chat_message ADD thread_broadcast TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INPLACE, LOCK=SHARED;   -- rebuild, writes wait
+CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id) ALGORITHM=INPLACE LOCK=NONE;
+
+-- PostgreSQL: the column is metadata only (11+); build the index outside a transaction on a large table
+ALTER TABLE nowo_chat_message ADD thread_broadcast BOOLEAN DEFAULT false NOT NULL;
+CREATE INDEX CONCURRENTLY idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id);
+
+-- SQLite
+ALTER TABLE nowo_chat_message ADD COLUMN thread_broadcast BOOLEAN DEFAULT 0 NOT NULL;
+CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, id);
+```
+
+**MySQL / MariaDB hosts with message search** (the FULLTEXT index on `search_text`, 1.37). Measured on 2026-12-24
+(MySQL 8.0.46 and 8.4, MariaDB 11.4.14): with that index InnoDB cannot add any column online — `ALGORITHM=INSTANT` is
+refused (MySQL `ERROR 1846`, MariaDB `ERROR 1845`), MySQL accepts only `COPY`, MariaDB at best `INPLACE, LOCK=SHARED`;
+either way the table is rebuilt and **writes wait** for it. The new index is always online. Choose one:
+
+- **(a) A maintenance window** (small or medium tables): the statements above.
+- **(b) No write block, search off meanwhile** (large tables): drop the search FULLTEXT index, add the column with
+  `ALGORITHM=INSTANT`, create the new index online, then rebuild search with `bin/console nowo:chat:search-index --force`
+  (`bin/console nowo:chat:search-index` prints the index name and its DDL first). Search answers without matches until
+  the rebuild finishes; nothing else is affected.
+- **(c) An online schema tool** (gh-ost, pt-online-schema-change) for very large tables.
+
+Then:
+
+- **New configuration** `nowo_chat_kit.message_menu.threads.broadcast` (default `true`): offers "Also send to #channel"
+  in the thread pane. Set it to `false` to keep 2.41's behaviour (a reply asking for it is refused with
+  `422 broadcast_not_allowed`). Plain configuration (not a runtime setting).
+- **API (web and client API v1)**: `POST …/messages/{root}/thread` accepts `broadcast: true` and (web route, 2.42)
+  `attachments: [uuid…]`; `GET …/thread` answers `canBroadcast`; a broadcast reply carries `threadBroadcast: true` and
+  `threadContext` wherever messages are listed; new error codes `broadcast_not_allowed` and `invalid_broadcast` (422).
+  Client API: the feature `threadBroadcast` (needs `threadReply`); a client that does not know it sees nothing new
+  except that a broadcast reply also appears in conversation pages (it carries `threadRootUuid`; render it as a
+  message or skip it).
+- **Realtime**: the ids payload of a broadcast reply carries `threadBroadcast: true` and goes to every member (not only
+  the thread's followers).
+- **Personal-data export**: a broadcast reply gets `thread_broadcast: 'true'`.
+- **Slack import**: `ChatImportMessage::$broadcast` (new, last constructor argument, default `false`); a re-import
+  marks an already-imported reply (false to true only, never a duplicate) and counts `broadcastCreated` /
+  `broadcastMarked`.
+- **Optional ports**: `ChatMessageActionsWithBroadcastInterface` (extends `ChatMessageActionsWithOriginInterface`,
+  served by the same `ChatMessageMenu`) and `ChatChannelThreadReplyPolicyInterface` (a host channel companion may let
+  members who cannot post reply in threads; text replies only in 2.42). Neither changes an existing signature.
+- **Voter / messaging**: new attribute `ChatVoter::THREAD_BROADCAST` (`ChatMessagingInterface::THREAD_BROADCAST`).
+- **Twig `menuConfig()`** gains `threadBroadcast`; `ChatMessageView` gains `threadBroadcast` and `threadContext`
+  (new trailing constructor arguments with defaults).
+- **Front end**: the committed `js/nowo-chat.js` and `css/nowo-chat.css` change (run `assets:install` as usual). The
+  pane composer gets the files button and tray (`thread-attach-file`, `thread-attachtray`) and the checkbox
+  `[data-part="thread-broadcast"]`; a broadcast reply in the timeline has a context row
+  `[data-part="thread-broadcast-context"]`. New translation keys `chat.thread_broadcast`, `thread_broadcast_hint`,
+  `thread_broadcast_sent`, `thread_broadcast_context`, `thread_broadcast_root_deleted`, `thread_broadcast_root_missing`
+  and `thread_broadcast_refused` (seven languages shipped).
 
 ## To 2.41.0 (unreleased)
 

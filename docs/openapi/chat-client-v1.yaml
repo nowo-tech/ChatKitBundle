@@ -330,6 +330,7 @@ paths:
                   replyCount: { type: integer }
                   readUpTo: { type: [integer, 'null'] }
                   following: { type: boolean }
+                  canBroadcast: { type: boolean, description: '2.42 (spec 027): the caller may also send a reply of this thread to the conversation (me.features.threadBroadcast and the posting rights). A hint: the send decides.' }
                   webUrl:
                     type: [string, 'null']
                     description: 2.18 — the thread panel in the host's web UI (absolute http(s) URL; null when the host gives none).
@@ -344,7 +345,10 @@ paths:
       description: >-
         404 while threads are off; 403 read_only without posting rights; 422 not_threadable for a message that takes no
         thread (a line, a buzz, a bot message, a tombstone). Idempotency-Key as send. 2.14.1: `attachments` is attached
-        exactly as on send (2.7 to 2.14.0 accepted it and dropped the files).
+        exactly as on send (2.7 to 2.14.0 accepted it and dropped the files). 2.42 (spec 027): `broadcast: true` also
+        shows the reply in the conversation's timeline (403 feature_unavailable when a host feature policy withholds threadBroadcast;
+        422 invalid_broadcast when it is not a boolean; 422 broadcast_not_allowed with the option off, in a support conversation
+        or without the right to post there; nothing is written). The flag is part of the idempotency fingerprint.
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -354,7 +358,7 @@ paths:
         required: true
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/WriteBodySend' }
+            schema: { $ref: '#/components/schemas/WriteBodyThreadReply' }
       responses:
         '201':
           description: Replied
@@ -2993,7 +2997,7 @@ components:
     WriteError:
       description: >-
         2.5 write refusals (422): unsupported_field (a body field other than text, e.g. 2.6 cards on a 2.5 server),
-        invalid_text, empty_text, text_too_long, invalid_link, invalid_reaction, not_threadable, not_reactable,
+        invalid_text, empty_text, text_too_long, invalid_link, invalid_reaction, not_threadable, (2.42) invalid_broadcast, broadcast_not_allowed, not_reactable,
         idempotency_mismatch (the key was used for another write); invalid_message_id (read). 2.36 support writes: topic
         (missing or unknown topic key), status (a requester may only send open), read_only (the ticket is closed or
         resolved too long ago), invalid_draft (draftUuid is not a uuid), invalid_page_context (the body's context, not
@@ -3282,6 +3286,7 @@ components:
       properties:
         uuid: { type: string }
         threadRootUuid: { type: [string, 'null'], description: 'The thread root when the message is a thread reply.' }
+        threadBroadcast: { type: boolean, enum: [true], description: '2.42: a thread reply also sent to the conversation (one hit). Absent otherwise.' }
         conversation:
           type: object
           required: [uuid, kind, title]
@@ -3444,6 +3449,7 @@ components:
             realtimeEvents: { type: string, enum: [full, ids] }
             send: { type: boolean, description: '2.5: POST conversations/{uuid}/messages is offered (needs chat:write).' }
             threadReply: { type: boolean, description: '2.5: POST …/thread is offered (writes and threads on).' }
+            threadBroadcast: { type: boolean, description: '2.42 (spec 027): a thread reply takes `broadcast: true` (threadReply and message_menu.threads.broadcast).' }
             reactions: { type: boolean, description: '2.5: PUT/DELETE …/reactions/{emoji} is offered.' }
             editOwn: { type: boolean, description: '2.5: PATCH of one''s own message is offered.' }
             deleteOwn: { type: boolean, description: '2.5: DELETE of one''s own message is offered.' }
@@ -3577,6 +3583,16 @@ components:
             properties:
               type: { type: string, pattern: '^[a-z][a-z0-9_-]{0,31}$' }
               id: { type: string, pattern: '^[A-Za-z0-9_-]{1,64}$' }
+    WriteBodyThreadReply:
+      type: object
+      description: 2.42 — a thread reply (WriteBodySend, plus `broadcast`).
+      required: [text]
+      additionalProperties: false
+      properties:
+        text: { type: string, maxLength: 4000 }
+        cards: { $ref: '#/components/schemas/WriteBodyCards/properties/cards' }
+        attachments: { $ref: '#/components/schemas/WriteBodySend/properties/attachments' }
+        broadcast: { type: boolean, description: '2.42 (spec 027): also send the reply to the conversation (default false).' }
     WriteBodySend:
       type: object
       description: >-
@@ -3834,6 +3850,25 @@ components:
             from: { type: [string, 'null'] }
             label: { type: [string, 'null'] }
         threadRootUuid: { type: string }
+        threadBroadcast:
+          type: boolean
+          enum: [true]
+          description: 2.42 (spec 027) — a thread reply also sent to the conversation (it is in timeline pages too). Absent otherwise.
+        threadContext:
+          type: object
+          description: 2.42 — on a broadcast reply that is not deleted, its root as the caller may see it ("replied to a thread").
+          required: [rootUuid, author, excerpt, deleted]
+          properties:
+            rootUuid: { type: string }
+            author:
+              type: [object, 'null']
+              required: [name, publicId]
+              properties:
+                name: { type: string }
+                publicId: { type: [string, 'null'] }
+            excerpt: { type: [string, 'null'], description: 'At most 80 characters of plain text; null for a deleted root, an import placeholder, a bot card or a root holding a #reference.' }
+            deleted: { type: boolean }
+            placeholder: { type: boolean, enum: [true], description: 'The root is an import placeholder.' }
         thread:
           type: object
           properties:

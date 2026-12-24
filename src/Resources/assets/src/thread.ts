@@ -263,6 +263,8 @@ export class ThreadView {
   private readonly cardTray: CardTray | null = null;
   /** 2.7 (spec 259): the composer's files (null while attachments are off). */
   private readonly attachmentTray: AttachmentTray | null = null;
+  /** 2.42 (spec 027, Q-026-2): the open thread pane's own file tray (null while closed or attachments are off). */
+  private paneTray: AttachmentTray | null = null;
   /** 2.6: the conversation's card types, composer actions and message menu slots. */
   private slots: ConversationSlots = { cardTypes: [], composerActions: [], menuSlots: [] };
 
@@ -1303,13 +1305,14 @@ export class ThreadView {
    * @param notify Whether to report the new ones to the host (false when they came from another tab).
    */
   merge(incoming: ChatMessage[], notify: boolean): void {
-    // 1.36: thread replies never join the main timeline (an open thread panel shows them).
+    // 1.36: thread replies never join the main timeline (an open thread panel shows them); 2.42 (spec 027): a
+    // broadcast reply does too (one message in both places; a deleted one only in the thread).
     incoming = incoming.filter((message) => {
       if (message.threadRootUuid === undefined) {
         return true;
       }
       this.threadPanel?.receive(message);
-      return false;
+      return message.threadBroadcast === true && !message.deleted;
     });
     // Audit LP-L1: a re-read on its way must not apply its older copies over these.
     incoming.forEach((message) => this.touchedDuringReread?.add(message.id));
@@ -1415,9 +1418,17 @@ export class ThreadView {
     if (message.threadRootUuid !== undefined) {
       // 1.36: a reply changed (edit, delete, reactions): the open thread panel repaints it.
       this.threadPanel?.receive(message);
-      return;
+      if (message.threadBroadcast !== true) {
+        return;
+      }
+      if (message.deleted) {
+        // 2.42 (spec 027, C1): a deleted broadcast reply leaves the timeline (its tombstone stays in the thread).
+        this.removeFromTimeline(message.id);
+        return;
+      }
+    } else {
+      this.threadPanel?.updateRoot(message);
     }
-    this.threadPanel?.updateRoot(message);
     const index = this.messages.findIndex((item) => item.id === message.id);
     if (index < 0) {
       return;
@@ -1434,6 +1445,26 @@ export class ThreadView {
     if (node !== null && this.editing !== message.id) {
       node.replaceWith(this.renderMessage(merged, node.classList.contains('nowo-chat-msg--group-start')));
     }
+    this.host.messagesChanged(this.summary.uuid, this.messages, this.hasMore, []);
+  }
+
+  /**
+   * 2.42 (spec 027): takes a line out of the timeline (a deleted broadcast reply) and repaints the list.
+   *
+   * @param id Message id.
+   */
+  private removeFromTimeline(id: number): void {
+    const index = this.messages.findIndex((item) => item.id === id);
+    if (index < 0) {
+      return;
+    }
+    this.touchedDuringReread?.add(id);
+    this.messages.splice(index, 1);
+    if (this.editing === id) {
+      this.editing = null;
+    }
+    this.links?.messagesChanged();
+    this.render();
     this.host.messagesChanged(this.summary.uuid, this.messages, this.hasMore, []);
   }
 
@@ -2307,6 +2338,15 @@ export class ThreadView {
       bubble.after(list);
       this.loadFilePreviews(list, files);
     }
+    if (!message.deleted && message.threadBroadcast === true) {
+      if (role === undefined) {
+        // 2.42 (spec 027): the timeline's copy of a broadcast reply says where it comes from and opens its thread there.
+        bubble.before(this.broadcastContext(message, article));
+      } else if (role === 'reply') {
+        const name = this.summary.kind === 'channel' ? `#${this.summary.title}` : this.summary.title;
+        bubble.before(h('p', { class: 'nowo-chat-msg__broadcast', 'data-part': 'thread-broadcast-marker', text: t(i18n, 'thread_broadcast_sent', { name }) }));
+      }
+    }
     if (!message.deleted && message.forwarded !== undefined) {
       // 1.36: a forward says so; its source only when the viewer may read it (the server decides).
       const from = message.forwarded.from === 'channel' && message.forwarded.label !== null ? t(i18n, 'forwarded_from_channel', { name: message.forwarded.label }) : message.forwarded.from === 'direct' ? t(i18n, 'forwarded_from_direct') : t(i18n, 'forwarded');
@@ -2526,8 +2566,12 @@ export class ThreadView {
       },
       saved,
       // 2.41: the pane's root is not pinned nor threaded again from the pane (the channel's copy still is).
-      reply: message.threadRootUuid !== undefined || article.dataset.threadRole !== undefined,
+      reply: (message.threadRootUuid !== undefined && !(message.threadBroadcast === true && article.dataset.threadRole === undefined)) || article.dataset.threadRole !== undefined,
     });
+    if (message.threadBroadcast === true && article.dataset.threadRole === undefined) {
+      // 2.42 (spec 027, Q-027-8): the timeline's copy of a broadcast reply is never pinned (replies are not).
+      shown.pin = false;
+    }
     if (article.dataset.threadRole !== undefined) {
       // The channel's read marker never moves from a line of the thread pane.
       shown['mark-unread'] = false;
@@ -2889,6 +2933,13 @@ export class ThreadView {
       isEditing: (id) => this.editing === id,
       composer: this.threadComposer(),
       ...(highlight === undefined ? {} : { highlight }),
+      // 2.42 (spec 027): "Also send to #channel" (the thread's `canBroadcast` decides per root).
+      broadcast: config.menu?.threadBroadcast === true && this.summary.kind !== 'support',
+      replied: (reply) => {
+        if (reply.threadBroadcast === true) {
+          this.merge([reply], false);
+        }
+      },
       // 2.6 (audit ZCI-L4): the host's before-send check runs for thread replies too.
       beforeSend: (text, sendAnyway, clear, anchor) => beforeSend(this.dockRoot(), this.summary.uuid, text, sendAnyway, 'thread', this.secretExtras(text, 'thread', clear ?? ((): void => undefined), anchor ?? this.composer)),
       closed: () => {
@@ -2896,6 +2947,7 @@ export class ThreadView {
           this.threadPanel = null;
         }
         this.endPaneEdit();
+        this.paneTray = null;
       },
     });
     this.threadPanel = panel;
@@ -2973,6 +3025,33 @@ export class ThreadView {
         child.remove();
       }
     }
+    // 2.42 (spec 027, Q-026-2): the pane gets the channel's files button and tray (same upload, scan and limits).
+    const attachmentSettings = config.attachments;
+    const tray =
+      attachmentSettings === undefined
+        ? null
+        : new AttachmentTray({
+            i18n,
+            settings: attachmentSettings,
+            api: this.host.api,
+            conversationUuid: () => this.summary.uuid,
+            icon: (name, size) => this.host.templates.icon(name, size ?? 16),
+            changed: () => changed(),
+            focusAfterRemove: () => input.focus(),
+          });
+    if (tray !== null) {
+      tray.element.dataset.part = 'thread-attachtray';
+      tray.button.dataset.part = 'thread-attach-file';
+      tray.input.dataset.part = 'thread-attach-input';
+      const field = form.querySelector('.nowo-chat-composer__field');
+      if (field !== null) {
+        field.before(tray.element);
+      } else {
+        form.prepend(tray.element);
+      }
+      (form.querySelector('[data-part="composer-tools"]') ?? form).prepend(tray.button, tray.input);
+    }
+    this.paneTray = tray;
     for (const name of ['composer', 'input', 'send', 'emoji-toggle', 'counter', 'counter-announce']) {
       const element = name === 'composer' ? form : form.querySelector<HTMLElement>(`[data-part="${name}"]`);
       if (element !== null) {
@@ -2994,8 +3073,8 @@ export class ThreadView {
     let submit = (): void => undefined;
     const changed = (): void => {
       const length = input.value.trim().length;
-      // Audit ZPJ-1: the pane marks the form busy while a reply is sending.
-      send.disabled = length === 0 || length > config.maxLength || !this.summary.canSend || form.getAttribute('aria-busy') === 'true';
+      // Audit ZPJ-1: the pane marks the form busy while a reply is sending. 2.42: files alone may be sent.
+      send.disabled = (length === 0 && tray?.hasFiles !== true) || length > config.maxLength || !this.summary.canSend || form.getAttribute('aria-busy') === 'true';
       if (counter !== null) {
         const remaining = config.maxLength - input.value.length;
         counter.hidden = remaining > 200;
@@ -3055,7 +3134,36 @@ export class ThreadView {
         submit = run;
       },
       changed,
+      ...(tray === null ? {} : { tray }),
     };
+  }
+
+  /**
+   * 2.42 (spec 027): the context row of a broadcast reply in the timeline — "replied to a thread:" and the root's
+   * excerpt (or why there is none), one button that opens the root's thread at this reply.
+   *
+   * @param message The broadcast reply.
+   * @param article Its line (focused again when the pane closes).
+   * @returns The row.
+   */
+  private broadcastContext(message: ChatMessage, article: HTMLElement): HTMLElement {
+    const i18n = this.host.config.i18n;
+    const context = message.threadContext;
+    const excerpt =
+      context === undefined || context.deleted
+        ? t(i18n, 'thread_broadcast_root_deleted')
+        : context.placeholder === true
+          ? t(i18n, 'thread_broadcast_root_missing')
+          : (context.excerpt ?? '');
+    const button = h(
+      'button',
+      { type: 'button', class: 'nowo-chat-msg__broadcast-context', 'data-part': 'thread-broadcast-context' },
+      this.host.templates.icon('chat', 12),
+      h('span', { class: 'nowo-chat-msg__broadcast-label', text: t(i18n, 'thread_broadcast_context') }),
+      excerpt === '' ? null : h('span', { class: 'nowo-chat-msg__broadcast-excerpt', text: excerpt }),
+    );
+    button.addEventListener('click', () => this.openThread(message, article, message.uuid));
+    return h('p', { class: 'nowo-chat-msg__broadcast-row' }, button);
   }
 
   /**
@@ -3445,6 +3553,8 @@ export class ThreadView {
    */
   attachmentState(uuid: string, state: AttachmentState): void {
     this.attachmentTray?.setState(uuid, state);
+    // 2.42: the pane's tray knows its own chips only (an unknown uuid is ignored there).
+    this.paneTray?.setState(uuid, state);
   }
 
   /**

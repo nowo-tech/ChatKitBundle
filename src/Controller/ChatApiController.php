@@ -80,6 +80,7 @@ use function array_slice;
 use function assert;
 use function count;
 use function is_array;
+use function is_bool;
 use function is_int;
 use function is_string;
 use function max;
@@ -1341,6 +1342,8 @@ final class ChatApiController extends AbstractController
             'replyCount' => $root->getThreadReplyCount(),
             'readUpTo'   => $page['readUpTo'],
             'following'  => $page['following'],
+            // 2.42 (spec 027): whether the caller may also send a reply to the conversation (a hint; the send decides).
+            'canBroadcast' => $this->isGranted(ChatVoter::THREAD_BROADCAST, $root),
         ] + ($this->menu?->saveEnabled() === true ? ['saved' => $this->menu->savedUuids($user, [$root, ...$replies])] : []));
     }
 
@@ -1351,7 +1354,7 @@ final class ChatApiController extends AbstractController
      *
      * @param string $uuid Conversation uuid
      * @param string $messageUuid Message uuid
-     * @param Request $request JSON body `{body}`
+     * @param Request $request JSON body `{body, attachments?, broadcast?}` (2.42: files as on send; `broadcast` also sends it to the conversation)
      *
      * @return JsonResponse `{message, root}` with status 201 (200 for a replay)
      */
@@ -1362,17 +1365,29 @@ final class ChatApiController extends AbstractController
         $threads = $this->threadsOn();
         $root    = $this->findMessage($uuid, $messageUuid, ChatVoter::THREAD);
         $key     = $this->idempotencyKey($request);
+        $payload = $this->payload($request);
+        // 2.42 (spec 027): `broadcast` (a boolean) also sends the reply to the conversation; `attachments` as on send.
+        $broadcast = $payload['broadcast'] ?? false;
+        $this->deny(!is_bool($broadcast), 'invalid_broadcast', Response::HTTP_UNPROCESSABLE_ENTITY);
+        assert(is_bool($broadcast));
+        $files = $this->attachmentUuids($payload['attachments'] ?? null);
+        $this->deny($files === null || ($files !== [] && !$this->attachments instanceof ChatAttachments), ChatAttachmentRefused::INVALID, Response::HTTP_UNPROCESSABLE_ENTITY);
+        assert($files !== null);
+        $this->deny($broadcast && !$this->isGranted(ChatVoter::THREAD_BROADCAST, $root), 'broadcast_not_allowed', Response::HTTP_UNPROCESSABLE_ENTITY);
         $this->deny(!$this->sendLimiter->create('nowo_chat_send_' . $user->getChatPublicId())->consume()->isAccepted(), 'rate_limited', Response::HTTP_TOO_MANY_REQUESTS);
         try {
-            [$reply, $replayed] = $threads->reply($user, $root, (string) ($this->payload($request)['body'] ?? ''), $key);
+            [$reply, $replayed] = $threads->reply($user, $root, (string) ($payload['body'] ?? ''), $key, attachments: $files, broadcast: $broadcast);
+        } catch (ChatAttachmentRefused $refused) {
+            throw new ChatApiException($refused->error, $refused->status, $refused);
         } catch (InvalidArgumentException $exception) {
             // 2.40 (spec 025): `not_found` is a channel deleted while the reply waited for its lock.
             throw new ChatApiException($exception->getMessage(), $exception instanceof ChatNotFoundException ? Response::HTTP_NOT_FOUND : Response::HTTP_UNPROCESSABLE_ENTITY, $exception);
         }
-        $root = ChatThreads::rootOf($reply);
+        $root  = ChatThreads::rootOf($reply);
+        $shown = $this->files([$reply]);
 
         return $this->json([
-            'message' => $this->presenter->message($reply, $user, $this->reactionsOf($reply)),
+            'message' => $this->presenter->message($reply, $user, $this->reactionsOf($reply), null, false, $this->filesOf($shown, $reply)),
             'root'    => $this->presenter->message($root, $user, $this->reactionsOf($root)),
         ] + ($replayed ? ['replayed' => true] : []), $replayed ? Response::HTTP_OK : Response::HTTP_CREATED);
     }

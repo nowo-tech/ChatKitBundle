@@ -31,6 +31,7 @@ final readonly class ChatMessageSearchHit
      * @param string $snippet Plain-text excerpt
      * @param list<array{text: string, mark: bool}> $segments The excerpt, split with the words marked
      * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin); null: typed by a person
+     * @param bool $threadBroadcast 2.42 (spec 027): a thread reply also shown in the timeline (one hit)
      */
     public function __construct(
         public string $messageUuid,
@@ -44,6 +45,7 @@ final readonly class ChatMessageSearchHit
         public string $snippet,
         public array $segments,
         public ?string $origin = null,
+        public bool $threadBroadcast = false,
     ) {
     }
 
@@ -52,7 +54,7 @@ final readonly class ChatMessageSearchHit
      *
      * 2.20 (CK-MCP-ORIGIN): `origin` only on a message written through an agent (other rows keep 2.19's shape).
      *
-     * @return array{uuid: string, threadRootUuid: string|null, conversation: array{uuid: string, kind: string, title: string}, author: array{name: string, publicId: string|null}|null, createdAt: string, snippet: string, origin?: string}
+     * @return array{uuid: string, threadRootUuid: string|null, conversation: array{uuid: string, kind: string, title: string}, author: array{name: string, publicId: string|null}|null, createdAt: string, snippet: string, origin?: string, threadBroadcast?: true}
      */
     public function toArray(): array
     {
@@ -63,6 +65,8 @@ final readonly class ChatMessageSearchHit
             'author'         => $this->authorName === null ? null : ['name' => $this->authorName, 'publicId' => $this->authorPublicId],
             'createdAt'      => $this->createdAt->format(DATE_ATOM),
             'snippet'        => $this->snippet,
-        ] + ($this->origin === null ? [] : ['origin' => $this->origin]);
+        ] + ($this->origin === null ? [] : ['origin' => $this->origin])
+            // 2.42 (spec 027): only on broadcast replies (other rows keep 2.41's shape).
+            + ($this->threadBroadcast ? ['threadBroadcast' => true] : []);
     }
 }

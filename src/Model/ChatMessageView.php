@@ -43,6 +43,8 @@ final readonly class ChatMessageView
      * @param int $cardRevision 2.16: the card revision of a bot card (ChatBotCardsInterface::update()); 0 otherwise
      * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how it was written (ChatMessageOrigin: `mcp`, `api`, …); null: typed by a person
      * @param string|null $editedOrigin 2.20: the origin of the latest edit; null when never edited or edited by a person
+     * @param bool $threadBroadcast 2.42 (spec 027, B5): a thread reply also shown in the timeline
+     * @param ChatThreadContextView|null $threadContext 2.42 (spec 027, B5): the root's context of a broadcast reply (null otherwise or once deleted)
      */
     public function __construct(
         public int $id,
@@ -66,6 +68,8 @@ final readonly class ChatMessageView
         public int $cardRevision = 0,
         public ?string $origin = null,
         public ?string $editedOrigin = null,
+        public bool $threadBroadcast = false,
+        public ?ChatThreadContextView $threadContext = null,
     ) {
     }
 
@@ -105,6 +109,8 @@ final readonly class ChatMessageView
             $message->getCardRevision(),
             $message->getOrigin(),
             $message->getEditedOrigin(),
+            $message->isThreadBroadcast(),
+            ChatThreadContextView::of($message),
         );
     }
 

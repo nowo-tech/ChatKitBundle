@@ -63,6 +63,7 @@ CSRF, it is unversioned, and native clients must not use it.
   - [Routes and features](#routes-and-features)
 - [Channel errors and imports (2.39)](#channel-errors-and-imports-239)
 - [Channel delete and trash (2.40)](#channel-delete-and-trash-240)
+- [Also send to the conversation (2.42)](#also-send-to-the-conversation-242)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -298,8 +299,9 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
   `message_updated`). They are never `mine` and cannot be edited or deleted. Their body is the card's reference token.
 - `mentionAll` is `channel` or `here` when the message carries a group mention, and is absent otherwise.
 - Each message has `reactions`, a list of `{emoji, count, mine}` (`mine`: the reader reacted). A thread root has
-  `thread: {count, lastReplyAt}` and a reply has `threadRootUuid`. Timeline pages hold no thread replies: read them
-  through `…/thread`.
+  `thread: {count, lastReplyAt}` and a reply has `threadRootUuid`. Timeline pages hold no thread replies (read them
+  through `…/thread`), except, 2.42, replies also sent to the conversation (`threadBroadcast: true`, see
+  [Also send to the conversation (2.42)](#also-send-to-the-conversation-242)).
 - 2.25: in a channel imported from another chat, `placeholder: true` marks a thread root whose original message was not
   imported: its `body` has no text and its `author` is nobody (`uuid` null). Show your own text ("Original message not
   imported"). The key is absent on every other message. Imported guests also have `author.uuid` null, with the source
@@ -459,7 +461,8 @@ Since 2.4.1, `POST <prefix>/chat/v1/logout` signs the client out. Only `POST` is
   too (audit ZOZ-v-L1); without that switch, `ids` is recommended for every host that has support agents using the
   client API. The web dock works with both settings. In `ids` mode the hub carries:
   - `message` / `message_updated`: `{conversationUuid, messageUuid, messageId, deleted}`, plus `threadRootUuid` for a
-    thread reply. A reaction change is a `message_updated` hint, and so (2.8) is a typed card the host changed after it
+    thread reply and (2.42) `threadBroadcast: true` for one also sent to the conversation (sent to every member, not
+    only the thread's followers). A reaction change is a `message_updated` hint, and so (2.8) is a typed card the host changed after it
     was posted (a call that ended): re-read the message and its `card` is rendered for the caller.
   - `thread`: `{conversationUuid, rootUuid, replyCount, lastReplyAt}`.
   - `read`: `{conversationUuid, userUuid, messageId}`; `typing`: `{conversationUuid, userUuid}` (no display name).
@@ -516,7 +519,7 @@ Errors have the shape `{ok: false, error: <code>, request_id}`. Since 2.11 every
 | 404 | `not_found` (2.5: also every write route while `client_api.writes` is off) |
 | 405 | a method the route does not take (for example `POST …/reactions/{emoji}`) |
 | 409 | `unavailable` / `conflict` with `code` `CONFLICT_001` / `CONFLICT_002` (lock conflicts, see [CONCURRENCY.md](CONCURRENCY.md)); a write answered `409` wrote nothing: retry with the same key |
-| 422 | 2.36: `topic`, `status`, `read_only`, `invalid_draft`, `invalid_page_context`; `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins`; 2.33: `invalid_targets`, `invalid_comment`, `has_attachments`; 2.34: `invalid_status`, `invalid_auto_reply`, `invalid_setting`, `invalid_sidebar_state`, `invalid_quick_reply`, `too_many_quick_replies`, `buzz_direct_only` |
+| 422 | 2.36: `topic`, `status`, `read_only`, `invalid_draft`, `invalid_page_context`; `invalid_message_id`; 2.5 writes: `unsupported_field`, `invalid_text`, `empty_text`, `text_too_long`, `invalid_link`, `invalid_reaction`, `not_threadable`, (2.42) `invalid_broadcast`, `broadcast_not_allowed`, `not_reactable`, `idempotency_mismatch`; 2.6: `invalid_cards`, `card_not_allowed`; 2.32: `not_savable`, `too_many_saved`, `not_pinnable`, `too_many_pins`; 2.33: `invalid_targets`, `invalid_comment`, `has_attachments`; 2.34: `invalid_status`, `invalid_auto_reply`, `invalid_setting`, `invalid_sidebar_state`, `invalid_quick_reply`, `too_many_quick_replies`, `buzz_direct_only` |
 | 429 | `rate_limited` (with `Retry-After`); 2.34: `buzz_too_soon` |
 
 Every refusal from the second step onwards, 404s included (reason `not_found`, audit ZBW-I2), dispatches `Nowo\ChatKitBundle\Event\ChatClientApiDeniedEvent` for the host's
@@ -2043,6 +2046,30 @@ other channel routes); the client API has no delete route yet. Host code and MCP
   both `realtime_events` modes) and `list`: close the conversation and re-read the list. A restore sends `list` and
   `conversation`. No notification either way.
 - **Purge.** `nowo:chat:purge` deletes the channels whose `purgeAt` has passed, with their messages and files.
+
+## Also send to the conversation (2.42)
+
+Spec 027. A thread reply may also be shown in the conversation's timeline ("Also send to #channel"): **one message**,
+not a copy — the same uuid, reactions, edits and delete in both places.
+
+- **Offered when** `me.features.threadBroadcast` is true (writes and threads on, and
+  `message_menu.threads.broadcast`, default true). `GET …/thread` answers `canBroadcast` for the caller and that root:
+  show the checkbox only then. It is a hint: rights can change before the send.
+- **Send**: `POST …/messages/{messageUuid}/thread` `{text, attachments?, broadcast: true}`. `broadcast` must be a
+  boolean (`422 invalid_broadcast`); `true` answers `403 feature_unavailable` when a host feature policy withholds `threadBroadcast`; with the option off, in a support
+  conversation, for a root that cannot start a thread, or when the caller may not post in the conversation (a
+  read-only channel, a reply-only member, blocked direct messages) `422 broadcast_not_allowed` and **nothing is
+  written**. The flag is part of the idempotency fingerprint: the same key with another flag is
+  `422 idempotency_mismatch`.
+- **Read**: a broadcast reply carries `threadRootUuid`, `threadBroadcast: true` and `threadContext`
+  `{rootUuid, author: {name, publicId} | null, excerpt, deleted, placeholder?}` (the root as the reader may see it:
+  `excerpt` is at most 80 characters of plain text, `null` when the root is deleted, an import placeholder, a bot card
+  or holds a `#reference`). It is in timeline pages, `GET …/messages/{messageUuid}`, the thread's replies, search
+  (one hit, `threadBroadcast: true`) and the write answer. A deleted broadcast reply leaves the timeline and stays as a
+  tombstone in the thread.
+- **Not changed later**: an edit ignores the flag; it cannot be set or cleared after the send. A broadcast reply is
+  never pinned. Reading the conversation does not move the thread's read cursor.
+- **Realtime**: see [Realtime](#realtime): the `message` hint carries `threadBroadcast: true`.
 
 ## Implementing the ports (Beacon)
 

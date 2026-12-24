@@ -100,6 +100,7 @@ use function count;
 use function hash;
 use function in_array;
 use function is_array;
+use function is_bool;
 use function is_int;
 use function is_string;
 use function json_decode;
@@ -197,6 +198,8 @@ final readonly class ChatClientApiController
         'reaction'             => 'invalid_reaction',
         'not_threadable'       => 'not_threadable',
         'idempotency_mismatch' => 'idempotency_mismatch',
+        // 2.42 (spec 027): rights or the option changed after `canBroadcast` was read.
+        'broadcast_not_allowed' => 'broadcast_not_allowed',
         // 2.6 (spec 259)
         ChatReferences::CARD_NOT_ALLOWED => ChatReferences::CARD_NOT_ALLOWED,
         ChatReferences::INVALID_CARDS    => ChatReferences::INVALID_CARDS,
@@ -362,6 +365,8 @@ final readonly class ChatClientApiController
                 'attachments' => $this->attachments instanceof ChatAttachments,
                 // 2.15.2: a thread reply's `attachments` are accepted (attachments on and `threadReply` true; 2.14.0 ignored them).
                 'threadAttachments' => $writes && $threads && $this->attachments instanceof ChatAttachments,
+                // 2.42 (spec 027): a thread reply's `broadcast: true` (also sent to the conversation; message_menu.threads.broadcast).
+                'threadBroadcast' => $writes && $threads && $this->threads?->broadcastEnabled() === true,
                 // 2.6 (spec 259): typed card references in a write body. false: a body holds `text` only.
                 'cards' => $this->cardsEnabled(),
                 // 2.4.1: whether `POST logout` revokes the token on the server (else the client only forgets it).
@@ -817,6 +822,8 @@ final readonly class ChatClientApiController
             'replyCount' => $root->getThreadReplyCount(),
             'readUpTo'   => $page['readUpTo'],
             'following'  => $page['following'],
+            // 2.42 (spec 027): whether the caller may also send a reply to the conversation (a hint; the send decides).
+            'canBroadcast' => $call->features->allows('threadBroadcast') && $this->voter->decide(ChatVoter::THREAD_BROADCAST, $root, $user),
             // 2.18: the thread panel in the web UI (the reader may open the conversation; null without a resolver).
             'webUrl' => $this->webUrls?->thread($user, $root, $call->contextKey),
         ]);
@@ -1157,7 +1164,7 @@ final readonly class ChatClientApiController
      *
      * @param string $uuid Conversation uuid
      * @param string $messageUuid The root's (or a reply's) uuid
-     * @param Request $request JSON body `{text, cards?, attachments?}`, header `Idempotency-Key`
+     * @param Request $request JSON body `{text, cards?, attachments?, broadcast?}` (2.42: `broadcast` also sends the reply to the conversation), header `Idempotency-Key`
      *
      * @return JsonResponse `{message, root, replayed}`: 201 (200 for a replay)
      */
@@ -1171,19 +1178,28 @@ final readonly class ChatClientApiController
             throw new ChatApiException('not_found', Response::HTTP_NOT_FOUND);
         }
         $key          = $this->idempotencyKey($request);
-        $text         = $this->text($request, true);
+        $text         = $this->text($request, true, true);
         $files        = $this->attachmentField($request);
         $user         = $call->principal->user;
         $conversation = $this->find($request, $call, $uuid);
         $this->bodyFeatures($request, $call, $files, 'threadAttachments', $text);
+        // 2.42 (spec 027): `broadcast` is a boolean; true needs the feature (403 feature_unavailable).
+        $broadcast = $this->payload($request, self::MAX_WRITE_BODY_BYTES)['broadcast'] ?? false;
+        $this->deny(!is_bool($broadcast), 'invalid_broadcast', Response::HTTP_UNPROCESSABLE_ENTITY);
+        assert(is_bool($broadcast));
+        if ($broadcast) {
+            $this->guard->requireFeature($request, $call, 'threadBroadcast');
+        }
         $message = $this->findMessage($request, $call, $conversation, $messageUuid);
         // Audit ZCG-I4 (defence in depth): the reply goes to its root's conversation, which must be the authorised one.
         if (ChatThreads::rootOf($message)->getConversation()->getId() !== $conversation->getId()) {
             $this->guard->notFound($request, $call);
         }
-        $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
+        // 2.42 (spec 027, B1): a host reply-only channel lets a member who may not post reply in threads.
+        $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user) && !$this->voter->decide(ChatVoter::THREAD, $message, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $this->deny(!$this->voter->decide(ChatVoter::THREAD, $message, $user), 'not_threadable', Response::HTTP_UNPROCESSABLE_ENTITY);
-        [$reply, $replayed] = $this->writing(static fn (): array => $threads->reply($user, $message, $text, self::scopedKey($call, $conversation, $key), $call->contextKey, true, $files));
+        $this->deny($broadcast && !$this->voter->decide(ChatVoter::THREAD_BROADCAST, $message, $user), 'broadcast_not_allowed', Response::HTTP_UNPROCESSABLE_ENTITY);
+        [$reply, $replayed] = $this->writing(static fn (): array => $threads->reply($user, $message, $text, self::scopedKey($call, $conversation, $key), $call->contextKey, true, $files, broadcast: $broadcast));
         $root               = ChatThreads::rootOf($reply);
         $this->guard->written($request, $call, ChatClientApiWriteEvent::THREAD_REPLY, $conversation->getUuid(), $reply->getUuid(), $replayed);
         $rows = $this->presentMessages($call, [$reply, $root], $this->cardActions($call));
@@ -1832,14 +1848,15 @@ final readonly class ChatClientApiController
      * 2.5: the `text` of a write body (JSON object, at most 48 KB). Any other field is refused (422
      * `unsupported_field`), so a client written for a later version (2.6 card references) never has part of its message
      * silently dropped; `text` must be a string (422 `invalid_text`). Emptiness and length are the service's (422
-     * `empty_text`, `text_too_long`).
+     * `empty_text`, `text_too_long`). 2.42: a thread reply (`$threadReply`) also takes `broadcast` (read by threadReply()).
      */
-    private function text(Request $request, bool $withCards = false): string
+    private function text(Request $request, bool $withCards = false, bool $threadReply = false): string
     {
         $data   = $this->payload($request, self::MAX_WRITE_BODY_BYTES);
         $fields = $withCards && $this->cardsEnabled() ? [...self::WRITE_FIELDS, self::CARDS_FIELD] : self::WRITE_FIELDS;
         // 2.7: `attachments` on a send (2.14.1: and a thread reply) while attachments are on (read by attachmentField()).
         $fields = $withCards && $this->attachments instanceof ChatAttachments ? [...$fields, self::ATTACHMENTS_FIELD] : $fields;
+        $fields = $threadReply ? [...$fields, 'broadcast'] : $fields;
         $extra  = array_keys(array_diff_key($data, array_flip($fields)));
         $this->deny($extra !== [], 'unsupported_field', Response::HTTP_UNPROCESSABLE_ENTITY);
         $text = $data['text'] ?? null;
@@ -2204,7 +2221,8 @@ final readonly class ChatClientApiController
             $row['cardRevision']     = $view['cardRevision'];
         }
         // 2.20 (CK-MCP-ORIGIN): `origin` / `editedOrigin` only on messages written or edited through an agent.
-        foreach (['forwarded', 'threadRootUuid', 'thread', 'origin', 'editedOrigin'] as $optional) {
+        // 2.42 (spec 027): `threadBroadcast` / `threadContext` only on broadcast replies.
+        foreach (['forwarded', 'threadRootUuid', 'threadBroadcast', 'threadContext', 'thread', 'origin', 'editedOrigin'] as $optional) {
             if (array_key_exists($optional, $view)) {
                 $row[$optional] = $view[$optional];
             }

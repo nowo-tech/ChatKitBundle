@@ -1217,8 +1217,9 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // its activity forward; one that only gets thread replies is locked without it.
             $locks = [];
             foreach ($prepared as [$draft]) {
-                $id         = (int) $draft->conversation->getId();
-                $locks[$id] = ($locks[$id] ?? false) || !$draft->threadRoot instanceof ChatMessage;
+                $id = (int) $draft->conversation->getId();
+                // 2.42 (spec 027): a broadcast reply joins the timeline, so it moves the activity like a send.
+                $locks[$id] = ($locks[$id] ?? false) || !$draft->threadRoot instanceof ChatMessage || $draft->broadcast;
             }
             ksort($locks);
             // 2.40 (spec 025): the channel rows first (shared), then the conversations: a channel deleted meanwhile takes nothing.
@@ -1251,7 +1252,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
                     if (!$root->canStartThread()) {
                         throw new InvalidArgumentException('not_threadable');
                     }
-                    $message->replyIn($root);
+                    $message->replyIn($root, $draft->broadcast);
                 }
                 if ($draft->forwardOf instanceof ChatMessage) {
                     $message->forwardOf(ChatKitWrites::attach($this->entityManager, $draft->forwardOf));
@@ -1263,6 +1264,11 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
                 $reopened  = !$root instanceof ChatMessage && $this->supportTransition($conversation, $author);
                 if ($root instanceof ChatMessage) {
                     $this->storeReply($message, $mentioned, $now);
+                    // 2.42 (spec 027): a broadcast reply is also a timeline message: the author's read cursor moves
+                    // onto it and the conversation comes back to the lists of those who closed it.
+                    if ($message->isThreadBroadcast()) {
+                        $this->store($message, $participant);
+                    }
                 } else {
                     $this->store($message, $participant);
                 }
@@ -1409,8 +1415,9 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             return;
         }
         // 1.36: every reader's open thread gets the reply and the root its count; Web Push only to the followers.
+        // 2.42 (spec 027): a broadcast reply is a timeline message too: Web Push and the digest reach every reader once.
         $followers = $this->threadReads?->followers($root) ?? [];
-        $this->notifier->messageCreated($message, [], $followers);
+        $this->notifier->messageCreated($message, [], $message->isThreadBroadcast() ? null : $followers);
         $this->notifier->messageUpdated($root, $this->reactionsOf($root));
         $this->notifier->thread($root, $followers);
         $this->events?->dispatch(new ChatMessageSentEvent($message));

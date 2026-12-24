@@ -17,6 +17,7 @@ use Nowo\ChatKitBundle\Enum\ChatAuthorBadgeVariant;
 use Nowo\ChatKitBundle\Enum\SupportStatus;
 use Nowo\ChatKitBundle\Model\ChatAuthorBadge;
 use Nowo\ChatKitBundle\Model\ChatChannel;
+use Nowo\ChatKitBundle\Model\ChatThreadContextView;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Support\ChatSupportPolicy;
@@ -339,6 +340,10 @@ final readonly class ChatPresenter
             // 2.6 (spec 259): only on messages with typed cards (no forward in v1), so other messages keep 2.5's shape.
             + (!$message->isDeleted() && !$bot && !$system && $this->references?->hasCards($message->getBody()) === true ? ['hasCards' => true] : [])
             + ($message->getThreadRoot() instanceof ChatMessage ? ['threadRootUuid' => $message->getThreadRoot()->getUuid()] : [])
+            // 2.42 (spec 027): only on broadcast replies (other messages keep 2.41's shape); the context is built for
+            // this reader from the root of the same conversation, never once the reply is deleted.
+            + ($message->isThreadBroadcast() ? ['threadBroadcast' => true] : [])
+            + ($this->threadContext($message) ?? [])
             // 2.7 (spec 259): the files, only while attachments are on (other hosts keep 2.6's shape).
             + ($attachments === null ? [] : ['attachments' => $message->isDeleted() ? [] : $attachments])
             // 2.20 (CK-MCP-ORIGIN): only on messages written or edited through an agent (others keep 2.19's shape); the
@@ -353,6 +358,37 @@ final readonly class ChatPresenter
                 'count'       => $message->getThreadReplyCount(),
                 'lastReplyAt' => $message->getThreadLastReplyAt()?->format(DATE_ATOM),
             ]] : []);
+    }
+
+    /**
+     * 2.42 (spec 027, C2): the "replied to a thread" context of a broadcast reply: the root, its author's name and public
+     * id (null once the root is deleted, a placeholder or its account is gone), the viewer-neutral excerpt and whether
+     * the root is gone. Null for every other message and for a deleted broadcast reply.
+     *
+     * @return array{threadContext: array{rootUuid: string, author: array{name: string, publicId: string|null}|null, excerpt: string|null, deleted: bool, placeholder?: true}}|null
+     */
+    private function threadContext(ChatMessage $message): ?array
+    {
+        $view = ChatThreadContextView::of($message);
+        $root = $message->getThreadRoot();
+        if (!$view instanceof ChatThreadContextView || !$root instanceof ChatMessage) {
+            return null;
+        }
+        $author = null;
+        if (!$view->deleted && !$view->placeholder) {
+            $user   = $root->getAuthor();
+            $guest  = $root->getGuestAuthor();
+            $bot    = $root->isBotCard() ? $root->getBot() : null;
+            $name   = $bot['name'] ?? $user?->getChatDisplayName() ?? ($guest instanceof ChatGuestAuthor && !$guest->isErased() ? $this->guestName($guest->getDisplayName(), $guest->getSource()) : null);
+            $author = $name === null ? null : ['name' => $name, 'publicId' => $bot === null ? $user?->getChatPublicId() : null];
+        }
+
+        return ['threadContext' => [
+            'rootUuid' => $view->rootUuid,
+            'author'   => $author,
+            'excerpt'  => $view->excerpt,
+            'deleted'  => $view->deleted,
+        ] + ($view->placeholder ? ['placeholder' => true] : [])];
     }
 
     /**

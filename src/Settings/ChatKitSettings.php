@@ -249,6 +249,7 @@ final class ChatKitSettings
         'message_menu.forward.enabled'                => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.forward.enabled', 'env' => null],
         'message_menu.forward.from_support'           => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.forward.from_support', 'env' => null],
         'message_menu.threads.enabled'                => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.threads.enabled', 'env' => null],
+        'message_menu.threads.broadcast'              => ['type' => 'bool', 'default' => true, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.threads.broadcast', 'env' => null],
         'message_menu.edit_history.enabled'           => ['type' => 'bool', 'default' => false, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.edit_history.enabled', 'env' => null],
         'message_menu.order'                          => ['type' => 'list', 'default' => Configuration::MESSAGE_MENU_ITEMS, 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.message_menu.order', 'env' => null],
         'status_presets.quick'                        => ['type' => 'list', 'default' => Configuration::DEFAULT_STATUS_PRESETS['quick'], 'secret' => false, 'env_only' => true, 'config' => 'profiles.*.status_presets.quick', 'env' => null],

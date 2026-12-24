@@ -17,7 +17,7 @@ final readonly class ChatMenuOptions
 {
     /**
      * @param array{enabled?: bool, max_targets?: int, from_support?: bool} $forward `message_menu.forward`
-     * @param array{enabled?: bool} $threads `message_menu.threads`
+     * @param array{enabled?: bool, broadcast?: bool} $threads `message_menu.threads`
      * @param array{enabled?: bool, max_revisions?: int} $editHistory `message_menu.edit_history`
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `forward.max_targets` and `edit_history.max_revisions` asked on every use; null keeps the arrays
      */
@@ -59,6 +59,15 @@ final readonly class ChatMenuOptions
     public function threadsEnabled(): bool
     {
         return ($this->threads['enabled'] ?? false) === true;
+    }
+
+    /**
+     * 2.42 (spec 027): whether a thread reply may also be sent to the timeline (`message_menu.threads.broadcast`); only
+     * while threads are on.
+     */
+    public function threadBroadcastEnabled(): bool
+    {
+        return $this->threadsEnabled() && ($this->threads['broadcast'] ?? true) === true;
     }
 
     /**

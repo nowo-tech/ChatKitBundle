@@ -234,7 +234,7 @@ describe('thread pane (2.41)', () => {
     expect(body.scrollTop).toBe(0);
     input.value = 'hi';
     submit();
-    await vi.waitFor(() => expect(client.threadReply).toHaveBeenCalledWith('c', 'm-1', 'hi <@u>', expect.any(String)));
+    await vi.waitFor(() => expect(client.threadReply).toHaveBeenCalledWith('c', 'm-1', 'hi <@u>', expect.any(String), { attachments: [], broadcast: false }));
     await vi.waitFor(() => expect(composer.clear).toHaveBeenCalled());
     expect(composer.changed).toHaveBeenCalled();
     expect(body.scrollTop).toBe(900);

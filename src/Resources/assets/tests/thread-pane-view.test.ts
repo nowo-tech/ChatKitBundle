@@ -157,7 +157,7 @@ describe('thread pane in a conversation window (2.41)', () => {
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
     expect(ctx.api.threadReply).not.toHaveBeenCalled();
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true }));
-    await vi.waitFor(() => expect(ctx.api.threadReply).toHaveBeenCalledWith('c1', root.uuid, '**bold**', expect.any(String)));
+    await vi.waitFor(() => expect(ctx.api.threadReply).toHaveBeenCalledWith('c1', root.uuid, '**bold**', expect.any(String), { attachments: [], broadcast: false }));
     await vi.waitFor(() => expect(box.value).toBe(''));
     // The emoji picker opens in the pane composer and writes there.
     const emoji = form.querySelector('[data-part="thread-emoji-toggle"]') as HTMLButtonElement;
