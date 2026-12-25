@@ -60,6 +60,7 @@ use Twig\Markup;
 use Twig\TwigFunction;
 
 use function assert;
+use function in_array;
 use function is_string;
 use function preg_match;
 use function strlen;
@@ -794,15 +795,20 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * Rendered SVG per dock icon when `icon_set: ux_icon` (and symfony/ux-icons is installed); empty otherwise,
      * so the dock keeps its built-in SVG. The SVG markup comes from the application's own icon set.
      *
+     * @param list<string>|null $only 2.44: only these dock icons (a page that needs two icons does not render them all)
+     *
      * @return array<string, Markup>
      */
-    public function icons(): array
+    public function icons(?array $only = null): array
     {
         if ($this->iconSet !== 'ux_icon' || !$this->iconRenderer instanceof IconRendererInterface) {
             return [];
         }
         $rendered = [];
         foreach ($this->icons as $name => $icon) {
+            if ($only !== null && !in_array($name, $only, true)) {
+                continue;
+            }
             try {
                 $rendered[$name] = new Markup($this->iconRenderer->renderIcon($icon, ['aria-hidden' => 'true', 'focusable' => 'false']), 'UTF-8');
             } catch (IconNotFoundException) {

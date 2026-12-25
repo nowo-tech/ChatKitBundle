@@ -1731,6 +1731,42 @@ describe('ChatDock', () => {
       document.getElementById('page')?.click();
     });
 
+    it('fills the icon slot of the icon-only Close and Reopen buttons of the chat page (2.44)', async () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<ul id="icons"><li><button class="nowo-chat-page__row-archive" data-nowo-chat-archive="a" aria-label="Close"><span data-icon="close" data-icon-size="16" aria-hidden="true"></span></button></li>' +
+          '<li><button class="nowo-chat-page__row-archive" data-nowo-chat-unarchive="b" aria-label="Reopen"><span data-icon="unarchive" data-icon-size="16" aria-hidden="true"></span></button></li></ul>',
+      );
+      const { dock } = mount([summary('a')]);
+      await dock.start();
+      const slots = [...document.querySelectorAll<HTMLElement>('#icons [data-icon]')];
+      expect(slots).toHaveLength(2);
+      slots.forEach((slot) => expect(slot.querySelector('svg')).not.toBeNull());
+      document.getElementById('icons')?.remove();
+    });
+
+    it('uses the UX Icons template for an empty page slot and leaves a server-rendered SVG alone (2.44)', async () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<ul id="ux"><li><button class="nowo-chat-page__row-archive" data-nowo-chat-archive="a" aria-label="Close"><span id="empty" data-icon="close" data-icon-size="16" aria-hidden="true"></span></button></li>' +
+          '<li><button class="nowo-chat-page__row-archive" data-nowo-chat-unarchive="b" aria-label="Reopen"><span id="served" data-icon="unarchive" data-icon-size="16" aria-hidden="true"><svg data-served="1"></svg></span></button></li></ul>',
+      );
+      api.conversations.mockResolvedValue({ conversations: [summary('a')], unreadTotal: 0 });
+      const root = templatesRoot();
+      root.querySelectorAll('template[data-nowo-chat-icon="close"]').forEach((template) => template.remove());
+      root.insertAdjacentHTML('beforeend', '<template data-nowo-chat-icon="close"><svg data-ux="1"></svg></template>');
+      document.body.append(root);
+      const dock = new ChatDock(root, config());
+      mounted.push(dock);
+      await dock.start();
+      const filled = document.querySelector('#empty > svg');
+      expect(filled?.getAttribute('data-ux')).toBe('1');
+      expect(filled?.getAttribute('width')).toBe('16');
+      expect(document.querySelectorAll('#served > svg')).toHaveLength(1);
+      expect(document.querySelector('#served > svg')?.getAttribute('data-served')).toBe('1');
+      document.getElementById('ux')?.remove();
+    });
+
     it('reloads the pinned links of the open window on a links event (1.19)', async () => {
       api.pinnedLinks.mockResolvedValue({ links: [], canManage: true, max: 5 });
       const links = { enabled: true, allowHttp: false, maxPinned: 5, titleMaxLength: 120, urlMaxLength: 2048, providers: [] };

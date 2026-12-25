@@ -87,7 +87,8 @@
                                 {% if conversation.unread > 0 %}<span class="nowo-chat-badge"><span aria-hidden="true">{{ conversation.unread }}</span><span class="nowo-chat-sr-only">{{ 'chat.unread'|trans({'%count%': conversation.unread}) }}</span></span>{% endif %}
                             </a>
                             {% set _action = _archived ? 'chat.reopen_conversation' : 'chat.close_conversation' %}
-                            <button type="button" class="nowo-chat-page__row-archive" {{ _archived ? 'data-nowo-chat-unarchive' : 'data-nowo-chat-archive' }}="{{ conversation.uuid }}" aria-label="{{ (_archived ? 'chat.reopen' : 'chat.close_short')|trans }} — {{ conversation.title }}" title="{{ _action|trans({'%name%': conversation.title}) }}">{{ (_archived ? 'chat.reopen' : 'chat.close_short')|trans }}</button>
+                            {# 2.44: icon-only (the label is the aria-label and the title). The SVG of the application's UX Icons (close = tabler:x, unarchive = tabler:arrow-back-up; the `row_icons` context variable) is rendered here, so the button is not empty before the script runs; without UX Icons the slot stays empty and the dock fills it with the built-in SVG. #}
+                            <button type="button" class="{{ nowo_ui_class('btn_icon', _b) }} nowo-chat-page__row-archive" {{ _archived ? 'data-nowo-chat-unarchive' : 'data-nowo-chat-archive' }}="{{ conversation.uuid }}" aria-label="{{ (_archived ? 'chat.reopen' : 'chat.close_short')|trans }} — {{ conversation.title }}" title="{{ _action|trans({'%name%': conversation.title}) }}"><span data-icon="{{ _archived ? 'unarchive' : 'close' }}" data-icon-size="16" aria-hidden="true">{{ (row_icons ?? {})[_archived ? 'unarchive' : 'close'] ?? '' }}</span></button>
                         </li>
                     {% endfor %}
                 </ul>

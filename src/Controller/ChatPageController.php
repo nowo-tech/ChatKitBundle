@@ -32,6 +32,7 @@ use Nowo\ChatKitBundle\Service\ChatMessageActions;
 use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatPresenter;
 use Nowo\ChatKitBundle\Service\ChatReferences;
+use Nowo\ChatKitBundle\Twig\ChatDockExtension;
 use Nowo\ChatKitBundle\View\ChatPage;
 use Symfony\Bundle\FrameworkBundle\Controller\AbstractController;
 use Symfony\Component\Clock\Clock;
@@ -108,6 +109,7 @@ final class ChatPageController extends AbstractController
         private readonly ?ChatChannelConversations $channelConversations = null,
         private readonly ?ChatChannels $ownedChannels = null,
         private readonly ?ChatWebContext $webContext = null,
+        private readonly ?ChatDockExtension $icons = null,
     ) {
     }
 
@@ -322,6 +324,8 @@ final class ChatPageController extends AbstractController
             // 1.10: the viewer's own status (the status button opens the dock's status menu).
             'my_status' => $this->settings?->forUser($user)->statusView($this->clock->now()),
             'archived'  => $archived,
+            // 2.44: the SVG of the application's UX Icons for the icon-only Close / Reopen buttons (empty: the dock fills the built-in one).
+            'row_icons' => $this->icons?->icons(['close', 'unarchive']) ?? [],
             // 1.21: `nowo_chat_assets` also reaches a dock the layout includes (the include shares this context).
             'nowo_chat_assets'      => $this->assets,
             'nowo_chat_full_height' => $this->fullHeight,

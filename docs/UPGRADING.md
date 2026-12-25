@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.44.0 (unreleased)](#to-2440-unreleased)
 - [To 2.43.0 (unreleased)](#to-2430-unreleased)
 - [To 2.42.0 (unreleased)](#to-2420-unreleased)
 - [To 2.41.0 (unreleased)](#to-2410-unreleased)
@@ -160,10 +161,35 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
+## To 2.44.0 (unreleased)
+
+From **2.43.x**. A minor release with no schema change, no configuration change and nothing required.
+
+- **Code in your own bubble changes colour.** Inline code and code blocks in your own messages now use
+  `--nowo-chat-code-mine-bg` / `-text` / `-block-text` / `-border` (a mix of the accent and the inverse of the text on
+  it) instead of the neutral `--nowo-chat-code-*` panel; the chip naming the viewer has `--nowo-chat-mention-me-mine-bg` /
+  `-text`. To keep the 2.43 look, set `--nowo-chat-code-mine-bg: var(--nowo-chat-code-bg)`,
+  `--nowo-chat-code-mine-border: var(--nowo-chat-code-border)`,
+  `--nowo-chat-code-mine-text: var(--nowo-chat-code-inline-text)` (inline code) and
+  `--nowo-chat-code-mine-block-text: var(--nowo-chat-code-text)` (code blocks), and the chip tokens to
+  `--nowo-chat-mention-me-bg` / `-me-text` values (or leave them unset in a browser without relative colours).
+- **Condition for the defaults.** They read at 4.5:1 or more when the text on the accent (`--nowo-chat-on-accent`)
+  is near white or near black, whatever the page text colour (the defaults use the inverse of the text on the accent, not
+  `--nowo-chat-text`; the viewer chip text is opaque white or black, chosen on the relative luminance (0.179) of the chip colour itself (a translucent `-me-bg` is judged without what lies behind it, so set an opaque `--nowo-chat-mention-me-mine-bg`), so a host that
+  sets only `--nowo-chat-mention-me-bg` still gets a readable chip, and `--nowo-chat-mention-me-text` /
+  `-mine-text` always win). Browsers without relative colour syntax keep the neutral panel and chip of 2.43. A host that sets
+  an accent with a low-contrast text on it should set the `-mine` tokens too; check them again with your palette.
+- **Close and Reopen buttons on the full-page list are icon-only.** The visible text is replaced by an icon (the server renders
+  the SVG of your UX Icons in `<span data-icon="close">` / `data-icon="unarchive"`, or the dock fills the empty slot with the
+  built-in SVG; the page context has a new `row_icons` variable for it, a host template that overrides the buttons can ignore it); `aria-label` and `title` are unchanged. Hosts that override
+  `page.html.twig` keep their own markup. A style that targeted the text of `.nowo-chat-page__row-archive` no longer has any.
+- A bubble is at most as wide as the message column and a wide code line scrolls inside the code block. If a host
+  stylesheet relied on the bubble growing with a long `<pre>`, set `max-inline-size: none` on `.nowo-chat-bubble`.
+
 ## To 2.43.0 (unreleased)
 
-From **2.42.x**. A minor release with no schema change and nothing to do: for host callers of `ChatChannelsInterface::channelsFor()` (for example Beacon or MCP channel lists),
-the list now asks the delete policy once instead of once per channel when the policy supports it. ChatKit's own
+From **2.42.x**. A minor release with no schema change and nothing to do: for host callers of
+`ChatChannelsInterface::channelsFor()` (for example Beacon or MCP channel lists), the list now asks the delete policy once instead of once per channel when the policy supports it. ChatKit's own
 sidebar, page and client API lists never ask the delete policy (they carry no permissions).
 
 - **Optional: answer a channel list in one call.** If your `channels.policy` service implements
@@ -187,8 +213,8 @@ sidebar, page and client API lists never ask the delete policy (they carry no pe
 
   Keep `isUndeletable()` with the same answer: single reads (one channel, a delete under the channel lock) still call
   it. Answer a list of strings only: an exception or any other answer marks every channel of the list undeletable
-  (fail closed); uuids that were not asked are ignored. Never memoise the answer across requests. Answer the uuids byte for byte as given
-  (`channelUuid`); any other string is ignored. Do not call back into ChatKit (`isUndeletable()`, the channel voter,
+  (fail closed); uuids that were not asked are ignored. Never memoise the answer across requests. Answer the uuids
+  byte for byte as given (`channelUuid`); any other string is ignored. Do not call back into ChatKit (`isUndeletable()`, the channel voter,
   a channel list) from `undeletableUuids()`: while it runs, every channel of the list answers undeletable.
 - **Decorators.** A decorator or proxy of `channels.policy` must implement and forward
   `ChatChannelBatchDeletePolicyInterface` too; without it the list falls back to one `isUndeletable()` per channel.

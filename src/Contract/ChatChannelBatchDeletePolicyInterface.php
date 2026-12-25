@@ -15,16 +15,16 @@ namespace Nowo\ChatKitBundle\Contract;
  * A policy without this interface keeps the per-channel questions. Framework-free (REQ-ARCH-001 rules 1 and 3). Asked
  * on every list, never memoised beyond that one call. An exception, or an answer that is not a list of strings, marks
  * every channel asked "undeletable" (fail closed; the class is logged, never the message); uuids that were not asked
- * are ignored (answer them byte for byte as given). Detected with `instanceof` on the `channels.policy` service: a decorator or proxy of it must implement
- * and forward this interface (and ChatChannelDeletePolicyInterface).
+ * are ignored (answer them byte for byte as given). Detected with `instanceof` on the `channels.policy` service: a
+ * decorator or proxy of it must implement and forward this interface (and ChatChannelDeletePolicyInterface).
  */
 interface ChatChannelBatchDeletePolicyInterface extends ChatChannelDeletePolicyInterface
 {
     /**
      * The channels of the list that may never be deleted.
      *
-     * Do not call back into ChatKit from here (isUndeletable(), the channel voter, a channel list): while this call runs
-     * every channel of the list answers "undeletable", so a re-entrant read sees no deletable channel.
+     * Do not call back into ChatKit from here (isUndeletable(), the channel voter, a channel list): while this call
+     * runs every channel of the list answers "undeletable", so a re-entrant read sees no deletable channel.
      *
      * @param list<ChatChannelDeleteRef> $channels The channels asked (at least one)
      *

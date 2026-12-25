@@ -1283,7 +1283,9 @@ export class ChatDock implements ThreadHost {
       },
       { signal, capture: true },
     );
-    // 1.10: the full-page chat's Close / Reopen buttons (data-nowo-chat-archive / -unarchive="<uuid>").
+    // 1.10: the full-page chat's Close / Reopen buttons (data-nowo-chat-archive / -unarchive="<uuid>"). 2.44: they are
+    // icon-only, the server renders an empty data-icon slot in each and the dock fills it (UX Icons or the built-in SVG).
+    document.querySelectorAll<HTMLElement>('.nowo-chat-page__row-archive').forEach((button) => this.templates.fillIcons(button));
     document.addEventListener(
       'click',
       (event) => {
