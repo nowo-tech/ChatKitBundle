@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Integration\History;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\ParameterType;
 use Nowo\ChatKitBundle\Command\ChatSortKeyBackfillCommand;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
@@ -137,6 +138,44 @@ final class ChatSortKeysTest extends ImportTestCase
         $others = $this->timelineIds((int) $other->getConversation()->getId());
         self::assertNotSame([], $others);
         self::assertSame(max($others), $others[count($others) - 1]);
+    }
+
+    public function testARowA244WorkerWroteAfterTheBackfillLandsBetweenItsNeighbours(): void
+    {
+        $ana          = $this->user('Ana');
+        $chat         = $this->get(ChatService::class);
+        $channel      = $this->createChannel($ana, 'general');
+        $conversation = $channel->getConversation();
+        for ($n = 1; $n <= 6; ++$n) {
+            $chat->send($ana, $conversation, 'm' . $n);
+        }
+        $ids        = array_map(static fn (ChatMessage $message): int => (int) $message->getId(), $this->messagesOf($channel->getKey()));
+        $count      = count($ids);
+        $connection = $this->em->getConnection();
+        // Rolling deploy: two rows written by 2.44 workers after the first backfill (no key), one of them with a clock
+        // that went back a year; the rows around them have their keys.
+        $connection->executeStatement('UPDATE nowo_chat_message SET sort_key = 0 WHERE id IN (?, ?)', [$ids[$count - 3], $ids[$count - 2]], [ParameterType::INTEGER, ParameterType::INTEGER]);
+        $connection->executeStatement('UPDATE nowo_chat_message SET created_at = ? WHERE id = ?', ['2025-01-01 10:00:00', $ids[$count - 2]]);
+        $keys   = static fn (): array => array_map(intval(...), $connection->fetchAllKeyValue('SELECT id, sort_key FROM nowo_chat_message WHERE conversation_id = ? ORDER BY id', [$conversation->getId()]));
+        $before = $keys();
+
+        $tester = new CommandTester(new ChatSortKeyBackfillCommand($this->em));
+        self::assertSame(0, $tester->execute(['--batch' => '1']));
+        self::assertStringContainsString('Filled the timeline position of 2 chat message(s)', $tester->getDisplay());
+        $after = $keys();
+        $low   = $after[$ids[$count - 4]];
+        self::assertGreaterThan($low, $after[$ids[$count - 3]]);
+        self::assertGreaterThan($after[$ids[$count - 3]], $after[$ids[$count - 2]], 'strict: above its neighbour below, even with an old clock');
+        self::assertLessThan($after[$ids[$count - 1]], $after[$ids[$count - 2]], 'below its neighbour above');
+        foreach ($before as $id => $value) {
+            if ($value > 0) {
+                self::assertSame($value, $after[$id], 'filled rows untouched');
+            }
+        }
+        $timeline = $this->timelineIds((int) $conversation->getId());
+        $sorted   = $timeline;
+        sort($sorted);
+        self::assertSame($sorted, $timeline, 'the id order, exactly');
     }
 
     /**

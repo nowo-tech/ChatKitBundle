@@ -44,13 +44,14 @@ use function sprintf;
  * 2.45 (section 10): fills `nowo_chat_message.sort_key` of the messages written before 2.45 (`sort_key = 0`), keeping
  * every conversation's order exactly as it was (the id order).
  *
- * Each conversation is walked from its newest unfilled message down, a batch per unit of work: the unit locks the
- * conversation row first (by primary key; the order of every writer of the conversation), then gives each row
- * `max(1, min(its created_at, the key of the row above it))`. The keys never grow downwards, so the rows keep their id
- * order (equal keys are ordered by id), and the rows not filled yet (0) still sort first, below every filled one: the
- * order is right between two batches too, and while the chat is in use. The highest key moves `last_sort_key` up, so
- * a later native message sorts after them. No message row is locked before it is written (a single `UPDATE … WHERE
- * sort_key = 0`), and nothing is inserted.
+ * Each conversation is walked from its newest unfilled message down, a batch per unit of work (the bound above is
+ * carried from unit to unit): the unit locks the conversation row first (by primary key; the order of every writer of
+ * the conversation), then gives each unfilled row its creation time, kept strictly between its two filled neighbours by
+ * id (above the next filled row below it, below the next filled row above it, or now). So the id order is the timeline
+ * order, also for a row a 2.44 worker wrote after an earlier run (a rolling deploy): it lands between its neighbours,
+ * never first. Only when the neighbours leave no room does a row share the key above it (equal keys are ordered by
+ * id). The highest key moves `last_sort_key` up, so a later native message sorts after them. No message row is locked
+ * before it is written (a single `UPDATE … WHERE sort_key = 0`), and nothing is inserted.
  *
  * Safe to run again and while the chat is in use (only `sort_key = 0` rows are written). A lock wait, deadlock or lock
  * timeout stops it with `CONFLICT_001` and exit code 75 (the batches before it are kept: REQ-RUNTIME-003 rule 6). When
@@ -123,9 +124,7 @@ final class ChatSortKeyBackfillCommand extends Command
             ));
             foreach ($ids as $id) {
                 try {
-                    while (($written = $this->unit($connection, $id, $batch)) > 0) {
-                        $filled += $written;
-                    }
+                    $filled += $this->conversation($connection, $id, $batch);
                 } catch (Throwable $exception) {
                     if (!(new TransientFailureClassifier())->isTransient($exception)) {
                         throw $exception;
@@ -145,11 +144,49 @@ final class ChatSortKeyBackfillCommand extends Command
     }
 
     /**
-     * One unit of work: the next batch of unfilled rows of a conversation, newest first.
+     * One conversation: its unfilled rows from the newest down, a batch per unit, with the bound above carried from
+     * unit to unit.
      *
-     * @return int The rows written (0: the conversation is done)
+     * @return int The rows written
      */
-    private function unit(Connection $connection, int $conversationId, int $batch): int
+    private function conversation(Connection $connection, int $conversationId, int $batch): int
+    {
+        $metadata = $this->entityManager->getClassMetadata(ChatMessage::class);
+        $table    = $metadata->getTableName();
+        $id       = $metadata->getSingleIdentifierColumnName();
+        $key      = $metadata->getColumnName('sortKey');
+        $owner    = $metadata->getSingleAssociationJoinColumnName('conversation');
+        $newest   = $connection->fetchOne(sprintf('SELECT MAX(%1$s) FROM %2$s WHERE %3$s = ? AND %4$s = 0', $id, $table, $owner, $key), [$conversationId], [ParameterType::INTEGER]);
+        if ($newest === null || $newest === false) {
+            return 0;
+        }
+        // The bound above the newest unfilled row: the next filled row by id, or now (a row never sorts in the future).
+        $above  = $connection->fetchOne(sprintf('SELECT %4$s FROM %2$s WHERE %3$s = ? AND %1$s > ? AND %4$s > 0 ORDER BY %1$s ASC LIMIT 1', $id, $table, $owner, $key), [$conversationId, (int) $newest], [ParameterType::INTEGER, ParameterType::INTEGER]);
+        $up     = $above === null || $above === false ? ChatSortKeys::of($this->clock->now()) + 1 : (int) $above;
+        $cursor = (int) $newest + 1;
+        $filled = 0;
+        while (true) {
+            [$written, $cursor, $up] = $this->unit($connection, $conversationId, $batch, $cursor, $up);
+            if ($cursor === 0) {
+                return $filled + $written;
+            }
+            $filled += $written;
+        }
+    }
+
+    /**
+     * One unit of work: the conversation row locked first, then the next `$batch` rows below `$cursor` (by id, newest
+     * first; filled ones too, as bounds). Each unfilled row takes `min(its created_at, the key above - 1)`, never below
+     * `the key of the next filled row below + 1`: between its two filled neighbours by id, so the id order stays the
+     * timeline order (a row written by a 2.44 worker after an earlier run lands between its neighbours, not first).
+     * Only when its neighbours leave no room does it share the key above (equal keys are ordered by id).
+     *
+     * @param int $cursor Rows below this id
+     * @param int $up The key of the row just above the window (or now + 1)
+     *
+     * @return array{int, int, int} The rows written, the next cursor (0: done), the bound above it
+     */
+    private function unit(Connection $connection, int $conversationId, int $batch, int $cursor, int $up): array
     {
         $metadata     = $this->entityManager->getClassMetadata(ChatMessage::class);
         $conversation = $this->entityManager->getClassMetadata(ChatConversation::class);
@@ -158,34 +195,57 @@ final class ChatSortKeyBackfillCommand extends Command
         $key          = $metadata->getColumnName('sortKey');
         $created      = $metadata->getColumnName('createdAt');
         $owner        = $metadata->getSingleAssociationJoinColumnName('conversation');
-        $now          = ChatSortKeys::of($this->clock->now());
         $em           = $this->entityManager;
 
         // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
-        return (int) ChatKitTransactionRunner::forConnection($connection, null)->run(static function () use ($connection, $conversationId, $batch, $table, $id, $key, $created, $owner, $now, $conversation, $em): int {
+        return ChatKitTransactionRunner::forConnection($connection, null)->run(static function () use ($connection, $conversationId, $batch, $cursor, $up, $table, $id, $key, $created, $owner, $conversation, $em): array {
             // The parent row first (as every writer of the conversation), then everything read again under it.
             if (ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()->select($conversation->getSingleIdentifierColumnName())
                 ->from($conversation->getTableName())->where($conversation->getSingleIdentifierColumnName() . ' = :id')
                 ->setParameter('id', $conversationId, ParameterType::INTEGER)) === false) {
-                return 0;
+                return [0, 0, $up];
             }
             $rows = $connection->fetchAllAssociative(
-                sprintf('SELECT %1$s AS id, %2$s AS created FROM %3$s WHERE %4$s = ? AND %5$s = 0 ORDER BY %1$s DESC LIMIT %6$d', $id, $created, $table, $owner, $key, $batch),
-                [$conversationId],
-                [ParameterType::INTEGER],
+                sprintf('SELECT %1$s AS id, %2$s AS sort_key, %3$s AS created FROM %4$s WHERE %5$s = ? AND %1$s < ? ORDER BY %1$s DESC LIMIT %6$d', $id, $key, $created, $table, $owner, $batch),
+                [$conversationId, $cursor],
+                [ParameterType::INTEGER, ParameterType::INTEGER],
             );
             if ($rows === []) {
-                return 0;
+                return [0, 0, $up];
             }
-            // Every filled row (a later native, an imported row, the batch above) sorts after the rows filled now.
-            $lowest  = $connection->fetchOne(sprintf('SELECT MIN(%1$s) FROM %2$s WHERE %3$s = ? AND %1$s > 0', $key, $table, $owner), [$conversationId], [ParameterType::INTEGER]);
-            $ceiling = $lowest === null || $lowest === false ? $now : (int) $lowest;
-            $type    = Type::getType(Types::DATETIME_IMMUTABLE);
-            $keys    = [];
-            foreach ($rows as $row) {
+            // The bound below each unfilled row: the next filled row below it, plus one per unfilled row between (so
+            // the keys stay strictly increasing). For the bottom of the window both are read once.
+            $below = [];
+            $last  = $rows[count($rows) - 1];
+            $floor = 0;
+            $gap   = 0;
+            if ((int) $last['sort_key'] === 0) {
+                $found = $connection->fetchAssociative(sprintf('SELECT %1$s AS id, %2$s AS sort_key FROM %3$s WHERE %4$s = ? AND %1$s < ? AND %2$s > 0 ORDER BY %1$s DESC LIMIT 1', $id, $key, $table, $owner), [$conversationId, (int) $last['id']], [ParameterType::INTEGER, ParameterType::INTEGER]);
+                $floor = $found === false ? 0 : (int) $found['sort_key'];
+                $gap   = (int) $connection->fetchOne(sprintf('SELECT COUNT(*) FROM %3$s WHERE %4$s = ? AND %1$s < ? AND %1$s > ? AND %2$s = 0', $id, $key, $table, $owner), [$conversationId, (int) $last['id'], $found === false ? 0 : (int) $found['id']], [ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::INTEGER]);
+            }
+            for ($i = count($rows) - 1; $i >= 0; --$i) {
+                if ((int) $rows[$i]['sort_key'] > 0) {
+                    $floor = (int) $rows[$i]['sort_key'];
+                    $gap   = 0;
+
+                    continue;
+                }
+                $below[$i] = $floor + $gap;
+                ++$gap;
+            }
+            $type = Type::getType(Types::DATETIME_IMMUTABLE);
+            $keys = [];
+            foreach ($rows as $i => $row) {
+                if ((int) $row['sort_key'] > 0) {
+                    $up = (int) $row['sort_key'];
+
+                    continue;
+                }
                 $at                     = $type->convertToPHPValue(is_string($row['created']) ? $row['created'] : null, $connection->getDatabasePlatform());
-                $ceiling                = max(1, min($at instanceof DateTimeImmutable ? ChatSortKeys::of($at) : $ceiling, $ceiling));
-                $keys[(int) $row['id']] = $ceiling;
+                $value                  = min($at instanceof DateTimeImmutable ? ChatSortKeys::of($at) : $up - 1, $up - 1);
+                $up                     = max(1, min(max($value, ($below[$i] ?? 0) + 1), $up));
+                $keys[(int) $row['id']] = $up;
             }
             $written = 0;
             foreach (array_chunk($keys, self::STATEMENT_ROWS, true) as $chunk) {
@@ -204,9 +264,11 @@ final class ChatSortKeyBackfillCommand extends Command
                     $types,
                 );
             }
-            ChatSortKeys::raise($em, $conversationId, max($keys));
+            if ($keys !== []) {
+                ChatSortKeys::raise($em, $conversationId, max($keys));
+            }
 
-            return $written;
+            return [$written, (int) $last['id'], $up];
         });
     }
 }
