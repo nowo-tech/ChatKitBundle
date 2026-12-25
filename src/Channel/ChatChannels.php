@@ -103,7 +103,10 @@ final readonly class ChatChannels implements ChatChannelsInterface
      */
     public function channelsFor(ChatUserInterface $actor): array
     {
-        return array_map(fn (ChannelRow $row): array => $this->views->channel($row, $actor), $this->owned->rowsFor($actor));
+        $rows = $this->owned->rowsFor($actor);
+
+        // 2.43: one batch delete-policy question for the whole list (every `permissions.delete`), not one per channel.
+        return $this->owned->withUndeletableScope($rows, fn (): array => array_map(fn (ChannelRow $row): array => $this->views->channel($row, $actor), $rows));
     }
 
     /**

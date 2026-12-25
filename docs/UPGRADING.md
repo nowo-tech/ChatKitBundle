@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.43.0 (unreleased)](#to-2430-unreleased)
 - [To 2.42.0 (unreleased)](#to-2420-unreleased)
 - [To 2.41.0 (unreleased)](#to-2410-unreleased)
 - [To 2.40.0 (unreleased)](#to-2400-unreleased)
@@ -158,6 +159,35 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.43.0 (unreleased)
+
+From **2.42.x**. A minor release with no schema change and nothing to do: the channel list now asks the delete policy
+once per list instead of once per channel when the policy supports it.
+
+- **Optional: answer a channel list in one call.** If your `channels.policy` service implements
+  `ChatChannelDeletePolicyInterface`, implement `ChatChannelBatchDeletePolicyInterface` instead (it extends it) and add
+  `undeletableUuids()`. It gets the channels of one list whose name is not in `channels.undeletable_names`, as
+  `Nowo\ChatKitBundle\Contract\ChatChannelRef` values, and answers the uuids among them that may never be deleted:
+
+  ```php
+  use Nowo\ChatKitBundle\Contract\ChatChannelBatchDeletePolicyInterface;
+  use Nowo\ChatKitBundle\Contract\ChatChannelRef;
+
+  public function undeletableUuids(array $channels): array
+  {
+      $uuids = array_map(static fn (ChatChannelRef $channel): string => $channel->channelUuid, $channels);
+
+      return $this->protectedChannels->undeletableAmong($uuids); // one query; a list of uuid strings
+  }
+  ```
+
+  Keep `isUndeletable()` with the same answer: single reads (one channel, a delete under the channel lock) still call
+  it. Answer a list of strings only: an exception or any other answer marks every channel of the list undeletable
+  (fail closed); uuids that were not asked are ignored. Never memoise the answer across requests.
+- **Decorators.** A decorator or proxy of `channels.policy` must implement and forward
+  `ChatChannelBatchDeletePolicyInterface` too; without it the list falls back to one `isUndeletable()` per channel.
+- Without the new interface nothing changes (the 2.42 behaviour).
 
 ## To 2.42.0 (unreleased)
 
