@@ -21,7 +21,12 @@ use Nowo\ChatKitBundle\Entity\ChatImportChannel;
 use Nowo\ChatKitBundle\Entity\ChatImportRef;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
+use Nowo\ChatKitBundle\Entity\ChatMessageMention;
+use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
+use Nowo\ChatKitBundle\Entity\ChatMessageUnfurl;
 use Nowo\ChatKitBundle\Entity\ChatReaction;
+use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
+use Nowo\ChatKitBundle\Entity\ChatThreadRead;
 use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
@@ -34,16 +39,20 @@ use Symfony\Component\Uid\Uuid;
 
 use function array_chunk;
 use function array_map;
-use function array_merge;
 use function array_slice;
-use function array_unique;
-use function array_values;
 use function count;
+use function in_array;
 use function intval;
+use function is_array;
+use function is_string;
+use function json_decode;
+use function json_encode;
 use function ksort;
 use function max;
 use function sort;
 use function sprintf;
+
+use const JSON_THROW_ON_ERROR;
 
 /**
  * 2.45 (D5–D7): the units of work of a `merge` or `replace` import into a kept channel that holds native messages. The
@@ -211,7 +220,7 @@ final readonly class ChatImportHistory
         if ($runChannel->getPhase() !== ChatImportChannel::MERGING) {
             return true;
         }
-        $moved = $this->move((int) $shadow->getConversation()->getId(), (int) $target->getConversation()->getId());
+        [$moved] = $this->transfer((int) $shadow->getConversation()->getId(), (int) $target->getConversation()->getId());
         if ($moved !== []) {
             $runChannel->count(['merged' => count($moved)]);
             $runChannel->checkpoint(max($moved));
@@ -297,8 +306,8 @@ final readonly class ChatImportHistory
 
     /**
      * One clearing step of a `replace` (FR-MG-202): the next rows of the hidden target move into the snapshot; the
-     * host's port is asked again on the first step, under the locks. With none left the phase is `importing` and the
-     * read floor is reset (cursors stay: they are ids and only move forward).
+     * host's port is asked again on the first step, under the locks. With none left the phase is `importing`; the read
+     * floor stays (rows below it, the restored ones included, stay read for everyone).
      *
      * @throws ChatImportException `replace_forbidden`, `channel_sealed`
      *
@@ -321,9 +330,9 @@ final readonly class ChatImportHistory
             // A hold placed since the upsert wins (section 4.3).
             $this->assertMayReplace($run, $target);
         }
-        $from  = (int) $conversation->getId();
-        $to    = (int) $shadow->getConversation()->getId();
-        $moved = $this->move($from, $to);
+        $from    = (int) $conversation->getId();
+        $to      = (int) $shadow->getConversation()->getId();
+        [$moved] = $this->transfer($from, $to);
         if ($moved !== []) {
             $runChannel->count($this->clearedCounts($moved, $to));
             $runChannel->checkpoint(max($moved));
@@ -333,8 +342,6 @@ final readonly class ChatImportHistory
         }
         $runChannel->enter(ChatImportChannel::IMPORTING);
         $runChannel->checkpoint(1);
-        $this->entityManager->refresh($conversation);
-        $conversation->resetImportFloor();
 
         return true;
     }
@@ -394,7 +401,7 @@ final readonly class ChatImportHistory
         }
         if ($shadow instanceof ChatChannel) {
             $from = (int) $shadow->getConversation()->getId();
-            $this->move($from, (int) $target->getConversation()->getId());
+            $this->transfer($from, (int) $target->getConversation()->getId());
             if ($this->count($from) > 0) {
                 return false;
             }
@@ -409,44 +416,48 @@ final readonly class ChatImportHistory
     }
 
     /**
-     * Moves the next rows of a conversation into another one (no locks: the caller holds them): up to `merge_batch`
-     * top-level rows by id with all their replies, or, when only replies are left (replies under a root elsewhere), up
-     * to `merge_batch` of them. Their attachments and import mappings follow.
+     * One bounded step from a conversation into another one (no locks: the caller holds them, both conversations):
+     * while `$from` holds rows whose source message `$to` maps already, up to `merge_batch` of them are dropped
+     * (dropDuplicates()) and nothing moves; then up to `merge_batch` rows move (move()). So a row of the same source
+     * message never lands twice in `$to`, however many there are.
+     *
+     * @return array{list<int>, int} The ids moved, and the rows dropped as duplicates
+     */
+    private function transfer(int $from, int $to): array
+    {
+        [$handled, $dropped] = $this->dropDuplicates($from, $to);
+
+        return $handled > 0 ? [[], $dropped] : [$this->move($from, $to), 0];
+    }
+
+    /**
+     * Moves the next rows of a conversation into another one (no locks: the caller holds them): at most `merge_batch`
+     * rows in all, top-level rows by id first, then (none left) the replies in their own batches; their attachments
+     * and import mappings follow. A row whose source message `$to` maps already is never moved (transfer() drops those
+     * first; the filter here keeps it so for any caller).
      *
      * @return list<int> The ids moved
      */
-    public function move(int $from, int $to): array
+    private function move(int $from, int $to): array
     {
         $connection = $this->entityManager->getConnection();
         $table      = $this->table();
-        $roots      = array_map(intval(...), $connection->createQueryBuilder()->select('id')->from($table)
-            ->where('conversation_id = :c AND thread_root_id IS NULL')->setParameter('c', $from, ParameterType::INTEGER)
-            ->orderBy('id', 'ASC')->setMaxResults($this->mergeBatch)->executeQuery()->fetchFirstColumn());
-        $ids = $roots;
-        if ($roots !== []) {
-            foreach (array_chunk($roots, self::CHUNK) as $chunk) {
-                $ids = array_merge($ids, array_map(intval(...), $connection->fetchFirstColumn('SELECT id FROM ' . $table . ' WHERE conversation_id = ? AND thread_root_id IN (?)', [$from, $chunk], [ParameterType::INTEGER, ArrayParameterType::INTEGER])));
-            }
-        } else {
-            $ids = array_map(intval(...), $connection->createQueryBuilder()->select('id')->from($table)
-                ->where('conversation_id = :c')->setParameter('c', $from, ParameterType::INTEGER)
-                ->orderBy('id', 'ASC')->setMaxResults($this->mergeBatch)->executeQuery()->fetchFirstColumn());
+        $refs       = $this->entityManager->getClassMetadata(ChatImportRef::class)->getTableName();
+        $free       = ' AND NOT EXISTS (SELECT 1 FROM ' . $refs . ' s INNER JOIN ' . $refs . ' d ON d.scope_key = s.scope_key AND d.kind = s.kind AND d.container_id = :to AND d.external_id = s.external_id'
+            . ' WHERE s.kind = :kind AND s.container_id = :c AND s.target_id = m.id)';
+        $pick = fn (string $where): array => array_map(intval(...), $connection->createQueryBuilder()->select('m.id')->from($table, 'm')
+            ->where('m.conversation_id = :c' . $where . $free)
+            ->setParameter('c', $from, ParameterType::INTEGER)->setParameter('to', $to, ParameterType::INTEGER)->setParameter('kind', ChatImportRef::MESSAGE)
+            ->orderBy('m.id', 'ASC')->setMaxResults($this->mergeBatch)->executeQuery()->fetchFirstColumn());
+        $ids = $pick(' AND m.thread_root_id IS NULL');
+        if ($ids === []) {
+            $ids = $pick('');
         }
         if ($ids === []) {
             return [];
         }
-        $ids = array_values(array_unique($ids));
-        sort($ids);
         $attachments = $this->entityManager->getClassMetadata(ChatAttachment::class)->getTableName();
-        $refs        = $this->entityManager->getClassMetadata(ChatImportRef::class)->getTableName();
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
-            // A mapping whose external id the destination maps already is dropped: the destination's row stays the
-            // mapped one (a history restore drops such rows before: dropReimported()).
-            $externals = $connection->fetchFirstColumn('SELECT external_id FROM ' . $refs . ' WHERE kind = ? AND container_id = ? AND target_id IN (?)', [ChatImportRef::MESSAGE, $from, $chunk], [ParameterType::STRING, ParameterType::INTEGER, ArrayParameterType::INTEGER]);
-            $taken     = $externals === [] ? [] : $connection->fetchFirstColumn('SELECT external_id FROM ' . $refs . ' WHERE kind = ? AND container_id = ? AND external_id IN (?)', [ChatImportRef::MESSAGE, $to, $externals], [ParameterType::STRING, ParameterType::INTEGER, ArrayParameterType::STRING]);
-            if ($taken !== []) {
-                $connection->executeStatement('DELETE FROM ' . $refs . ' WHERE kind = ? AND container_id = ? AND external_id IN (?)', [ChatImportRef::MESSAGE, $from, $taken], [ParameterType::STRING, ParameterType::INTEGER, ArrayParameterType::STRING]);
-            }
             $connection->executeStatement('UPDATE ' . $table . ' SET conversation_id = ? WHERE id IN (?)', [$to, $chunk], [ParameterType::INTEGER, ArrayParameterType::INTEGER]);
             $connection->executeStatement('UPDATE ' . $attachments . ' SET conversation_id = ? WHERE message_id IN (?)', [$to, $chunk], [ParameterType::INTEGER, ArrayParameterType::INTEGER]);
             $connection->executeStatement('UPDATE ' . $refs . ' SET container_id = ? WHERE kind = ? AND container_id = ? AND target_id IN (?)', [$to, ChatImportRef::MESSAGE, $from, $chunk], [ParameterType::INTEGER, ParameterType::STRING, ParameterType::INTEGER, ArrayParameterType::INTEGER]);
@@ -476,8 +487,8 @@ final readonly class ChatImportHistory
      * next rows moved back (natives keep `history = false` and their ids, below the readers' cursors: they come back
      * read; imported rows stay, merged by sort key). The first unit puts the snapshot in the trash again at `$now`, so
      * the purge never takes it while it is being restored. A snapshot row whose source message the newer import brought
-     * again (its mapping's external id is mapped in the channel) is not restored: the same message, so nothing is lost
-     * and the timeline has no duplicate (its native replies move under the channel's row). With none left the snapshot
+     * again (its mapping's external id is mapped in the channel) is not restored: the timeline shows the message once,
+     * and what hangs on the skipped row goes to the channel's row (dropDuplicates()). With none left the snapshot
      * goes and the "previous history restored" line (history: never unread) is posted.
      *
      * @param int $restored The rows the earlier units moved (for the line)
@@ -494,16 +505,21 @@ final readonly class ChatImportHistory
         $this->lockConversations([$target->getConversation(), $snapshot->getConversation()]);
         $this->entityManager->refresh($target);
         $this->entityManager->refresh($snapshot);
-        if (!$snapshot->isDeleted() || $snapshot->isPurging() || $target->isDeleted() || $snapshot->getShadowOfId() !== (int) $target->getId()) {
+        $deletedAt = $snapshot->getDeletedAt();
+        if (!$deletedAt instanceof DateTimeImmutable || $snapshot->isPurging() || $target->isDeleted() || $snapshot->getShadowOfId() !== (int) $target->getId()
+            || ($first && $deletedAt->modify(sprintf('+%d days', $this->owned->trashDays())) <= $now)) {
             throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
+        }
+        // Read again under the locks: an import that began on the channel since the request was checked waits.
+        if ($target->isImporting() || $this->entityManager->getRepository(ChatImportChannel::class)->hasOpenRun($target)) {
+            throw new ChatImportException(ChatImportException::CHANNEL_BUSY);
         }
         if ($first) {
             $snapshot->trash($now);
         }
-        $from    = (int) $snapshot->getConversation()->getId();
-        $into    = (int) $target->getConversation()->getId();
-        $dropped = $this->dropReimported($from, $into);
-        $moved   = $this->move($from, $into);
+        $from              = (int) $snapshot->getConversation()->getId();
+        $into              = (int) $target->getConversation()->getId();
+        [$moved, $dropped] = $this->transfer($from, $into);
         if ($this->count($from) > 0) {
             return [false, count($moved), $dropped];
         }
@@ -517,35 +533,97 @@ final readonly class ChatImportHistory
     }
 
     /**
-     * Inside a restore unit (both conversations locked): up to `merge_batch` rows of `$from` whose import mapping's
-     * external id `$into` maps too are deleted, after their replies were moved under the row `$into` maps (a
-     * reply's thread follows the same source message).
+     * Inside a step (both conversations locked): up to `merge_batch` rows of `$from` whose import mapping's external id
+     * `$to` maps too (the same source message) are deleted, after what hangs on them went to the row `$to` keeps:
+     * their replies (under that row when it is a top-level row, else under its thread's root), reactions and saves (a
+     * person's duplicate is dropped) and the pin (when the kept row has none).
      *
-     * @return int The rows deleted
+     * @return array{int, int} The pairs handled (0: none left), and the rows deleted
      */
-    private function dropReimported(int $from, int $into): int
+    private function dropDuplicates(int $from, int $to): array
     {
         $connection = $this->entityManager->getConnection();
         $refs       = $this->entityManager->getClassMetadata(ChatImportRef::class)->getTableName();
         $pairs      = $connection->fetchAllNumeric(
-            'SELECT s.target_id, d.target_id FROM ' . $refs . ' s INNER JOIN ' . $refs . ' d ON d.kind = s.kind AND d.container_id = ? AND d.external_id = s.external_id'
+            'SELECT s.target_id, d.target_id FROM ' . $refs . ' s INNER JOIN ' . $refs . ' d ON d.scope_key = s.scope_key AND d.kind = s.kind AND d.container_id = ? AND d.external_id = s.external_id'
             . ' WHERE s.kind = ? AND s.container_id = ? ORDER BY s.target_id ASC LIMIT ' . $this->mergeBatch,
-            [$into, ChatImportRef::MESSAGE, $from],
+            [$to, ChatImportRef::MESSAGE, $from],
             [ParameterType::INTEGER, ParameterType::STRING, ParameterType::INTEGER],
         );
         if ($pairs === []) {
-            return 0;
+            return [0, 0];
         }
-        $table = $this->table();
-        $gone  = [];
+        $table     = $this->table();
+        $reactions = $this->entityManager->getClassMetadata(ChatReaction::class)->getTableName();
+        $saved     = $this->entityManager->getClassMetadata(ChatSavedMessage::class)->getTableName();
+        $int       = ParameterType::INTEGER;
+        $gone      = [];
+        // A JSON column compared as text (PostgreSQL has no LIKE on json).
+        $metaText = $connection->getDatabasePlatform() instanceof PostgreSQLPlatform ? 'CAST(meta AS TEXT)' : 'meta';
         foreach ($pairs as [$source, $kept]) {
-            $connection->executeStatement('UPDATE ' . $table . ' SET thread_root_id = ? WHERE conversation_id = ? AND thread_root_id = ?', [(int) $kept, $from, (int) $source], [ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::INTEGER]);
-            $gone[] = (int) $source;
-        }
-        $this->refs->deleteTargets(ChatImportRef::MESSAGE, $gone);
-        $this->deleteMessages($gone);
+            $source = (int) $source;
+            $kept   = (int) $kept;
+            $row    = $connection->fetchAssociative('SELECT thread_root_id, pinned_at FROM ' . $table . ' WHERE id = ?', [$kept], [$int]);
+            if ($row === false) {
+                // A mapping whose row is gone maps nothing: it goes, and the source row moves as any other.
+                $connection->executeStatement('DELETE FROM ' . $refs . ' WHERE kind = ? AND container_id = ? AND target_id = ?', [ChatImportRef::MESSAGE, $to, $kept], [ParameterType::STRING, $int, $int]);
 
-        return count($gone);
+                continue;
+            }
+            $root = $row['thread_root_id'] === null ? $kept : (int) $row['thread_root_id'];
+            // Every reply of the row, wherever it is now (deleteMessages() would take them with it).
+            $connection->executeStatement('UPDATE ' . $table . ' SET thread_root_id = ? WHERE thread_root_id = ?', [$root, $source], [$int, $int]);
+            // A person's reaction or save the kept row has already stays there only once.
+            $taken = $connection->fetchAllNumeric('SELECT user_id, emoji FROM ' . $reactions . ' WHERE message_id = ?', [$kept], [$int]);
+            $keys  = [];
+            foreach ($taken as [$user, $emoji]) {
+                $keys[$user . "\0" . $emoji] = true;
+            }
+            $move = [];
+            foreach ($connection->fetchAllNumeric('SELECT id, user_id, emoji FROM ' . $reactions . ' WHERE message_id = ?', [$source], [$int]) as [$reaction, $user, $emoji]) {
+                if (!isset($keys[$user . "\0" . $emoji])) {
+                    $keys[$user . "\0" . $emoji] = true;
+                    $move[]                      = (int) $reaction;
+                }
+            }
+            if ($move !== []) {
+                $connection->executeStatement('UPDATE ' . $reactions . ' SET message_id = ? WHERE id IN (?)', [$kept, $move], [$int, ArrayParameterType::INTEGER]);
+            }
+            $savers = array_map(intval(...), $connection->fetchFirstColumn('SELECT user_id FROM ' . $saved . ' WHERE message_id = ?', [$kept], [$int]));
+            $move   = [];
+            foreach ($connection->fetchAllNumeric('SELECT id, user_id FROM ' . $saved . ' WHERE message_id = ?', [$source], [$int]) as [$save, $user]) {
+                if (!in_array((int) $user, $savers, true)) {
+                    $savers[] = (int) $user;
+                    $move[]   = (int) $save;
+                }
+            }
+            if ($move !== []) {
+                $connection->executeStatement('UPDATE ' . $saved . ' SET message_id = ? WHERE id IN (?)', [$kept, $move], [$int, ArrayParameterType::INTEGER]);
+            }
+            $pin = $row['pinned_at'] === null ? $connection->fetchAssociative('SELECT pinned_at, pinned_by_id FROM ' . $table . ' WHERE id = ? AND pinned_at IS NOT NULL', [$source], [$int]) : false;
+            if ($pin !== false) {
+                $connection->executeStatement('UPDATE ' . $table . ' SET pinned_at = ?, pinned_by_id = ? WHERE id = ? AND pinned_at IS NULL', [$pin['pinned_at'], $pin['pinned_by_id'], $kept], [ParameterType::STRING, $pin['pinned_by_id'] === null ? ParameterType::NULL : $int, $int]);
+            }
+            // The "pinned a message" lines name the row by uuid: they name the kept one now.
+            $uuids = $connection->fetchAllKeyValue('SELECT id, uuid FROM ' . $table . ' WHERE id IN (?, ?)', [$source, $kept], [$int, $int]);
+            if (isset($uuids[$source], $uuids[$kept])) {
+                foreach ($connection->fetchAllKeyValue('SELECT id, meta FROM ' . $table . ' WHERE conversation_id IN (?, ?) AND kind = ? AND ' . $metaText . ' LIKE ?', [$from, $to, ChatMessage::KIND_PIN, '%' . $uuids[$source] . '%'], [$int, $int, ParameterType::STRING, ParameterType::STRING]) as $line => $meta) {
+                    $data = is_string($meta) ? json_decode($meta, true) : null;
+                    if (is_array($data) && ($data['message'] ?? null) === $uuids[$source]) {
+                        $data['message'] = $uuids[$kept];
+                        $connection->executeStatement('UPDATE ' . $table . ' SET meta = ? WHERE id = ?', [json_encode($data, JSON_THROW_ON_ERROR), $line], [ParameterType::STRING, $int]);
+                    }
+                }
+            }
+            $gone[] = $source;
+        }
+        if ($gone !== []) {
+            $this->refs->deleteTargets(ChatImportRef::MESSAGE, $gone);
+            $this->deleteMessages($gone);
+            ChatKitManagedRows::refresh($this->entityManager, ChatMessage::class, array_map(static fn (array $pair): int => (int) $pair[1], $pairs));
+        }
+
+        return [count($pairs), count($gone)];
     }
 
     /**
@@ -697,9 +775,11 @@ final readonly class ChatImportHistory
     {
         $qb = $this->entityManager->createQueryBuilder(...);
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
-            foreach ([ChatReaction::class, ChatMessageLink::class] as $class) {
+            // Every row that points at them (no reliance on the engine's cascades: SQLite may run without them).
+            foreach ([ChatReaction::class, ChatMessageLink::class, ChatSavedMessage::class, ChatMessageMention::class, ChatMessageUnfurl::class, ChatMessageRevision::class] as $class) {
                 $qb()->delete($class, 'x')->where('IDENTITY(x.message) IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute();
             }
+            $qb()->delete(ChatThreadRead::class, 'x')->where('IDENTITY(x.root) IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute();
         }
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
             $qb()->delete(ChatMessage::class, 'm')->where('m.id IN (:ids) AND m.threadRoot IS NOT NULL')->setParameter('ids', $chunk)->getQuery()->execute();
@@ -707,7 +787,7 @@ final readonly class ChatImportHistory
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
             $qb()->delete(ChatMessage::class, 'm')->where('m.id IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute();
         }
-        ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessage::class, ChatReaction::class, ChatMessageLink::class]);
+        ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessage::class, ChatReaction::class, ChatMessageLink::class, ChatSavedMessage::class, ChatMessageMention::class, ChatMessageUnfurl::class, ChatMessageRevision::class, ChatThreadRead::class]);
     }
 
     private function table(): string

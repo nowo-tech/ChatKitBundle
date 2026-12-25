@@ -732,16 +732,6 @@ class ChatConversation
     }
 
     /**
-     * 2.45 (FR-MG-202): a `replace` clears the channel: the read floor goes (the readers' cursors stay; they only move
-     * forward, and history rows are never unread).
-     */
-    public function resetImportFloor(): void
-    {
-        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
-        $this->importFloorMessageId = null;
-    }
-
-    /**
      * 2.25 (spec 011): sets the read floor at the seal of an import.
      *
      * @param int $messageId The highest id the import wrote

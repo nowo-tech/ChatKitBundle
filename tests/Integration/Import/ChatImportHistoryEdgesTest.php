@@ -11,6 +11,7 @@ use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatImportChannel as RunChannel;
+use Nowo\ChatKitBundle\Entity\ChatImportRef;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
@@ -33,6 +34,7 @@ use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function count;
 
 /**
  * 2.45: the checks every history step makes again under its locks (a seal, a discard or a chunk that committed
@@ -134,6 +136,75 @@ final class ChatImportHistoryEdgesTest extends ImportTestCase
         self::assertSame(1, $mapped->getThreadReplyCount());
     }
 
+    public function testMoreReimportedRowsThanABatchAreNeverRestoredAndWhatHangsOnThemMoves(): void
+    {
+        $ana  = $this->user('Ana');
+        $bob  = $this->user('Bob');
+        $chat = $this->get(ChatService::class);
+        $run  = $this->begin($ana);
+        $this->upsert($run, 'slack:T1:C1', 'imported', [new ChatImportMember($ana, ChatChannelRole::Admin), new ChatImportMember($bob)]);
+        // Six source messages (merge_batch is 2): three batches of duplicates.
+        $first = [];
+        for ($n = 1; $n <= 6; ++$n) {
+            $first[] = self::text('m' . $n, $ana, 'old m' . $n, $n);
+        }
+        $this->importer()->importMessages($run, 'slack:T1:C1', $first);
+        $channel = $this->row($this->importer()->sealChannel($run, 'slack:T1:C1')->channelKey);
+        $this->importer()->finish($run);
+        $old = [];
+        foreach ($this->messagesOf($channel->getKey()) as $message) {
+            $old[$message->getBody()] = $message;
+        }
+        // On the old rows: Bob's reaction on m3 (and Ana's, which the new m3 has too), Bob's save of m3, a pin on m4,
+        // a native reply under m5 and one under m6 (a top-level row in the first export, a reply in the second).
+        $chat->toggleReaction($bob, $old['old m3'], '👍');
+        $chat->toggleReaction($ana, $old['old m3'], '🎉');
+        $this->get(ChatMessageActions::class)->markSaved($bob, $old['old m3'], true);
+        $chat->pin($ana, $old['old m4'], true);
+        $chat->post($ana, [new ChatDraft($old['old m5']->getConversation(), 'reply to m5', $old['old m5'])]);
+        $chat->post($ana, [new ChatDraft($old['old m6']->getConversation(), 'reply to m6', $old['old m6'])]);
+
+        $again = $this->begin($ana, 'job-2');
+        $this->importer()->upsertChannel($again, $this->input('slack:T1:C1', $channel, ChatImportNativeMode::Replace));
+        $this->get(ChatImportChannelAdvanceInterface::class)->advanceChannel($again, 'slack:T1:C1');
+        $second = [];
+        for ($n = 1; $n <= 6; ++$n) {
+            $second[] = self::text('m' . $n, $ana, 'new m' . $n, $n, $n === 6 ? 'm5' : null);
+        }
+        $this->importer()->importMessages($again, 'slack:T1:C1', $second);
+        $snapshot = (string) $this->importer()->sealChannel($again, 'slack:T1:C1')->snapshotUuid;
+        $new      = [];
+        foreach ($this->messagesOf($channel->getKey()) as $message) {
+            $new[$message->getBody()] = $message;
+        }
+        $chat->toggleReaction($ana, $new['new m3'], '🎉');
+
+        // The first import line, the "pinned a message" line and the two native replies come back; none of the six old
+        // rows does.
+        self::assertSame(['restored' => 4, 'skipped' => 6], $this->get(ChatChannelHistoryInterface::class)->restoreHistory($ana, $channel->getUuid(), $snapshot));
+        $rows   = $this->messagesOf($channel->getKey());
+        $bodies = array_map(static fn (ChatMessage $message): string => $message->getBody(), $rows);
+        for ($n = 1; $n <= 6; ++$n) {
+            self::assertNotContains('old m' . $n, $bodies);
+            self::assertCount(1, array_filter($bodies, static fn (string $body): bool => $body === 'new m' . $n));
+        }
+        $byBody = [];
+        foreach ($rows as $message) {
+            $byBody[$message->getBody()] = $message;
+        }
+        self::assertSame($byBody['new m5']->getId(), $byBody['reply to m5']->getThreadRoot()?->getId());
+        self::assertSame($byBody['new m5']->getId(), $byBody['reply to m6']->getThreadRoot()?->getId(), 'under the kept reply\'s root');
+        self::assertSame(3, $byBody['new m5']->getThreadReplyCount(), 'new m6 and both native replies');
+        self::assertNotNull($byBody['new m4']->getPinnedAt(), 'the pin moved');
+        $pinLine = array_values(array_filter($rows, static fn (ChatMessage $message): bool => $message->isPinLine()));
+        self::assertCount(1, $pinLine);
+        self::assertSame($byBody['new m4']->getUuid(), $pinLine[0]->getMeta()['message'] ?? null, 'the line names the kept row');
+        $connection = $this->em->getConnection();
+        $reactions  = $connection->fetchAllNumeric('SELECT emoji FROM nowo_chat_reaction WHERE message_id = ? ORDER BY emoji', [$byBody['new m3']->getId()]);
+        self::assertCount(2, $reactions, 'Bob\'s reaction moved, Ana\'s duplicate dropped');
+        self::assertSame(1, (int) $connection->fetchOne('SELECT COUNT(*) FROM nowo_chat_saved_message WHERE message_id = ?', [$byBody['new m3']->getId()]));
+    }
+
     public function testTheServicesRefuseHistoryRows(): void
     {
         [$ana, $target] = $this->channelWithNatives('founders');
@@ -158,6 +229,13 @@ final class ChatImportHistoryEdgesTest extends ImportTestCase
         $repository = $this->em->getRepository(ChatMessage::class);
         self::assertInstanceOf(ChatMessageRepository::class, $repository);
         self::assertNotNull($repository->findIdBefore($message->getConversation(), 1_000_000));
+        // An imported row of any mode (a mapping, no history flag) is never the cursor before a message.
+        $rows = $this->messagesOf($target->getKey());
+        $last = $rows[count($rows) - 1];
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_message SET history = ? WHERE id = ?', [false, $message->getId()], ['boolean', 'integer']);
+        $this->em->persist(new ChatImportRef(null, self::SCOPE, ChatImportRef::MESSAGE, (int) $target->getConversation()->getId(), 'x1', (int) $message->getId(), new DateTimeImmutable()));
+        $this->em->flush();
+        self::assertSame($rows[0]->getId(), $repository->findIdBefore($last->getConversation(), (int) $last->getId()), 'the channel line, not the imported row');
 
         $this->expectException(InvalidArgumentException::class);
         ChatReplaceDecision::refuse('Not a code');

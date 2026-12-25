@@ -48,6 +48,7 @@ use Nowo\ChatKitBundle\Model\Import\ChatImportRunView;
 use Nowo\ChatKitBundle\Model\Import\ChatImportStart;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
 use Nowo\ChatKitBundle\Realtime\ChatPublisher;
+use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -126,6 +127,8 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
      * @param ChatImportHistory|null $history 2.45: the merge / replace steps (null: both refused `import_disabled`)
      * @param int $stepBudgetMs 2.45: `import.step_budget_ms`
      * @param ChatPublisher|null $publisher 2.45 (C3): the `chat.history_reloaded` hint after a merge or replace seal
+     * @param ChatRecipients|null $recipients 2.45 (C3): the hint's audience, the one of the channel's realtime events
+     *                                        (null: the members)
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -153,6 +156,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         private ?ChatImportHistory $history = null,
         private int $stepBudgetMs = 20000,
         private ?ChatPublisher $publisher = null,
+        private ?ChatRecipients $recipients = null,
     ) {
     }
 
@@ -419,7 +423,9 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         }
         if ($mode !== ChatImportNativeMode::Refuse->value) {
             // C3: open docks load the page again (no notification, no push).
-            $this->publisher?->publish('chat.history_reloaded', ['conversation' => $channel->getConversation()->getUuid()], $this->owned->members($channel));
+            // The audience of the channel's own realtime events (whoever may be viewing it), computed afresh.
+            $this->recipients?->forget($channel->getConversation());
+            $this->publisher?->publish('chat.history_reloaded', ['conversation' => $channel->getConversation()->getUuid()], $this->recipients?->of($channel->getConversation()) ?? $this->owned->members($channel));
         }
 
         return $this->view($runChannel, null);
@@ -1063,7 +1069,8 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         $conversation->raiseImportFloor((int) $line->getId());
         // Q-I-14: the list sorts the channel by its real last activity, not by the seal.
         $newest = $runChannel->getNewestCreatedAt();
-        if ($newest instanceof DateTimeImmutable && (!$delta || !$stored instanceof DateTimeImmutable || $newest > $stored)) {
+        // 2.45: a `replace` never moves it back (the channel's own activity stays the newest it had).
+        if ($newest instanceof DateTimeImmutable && ((!$delta && !$replace) || !$stored instanceof DateTimeImmutable || $newest > $stored)) {
             $conversation->touch($newest);
         }
         $row->importing(false);

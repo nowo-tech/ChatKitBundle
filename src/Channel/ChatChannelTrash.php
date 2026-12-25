@@ -305,9 +305,10 @@ final readonly class ChatChannelTrash
             try {
                 // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
                 [$done, $moved, $dropped] = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, static fn (): array => $history->restoreHistoryStep($channel, $snapshot, $first, $restored, $now));
-            } catch (ChatImportException) {
-                // Restored by someone else, purged or the channel deleted meanwhile.
-                throw ChatChannelActionException::notFound();
+            } catch (ChatImportException $refused) {
+                // An import began meanwhile: busy; restored by someone else, purged, past its purge time or the channel
+                // deleted meanwhile: not found.
+                throw $refused->reason === ChatImportException::CHANNEL_BUSY ? new ChatChannelActionException('channel_busy', 409) : ChatChannelActionException::notFound();
             }
             $restored += $moved;
             $skipped += $dropped;
@@ -317,8 +318,9 @@ final readonly class ChatChannelTrash
         }
         $this->forget($channel);
         $reached = $this->reached($this->owned->members($channel));
-        // C3: open docks load the page again; nobody is notified.
-        $this->publisher?->publish('chat.history_reloaded', ['conversation' => $channel->getConversation()->getUuid()], $reached);
+        // C3: open docks load the page again; nobody is notified. The audience of the channel's own realtime events
+        // (whoever may be viewing it; forget() above dropped the cached list).
+        $this->publisher?->publish('chat.history_reloaded', ['conversation' => $channel->getConversation()->getUuid()], $this->recipients?->of($channel->getConversation()) ?? $reached);
         $capacity = $this->owned->isAdmin($actor, $channel) ? ChatChannelCapacity::Admin : ChatChannelCapacity::Moderator;
         $this->changed(ChatChannelChange::HistoryRestored, $channel, $actor, $capacity, $origin, ['restored' => $restored, 'skipped' => $skipped, 'snapshotUuid' => $snapshotUuid]);
 
