@@ -92,6 +92,8 @@ class ChatAuthorBadgesDefaultOutputTest extends DatabaseTestCase
     private function mask(string $output): string
     {
         $output = (string) preg_replace('/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/', '<uuid>', $output);
+        // 2.45: the timeline position (microseconds of the send).
+        $output = (string) preg_replace('/"sortKey": ?\d+/', '"sortKey":<key>', $output);
         $output = (string) preg_replace('/\d{4}-\d{2}-\d{2}(?:T| )\d{2}:\d{2}(?::\d{2})?(?:[+-]\d{2}:\d{2})?/', '<time>', $output);
         // CSRF tokens (form fields, data attributes, the dock configuration).
         $output = (string) preg_replace('/(_token\]"[^>]*value=")[^"]*"/', '$1<csrf>"', $output);
