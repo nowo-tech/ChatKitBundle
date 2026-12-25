@@ -138,24 +138,6 @@ interface ChatChannelsInterface
     public function restoreChannel(ChatUserInterface $actor, string $channelUuid, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array;
 
     /**
-     * 2.45 (FR-MG-207): moves a history snapshot (the history a `replace` import put aside) back into the channel:
-     * natives come back read, imported rows stay, merged by time; a "previous history restored" line is posted and open
-     * docks reload (`chat.history_reloaded`). The spec 025 restore rule, on the channel.
-     *
-     * @throws ChatChannelActionException `not_found`, `channel_busy`
-     *
-     * @return array{restored: int} The rows moved back
-     */
-    public function restoreHistory(ChatUserInterface $actor, string $channelUuid, string $snapshotUuid, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array;
-
-    /**
-     * 2.45 (Q-MG-15): the channel's history snapshots the person may restore, newest first ("Previous histories").
-     *
-     * @return list<array{uuid: string, replacedAt: string, purgeAt: string, messages: int}>
-     */
-    public function historySnapshots(ChatUserInterface $actor, string $channelUuid): array;
-
-    /**
      * 2.40 (spec 025): the channels in the trash the person may restore, newest deletion first.
      *
      * @param string|null $scope One of the person's scopes; null: every one

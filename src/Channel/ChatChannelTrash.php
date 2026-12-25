@@ -285,9 +285,10 @@ final readonly class ChatChannelTrash
      * @throws ChatChannelActionException 404 `not_found` (unknown snapshot, another channel's, past its purge time, or
      *                                    not the actor's to restore), 409 `channel_busy` (an import runs)
      *
-     * @return int The rows moved back
+     * @return array{restored: int, skipped: int} The rows moved back, and the snapshot rows not restored because the
+     *                                            newer import brought the same source message (the channel keeps that one)
      */
-    public function restoreHistory(ChatUserInterface $actor, ChannelRow $channel, string $snapshotUuid, ChatChannelOrigin $origin): int
+    public function restoreHistory(ChatUserInterface $actor, ChannelRow $channel, string $snapshotUuid, ChatChannelOrigin $origin): array
     {
         $history  = $this->history;
         $snapshot = $this->channels->findOneByChannelUuid($snapshotUuid);
@@ -299,15 +300,17 @@ final readonly class ChatChannelTrash
             throw new ChatChannelActionException('channel_busy', 409);
         }
         $restored = 0;
+        $skipped  = 0;
         for ($first = true;; $first = false) {
             try {
                 // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
-                [$done, $moved] = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, static fn (): array => $history->restoreHistoryStep($channel, $snapshot, $first, $restored, $now));
+                [$done, $moved, $dropped] = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, static fn (): array => $history->restoreHistoryStep($channel, $snapshot, $first, $restored, $now));
             } catch (ChatImportException) {
                 // Restored by someone else, purged or the channel deleted meanwhile.
                 throw ChatChannelActionException::notFound();
             }
             $restored += $moved;
+            $skipped += $dropped;
             if ($done) {
                 break;
             }
@@ -317,9 +320,9 @@ final readonly class ChatChannelTrash
         // C3: open docks load the page again; nobody is notified.
         $this->publisher?->publish('chat.history_reloaded', ['conversation' => $channel->getConversation()->getUuid()], $reached);
         $capacity = $this->owned->isAdmin($actor, $channel) ? ChatChannelCapacity::Admin : ChatChannelCapacity::Moderator;
-        $this->changed(ChatChannelChange::HistoryRestored, $channel, $actor, $capacity, $origin, ['restored' => $restored, 'snapshotUuid' => $snapshotUuid]);
+        $this->changed(ChatChannelChange::HistoryRestored, $channel, $actor, $capacity, $origin, ['restored' => $restored, 'skipped' => $skipped, 'snapshotUuid' => $snapshotUuid]);
 
-        return $restored;
+        return ['restored' => $restored, 'skipped' => $skipped];
     }
 
     /**

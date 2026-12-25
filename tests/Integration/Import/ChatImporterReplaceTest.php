@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Integration\Import;
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
 use Nowo\ChatKitBundle\Channel\ChatChannelTrash;
+use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
@@ -89,18 +90,19 @@ final class ChatImporterReplaceTest extends ImportTestCase
         // FR-MG-207: never a channel of the trash list nor restorable as one; listed in the channel's histories.
         $channels = $this->get(ChatChannelsInterface::class);
         self::assertSame([], $channels->trashedChannels($ana));
+        $history = $this->get(ChatChannelHistoryInterface::class);
         try {
             $channels->restoreChannel($ana, (string) $view->snapshotUuid);
             self::fail('not a channel');
         } catch (ChatChannelActionException $refused) {
             self::assertSame(404, $refused->status);
         }
-        $listed = $channels->historySnapshots($ana, $target->getUuid());
+        $listed = $history->historySnapshots($ana, $target->getUuid());
         self::assertSame([[(string) $view->snapshotUuid, count($natives)]], array_map(static fn (array $row): array => [$row['uuid'], $row['messages']], $listed));
-        self::assertSame([], $channels->historySnapshots($this->user('Eve'), $target->getUuid()), 'not Eve\'s to restore');
+        self::assertSame([], $history->historySnapshots($this->user('Eve'), $target->getUuid()), 'not Eve\'s to restore');
 
-        $restored = $channels->restoreHistory($ana, $target->getUuid(), (string) $view->snapshotUuid);
-        self::assertSame(['restored' => count($natives)], $restored);
+        $restored = $history->restoreHistory($ana, $target->getUuid(), (string) $view->snapshotUuid);
+        self::assertSame(['restored' => count($natives), 'skipped' => 0], $restored);
         $after = $this->messagesOf($target->getKey());
         foreach ($natives as $id => $body) {
             $back = array_values(array_filter($after, static fn (ChatMessage $message): bool => (int) $message->getId() === $id));
@@ -109,11 +111,11 @@ final class ChatImporterReplaceTest extends ImportTestCase
         }
         self::assertCount(count($natives) + 5, $after, 'both histories and the restored line');
         self::assertSame('chat.import.restored_line', $after[count($after) - 1]->getBody());
-        self::assertSame([], $channels->historySnapshots($ana, $target->getUuid()));
+        self::assertSame([], $history->historySnapshots($ana, $target->getUuid()));
         $root = array_values(array_filter($after, static fn (ChatMessage $message): bool => $message->getBody() === 'native one'))[0];
         self::assertSame(1, $root->getThreadReplyCount());
         try {
-            $channels->restoreHistory($ana, $target->getUuid(), (string) $view->snapshotUuid);
+            $history->restoreHistory($ana, $target->getUuid(), (string) $view->snapshotUuid);
             self::fail('gone');
         } catch (ChatChannelActionException $refused) {
             self::assertSame(404, $refused->status);

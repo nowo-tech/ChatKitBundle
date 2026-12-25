@@ -7,7 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Integration\Import;
 use DateTimeImmutable;
 use InvalidArgumentException;
 use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
-use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatImportChannel as RunChannel;
@@ -23,6 +23,7 @@ use Nowo\ChatKitBundle\Model\Import\ChatImportMember;
 use Nowo\ChatKitBundle\Model\Import\ChatReplaceDecision;
 use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
+use Nowo\ChatKitBundle\Service\ChatDraft;
 use Nowo\ChatKitBundle\Service\ChatMessageActions;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestReplacePolicy;
@@ -30,6 +31,7 @@ use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
 
 use function array_filter;
+use function array_map;
 use function array_values;
 
 /**
@@ -83,7 +85,7 @@ final class ChatImportHistoryEdgesTest extends ImportTestCase
             self::assertSame('importing', $this->get(ChatImportChannelAdvanceInterface::class)->advanceChannel($run, $key)->phase, 'nothing pending: a no-op');
             $snapshots[$key] = (string) $this->importer()->sealChannel($run, $key)->snapshotUuid;
         }
-        $channels = $this->get(ChatChannelsInterface::class);
+        $channels = $this->get(ChatChannelHistoryInterface::class);
         $this->answers(404, static fn () => $channels->restoreHistory($ana, $second->getUuid(), $snapshots['slack:T1:C1']));
 
         $this->em->getConnection()->executeStatement('UPDATE nowo_chat_channel SET deleted_at = ? WHERE uuid = ?', [(new DateTimeImmutable('-40 days'))->format('Y-m-d H:i:s'), $snapshots['slack:T1:C2']]);
@@ -96,7 +98,7 @@ final class ChatImportHistoryEdgesTest extends ImportTestCase
         $this->answers(409, static fn () => $channels->restoreHistory($ana, $first->getUuid(), $snapshots['slack:T1:C1']));
     }
 
-    public function testARestoredRowKeepsItsMappingOnlyWhereItIsFree(): void
+    public function testASnapshotRowTheNewerImportBroughtAgainIsNotRestored(): void
     {
         $ana = $this->user('Ana');
         $run = $this->begin($ana);
@@ -104,6 +106,10 @@ final class ChatImportHistoryEdgesTest extends ImportTestCase
         $this->importer()->importMessages($run, 'slack:T1:C1', [self::text('m1', $ana, 'from the first export', 1)]);
         $channel = $this->row($this->importer()->sealChannel($run, 'slack:T1:C1')->channelKey);
         $this->importer()->finish($run);
+        // A native reply under the imported message, and a native message of its own.
+        $old = array_values(array_filter($this->messagesOf($channel->getKey()), static fn (ChatMessage $message): bool => $message->getBody() === 'from the first export'))[0];
+        $this->get(ChatService::class)->post($ana, [new ChatDraft($old->getConversation(), 'a native reply', $old)]);
+        $native = $this->get(ChatService::class)->send($ana, $old->getConversation(), 'a native message');
 
         $again = $this->begin($ana, 'job-2');
         $this->importer()->upsertChannel($again, $this->input('slack:T1:C1', $channel, ChatImportNativeMode::Replace));
@@ -111,12 +117,21 @@ final class ChatImportHistoryEdgesTest extends ImportTestCase
         $this->importer()->importMessages($again, 'slack:T1:C1', [self::text('m1', $ana, 'from the second export', 1)]);
         $snapshot = (string) $this->importer()->sealChannel($again, 'slack:T1:C1')->snapshotUuid;
 
-        self::assertSame(['restored' => 2], $this->get(ChatChannelsInterface::class)->restoreHistory($ana, $channel->getUuid(), $snapshot));
+        // The import line and the two natives come back; the first export's m1 does not (the channel has m1).
+        self::assertSame(['restored' => 3, 'skipped' => 1], $this->get(ChatChannelHistoryInterface::class)->restoreHistory($ana, $channel->getUuid(), $snapshot));
+        $bodies = array_map(static fn (ChatMessage $message): string => $message->getBody(), $this->messagesOf($channel->getKey()));
+        self::assertNotContains('from the first export', $bodies);
+        self::assertCount(1, array_filter($bodies, static fn (string $body): bool => $body === 'from the second export'), 'no duplicate');
+        self::assertContains($native->getId(), array_map(static fn (ChatMessage $message): ?int => $message->getId(), $this->messagesOf($channel->getKey())));
         $refs    = $this->get(ChatImportRefRepository::class);
         $targets = $refs->targets(self::SCOPE, 'message', (int) $this->row($channel->getKey())->getConversation()->getId(), ['m1']);
         self::assertCount(1, $targets, 'one mapping: the second export\'s row');
         $mapped = $this->em->find(ChatMessage::class, $targets['m1']);
         self::assertSame('from the second export', $mapped?->getBody());
+        $reply = array_values(array_filter($this->messagesOf($channel->getKey()), static fn (ChatMessage $message): bool => $message->getBody() === 'a native reply'));
+        self::assertCount(1, $reply);
+        self::assertSame($targets['m1'], $reply[0]->getThreadRoot()?->getId(), 'its thread follows the same source message');
+        self::assertSame(1, $mapped->getThreadReplyCount());
     }
 
     public function testTheServicesRefuseHistoryRows(): void

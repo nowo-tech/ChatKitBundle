@@ -440,8 +440,8 @@ final readonly class ChatImportHistory
         $attachments = $this->entityManager->getClassMetadata(ChatAttachment::class)->getTableName();
         $refs        = $this->entityManager->getClassMetadata(ChatImportRef::class)->getTableName();
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
-            // A mapping whose external id the destination maps already (a restore after a replace imported the same
-            // message again) is dropped: the row comes back unmapped, the destination's row stays the mapped one.
+            // A mapping whose external id the destination maps already is dropped: the destination's row stays the
+            // mapped one (a history restore drops such rows before: dropReimported()).
             $externals = $connection->fetchFirstColumn('SELECT external_id FROM ' . $refs . ' WHERE kind = ? AND container_id = ? AND target_id IN (?)', [ChatImportRef::MESSAGE, $from, $chunk], [ParameterType::STRING, ParameterType::INTEGER, ArrayParameterType::INTEGER]);
             $taken     = $externals === [] ? [] : $connection->fetchFirstColumn('SELECT external_id FROM ' . $refs . ' WHERE kind = ? AND container_id = ? AND external_id IN (?)', [ChatImportRef::MESSAGE, $to, $externals], [ParameterType::STRING, ParameterType::INTEGER, ArrayParameterType::STRING]);
             if ($taken !== []) {
@@ -475,14 +475,16 @@ final readonly class ChatImportHistory
      * One unit of a history restore (FR-MG-207): the channel and the snapshot locked (then their conversations), the
      * next rows moved back (natives keep `history = false` and their ids, below the readers' cursors: they come back
      * read; imported rows stay, merged by sort key). The first unit puts the snapshot in the trash again at `$now`, so
-     * the purge never takes it while it is being restored. With none left the snapshot goes and the "previous history
-     * restored" line (history: never unread) is posted.
+     * the purge never takes it while it is being restored. A snapshot row whose source message the newer import brought
+     * again (its mapping's external id is mapped in the channel) is not restored: the same message, so nothing is lost
+     * and the timeline has no duplicate (its native replies move under the channel's row). With none left the snapshot
+     * goes and the "previous history restored" line (history: never unread) is posted.
      *
      * @param int $restored The rows the earlier units moved (for the line)
      *
      * @throws ChatImportException `channel_not_found` when the snapshot was restored, purged or the channel deleted
      *
-     * @return array{bool, int} Whether it is over, and the rows this unit moved
+     * @return array{bool, int, int} Whether it is over, the rows this unit moved, and the snapshot rows it dropped
      */
     public function restoreHistoryStep(ChatChannel $target, ChatChannel $snapshot, bool $first, int $restored, DateTimeImmutable $now): array
     {
@@ -498,11 +500,12 @@ final readonly class ChatImportHistory
         if ($first) {
             $snapshot->trash($now);
         }
-        $from  = (int) $snapshot->getConversation()->getId();
-        $into  = (int) $target->getConversation()->getId();
-        $moved = $this->move($from, $into);
+        $from    = (int) $snapshot->getConversation()->getId();
+        $into    = (int) $target->getConversation()->getId();
+        $dropped = $this->dropReimported($from, $into);
+        $moved   = $this->move($from, $into);
         if ($this->count($from) > 0) {
-            return [false, count($moved)];
+            return [false, count($moved), $dropped];
         }
         $this->recountThreads($into, false);
         $this->dropShadow($snapshot);
@@ -510,7 +513,39 @@ final readonly class ChatImportHistory
         $line->markHistory();
         $this->entityManager->persist($line);
 
-        return [true, count($moved)];
+        return [true, count($moved), $dropped];
+    }
+
+    /**
+     * Inside a restore unit (both conversations locked): up to `merge_batch` rows of `$from` whose import mapping's
+     * external id `$into` maps too are deleted, after their replies were moved under the row `$into` maps (a
+     * reply's thread follows the same source message).
+     *
+     * @return int The rows deleted
+     */
+    private function dropReimported(int $from, int $into): int
+    {
+        $connection = $this->entityManager->getConnection();
+        $refs       = $this->entityManager->getClassMetadata(ChatImportRef::class)->getTableName();
+        $pairs      = $connection->fetchAllNumeric(
+            'SELECT s.target_id, d.target_id FROM ' . $refs . ' s INNER JOIN ' . $refs . ' d ON d.kind = s.kind AND d.container_id = ? AND d.external_id = s.external_id'
+            . ' WHERE s.kind = ? AND s.container_id = ? ORDER BY s.target_id ASC LIMIT ' . $this->mergeBatch,
+            [$into, ChatImportRef::MESSAGE, $from],
+            [ParameterType::INTEGER, ParameterType::STRING, ParameterType::INTEGER],
+        );
+        if ($pairs === []) {
+            return 0;
+        }
+        $table = $this->table();
+        $gone  = [];
+        foreach ($pairs as [$source, $kept]) {
+            $connection->executeStatement('UPDATE ' . $table . ' SET thread_root_id = ? WHERE conversation_id = ? AND thread_root_id = ?', [(int) $kept, $from, (int) $source], [ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::INTEGER]);
+            $gone[] = (int) $source;
+        }
+        $this->refs->deleteTargets(ChatImportRef::MESSAGE, $gone);
+        $this->deleteMessages($gone);
+
+        return count($gone);
     }
 
     /**

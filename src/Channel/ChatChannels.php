@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Channel;
 
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
+use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatGroupSourceInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -44,7 +45,7 @@ use const DATE_ATOM;
  * 2.19 (spec 010): the default ChatChannelsInterface (aliased to it) — the manager, the voter and the views by channel
  * uuid. Stateless.
  */
-final readonly class ChatChannels implements ChatChannelsInterface
+final readonly class ChatChannels implements ChatChannelsInterface, ChatChannelHistoryInterface
 {
     /**
      * @param ChatOwnedChannels $owned The owned-channel store (feature switch, ownership, membership)
@@ -246,7 +247,7 @@ final readonly class ChatChannels implements ChatChannelsInterface
     public function restoreHistory(ChatUserInterface $actor, string $channelUuid, string $snapshotUuid, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
     {
         // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
-        return ['restored' => $this->trash()->restoreHistory($actor, $this->visible($actor, $channelUuid), $snapshotUuid, $origin)];
+        return $this->trash()->restoreHistory($actor, $this->visible($actor, $channelUuid), $snapshotUuid, $origin);
     }
 
     /**

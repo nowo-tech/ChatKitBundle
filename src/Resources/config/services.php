@@ -41,6 +41,7 @@ use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatBotCardsInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardUpdatesInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
@@ -403,6 +404,8 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(ChatMentionInboxInterface::class, ChatMentionInbox::class);
     // 2.19 (spec 010): ChatKit-owned channels for host code and MCP tools.
     $services->alias(ChatChannelsInterface::class, ChatChannels::class)->public();
+    // 2.45 (Q-MG-20): history snapshots on their own interface, the same facade.
+    $services->alias(ChatChannelHistoryInterface::class, ChatChannels::class)->public();
     // 2.11: notification previews (the host replaces the maximum's alias) and the desktop heartbeats.
     $services->alias(ChatNotificationPreviewsInterface::class, ChatNotificationPreviews::class)->public();
     $services->alias(ChatNotificationPreviewPolicyInterface::class, NoChatPreviewMaximum::class);

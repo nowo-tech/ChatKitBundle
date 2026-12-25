@@ -421,7 +421,7 @@ class ChatChannel
 
     /**
      * 2.45 (D6, FR-MG-201): the "history snapshot" of `$target` a `replace` import moves the old history into: created
-     * already in the trash (restorable with ChatChannelsInterface::restoreHistory() until the purge, never as a channel).
+     * already in the trash (restorable with ChatChannelHistoryInterface::restoreHistory() until the purge, never as a channel).
      *
      * @param ChatChannel $target The channel whose history is replaced (stored)
      * @param ChatConversation $conversation The snapshot conversation
