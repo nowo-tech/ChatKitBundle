@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Integration\Channel;
 
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
+use Nowo\ChatKitBundle\Enum\ChatChannelRole;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Tests\Support\ChannelTestCase;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestBatchChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
@@ -61,6 +63,26 @@ final class ChatChannelBatchDeletePolicyTest extends ChannelTestCase
         self::assertTrue($facade->get($ana, $ops->getUuid())['permissions']['delete']);
         self::assertCount(1, $policy->batchCalls);
         unset($general, $dev, $qa);
+    }
+
+    public function testAViewerWhoManagesNothingListsWithoutAnyPortCall(): void
+    {
+        $ana  = $this->user('Ana');
+        $luis = $this->user('Luis');
+        foreach (['General', 'Ops', 'Dev'] as $name) {
+            $this->createChannel($ana, $name, ChatChannelVisibility::Public, [$luis->getChatPublicId() => ChatChannelRole::Member]);
+        }
+        $policy              = $this->batch();
+        $policy->singleCalls = [];
+
+        $list = $this->get(ChatChannelsInterface::class)->channelsFor($luis);
+
+        self::assertCount(3, $list);
+        foreach ($list as $channel) {
+            self::assertFalse($channel['permissions']['delete'], $channel['name']);
+        }
+        self::assertSame([], $policy->batchCalls);
+        self::assertSame([], $policy->singleCalls);
     }
 
     public function testAFailingBatchMarksTheWholeListUndeletable(): void

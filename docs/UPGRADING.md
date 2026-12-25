@@ -167,16 +167,18 @@ once per list instead of once per channel when the policy supports it.
 
 - **Optional: answer a channel list in one call.** If your `channels.policy` service implements
   `ChatChannelDeletePolicyInterface`, implement `ChatChannelBatchDeletePolicyInterface` instead (it extends it) and add
-  `undeletableUuids()`. It gets the channels of one list whose name is not in `channels.undeletable_names`, as
-  `Nowo\ChatKitBundle\Contract\ChatChannelRef` values, and answers the uuids among them that may never be deleted:
+  `undeletableUuids()`. It is called at most once per channel list, and only when the list first needs a
+  `permissions.delete` (a viewer who manages nothing causes no call). It gets the channels of that list whose name is
+  not in `channels.undeletable_names`, as
+  `Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef` values, and answers the uuids among them that may never be deleted:
 
   ```php
   use Nowo\ChatKitBundle\Contract\ChatChannelBatchDeletePolicyInterface;
-  use Nowo\ChatKitBundle\Contract\ChatChannelRef;
+  use Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef;
 
   public function undeletableUuids(array $channels): array
   {
-      $uuids = array_map(static fn (ChatChannelRef $channel): string => $channel->channelUuid, $channels);
+      $uuids = array_map(static fn (ChatChannelDeleteRef $channel): string => $channel->channelUuid, $channels);
 
       return $this->protectedChannels->undeletableAmong($uuids); // one query; a list of uuid strings
   }

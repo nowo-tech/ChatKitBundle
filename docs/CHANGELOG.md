@@ -449,8 +449,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Batch delete policy.** New optional port `ChatChannelBatchDeletePolicyInterface` (extends
-  `ChatChannelDeletePolicyInterface`) with `undeletableUuids(list<ChatChannelRef> $channels): list<string>`, and the
-  framework-free value `Nowo\ChatKitBundle\Contract\ChatChannelRef` (`scopeKey`, `channelKey`, `channelUuid`).
+  `ChatChannelDeletePolicyInterface`) with `undeletableUuids(list<ChatChannelDeleteRef> $channels): list<string>`, and the
+  framework-free value `Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef` (`scopeKey`, `channelKey`, `channelUuid`).
   Implement it on `channels.policy` to answer a whole channel list in one call. A policy with only the single method
   keeps working as before (no BC break). Fail closed: an exception, or an answer that is not a list of strings, marks
   every channel asked undeletable (the policy and exception classes are logged, never the message); uuids that were
@@ -461,7 +461,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - **The channel list asks the delete policy once.** `ChatChannelsInterface::channelsFor()` (the sidebar, the client
   API and the web channel lists) no longer asks the delete policy once per channel for `permissions.delete`: names of
   `channels.undeletable_names` are matched first (no port call for them), then one `undeletableUuids()` call covers the
-  rest. The marks are call scoped (set for the list, put back in a `finally`, nested lists restore the outer marks),
+  rest. The call is lazy: it is made by the first delete-permission question of the list (a viewer who manages none
+  of the channels makes no call at all), at most once per list; when it fails, the whole list stays undeletable with
+  no retry. The marks are call scoped (set for the list, put back in a `finally`, nested lists restore the outer marks),
   never kept across calls or requests, so FrankenPHP worker mode needs no reset. A single read (one channel, a
   delete) still calls `isUndeletable()`. The *Deleted channels* list is unchanged: it only checks `RESTORE`, which
   never asks the delete policy.
@@ -470,7 +472,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - Unit and integration tests for the batch policy: one call for N channels with the named rows skipped, the per-row
   fallback of a single-only policy, fail closed (an exception, a non-string entry, not a list, uuids not asked), the
-  marks cleared after an exception inside the list, and nested scopes.
+  marks cleared after an exception inside the list, nested scopes, no port call for a viewer who manages nothing, no
+  second batch call after a failure, and the single port for a channel outside the list.
 
 ## [2.42.0] - 2026-12-24
 

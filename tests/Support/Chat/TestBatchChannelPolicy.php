@@ -5,8 +5,8 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Support\Chat;
 
 use Nowo\ChatKitBundle\Contract\ChatChannelBatchDeletePolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
-use Nowo\ChatKitBundle\Contract\ChatChannelRef;
 use Nowo\ChatKitBundle\Model\ChatChannelDecision;
 use Nowo\ChatKitBundle\Model\ChatRequestContext;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -74,7 +74,7 @@ final class TestBatchChannelPolicy implements ChatChannelPolicyInterface, ChatCh
 
     public function undeletableUuids(array $channels): array
     {
-        $this->batchCalls[] = array_map(static fn (ChatChannelRef $channel): string => $channel->channelUuid, $channels);
+        $this->batchCalls[] = array_map(static fn (ChatChannelDeleteRef $channel): string => $channel->channelUuid, $channels);
         if ($this->batchFails) {
             throw new RuntimeException('batch delete policy down');
         }

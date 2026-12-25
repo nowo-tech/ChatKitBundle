@@ -9,9 +9,9 @@ use LogicException;
 use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelBatchDeletePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelDeletePolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef;
 use Nowo\ChatKitBundle\Contract\ChatChannelExplorePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
-use Nowo\ChatKitBundle\Contract\ChatChannelRef;
 use Nowo\ChatKitBundle\Contract\ChatChannelVisibilityPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatGroupSourceInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
@@ -538,9 +538,11 @@ final readonly class ChatOwnedChannels
         if (!$this->policy instanceof ChatChannelDeletePolicyInterface) {
             return false;
         }
-        $mark = $this->undeletable->markOf($channel->getUuid());
-        if ($mark !== null) {
-            return $mark;
+        // 2.43: a row of the list being built: its marks, resolved by the first question (one batch call per scope).
+        if ($this->undeletable->holds($channel->getUuid())) {
+            $marks = $this->undeletable->marks() ?? $this->undeletable->resolve($this->marksOf($this->undeletable->rows()));
+
+            return $marks[$channel->getUuid()] ?? true;
         }
         try {
             return $this->policy->isUndeletable($channel->getScopeKey(), $channel->getKey(), $channel->getUuid());
@@ -597,10 +599,13 @@ final readonly class ChatOwnedChannels
     }
 
     /**
-     * 2.43: runs `$build` (a channel list) with the undeletable marks of these rows, read once by undeletableAmong(), so
-     * every isUndeletable() of the list (ChatChannelVoter::DELETE, `permissions.delete`) answers without asking the
-     * port again. Call scoped: the marks are put back in a `finally` (an exception too), a nested scope puts back the
-     * outer one, and nothing is kept across calls or requests. With no batch policy the list asks per row, as before.
+     * 2.43: runs `$build` (a channel list) with these rows in an undeletable scope, so every isUndeletable() of the list
+     * (ChatChannelVoter::DELETE, `permissions.delete`) answers from one undeletableAmong() of all its rows. Lazy: the
+     * port is asked only by the first question for a row of the scope that no configured name answers (a viewer who
+     * manages nothing asks nothing), at most once per scope; a failing batch keeps every row undeletable for the rest
+     * of the scope, with no retry. Call scoped: the state is put back in a `finally` (an exception too), a nested scope
+     * puts back the outer one, and nothing is kept across calls or requests. With no batch policy the list asks per
+     * row, as before.
      *
      * @template T
      *
@@ -614,12 +619,7 @@ final readonly class ChatOwnedChannels
         if ($rows === [] || !$this->policy instanceof ChatChannelBatchDeletePolicyInterface) {
             return $build();
         }
-        $undeletable = $this->undeletableAmong($rows);
-        $marks       = [];
-        foreach ($rows as $row) {
-            $marks[$row->getUuid()] = isset($undeletable[$row->getUuid()]);
-        }
-        $previous = $this->undeletable->enter($marks);
+        $previous = $this->undeletable->enter($rows);
         try {
             return $build();
         } finally {
@@ -670,6 +670,24 @@ final readonly class ChatOwnedChannels
     }
 
     /**
+     * 2.43: the marks of a scope's rows (channel uuid => undeletable), from one undeletableAmong().
+     *
+     * @param list<ChannelRow> $rows The scope's rows
+     *
+     * @return array<string, bool>
+     */
+    private function marksOf(array $rows): array
+    {
+        $undeletable = $this->undeletableAmong($rows);
+        $marks       = [];
+        foreach ($rows as $row) {
+            $marks[$row->getUuid()] = isset($undeletable[$row->getUuid()]);
+        }
+
+        return $marks;
+    }
+
+    /**
      * Whether the channel's name is one of `channels.undeletable_names` (look-alike skeleton).
      */
     private function undeletableByName(ChannelRow $channel): bool
@@ -693,7 +711,7 @@ final readonly class ChatOwnedChannels
      */
     private function askBatch(ChatChannelBatchDeletePolicyInterface $policy, array $asked): array
     {
-        $refs = array_map(static fn (ChannelRow $row): ChatChannelRef => new ChatChannelRef($row->getScopeKey(), $row->getKey(), $row->getUuid()), $asked);
+        $refs = array_map(static fn (ChannelRow $row): ChatChannelDeleteRef => new ChatChannelDeleteRef($row->getScopeKey(), $row->getKey(), $row->getUuid()), $asked);
         try {
             $answer = self::uuidList($policy->undeletableUuids($refs));
             if ($answer !== null) {

@@ -8,10 +8,9 @@ namespace Nowo\ChatKitBundle\Contract;
  * 2.43: one channel of a list asked to ChatChannelBatchDeletePolicyInterface::undeletableUuids() — the same three
  * values as ChatChannelDeletePolicyInterface::isUndeletable() takes.
  *
- * Framework-free (REQ-ARCH-001 rules 1 and 3): plain strings only. Not to be confused with
- * `Nowo\ChatKitBundle\Model\ChatChannelRef`, the sidebar entry of ChatChannelsInterface::channelRefsFor().
+ * Framework-free (REQ-ARCH-001 rules 1 and 3): plain strings only.
  */
-final readonly class ChatChannelRef
+final readonly class ChatChannelDeleteRef
 {
     /**
      * @param string $scopeKey The channel's scope

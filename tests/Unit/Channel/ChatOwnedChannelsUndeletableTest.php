@@ -12,8 +12,8 @@ use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelBatchDeletePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelDeletePolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
-use Nowo\ChatKitBundle\Contract\ChatChannelRef;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
@@ -47,7 +47,7 @@ final class ChatOwnedChannelsUndeletableTest extends TestCase
         $policy                     = $this->batchPolicy();
         $policy->expects(self::never())->method('isUndeletable');
         $policy->expects(self::once())->method('undeletableUuids')
-            ->with(self::callback(static fn (array $refs): bool => array_map(static fn (ChatChannelRef $ref): array => [$ref->scopeKey, $ref->channelKey, $ref->channelUuid], $refs) === array_map(static fn (ChatChannel $row): array => ['org:acme', $row->getKey(), $row->getUuid()], [$ops, $dev, $qa])))
+            ->with(self::callback(static fn (array $refs): bool => array_map(static fn (ChatChannelDeleteRef $ref): array => [$ref->scopeKey, $ref->channelKey, $ref->channelUuid], $refs) === array_map(static fn (ChatChannel $row): array => ['org:acme', $row->getKey(), $row->getUuid()], [$ops, $dev, $qa])))
             ->willReturn([$dev->getUuid()]);
 
         self::assertSame([$general->getUuid() => true, $dev->getUuid() => true], $this->owned($policy)->undeletableAmong([$general, $ops, $dev, $qa]));
@@ -77,6 +77,43 @@ final class ChatOwnedChannelsUndeletableTest extends TestCase
         self::assertSame([true, false, true, true, false, true], $marks);
         // Outside the scope the port is asked again (the single question, never a memo).
         self::assertFalse($owned->isUndeletable($ops));
+    }
+
+    public function testTheScopeAsksNothingUntilARowIsAskedAndNamesNeverAsk(): void
+    {
+        [$general, $ops] = $this->rows('General', 'Ops');
+        $policy          = $this->batchPolicy();
+        $policy->expects(self::never())->method('undeletableUuids');
+        $policy->expects(self::never())->method('isUndeletable');
+        $owned = $this->owned($policy);
+
+        self::assertSame('built', $owned->withUndeletableScope([$general, $ops], static fn (): string => 'built'), 'a viewer who manages nothing');
+        self::assertTrue($owned->withUndeletableScope([$general, $ops], static fn (): bool => $owned->isUndeletable($general)), 'a configured name answers without the port');
+    }
+
+    public function testAFailureOnTheFirstQuestionKeepsTheWholeScopeUndeletableWithoutRetry(): void
+    {
+        [$ops, $dev] = $this->rows('Ops', 'Dev');
+        $policy      = $this->batchPolicy();
+        $policy->expects(self::once())->method('undeletableUuids')->willThrowException(new RuntimeException('down'));
+        $policy->expects(self::never())->method('isUndeletable');
+        $owned = $this->owned($policy);
+
+        $marks = $owned->withUndeletableScope([$ops, $dev], static fn (): array => array_map($owned->isUndeletable(...), [$ops, $dev, $ops, $dev]));
+
+        self::assertSame([true, true, true, true], $marks);
+        self::assertCount(1, $this->logger->lines);
+    }
+
+    public function testARowOutsideTheScopeAsksTheSinglePort(): void
+    {
+        [$ops, $outside] = $this->rows('Ops', 'Outside');
+        $policy          = $this->batchPolicy();
+        $policy->expects(self::never())->method('undeletableUuids');
+        $policy->expects(self::once())->method('isUndeletable')->with('org:acme', $outside->getKey(), $outside->getUuid())->willReturn(true);
+        $owned = $this->owned($policy);
+
+        self::assertTrue($owned->withUndeletableScope([$ops], static fn (): bool => $owned->isUndeletable($outside)));
     }
 
     public function testASingleOnlyPolicyIsAskedPerRowWithTheSameAnswers(): void
@@ -175,7 +212,7 @@ final class ChatOwnedChannelsUndeletableTest extends TestCase
     {
         [$ops, $dev] = $this->rows('Ops', 'Dev');
         $policy      = $this->batchPolicy();
-        $policy->expects(self::exactly(2))->method('undeletableUuids')->willReturnCallback(static fn (array $refs): array => array_map(static fn (ChatChannelRef $ref): string => $ref->channelUuid, $refs));
+        $policy->expects(self::exactly(2))->method('undeletableUuids')->willReturnCallback(static fn (array $refs): array => array_map(static fn (ChatChannelDeleteRef $ref): string => $ref->channelUuid, $refs));
         // Inside the inner list (Dev only) Ops is asked singly; outside both, Ops and Dev are asked once each.
         $single = [];
         $policy->method('isUndeletable')->willReturnCallback(static function (string $scope, string $key, string $uuid) use (&$single): bool {
