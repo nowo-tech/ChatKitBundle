@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\History\ChatSortKeys;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
+use ReflectionProperty;
 use Symfony\Component\Console\Tester\CommandTester;
 
 use function array_map;
@@ -178,6 +179,23 @@ final class ChatSortKeysTest extends ImportTestCase
         $sorted   = $timeline;
         sort($sorted);
         self::assertSame($sorted, $timeline, 'the id order, exactly');
+    }
+
+    public function testAConversationNotStoredYetNeverGivesKeyZero(): void
+    {
+        // An id given at persist time (a sequence, as on PostgreSQL) while the insert still waits for the flush.
+        $pending = ChatConversation::channel('chatkit:pending');
+        $this->em->persist($pending);
+        (new ReflectionProperty(ChatConversation::class, 'id'))->setValue($pending, 987_654);
+        self::assertSame(1_000, ChatSortKeys::next($this->em, $pending, 1_000));
+        self::assertSame(1_001, ChatSortKeys::next($this->em, $pending, 1_000), 'strictly increasing in memory');
+        self::assertSame(1_001, $pending->getLastSortKey(), 'inserted with the row');
+        $this->em->detach($pending);
+
+        // An id whose row is not there (yet): never 0.
+        $missing = ChatConversation::channel('chatkit:missing');
+        (new ReflectionProperty(ChatConversation::class, 'id'))->setValue($missing, 987_655);
+        self::assertSame(2_000, ChatSortKeys::next($this->em, $missing, 2_000));
     }
 
     public function testHistoryRowsAreNeverTheBackfillsBounds(): void

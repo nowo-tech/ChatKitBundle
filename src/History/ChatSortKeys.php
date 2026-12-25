@@ -76,27 +76,42 @@ final class ChatSortKeys
     public static function next(EntityManagerInterface $entityManager, ChatConversation $conversation, int $at): int
     {
         $id = $conversation->getId();
-        if ($id === null) {
-            $key = max($at, $conversation->getLastSortKey() + 1);
-            $conversation->placedUpTo($key);
-
-            return $key;
+        // Not stored yet: no id (an identity column), or an id but still waiting for its insert (a sequence, as on
+        // PostgreSQL, gives the id at persist time). The value goes in with the row.
+        if ($id === null || $entityManager->getUnitOfWork()->isScheduledForInsert($conversation)) {
+            return self::inMemory($conversation, $at);
         }
         $metadata   = $entityManager->getClassMetadata(ChatConversation::class);
         $table      = $metadata->getTableName();
         $column     = $metadata->getColumnName('lastSortKey');
         $idColumn   = $metadata->getSingleIdentifierColumnName();
         $connection = $entityManager->getConnection();
-        $connection->executeStatement(
+        $updated    = $connection->executeStatement(
             'UPDATE ' . $table . ' SET ' . $column . ' = CASE WHEN ' . $column . ' + 1 > ? THEN ' . $column . ' + 1 ELSE ? END WHERE ' . $idColumn . ' = ?',
             [$at, $at, $id],
             [ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::INTEGER],
         );
 
+        if ($updated === 0) {
+            // No such row (yet): never key 0.
+            return self::inMemory($conversation, $at);
+        }
+
         // The row is ours now (the update holds its lock): the locking read returns the value just written.
         return (int) ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
             ->select($column)->from($table)->where($idColumn . ' = :id')
             ->setParameter('id', $id, ParameterType::INTEGER));
+    }
+
+    /**
+     * The next key of a conversation that is not stored yet, kept on the entity (its insert writes it).
+     */
+    private static function inMemory(ChatConversation $conversation, int $at): int
+    {
+        $key = max($at, $conversation->getLastSortKey() + 1);
+        $conversation->placedUpTo($key);
+
+        return $key;
     }
 
     /**
