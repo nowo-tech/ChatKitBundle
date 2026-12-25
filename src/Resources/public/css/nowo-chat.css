@@ -34,8 +34,8 @@
   --nowo-chat-font-size: 0.875rem;
   /* @mentions (1.7) and links (2.39.1): the chip, the chip naming the viewer, a message that mentions the viewer and
      plain links in a message. Their colours (--nowo-chat-mention, -mention-text, -mention-bg, -mention-mine-text,
-     -mention-mine-bg, -mention-me-text, -mention-me-bg, -mentioned-bg, -mentioned-edge, -link-text, -link-bg,
-     -link-mine-text) are not declared here: each use falls back to a mix of the accent / warn / surface tokens of the
+     -mention-mine-bg, -mention-me-text, -mention-me-bg, -mention-me-mine-text, -mention-me-mine-bg, -mentioned-bg,
+     -mentioned-edge, -link-text, -link-bg, -link-mine-text, and from 2.44 -code-mine-bg, -code-mine-text, -code-mine-border) are not declared here: each use falls back to a mix of the accent / warn / surface tokens of the
      element itself, so a host that themes a subtree (.nowo-chat, .nowo-chat-page, a dialog) gets matching chips. Set
      any of them, anywhere, to override it. The chips are opaque (mixed with the surface), so they read the same on every
      bubble, the accent bubble of your own messages included. Only the tint strengths are declared here. */
@@ -928,6 +928,8 @@
   background: var(--nowo-chat-surface-muted);
   line-height: 1.42;
   overflow-wrap: anywhere;
+  /* 2.44: never wider than the message column; a long line of a code block scrolls inside its <pre>. */
+  max-inline-size: 100%;
 }
 .nowo-chat-bubble p {
   margin: 0;
@@ -961,6 +963,9 @@
   color: var(--nowo-chat-code-inline-text);
   font-size: var(--nowo-chat-code-font-size);
   overflow-wrap: anywhere;
+  /* 2.44: inline code that wraps keeps its padding, border and radius on every line fragment. */
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
 }
 .nowo-chat-bubble pre {
   margin: 4px 0;
@@ -983,6 +988,20 @@
   color: inherit;
   font-size: inherit;
   overflow-wrap: normal;
+}
+/* 2.44: code in your own (accent) bubble. The -mine tokens default to a mix of the bubble colours (the accent, the
+   text on it and the page text, which is the opposite polarity of the text on the accent), so the panel stays apart
+   from the bubble and keeps 4.5:1 in light and dark; set any of them to override. */
+.nowo-chat-msg--mine .nowo-chat-bubble code,
+.nowo-chat-msg--mine .nowo-chat-bubble pre {
+  border-color: var(--nowo-chat-code-mine-border, color-mix(in srgb, var(--nowo-chat-text) 50%, var(--nowo-chat-accent)));
+  background: var(--nowo-chat-code-mine-bg, color-mix(in srgb, var(--nowo-chat-text) 30%, var(--nowo-chat-accent)));
+  color: var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent));
+}
+.nowo-chat-msg--mine .nowo-chat-bubble pre code {
+  border: 0;
+  background: none;
+  color: inherit;
 }
 .nowo-chat-bubble a {
   text-decoration: underline;
@@ -2677,20 +2696,30 @@
   }
 }
 
-.nowo-chat-mention.is-me,
-.nowo-chat-msg--mine .nowo-chat-mention.is-me {
+.nowo-chat-mention.is-me {
   background: var(--nowo-chat-mention-me-bg, color-mix(in srgb, var(--nowo-chat-warn) var(--nowo-chat-mention-me-tint, 32%), var(--nowo-chat-surface)));
   color: var(--nowo-chat-mention-me-text, var(--nowo-chat-text));
 }
 
+/* 2.44: the chip naming the viewer on your own bubble. -mine-bg / -mine-text fall back to -me-bg / -me-text when a
+   host sets those; the default is the warn tint over the text colour on the accent (opaque, so it reads the same on
+   the accent), with the page text on it. */
+.nowo-chat-msg--mine .nowo-chat-mention.is-me {
+  background: var(--nowo-chat-mention-me-mine-bg, var(--nowo-chat-mention-me-bg, color-mix(in srgb, var(--nowo-chat-warn) var(--nowo-chat-mention-me-tint, 32%), var(--nowo-chat-on-accent))));
+  color: var(--nowo-chat-mention-me-mine-text, var(--nowo-chat-mention-me-text, var(--nowo-chat-text)));
+}
+
 @media (forced-colors: active) {
   .nowo-chat-bubble code,
-  .nowo-chat-bubble pre {
+  .nowo-chat-bubble pre,
+  .nowo-chat-msg--mine .nowo-chat-bubble code,
+  .nowo-chat-msg--mine .nowo-chat-bubble pre {
     border-color: CanvasText;
     background: Canvas;
     color: CanvasText;
   }
-  .nowo-chat-bubble pre code {
+  .nowo-chat-bubble pre code,
+  .nowo-chat-msg--mine .nowo-chat-bubble pre code {
     border: 0;
   }
   .nowo-chat-mention {

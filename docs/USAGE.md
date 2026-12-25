@@ -2879,9 +2879,21 @@ more contrast) are on `:root`.
 | `--nowo-chat-mention-mine-text` / `-mine-bg` | fall back to the two above | same | same | the chip in your own messages (override only to differ there) |
 | `--nowo-chat-mention-me-text` | falls back to `--nowo-chat-text` (11.9:1) | same (6.5:1) | same (12.8:1 / 8.0:1) | chip naming the viewer (`is-me`) |
 | `--nowo-chat-mention-me-bg` | warn `--nowo-chat-mention-me-tint` (32%) on surface | same | 24% | chip naming the viewer |
+| `--nowo-chat-mention-me-mine-text` | falls back to `--nowo-chat-mention-me-text`, then `--nowo-chat-text` (11.9:1) | same (7.2:1) | same (12.8:1 / 8.9:1) | 2.44: chip naming the viewer in your own bubble |
+| `--nowo-chat-mention-me-mine-bg` | falls back to `--nowo-chat-mention-me-bg`, then warn `--nowo-chat-mention-me-tint` (32%) mixed with `--nowo-chat-on-accent` | same | 24% | 2.44: the same chip, on your own accent bubble |
+| `--nowo-chat-code-mine-bg` | `color-mix(in srgb, --nowo-chat-text 30%, --nowo-chat-accent)` | same | same | 2.44: inline code and code blocks in your own bubble |
+| `--nowo-chat-code-mine-text` | falls back to `--nowo-chat-on-accent` (8.4:1) | same (8.9:1) | same (8.4:1 / 8.9:1) | their text |
+| `--nowo-chat-code-mine-border` | `color-mix(in srgb, --nowo-chat-text 50%, --nowo-chat-accent)` | same | same | their 1px edge |
 | `--nowo-chat-link-text` | accent (5.3:1) | accent (5.1:1) | accent-strong (7.9:1 / 7.2:1) | plain links in other people's messages |
 | `--nowo-chat-link-bg` | accent `--nowo-chat-link-tint` (6%), translucent | same | 0% (transparent) | their background |
 | `--nowo-chat-link-mine-text` | falls back to `--nowo-chat-on-accent` (6.3:1) | same (7.1:1) | same | plain links in your own messages |
+
+2.44: in your own bubble the code panel and the chip naming the viewer have their own tokens (`--nowo-chat-code-mine-*`,
+`--nowo-chat-mention-me-mine-*`). Like the other mention and link colours they are not declared on `:root`: the defaults
+are mixes of the bubble colours (`--nowo-chat-accent`, `--nowo-chat-on-accent`, `--nowo-chat-text`, `--nowo-chat-warn`),
+so a subtree that maps those gets matching panels, and setting one of them anywhere overrides it. The bubble is never
+wider than the message column (`max-inline-size: 100%`): a long line of a code block scrolls inside its `<pre>`, and inline
+code that wraps keeps its edge and padding on every line (`box-decoration-break: clone`).
 
 The ratios are for the built-in palette (no UiKit tokens); with your own accent / surface, check them again. The
 `--nowo-chat-mention` token (1.7) still sets the chip text when `--nowo-chat-mention-text` is not set; the 1.7

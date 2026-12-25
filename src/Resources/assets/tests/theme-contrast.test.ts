@@ -173,10 +173,12 @@ function ratio(a: Rgba, b: Rgba): number {
 
 const MENTION = '.nowo-chat-mention';
 const MENTION_MINE = '.nowo-chat-msg--mine .nowo-chat-mention';
-const MENTION_ME = '.nowo-chat-mention.is-me,\n.nowo-chat-msg--mine .nowo-chat-mention.is-me';
+const MENTION_ME = '.nowo-chat-mention.is-me';
+const MENTION_ME_MINE = '.nowo-chat-msg--mine .nowo-chat-mention.is-me';
+const CODE_MINE = '.nowo-chat-msg--mine .nowo-chat-bubble code,\n.nowo-chat-msg--mine .nowo-chat-bubble pre';
 const LINK = '.nowo-chat-bubble a:not([class])';
 const LINK_MINE = '.nowo-chat-msg--mine .nowo-chat-bubble a:not([class])';
-const DERIVED = ['mention', 'mention-text', 'mention-bg', 'mention-mine-text', 'mention-mine-bg', 'mention-me-text', 'mention-me-bg', 'mentioned-bg', 'mentioned-edge', 'link-text', 'link-bg', 'link-mine-text'].map((n) => `--nowo-chat-${n}`);
+const DERIVED = ['mention', 'mention-text', 'mention-bg', 'mention-mine-text', 'mention-mine-bg', 'mention-me-text', 'mention-me-bg', 'mentioned-bg', 'mentioned-edge', 'mention-me-mine-text', 'mention-me-mine-bg', 'code-mine-bg', 'code-mine-text', 'code-mine-border', 'link-text', 'link-bg', 'link-mine-text'].map((n) => `--nowo-chat-${n}`);
 
 /** The colour pairs as the browser paints them with `tokens` in effect on the element. */
 function pairs(tokens: Tokens, contrast: boolean): Array<[string, Rgba, Rgba]> {
@@ -191,6 +193,8 @@ function pairs(tokens: Tokens, contrast: boolean): Array<[string, Rgba, Rgba]> {
     ['mention', paint(MENTION, 'color', contrast), paint(MENTION, 'background')],
     ['mention on your own bubble', paint(MENTION_MINE, 'color', contrast), paint(MENTION_MINE, 'background')],
     ['mention of the viewer', paint(MENTION_ME, 'color'), paint(MENTION_ME, 'background')],
+    ['mention of the viewer on your own bubble', paint(MENTION_ME_MINE, 'color'), paint(MENTION_ME_MINE, 'background')],
+    ['code on your own bubble', paint(CODE_MINE, 'color'), paint(CODE_MINE, 'background')],
     ['link', paint(LINK, 'color', contrast), over(paint(LINK, 'background'), bubble)],
     ['link on your own bubble', paint(LINK_MINE, 'color'), mine],
   ];
@@ -231,8 +235,32 @@ describe('message theme tokens (2.39.1)', () => {
     }
   });
 
-  it('styles code the same in every bubble and drops the overlay of your own bubble', () => {
-    expect(CSS).not.toMatch(/\.nowo-chat-msg--mine \.nowo-chat-bubble (code|pre)\b/);
+  it('derives the own-bubble code and viewer-mention defaults from the bubble colours (2.44)', () => {
+    // Literal :root values would not follow a themed subtree: the defaults are var() fallbacks with color-mix().
+    for (const block of [BASE, CONTRAST_LIGHT, DARK, CONTRAST_DARK]) {
+      for (const name of ['mention-me-mine-bg', 'mention-me-mine-text', 'code-mine-bg', 'code-mine-text', 'code-mine-border']) {
+        expect(block, name).not.toHaveProperty([`--nowo-chat-${name}`]);
+      }
+    }
+    const code = rule(CODE_MINE);
+    expect(code.background).toMatch(/^var\(--nowo-chat-code-mine-bg, color-mix\(in srgb,/);
+    expect(code.color).toBe('var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent))');
+    expect(code['border-color']).toMatch(/^var\(--nowo-chat-code-mine-border, color-mix\(in srgb,/);
+    const chip = rule(MENTION_ME_MINE);
+    expect(chip.background).toMatch(/^var\(--nowo-chat-mention-me-mine-bg, var\(--nowo-chat-mention-me-bg, color-mix\(in srgb,/);
+    expect(chip.color).toMatch(/^var\(--nowo-chat-mention-me-mine-text, var\(--nowo-chat-mention-me-text,/);
+    // An override wins over the derived default.
+    expect(color(code.background as string, { ...BASE, '--nowo-chat-code-mine-bg': '#102030' })).toEqual([0x10, 0x20, 0x30, 1]);
+    expect(color(chip.color as string, { ...BASE, '--nowo-chat-mention-me-mine-text': '#010203' })).toEqual([1, 2, 3, 1]);
+  });
+
+  it('keeps a long code line inside the bubble and the clone of inline code fragments (2.44)', () => {
+    expect(rule('.nowo-chat-bubble')).toMatchObject({ 'max-inline-size': '100%' });
+    expect(rule('.nowo-chat-bubble code')).toMatchObject({ 'box-decoration-break': 'clone', '-webkit-box-decoration-break': 'clone' });
+    expect(rule('.nowo-chat-bubble pre')['overflow-x']).toBe('auto');
+  });
+
+  it('styles code the same in every bubble but the colours of your own bubble, without the old overlay', () => {
     expect(CSS).not.toMatch(/rgba\(255, 255, 255, 0\.16\)/);
     expect(rule('.nowo-chat-bubble code')).toMatchObject({ background: 'var(--nowo-chat-code-bg)', color: 'var(--nowo-chat-code-inline-text)' });
     expect(rule('.nowo-chat-bubble pre')).toMatchObject({
@@ -246,7 +274,7 @@ describe('message theme tokens (2.39.1)', () => {
   });
 
   it('falls back to system colours in forced-colors mode', () => {
-    expect(CSS).toMatch(/@media \(forced-colors: active\) \{\s*\.nowo-chat-bubble code,\s*\.nowo-chat-bubble pre \{\s*border-color: CanvasText;\s*background: Canvas;\s*color: CanvasText;/);
+    expect(CSS).toMatch(/@media \(forced-colors: active\) \{\s*\.nowo-chat-bubble code,\s*\.nowo-chat-bubble pre,\s*\.nowo-chat-msg--mine \.nowo-chat-bubble code,\s*\.nowo-chat-msg--mine \.nowo-chat-bubble pre \{\s*border-color: CanvasText;\s*background: Canvas;\s*color: CanvasText;/);
     expect(CSS).toMatch(/\.nowo-chat-mention\.is-me,\s*\.nowo-chat-msg--mine \.nowo-chat-mention\.is-me \{\s*forced-color-adjust: none;\s*border-color: HighlightText;\s*background: Highlight;\s*color: HighlightText;/);
   });
 });

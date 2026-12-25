@@ -8,6 +8,7 @@ use ArrayObject;
 use DateTimeImmutable;
 use LogicException;
 use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
+use Nowo\ChatKitBundle\Channel\ChatChannelUndeletableScope;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelBatchDeletePolicyInterface;
@@ -242,6 +243,36 @@ final class ChatOwnedChannelsUndeletableTest extends TestCase
         }
 
         self::assertFalse($owned->isUndeletable($ops), 'after the failed list the port is asked again');
+    }
+
+    public function testTheResolvingFlagIsPutBackWhenTheComputeClosureThrowsAndASecondScopeAsksTheBatchAgain(): void
+    {
+        $scope = new ChatChannelUndeletableScope();
+        self::assertFalse($scope->resolving());
+
+        try {
+            $scope->resolveWith(static function () use ($scope): never {
+                self::assertTrue($scope->resolving(), 'true while the batch call runs');
+
+                throw new LogicException('the batch call failed');
+            });
+            self::fail('The exception must escape resolveWith().');
+        } catch (LogicException $failure) {
+            self::assertSame('the batch call failed', $failure->getMessage());
+        }
+
+        self::assertFalse($scope->resolving(), 'put back in the finally');
+        self::assertNull($scope->marks(), 'nothing was resolved');
+
+        // A second scope on the same ChatOwnedChannels instance asks the batch policy again (never a memo).
+        [$ops, $dev] = $this->rows('Ops', 'Dev');
+        $policy      = $this->batchPolicy();
+        $policy->expects(self::exactly(2))->method('undeletableUuids')->willReturn([$dev->getUuid()]);
+        $policy->expects(self::never())->method('isUndeletable');
+        $owned = $this->owned($policy);
+
+        self::assertSame([false, true], $owned->withUndeletableScope([$ops, $dev], static fn (): array => [$owned->isUndeletable($ops), $owned->isUndeletable($dev)]));
+        self::assertSame([false, true], $owned->withUndeletableScope([$ops, $dev], static fn (): array => [$owned->isUndeletable($ops), $owned->isUndeletable($dev)]));
     }
 
     public function testANestedScopePutsTheOuterMarksBack(): void

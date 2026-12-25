@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.44.0 (unreleased)](#to-2440-unreleased)
 - [To 2.43.0 (unreleased)](#to-2430-unreleased)
 - [To 2.42.0 (unreleased)](#to-2420-unreleased)
 - [To 2.41.0 (unreleased)](#to-2410-unreleased)
@@ -160,10 +161,22 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
+## To 2.44.0 (unreleased)
+
+From **2.43.x**. A minor release with no schema change, no configuration change and nothing required.
+
+- **Code in your own bubble changes colour.** Inline code and code blocks in your own messages now use
+  `--nowo-chat-code-mine-bg` / `-text` / `-border` (a mix of the accent, the text on it and the page text) instead of the
+  neutral `--nowo-chat-code-*` panel; the chip naming the viewer has `--nowo-chat-mention-me-mine-bg` / `-text`. To keep
+  the 2.43 look, set the three code tokens to `var(--nowo-chat-code-bg)`, `var(--nowo-chat-code-inline-text)` and
+  `var(--nowo-chat-code-border)`. The defaults keep 4.5:1 in light, dark and more-contrast; check your own values.
+- A bubble is at most as wide as the message column and a wide code line scrolls inside the code block. If a host
+  stylesheet relied on the bubble growing with a long `<pre>`, set `max-inline-size: none` on `.nowo-chat-bubble`.
+
 ## To 2.43.0 (unreleased)
 
-From **2.42.x**. A minor release with no schema change and nothing to do: for host callers of `ChatChannelsInterface::channelsFor()` (for example Beacon or MCP channel lists),
-the list now asks the delete policy once instead of once per channel when the policy supports it. ChatKit's own
+From **2.42.x**. A minor release with no schema change and nothing to do: for host callers of
+`ChatChannelsInterface::channelsFor()` (for example Beacon or MCP channel lists), the list now asks the delete policy once instead of once per channel when the policy supports it. ChatKit's own
 sidebar, page and client API lists never ask the delete policy (they carry no permissions).
 
 - **Optional: answer a channel list in one call.** If your `channels.policy` service implements
@@ -187,8 +200,8 @@ sidebar, page and client API lists never ask the delete policy (they carry no pe
 
   Keep `isUndeletable()` with the same answer: single reads (one channel, a delete under the channel lock) still call
   it. Answer a list of strings only: an exception or any other answer marks every channel of the list undeletable
-  (fail closed); uuids that were not asked are ignored. Never memoise the answer across requests. Answer the uuids byte for byte as given
-  (`channelUuid`); any other string is ignored. Do not call back into ChatKit (`isUndeletable()`, the channel voter,
+  (fail closed); uuids that were not asked are ignored. Never memoise the answer across requests. Answer the uuids
+  byte for byte as given (`channelUuid`); any other string is ignored. Do not call back into ChatKit (`isUndeletable()`, the channel voter,
   a channel list) from `undeletableUuids()`: while it runs, every channel of the list answers undeletable.
 - **Decorators.** A decorator or proxy of `channels.policy` must implement and forward
   `ChatChannelBatchDeletePolicyInterface` too; without it the list falls back to one `isUndeletable()` per channel.
