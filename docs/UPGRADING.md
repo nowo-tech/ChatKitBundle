@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.45.0 (unreleased)](#to-2450-unreleased)
 - [To 2.44.0 (unreleased)](#to-2440-unreleased)
 - [To 2.43.0 (unreleased)](#to-2430-unreleased)
 - [To 2.42.0 (unreleased)](#to-2420-unreleased)
@@ -160,6 +161,94 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.45.0 (unreleased)
+
+From **2.44.x**. A minor release: an import into a kept channel that already holds native messages may now **merge**
+the imported history among them by time, or **replace** the channel's history (the old one goes into a restorable,
+trashed snapshot). Nothing changes until an import asks for it (`ChatImportChannel::$nativeMode`, default `refuse`), but
+**the schema changes** and every timeline now reads by a new timeline position (`sort_key`), so apply the DDL and run
+the backfill command.
+
+**1. Schema** (before deploying the 2.45 code; with a `doctrine.table_name_prefix` the names change like every other
+ChatKit name; Doctrine's schema tool and `doctrine:migrations:diff` produce the same DDL without the algorithm
+clauses). Every new column has a default, so 2.44 code still running during a rolling deploy keeps working.
+
+```sql
+-- MySQL / MariaDB (see the 2.42 notes above for tables that ever had the search FULLTEXT index: INSTANT then fails,
+-- use ALGORITHM=INPLACE, LOCK=NONE on MySQL, ALGORITHM=INPLACE, LOCK=SHARED on MariaDB)
+ALTER TABLE nowo_chat_message ADD sort_key BIGINT DEFAULT 0 NOT NULL, ADD history TINYINT(1) DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
+ALTER TABLE nowo_chat_conversation ADD last_sort_key BIGINT DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
+ALTER TABLE nowo_chat_channel ADD shadow_of_id INT DEFAULT NULL, ADD shadow_kind VARCHAR(8) DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_shadow ON nowo_chat_channel (shadow_of_id);
+ALTER TABLE nowo_chat_import_channel ADD native_mode VARCHAR(8) DEFAULT NULL, ADD phase VARCHAR(12) DEFAULT NULL,
+  ADD checkpoint_id BIGINT DEFAULT NULL, ADD shadow_channel_id INT DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_message_timeline ON nowo_chat_message (conversation_id, thread_root_id, sort_key, id) ALGORITHM=INPLACE LOCK=NONE;
+ALTER TABLE nowo_chat_message DROP INDEX idx_nowo_chat_message_broadcast,
+  ADD INDEX idx_nowo_chat_message_broadcast (conversation_id, thread_broadcast, sort_key, id), ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE nowo_chat_message DROP INDEX idx_nowo_chat_message_unread,
+  ADD INDEX idx_nowo_chat_message_unread (conversation_id, thread_root_id, id, author_id, deleted_at, history), ALGORITHM=INPLACE, LOCK=NONE;
+
+-- PostgreSQL (11+: the columns are metadata only; build the indexes outside a transaction on a large table)
+ALTER TABLE nowo_chat_message ADD sort_key BIGINT DEFAULT 0 NOT NULL, ADD history BOOLEAN DEFAULT false NOT NULL;
+ALTER TABLE nowo_chat_conversation ADD last_sort_key BIGINT DEFAULT 0 NOT NULL;
+ALTER TABLE nowo_chat_channel ADD shadow_of_id INT DEFAULT NULL, ADD shadow_kind VARCHAR(8) DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_shadow ON nowo_chat_channel (shadow_of_id);
+ALTER TABLE nowo_chat_import_channel ADD native_mode VARCHAR(8) DEFAULT NULL, ADD phase VARCHAR(12) DEFAULT NULL,
+  ADD checkpoint_id BIGINT DEFAULT NULL, ADD shadow_channel_id INT DEFAULT NULL;
+CREATE INDEX CONCURRENTLY idx_nowo_chat_message_timeline ON nowo_chat_message (conversation_id, thread_root_id, sort_key, id);
+CREATE INDEX CONCURRENTLY idx_nowo_chat_message_broadcast_2 ON nowo_chat_message (conversation_id, thread_broadcast, sort_key, id);
+DROP INDEX CONCURRENTLY idx_nowo_chat_message_broadcast;
+ALTER INDEX idx_nowo_chat_message_broadcast_2 RENAME TO idx_nowo_chat_message_broadcast;
+CREATE INDEX CONCURRENTLY idx_nowo_chat_message_unread_2 ON nowo_chat_message (conversation_id, thread_root_id, id, author_id, deleted_at, history);
+DROP INDEX CONCURRENTLY idx_nowo_chat_message_unread;
+ALTER INDEX idx_nowo_chat_message_unread_2 RENAME TO idx_nowo_chat_message_unread;
+
+-- SQLite
+ALTER TABLE nowo_chat_message ADD COLUMN sort_key BIGINT DEFAULT 0 NOT NULL;
+ALTER TABLE nowo_chat_message ADD COLUMN history BOOLEAN DEFAULT 0 NOT NULL;
+ALTER TABLE nowo_chat_conversation ADD COLUMN last_sort_key BIGINT DEFAULT 0 NOT NULL;
+-- … the channel and import-channel columns as above, then DROP INDEX / CREATE INDEX for the three message indexes
+```
+
+**Cost on big tables:** two `BIGINT` and one boolean per message (about 17 bytes) plus one new and two rebuilt indexes
+(about 4 to 5 GB of index data on 50 million messages). The online builds hold metadata locks briefly but take I/O for
+minutes to hours; plan a quiet window.
+
+**2. Backfill** (after the 2.45 code is deployed): `php bin/console nowo:chat:sort-key-backfill [--batch=5000]
+[--after-conversation=<id>]` fills the timeline position of the rows written before 2.45, one conversation at a time
+under its row lock, newest first, so every conversation keeps exactly its current (id) order. It is idempotent and
+resumable (it prints the conversation to resume after when it stops on a transient failure, exit code 75); rows that
+2.44 code still wrote during a rolling deploy are filled too. Until a conversation is filled, its reads already show the
+id order (a row without a position sorts first, by id, which is the order it had) and a `merge` or `replace` import into
+that channel is refused `import_disabled` (Q-MG-17). Run it once more after the last 2.44 worker is gone.
+
+**3. What changes for everyone:**
+
+- Message payloads (web and client API `/chat/v1`, additive) gain `sortKey` (a JSON integer: microseconds) and
+  `history` (bool). `?before=<id>` pages by the anchor's `(sortKey, id)`; `?after=<id>` stays arrival order and never
+  returns a `history` row. Clients without the 2.45 dock should sort by `sortKey` when present, by `id` otherwise.
+- New realtime event `chat.history_reloaded` (`{conversation: <uuid>}`) after a merge or replace seal and after a
+  history restore: open windows load their page again (no notification).
+- Editing a history row is refused `409 history_immutable`; "Mark unread from here" on one `409 history_not_markable`
+  (web and client API). React, pin, save, reply and delete stay allowed.
+- `ChatChannelsInterface` gains `restoreHistory()` and `historySnapshots()`; a host that **implements or decorates** it
+  adds them. `ChatImportInterface` is unchanged: the steps of a merge / replace are on the new
+  `ChatImportChannelAdvanceInterface` (Q-MG-20), implemented by the same facade.
+- `ChatChannelTrash` takes an optional `ChatImportHistory` and `ChatImporter` optional `ChatImportHistory`,
+  `$stepBudgetMs` and `ChatPublisher` arguments (appended; autowired).
+
+**4. To use `merge` / `replace`** (host code): pass `nativeMode: ChatImportNativeMode::Merge` (or `Replace`) to the
+`ChatImportChannel` of a kept channel. A merge's `sealChannel()` answers `state: sealing` while rows remain; call
+`ChatImportChannelAdvanceInterface::advanceChannel()` until `sealed`. A replace starts in `phase: clearing`; call
+`advanceChannel()` until `phase: importing`, then import and seal as usual; `discardChannel()` moves the old history back
+(`phase: restoring`, then `discarded`). `replace` needs `import.replace_policy` (a service implementing
+`ChatHistoryReplacePolicyInterface`); without it every replace is refused `replace_forbidden`. New options:
+`import.replace_policy`, `import.merge_batch` (500) and `import.step_budget_ms` (20000, capped at half of
+`import.lease_seconds`). The history snapshots of a channel (`GET /chat/api/channels/{uuid}/history`) can be restored
+by its admins and the scope's moderators until `channels.trash_days` (`POST
+/chat/api/channels/{uuid}/history/{snapshotUuid}/restore`); `nowo:chat:purge` purges them afterwards unless
+`holdsPurge()` holds the channel.
 
 ## To 2.44.0 (unreleased)
 
