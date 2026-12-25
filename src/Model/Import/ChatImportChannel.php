@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Model\Import;
 
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
 use Nowo\ChatKitBundle\Import\ChatImportException;
 use Nowo\ChatKitBundle\Import\ChatImportRules;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -34,6 +35,10 @@ final readonly class ChatImportChannel
      * @param bool $addMembers 2.39: into a kept channel, add the mapped members (as `member`); false by default
      * @param bool $allowSuffix 2.39: on a name clash without a target, create a new channel with a `-2` suffix instead
      *                          of `channel_conflict` (never a public one next to a private channel of the same name)
+     * @param ChatImportNativeMode $nativeMode 2.45: into a kept channel holding native messages, `refuse` (default:
+     *                                         `channel_has_native_messages`), `merge` (placed among them by time, the
+     *                                         channel stays live) or `replace` (its history goes into a trashed snapshot);
+     *                                         ignored on a channel the import creates
      *
      * @throws ChatImportException `invalid_external_id`
      */
@@ -49,6 +54,7 @@ final readonly class ChatImportChannel
         public ?string $targetChannelUuid = null,
         public bool $addMembers = false,
         public bool $allowSuffix = false,
+        public ChatImportNativeMode $nativeMode = ChatImportNativeMode::Refuse,
     ) {
         if (!ChatImportRules::isExternalId($externalKey)) {
             throw new ChatImportException(ChatImportException::INVALID_EXTERNAL_ID);

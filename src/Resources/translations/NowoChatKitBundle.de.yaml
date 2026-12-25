@@ -3,6 +3,9 @@ chat:
   # 2.25 (spec 011): imported history.
   import:
     line: 'Importiert aus %source% am %date%'
+    # 2.45 (FR-MG-204, FR-MG-207): history lines of a replace import and of its restore.
+    replaced_line: 'Verlauf durch einen Import aus %source% am %date% ersetzt (%cleared% Nachrichten beiseitegelegt, %imported% importiert); der vorherige Verlauf kann bis %purgeAt% wiederhergestellt werden'
+    restored_line: 'Der vorherige Verlauf (%restored% Nachrichten) wurde wiederhergestellt'
     guest_name: '%name% (%source%)'
     placeholder: 'Ursprüngliche Nachricht nicht importiert'
     placeholder_author: 'Unbekannter Autor'

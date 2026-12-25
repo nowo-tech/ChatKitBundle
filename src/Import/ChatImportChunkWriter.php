@@ -21,6 +21,7 @@ use Nowo\ChatKitBundle\Entity\ChatImportRef;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatReaction;
+use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
 use Nowo\ChatKitBundle\History\ChatSortKeys;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -200,18 +201,43 @@ final readonly class ChatImportChunkWriter
     {
         $runChannel = ChatKitWrites::attach($this->entityManager, $runChannel);
         $channel    = ChatKitWrites::attach($this->entityManager, $runChannel->getChannel());
-        $this->channels->lock($channel);
-        $conversation = $channel->getConversation();
+        // 2.45 (D4, D5): a `merge` writes into its hidden staging channel (the target stays live and is never locked by a
+        // chunk); a `replace` into the hidden target. Both write history rows; the target's own rows count as held.
+        $mode    = $runChannel->getNativeMode();
+        $history = $mode !== ChatImportNativeMode::Refuse->value;
+        $held    = [];
+        $write   = $channel;
+        if ($mode === ChatImportNativeMode::Merge->value) {
+            $staging = $runChannel->getShadowChannelId() === null ? null : $this->channels->find($runChannel->getShadowChannelId());
+            if (!$staging instanceof ChatChannel) {
+                throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+            }
+            $write  = $staging;
+            $held[] = (int) $channel->getConversation()->getId();
+        }
+        $this->channels->lock($write);
+        $conversation = $write->getConversation();
         $this->conversations->lockActivity($conversation);
         // Read again under the lock: a seal or a discard that committed meanwhile ends the import of this channel.
         $this->entityManager->refresh($runChannel);
-        $this->entityManager->refresh($channel);
-        if (!$runChannel->isImporting() || !$channel->isImporting()) {
+        $this->entityManager->refresh($write);
+        if (!$runChannel->isImporting() || !$write->isImporting()) {
+            throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+        }
+        $phase = $runChannel->getPhase();
+        if ($phase === ChatImportChannel::CLEARING) {
+            throw new ChatImportException(ChatImportException::CHANNEL_CLEARING);
+        }
+        if ($phase !== null && $phase !== ChatImportChannel::IMPORTING) {
             throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
         }
         $scope          = $run->getScopeKey();
         $source         = $run->getSource();
         $conversationId = (int) $conversation->getId();
+        $here           = [$conversationId => true];
+        foreach ($held as $id) {
+            $here[$id] = true;
+        }
 
         // One batch each: the mappings of every external id the chunk names, the rows they point at, the guests.
         $wanted = [];
@@ -230,9 +256,9 @@ final readonly class ChatImportChunkWriter
         $mapped    = [];
         $other     = [];
         $elsewhere = [];
-        foreach ($this->refs->targetsIn($scope, ChatImportRef::MESSAGE, [$conversationId, ...$this->previousConversations($scope, $channel)], $wanted) as $external => $containers) {
+        foreach ($this->refs->targetsIn($scope, ChatImportRef::MESSAGE, [$conversationId, ...$held, ...$this->previousConversations($scope, $channel)], $wanted) as $external => $containers) {
             foreach ($containers as $container => $target) {
-                if ($container === $conversationId) {
+                if (isset($here[$container])) {
                     $mapped[(string) $external] = $target;
                 } else {
                     $other[(string) $external][] = $target;
@@ -276,7 +302,8 @@ final readonly class ChatImportChunkWriter
             if ($existing instanceof ChatMessage ? !$existing->isImportPlaceholder() : isset($mapped[$message->externalId])) {
                 // Held already (or purged by retention since, or twice in the chunk): a re-run changes nothing, except
                 // 2.42 (spec 027, B2): a reply the source "also sent to the channel" is marked (false to true only).
-                if ($message->broadcast && $existing instanceof ChatMessage && $existing->getThreadRoot() instanceof ChatMessage && !$existing->isThreadBroadcast()) {
+                // 2.45 (C5): never on a history row.
+                if (!$history && $message->broadcast && $existing instanceof ChatMessage && $existing->getThreadRoot() instanceof ChatMessage && !$existing->isThreadBroadcast()) {
                     $toMark[(int) $existing->getId()] = $existing;
                 }
                 ++$duplicates;
@@ -335,6 +362,9 @@ final readonly class ChatImportChunkWriter
                 $row->importedEdit($message->editedAt);
                 // 2.45 (D3): placed by its original time (never in the future).
                 $row->placeAt(ChatSortKeys::imported($message->createdAt, $now));
+                if ($history) {
+                    $row->markHistory();
+                }
                 $this->entityManager->persist($row);
                 $byExternal[$message->externalId] = $row;
                 $newRefs[$message->externalId]    = $row;
@@ -347,15 +377,20 @@ final readonly class ChatImportChunkWriter
                     // Audit ZMP-L6: authored by no one until the parent arrives (never the replier's).
                     $root = ChatMessage::importPlaceholder($conversation, $message->createdAt->modify('-1 second'), $source, $now);
                     $root->placeAt(ChatSortKeys::imported($root->getCreatedAt(), $now));
+                    if ($history) {
+                        $root->markHistory();
+                    }
                     $this->entityManager->persist($root);
                     $byExternal[$parent] = $root;
                     $newRefs[$parent]    = $root;
                     $this->add($counts, 'placeholders');
                 }
                 // 2.42 (spec 027): the source's "also sent to the channel" reply (ignored on a top-level message).
-                $row->replyIn($root, $message->broadcast);
+                // 2.45 (C5): a history reply is never "also sent to the channel".
+                $broadcast = $message->broadcast && !$history;
+                $row->replyIn($root, $broadcast);
                 $this->add($counts, 'replies');
-                $this->add($counts, 'broadcastCreated', $message->broadcast ? 1 : 0);
+                $this->add($counts, 'broadcastCreated', $broadcast ? 1 : 0);
             } else {
                 $this->add($counts, 'messages');
                 if ($newest instanceof DateTimeImmutable && $message->createdAt < $newest) {

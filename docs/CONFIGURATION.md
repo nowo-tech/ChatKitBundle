@@ -179,6 +179,9 @@ nowo_chat_kit:
 | `profiles.<name>.import.chunk_bytes` | int 4096–16777216 | `2097152` | 2.25 (env-only): most body bytes per `importMessages()` call. |
 | `profiles.<name>.import.max_guests` | int 1–2000 | `500` | 2.25 (env-only): most guests per `upsertGuests()` call. |
 | `profiles.<name>.import.lease_seconds` | int 10–3600 | `120` | 2.25 (env-only): how long a run's lease outlives a killed worker (a call of a run while another holds it gets `run_busy`). |
+| `profiles.<name>.import.replace_policy` | service id | `null` | 2.45 (env-only): `Nowo\ChatKitBundle\Contract\ChatHistoryReplacePolicyInterface`; without it every `replace` import is refused `replace_forbidden`. It also tells `nowo:chat:purge` which history snapshots are held. |
+| `profiles.<name>.import.merge_batch` | int 1–5000 | `500` | 2.45 (env-only): top-level messages (with their replies) one merge, clear or restore step moves. |
+| `profiles.<name>.import.step_budget_ms` | int 100–1800000 | `20000` | 2.45 (env-only): how long one `sealChannel()` / `advanceChannel()` call runs steps; capped at half of `import.lease_seconds`. |
 | `profiles.<name>.max_pins` | int ≥ 1 | `20` | Pinned messages per conversation (1.10). |
 | `profiles.<name>.auto_away_minutes` | int ≥ 0 | `10` | Minutes without keyboard or pointer input (in every tab) before an available user shows as away. `0`: never. |
 | `profiles.<name>.dock.overlay` | `hide` \| `inert` \| `none` | `hide` | 1.17: what the floating dock does while the page shows a modal overlay (`nowo:overlay-open` / `-close` events, `html[data-nowo-overlay]`): `hide` = invisible and inert, `inert` = painted but inert, `none` = 1.16 behaviour. Page mode is never affected ([USAGE](USAGE.md#stacking-with-drawers-and-modals)). |
@@ -536,6 +539,9 @@ default profile.
 | `import.chunk_bytes` | int | `2097152` | no | yes | `profiles.*.import.chunk_bytes` | 2.25: import facade (spec 011) |
 | `import.max_guests` | int | `500` | no | yes | `profiles.*.import.max_guests` | 2.25: import facade (spec 011) |
 | `import.lease_seconds` | int | `120` | no | yes | `profiles.*.import.lease_seconds` | 2.25: import facade (spec 011) |
+| `import.replace_policy` | string | `null` | no | yes | `profiles.*.import.replace_policy` | 2.45: replace port |
+| `import.merge_batch` | int | `500` | no | yes | `profiles.*.import.merge_batch` | 2.45: merge / replace steps |
+| `import.step_budget_ms` | int | `20000` | no | yes | `profiles.*.import.step_budget_ms` | 2.45: merge / replace steps |
 | `search_kit.channels.enabled` | bool | `true` | no | yes | `profiles.*.search_kit.channels.enabled` | wiring or display switch, read when the container is built |
 | `search_kit.channels.priority` | int | `35` | no | yes | `profiles.*.search_kit.channels.priority` | wiring or display switch, read when the container is built |
 | `search_kit.channels.max_candidates` | int | `100` | no | yes | `profiles.*.search_kit.channels.max_candidates` | wiring or display switch, read when the container is built |
@@ -870,7 +876,7 @@ key above (`user_class`, `retention_days`, `realtime`, `push`, `push_url`, `push
 Since 2.4: `nowo_chat_kit.realtime_events`, `nowo_chat_kit.client_api.enabled` (a principal resolver is configured), `nowo_chat_kit.client_api.prefix`, `nowo_chat_kit.client_api.v1_path_prefix` (`<prefix>/chat/v1`, for `security.yaml` patterns) and `nowo_chat_kit.client_api.context_header`. Since 2.5: `nowo_chat_kit.client_api.writes` (writes on, with the API on). Since 2.28: `nowo_chat_kit.client_api.contacts` (`client_api.contacts` resolved: people are offered, in a context still only with the port). Since 2.30: `nowo_chat_kit.client_api.card_actions` (`client_api.card_actions` with the API on). Since 2.35: `nowo_chat_kit.client_api.host_entries` and `nowo_chat_kit.client_api.link_previews` (`client_api.host_entries` / `client_api.link_previews` with the API on). Since 2.36: `nowo_chat_kit.client_api.support` (`client_api.support` with the API on). Since 2.37: `nowo_chat_kit.client_api.support_agents` (`client_api.support_agents` with `client_api.support` and the API on) and `nowo_chat_kit.client_api.agent_tickets_need_support`.
 Since 1.32, `nowo_chat_kit.runtime.retention_days` holds the `runtime.retention_days` setting id (null when not set).
 Since 2.18.1: `nowo_chat_kit.channels.create_on_list`.
-Since 2.25: `nowo_chat_kit.import.enabled`, `nowo_chat_kit.import.policy`, `nowo_chat_kit.import.chunk_size`, `nowo_chat_kit.import.chunk_bytes`, `nowo_chat_kit.import.max_guests` and `nowo_chat_kit.import.lease_seconds`.
+Since 2.25: `nowo_chat_kit.import.enabled`, `nowo_chat_kit.import.policy`, `nowo_chat_kit.import.chunk_size`, `nowo_chat_kit.import.chunk_bytes`, `nowo_chat_kit.import.max_guests` and `nowo_chat_kit.import.lease_seconds`; since 2.45 `nowo_chat_kit.import.replace_policy`, `nowo_chat_kit.import.merge_batch` and `nowo_chat_kit.import.step_budget_ms`.
 Since 2.14: `nowo_chat_kit.runtime_settings.source`, `nowo_chat_kit.runtime_settings.allowed_hosts` and `nowo_chat_kit.attachments.pending_ttl_hours`. These parameters are the configured values: services that read a runtime setting ask `ChatKitConfigProviderInterface` instead.
 
 ## Timeouts

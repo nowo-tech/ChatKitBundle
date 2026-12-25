@@ -58,6 +58,24 @@ class ChatImportChannelRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.45: whether a run is importing into the channel now (state `importing`): the marker of a `merge`, which leaves
+     * the channel visible (not `importing`), so one kept channel still has one run at a time.
+     *
+     * @param ChatChannel $channel The channel
+     */
+    public function hasOpenRun(ChatChannel $channel): bool
+    {
+        return $this->createQueryBuilder('ic')
+            ->select('ic.id')
+            ->where('ic.channel = :channel AND ic.state = :importing')
+            ->setParameter('channel', $channel)
+            ->setParameter('importing', ChatImportChannel::IMPORTING)
+            ->setMaxResults(1)
+            ->getQuery()
+            ->getOneOrNullResult() !== null;
+    }
+
+    /**
      * 2.39 (spec 024): whether an import created the channel (a run row `created`, or one written before 2.39); false
      * for a channel that only ever received imports as a target (it is kept as it is).
      *

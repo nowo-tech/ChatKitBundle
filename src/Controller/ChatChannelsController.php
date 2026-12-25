@@ -267,6 +267,32 @@ final class ChatChannelsController extends AbstractController
     }
 
     /**
+     * 2.45 (Q-MG-15): the channel's history snapshots the caller may restore.
+     *
+     * @return JsonResponse `{snapshots: [{uuid, replacedAt, purgeAt, messages}]}`
+     */
+    #[Route('/channels/{uuid}/history', name: 'channel_history', requirements: ['uuid' => ChatApiController::UUID], methods: ['GET'])]
+    public function history(string $uuid): JsonResponse
+    {
+        $user = $this->reader();
+
+        return $this->run(fn (): JsonResponse => $this->json(['snapshots' => $this->channels->historySnapshots($user, $uuid)]));
+    }
+
+    /**
+     * 2.45 (FR-MG-207): moves a history snapshot back into the channel.
+     *
+     * @return JsonResponse `{restored}`
+     */
+    #[Route('/channels/{uuid}/history/{snapshotUuid}/restore', name: 'channel_history_restore', requirements: ['uuid' => ChatApiController::UUID, 'snapshotUuid' => ChatApiController::UUID], methods: ['POST'])]
+    public function restoreHistory(string $uuid, string $snapshotUuid, Request $request): JsonResponse
+    {
+        $user = $this->writer($request);
+
+        return $this->run(fn (): JsonResponse => $this->json($this->channels->restoreHistory($user, $uuid, $snapshotUuid, ChatChannelOrigin::Web)));
+    }
+
+    /**
      * The caller leaves the channel.
      *
      * @return JsonResponse `{ok: true}`

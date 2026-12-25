@@ -17,7 +17,7 @@ final class ImportConfigurationTest extends TestCase
     public function testEnabledWithPolicyAndChannels(): void
     {
         $config = $this->process(['channels' => ['enabled' => true, 'policy' => 'p'], 'import' => ['enabled' => true, 'policy' => 'app.import_policy', 'chunk_size' => 50, 'lease_seconds' => 30]]);
-        self::assertEquals(['enabled' => true, 'policy' => 'app.import_policy', 'chunk_size' => 50, 'chunk_bytes' => 2_097_152, 'max_guests' => 500, 'lease_seconds' => 30], $config['import']);
+        self::assertEquals(['enabled' => true, 'policy' => 'app.import_policy', 'chunk_size' => 50, 'chunk_bytes' => 2_097_152, 'max_guests' => 500, 'lease_seconds' => 30, 'replace_policy' => null, 'merge_batch' => 500, 'step_budget_ms' => 20_000], $config['import']);
     }
 
     public function testEnabledNeedsAPolicy(): void

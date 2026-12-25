@@ -33,6 +33,8 @@ use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatConversationDeletedEvent;
+use Nowo\ChatKitBundle\Import\ChatImportException;
+use Nowo\ChatKitBundle\Import\ChatImportHistory;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
 use Nowo\ChatKitBundle\Realtime\ChatPublisher;
@@ -114,6 +116,7 @@ final readonly class ChatChannelTrash
      * @param ClockInterface $clock Now
      * @param TransactionRunnerInterface|null $transactions The write units
      * @param ChatChannelRuleRepository|null $rules The channel's rules, read again under the lock (a role changed by another request)
+     * @param ChatImportHistory|null $history 2.45: history snapshots (restore, purge holds); null: no snapshot is restorable
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -131,6 +134,7 @@ final readonly class ChatChannelTrash
         private ClockInterface $clock = new Clock(),
         ?TransactionRunnerInterface $transactions = null,
         private ?ChatChannelRuleRepository $rules = null,
+        private ?ChatImportHistory $history = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -268,6 +272,108 @@ final readonly class ChatChannelTrash
     }
 
     /**
+     * 2.45 (FR-MG-207, Q-MG-14): moves a history snapshot of the channel (the history a `replace` import put aside) back
+     * into it, in bounded units: natives come back read with their ids, imported rows stay, merged by sort key; a
+     * "previous history restored" line (history: never unread) is posted. The channel's admins and the scope's
+     * moderators (a private channel only as one of its members), under a hold too (it only brings data back).
+     *
+     * @param ChatUserInterface $actor Who restores it
+     * @param ChannelRow $channel The channel (visible to the actor)
+     * @param string $snapshotUuid The snapshot
+     * @param ChatChannelOrigin $origin Where the request came from
+     *
+     * @throws ChatChannelActionException 404 `not_found` (unknown snapshot, another channel's, past its purge time, or
+     *                                    not the actor's to restore), 409 `channel_busy` (an import runs)
+     *
+     * @return int The rows moved back
+     */
+    public function restoreHistory(ChatUserInterface $actor, ChannelRow $channel, string $snapshotUuid, ChatChannelOrigin $origin): int
+    {
+        $history  = $this->history;
+        $snapshot = $this->channels->findOneByChannelUuid($snapshotUuid);
+        $now      = $this->clock->now();
+        if (!$history instanceof ChatImportHistory || !$snapshot instanceof ChannelRow || !$this->isSnapshotOf($snapshot, $channel, $now) || !$this->mayRestoreHistory($actor, $channel)) {
+            throw ChatChannelActionException::notFound();
+        }
+        if ($channel->isImporting() || $this->entityManager->getRepository(ChatImportChannel::class)->hasOpenRun($channel)) {
+            throw new ChatChannelActionException('channel_busy', 409);
+        }
+        $restored = 0;
+        for ($first = true;; $first = false) {
+            try {
+                // @igor-ignore - The runner calls the closure once, now, and keeps nothing (stateless, per call).
+                [$done, $moved] = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, static fn (): array => $history->restoreHistoryStep($channel, $snapshot, $first, $restored, $now));
+            } catch (ChatImportException) {
+                // Restored by someone else, purged or the channel deleted meanwhile.
+                throw ChatChannelActionException::notFound();
+            }
+            $restored += $moved;
+            if ($done) {
+                break;
+            }
+        }
+        $this->forget($channel);
+        $reached = $this->reached($this->owned->members($channel));
+        // C3: open docks load the page again; nobody is notified.
+        $this->publisher?->publish('chat.history_reloaded', ['conversation' => $channel->getConversation()->getUuid()], $reached);
+        $capacity = $this->owned->isAdmin($actor, $channel) ? ChatChannelCapacity::Admin : ChatChannelCapacity::Moderator;
+        $this->changed(ChatChannelChange::HistoryRestored, $channel, $actor, $capacity, $origin, ['restored' => $restored, 'snapshotUuid' => $snapshotUuid]);
+
+        return $restored;
+    }
+
+    /**
+     * 2.45 (Q-MG-15): the channel's history snapshots the actor may restore (newest first), with their purge dates.
+     *
+     * @param ChatUserInterface $actor Who asks
+     * @param ChannelRow $channel The channel (visible to the actor)
+     *
+     * @return list<array{uuid: string, replacedAt: string, purgeAt: string, messages: int}>
+     */
+    public function historySnapshots(ChatUserInterface $actor, ChannelRow $channel): array
+    {
+        if (!$this->mayRestoreHistory($actor, $channel)) {
+            return [];
+        }
+        $now  = $this->clock->now();
+        $rows = [];
+        foreach ($this->channels->findBy(['shadowOfId' => (int) $channel->getId(), 'shadowKind' => ChannelRow::SHADOW_HISTORY], ['id' => 'DESC'], self::LIST_MAX) as $snapshot) {
+            if (!$this->isSnapshotOf($snapshot, $channel, $now)) {
+                continue;
+            }
+            $deletedAt = $snapshot->getDeletedAt() ?? $now;
+            $rows[]    = [
+                'uuid'       => $snapshot->getUuid(),
+                'replacedAt' => $deletedAt->format(DATE_ATOM),
+                'purgeAt'    => $this->purgeAt($deletedAt)->format(DATE_ATOM),
+                'messages'   => $this->countMessages($snapshot->getConversation()),
+            ];
+        }
+
+        return $rows;
+    }
+
+    /**
+     * A restorable history snapshot of the channel: in the trash, not past its purge time nor being purged.
+     */
+    private function isSnapshotOf(ChannelRow $snapshot, ChannelRow $channel, DateTimeImmutable $now): bool
+    {
+        $deletedAt = $snapshot->getDeletedAt();
+
+        return $snapshot->getShadowKind() === ChannelRow::SHADOW_HISTORY && $snapshot->getShadowOfId() === (int) $channel->getId()
+            && $deletedAt instanceof DateTimeImmutable && !$snapshot->isPurging() && $this->purgeAt($deletedAt) > $now;
+    }
+
+    /**
+     * Q-MG-14: the spec 025 restore rule on the live channel (its admins and the scope's moderators; a private channel
+     * only as one of its members).
+     */
+    private function mayRestoreHistory(ChatUserInterface $actor, ChannelRow $channel): bool
+    {
+        return $this->voter->decide(ChatChannelVoter::MANAGE, $channel, $actor) && (!$channel->isPrivate() || $this->owned->isMember($actor, $channel));
+    }
+
+    /**
      * The channels in the trash the person may restore (newest deletion first), optionally of one of their scopes.
      *
      * @param ChatUserInterface $actor Who asks
@@ -375,6 +481,11 @@ final readonly class ChatChannelTrash
             $this->entityManager->refresh($channel);
             $deletedAt = $channel->getDeletedAt();
             if (!$deletedAt instanceof DateTimeImmutable || ($deletedAt > $cutoff && !$channel->isPurging())) {
+                return null;
+            }
+            if (!$channel->isPurging() && $this->history?->holdsPurge($channel) === true) {
+                // 2.45 (FR-MG-208, Q-MG-12): a history snapshot of a channel the host holds stays (not restorable once
+                // past its purge time).
                 return null;
             }
             // From the first unit on the channel is never restorable: part of it may be gone already.
@@ -497,8 +608,9 @@ final readonly class ChatChannelTrash
         if ($this->owned->isUndeletable($channel)) {
             throw new ChatChannelActionException('channel_undeletable', 409);
         }
-        if ($channel->isImporting()) {
-            // An import began writing it while this request waited for the lock (before it, the channel is hidden: 404).
+        if ($channel->isImporting() || $this->entityManager->getRepository(ChatImportChannel::class)->hasOpenRun($channel)) {
+            // An import began writing it while this request waited for the lock (before it, the channel is hidden: 404);
+            // 2.45 (FR-MG-106): a merge is pending (the channel stays visible meanwhile).
             throw new ChatChannelActionException('channel_busy', 409);
         }
     }
@@ -511,7 +623,8 @@ final readonly class ChatChannelTrash
     private function trashed(ChatUserInterface $actor, string $channelUuid): ChannelRow
     {
         $row = $this->owned->enabled() ? $this->channels->findOneByChannelUuid($channelUuid) : null;
-        if (!$row instanceof ChannelRow || !$this->owned->owns($row->getKey()) || !$this->restorable($actor, $row, $this->clock->now())) {
+        // 2.45 (FR-MG-207): a history snapshot is never restored as a channel (restoreHistory()).
+        if (!$row instanceof ChannelRow || $row->isShadow() || !$this->owned->owns($row->getKey()) || !$this->restorable($actor, $row, $this->clock->now())) {
             throw ChatChannelActionException::notFound();
         }
 

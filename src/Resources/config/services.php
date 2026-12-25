@@ -48,6 +48,7 @@ use Nowo\ChatKitBundle\Contract\ChatDigestSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatGuestAuthorsInterface;
 use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMentionInboxInterface;
@@ -82,6 +83,7 @@ use Nowo\ChatKitBundle\Http\ChatConflictResponseFormatter;
 use Nowo\ChatKitBundle\Import\ChatGuestAuthors;
 use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
 use Nowo\ChatKitBundle\Import\ChatImporter;
+use Nowo\ChatKitBundle\Import\ChatImportHistory;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Link\ChatLinkUrls;
 use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
@@ -567,6 +569,10 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$retention', service(RetentionPolicyProviderInterface::class));
     // 2.25 (spec 011): the import facade (host code only); the extension wires the policy and the limits.
     $services->alias(ChatImportInterface::class, ChatImporter::class)->public();
+    // 2.45 (Q-MG-20): the merge / replace steps on their own interface (no BC break of ChatImportInterface).
+    $services->alias(ChatImportChannelAdvanceInterface::class, ChatImporter::class)->public();
+    $services->get(ChatImportHistory::class)
+        ->arg('$maxPins', param('nowo_chat_kit.max_pins'));
     $services->alias(ChatGuestAuthorsInterface::class, ChatGuestAuthors::class)->public();
     $services->get(ChatImporter::class)
         ->arg('$maxPins', param('nowo_chat_kit.max_pins'));

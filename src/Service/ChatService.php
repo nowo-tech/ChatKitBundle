@@ -444,13 +444,18 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param (Closure(list<ChatMessage>): void)|null $after Last statement of the unit, with the message
      * @param string|null $origin 2.20 (CK-MCP-ORIGIN): how this edit was made (ChatMessageOrigin); null: by a person
      *
-     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, (2.6) `card_not_allowed` or (2.20) `invalid_origin`
+     * @throws InvalidArgumentException `empty`, `too_long`, `invalid_link`, (2.6) `card_not_allowed`, (2.20) `invalid_origin`
+     *                                  or (2.45) `history_immutable`
      * @throws ChatIdempotencyConflict When `$before` refused the unit; nothing is written
      *
      * @internal
      */
     public function editWith(ChatMessage $message, string $body, ?Closure $before = null, ?Closure $after = null, ?string $origin = null): void
     {
+        if ($message->isHistory()) {
+            // 2.45 (C6): imported history is never edited, by anyone (the HTTP routes answer 409).
+            throw new InvalidArgumentException('history_immutable');
+        }
         // 2.20: an origin outside the slug rule is refused before anything else.
         ChatMessageOrigin::check($origin);
         $body   = $this->normalize($body);
@@ -1055,7 +1060,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
                 $this->messageRepository?->countReply($root, 1, $now);
                 $this->entityManager->refresh($root);
                 $rootAuthor = $root->getAuthor();
-                if ($this->threadReads instanceof ChatThreadReadRepository && $rootAuthor instanceof ChatUserInterface && !$rootAuthor instanceof UnresolvedChatUser) {
+                if ($this->threadReads instanceof ChatThreadReadRepository && $rootAuthor instanceof ChatUserInterface && !$rootAuthor instanceof UnresolvedChatUser && !$root->isHistory()) {
                     $this->threadReads->claim($root, $rootAuthor, $now);
                 }
             } else {
@@ -1329,7 +1334,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         $named      = ChatMentions::parse($reply->getBody());
         $followers  = array_values(array_filter($mentioned, static fn (ChatUserInterface $user): bool => isset($named[$user->getChatPublicId()])));
         $rootAuthor = $root->getAuthor();
-        if ($rootAuthor instanceof ChatUserInterface && !$rootAuthor instanceof UnresolvedChatUser) {
+        // 2.45 (Q-MG-21): the author of an imported root exists only in the imported thread: never made a follower.
+        if ($rootAuthor instanceof ChatUserInterface && !$rootAuthor instanceof UnresolvedChatUser && !$root->isHistory()) {
             $followers[] = $rootAuthor;
         }
         if ($this->threadReads instanceof ChatThreadReadRepository) {

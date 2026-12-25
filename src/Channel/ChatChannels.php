@@ -243,6 +243,23 @@ final readonly class ChatChannels implements ChatChannelsInterface
     /**
      * {@inheritDoc}
      */
+    public function restoreHistory(ChatUserInterface $actor, string $channelUuid, string $snapshotUuid, ChatChannelOrigin $origin = ChatChannelOrigin::Mcp): array
+    {
+        // @igor-ignore - a write of the channel rows (database), not a change of the service's state.
+        return ['restored' => $this->trash()->restoreHistory($actor, $this->visible($actor, $channelUuid), $snapshotUuid, $origin)];
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function historySnapshots(ChatUserInterface $actor, string $channelUuid): array
+    {
+        return $this->trash()->historySnapshots($actor, $this->visible($actor, $channelUuid));
+    }
+
+    /**
+     * {@inheritDoc}
+     */
     public function trashedChannels(ChatUserInterface $actor, ?string $scope = null, int $limit = 50): array
     {
         return $this->owned->enabled() ? $this->trash()->list($actor, $scope, $limit) : [];

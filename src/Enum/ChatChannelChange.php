@@ -25,4 +25,10 @@ enum ChatChannelChange: string
     case Deleted  = 'deleted';
     case Restored = 'restored';
     case Purged   = 'purged';
+
+    /** 2.45 (FR-MG-204): a `replace` import swapped the channel's history (counts and the snapshot uuid only). */
+    case HistoryReplaced = 'history_replaced';
+
+    /** 2.45 (FR-MG-207): a history snapshot was moved back into its channel. */
+    case HistoryRestored = 'history_restored';
 }

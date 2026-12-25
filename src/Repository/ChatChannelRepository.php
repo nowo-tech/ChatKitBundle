@@ -283,6 +283,8 @@ class ChatChannelRepository extends ServiceEntityRepository
             ->where('ch.scopeKey IN (:scopes)')
             ->andWhere('ch.deletedAt IS NOT NULL')
             ->andWhere('ch.purgeStartedAt IS NULL')
+            // 2.45 (FR-MG-207): history snapshots are not channels of the *Deleted channels* list.
+            ->andWhere('ch.shadowKind IS NULL')
             ->setParameter('scopes', $scopes)
             ->orderBy('ch.deletedAt', 'DESC')
             ->addOrderBy('ch.id', 'DESC')

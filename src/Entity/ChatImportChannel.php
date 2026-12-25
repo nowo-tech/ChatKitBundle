@@ -322,15 +322,6 @@ class ChatImportChannel
     }
 
     /**
-     * 2.45: records the `refuse` mode of a kept channel (the explicit default).
-     */
-    public function refuseNatives(): void
-    {
-        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
-        $this->nativeMode = 'refuse';
-    }
-
-    /**
      * 2.45 (D7): moves to the next phase; the checkpoint starts again from 0.
      *
      * @param string $phase The new phase
