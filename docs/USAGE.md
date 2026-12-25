@@ -2894,9 +2894,8 @@ more contrast) are on `:root`.
 are mixes of the bubble colours (`--nowo-chat-accent`, `--nowo-chat-on-accent`, `--nowo-chat-warn`) and the INVERSE of the
 text on the accent (`rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b))`), so the panel
 moves away from the bubble text whatever the theme: white text on a dark accent gets a darker panel, dark text on a
-light accent a lighter one, and the chip text is that inverse colour. Both are 4.5:1 or more as long as the accent and
-the text on it themselves contrast (a host with accent `#1264a3`, white on it and light page text: code 9.8:1, chip
-17.2:1). Browsers without relative colour syntax (`@supports (color: rgb(from red r g b))`) keep the neutral code panel
+light accent a lighter one, and the chip text is black or white, whichever reads on the chip background in effect (a host `--nowo-chat-mention-me-bg` included). Both are 4.5:1 or more when the text on the accent is near white or near black (a host with accent `#1264a3`, white on it and light page text: code 9.8:1, chip
+17.2:1). Browsers without relative colour syntax (`@supports (color: rgb(from red calc(255 - r) calc(255 - g) calc(255 - b)))`) keep the neutral code panel
 and the chip of every other bubble (the 2.43 look). A subtree that maps those tokens gets matching panels, and setting
 one of them anywhere overrides it. The bubble is never
 wider than the message column (`max-inline-size: 100%`): a long line of a code block scrolls inside its `<pre>`, and inline

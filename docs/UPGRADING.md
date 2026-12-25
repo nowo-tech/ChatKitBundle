@@ -173,9 +173,11 @@ From **2.43.x**. A minor release with no schema change, no configuration change 
   `--nowo-chat-code-mine-text: var(--nowo-chat-code-inline-text)` (inline code) and
   `--nowo-chat-code-mine-block-text: var(--nowo-chat-code-text)` (code blocks), and the chip tokens to
   `--nowo-chat-mention-me-bg` / `-me-text` values (or leave them unset in a browser without relative colours).
-- **Condition for the defaults.** They read at 4.5:1 or more when `--nowo-chat-accent` and `--nowo-chat-on-accent`
-  themselves contrast, whatever the page text colour (the defaults use the inverse of the text on the accent, not
-  `--nowo-chat-text`). Browsers without relative colour syntax keep the neutral panel and chip of 2.43. A host that sets
+- **Condition for the defaults.** They read at 4.5:1 or more when the text on the accent (`--nowo-chat-on-accent`)
+  is near white or near black, whatever the page text colour (the defaults use the inverse of the text on the accent, not
+  `--nowo-chat-text`; the viewer chip text is black or white, whichever reads on the chip background in effect, so a host that
+  sets only `--nowo-chat-mention-me-bg` still gets a readable chip, and `--nowo-chat-mention-me-text` /
+  `-mine-text` always win). Browsers without relative colour syntax keep the neutral panel and chip of 2.43. A host that sets
   an accent with a low-contrast text on it should set the `-mine` tokens too; check them again with your palette.
 - **Close and Reopen buttons on the full-page list are icon-only.** The visible text is replaced by an icon (the server renders
   the SVG of your UX Icons in `<span data-icon="close">` / `data-icon="unarchive"`, or the dock fills the empty slot with the

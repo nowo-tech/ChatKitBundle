@@ -459,8 +459,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   tints the scrollbar thumb of the block);
   `--nowo-chat-mention-me-mine-bg` and `--nowo-chat-mention-me-mine-text` paint the chip naming the viewer there (they
   fall back to `--nowo-chat-mention-me-bg` / `-me-text`, as the other `-mine` tokens do). The defaults mix the accent
-  with the INVERSE of `--nowo-chat-on-accent` (relative colour syntax, inside `@supports (color: rgb(from red r g b))`)
-  and use that inverse as the chip text, so they read whatever the host palette (not declared on `:root`, so a themed
+  with the INVERSE of `--nowo-chat-on-accent` (relative colour syntax, each block inside an `@supports` that tests the exact expression it uses)
+  and the chip text is black or white, whichever reads on the chip background in effect, so they read whatever the host palette (not declared on `:root`, so a themed
   subtree follows). They keep 4.5:1 in the light, dark and more-contrast schemes and on host palettes whose page text
   and text-on-accent have the same lightness, checked by `theme-contrast.test.ts` (own-bubble code 9.9:1 light / 8.8:1
   dark, viewer chip 15.9:1 light / 7.0:1 dark; host accent `#1264a3` with white on it: code 9.8:1, chip 17.2:1).

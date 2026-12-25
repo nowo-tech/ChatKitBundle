@@ -61,10 +61,10 @@ const contrastRule = (selector: string): Tokens => {
   throw new Error(`no contrast rule for ${selector}`);
 };
 
-const RELATIVE = '@supports (color: rgb(from red r g b))';
+const RELATIVE = '@supports (color: rgb(from red …))';
 /** A rule inside the top-level `@supports (color: rgb(from …))` block that has it (browsers with relative colours). */
 const supportsRule = (selector: string, last = false): Tokens => {
-  for (const m of CSS.matchAll(/\n@supports \(color: rgb\(from red r g b\)\) \{/g)) {
+  for (const m of CSS.matchAll(/\n@supports \(color: rgb\(from red [^\n]*\)\) \{/g)) {
     const block = body(m[0], m.index);
     const header = `\n  ${selector.replaceAll('\n', '\n  ')} {`;
     const at = last ? block.lastIndexOf(header) : block.indexOf(header);
@@ -153,13 +153,29 @@ function parse(value: string): Rgba {
       end = rest.search(/\s/);
     }
     const origin = parse(rest.slice(0, end));
-    const channels = rest.slice(end).trim().match(/calc\(255 - [rgb]\)|[rgb]/g) ?? [];
+    // Channel expressions (r, g, b, calc(), clamp(), + - * /) split at the top level and evaluated with r, g, b bound.
+    const channels: string[] = [];
+    let depth = 0;
+    let current = '';
+    for (const char of rest.slice(end).trim()) {
+      if (char === '(') depth++;
+      if (char === ')') depth--;
+      if (/\s/.test(char) && depth === 0) {
+        if (current !== '') channels.push(current);
+        current = '';
+      } else {
+        current += char;
+      }
+    }
+    if (current !== '') channels.push(current);
     expect(channels, v).toHaveLength(3);
+    const [r, g, b] = origin;
     const out = channels.map((channel) => {
-      const named = channel.startsWith('calc') ? channel.slice(-2, -1) : channel;
-      const source = must(origin['rgb'.indexOf(named) as 0 | 1 | 2], channel);
+      expect(channel, 'channel expression').toMatch(/^[\d\s.+\-*/(),rgbcalmp]+$/);
+      const calc = (x: number): number => x;
+      const clamp = (low: number, value: number, high: number): number => Math.min(Math.max(value, low), high);
 
-      return channel.startsWith('calc') ? 255 - source : source;
+      return new Function('r', 'g', 'b', 'calc', 'clamp', `return ${channel};`)(r, g, b, calc, clamp) as number;
     });
 
     return [out[0] as number, out[1] as number, out[2] as number, origin[3]];
@@ -227,6 +243,14 @@ const DERIVED = ['mention', 'mention-text', 'mention-bg', 'mention-mine-text', '
  * relative colour syntax (the own-bubble defaults mix with the inverse of the text on the accent); without it the own
  * bubble keeps the neutral code panel and the chip of every other bubble.
  */
+/** The chip colours with its local `--_…` property (set by the rule itself) resolved like the cascade does. */
+function chipPair(chip: Tokens, tokens: Tokens): [Rgba, Rgba] {
+  const local = Object.fromEntries(Object.entries(chip).filter(([name]) => name.startsWith('--_')).map(([name, value]) => [name, substitute(value, tokens)]));
+  const withLocal = { ...tokens, ...local };
+
+  return [color(must(chip.color, 'color'), withLocal), color(must(chip.background, 'background'), withLocal)];
+}
+
 function pairs(tokens: Tokens, contrast: boolean, modern = true): Array<[string, Rgba, Rgba]> {
   const paint = (selector: string, prop: string, overridden = false): Rgba =>
     color(must((overridden ? contrastRule(selector) : rule(selector))[prop], `${selector} ${prop}`), tokens);
@@ -243,7 +267,7 @@ function pairs(tokens: Tokens, contrast: boolean, modern = true): Array<[string,
     ['mention', paint(MENTION, 'color', contrast), paint(MENTION, 'background')],
     ['mention on your own bubble', paint(MENTION_MINE, 'color', contrast), paint(MENTION_MINE, 'background')],
     ['mention of the viewer', paint(MENTION_ME, 'color'), paint(MENTION_ME, 'background')],
-    ['mention of the viewer on your own bubble', mineColor(chip, 'color'), mineColor(chip, 'background')],
+    ['mention of the viewer on your own bubble', ...chipPair(chip, tokens)],
     ['inline code on your own bubble', mineColor(mineRule(CODE_MINE_INLINE), 'color'), mineColor(box, 'background')],
     ['code block on your own bubble', mineColor(mineRule(CODE_MINE_BLOCK, true), 'color'), mineColor(box, 'background')],
     ['link', paint(LINK, 'color', contrast), over(paint(LINK, 'background'), bubble)],
@@ -311,6 +335,21 @@ describe('message theme tokens (2.39.1)', () => {
     }
   });
 
+  // ZPWV-L2: a host that sets only an opaque -me-bg (no -me-text) keeps a readable chip: the default text follows the
+  // background in effect (black or white), not the inverse of the text on the accent.
+  it.each([
+    ['#4a3a10', 'dark page, white on a dark accent'],
+    ['#f5e6b0', 'the same host with a light chip'],
+    ['#808080', 'a mid grey chip'],
+  ])('keeps the viewer chip readable when the host sets only --nowo-chat-mention-me-bg %s (%s)', (bg) => {
+    const host = { ...(HOSTS['dark page, dark accent #1264a3, white on it, light text'] as Tokens), '--nowo-chat-mention-me-bg': bg };
+    const [text, background] = chipPair(supportsRule(MENTION_ME_MINE, true), host);
+    expect(background).toEqual(color(bg, host));
+    expect(ratio(text, background)).toBeGreaterThanOrEqual(4.5);
+    // An explicit -me-text still wins.
+    expect(chipPair(supportsRule(MENTION_ME_MINE, true), { ...host, '--nowo-chat-mention-me-text': '#123456' })[0]).toEqual([0x12, 0x34, 0x56, 1]);
+  });
+
   it('explains the audit case: mixing with the page text would not have read', () => {
     const tokens = HOSTS['dark page, dark accent #1264a3, white on it, light text'] as Tokens;
     const old = color('color-mix(in srgb, var(--nowo-chat-text) 30%, var(--nowo-chat-accent))', tokens);
@@ -331,8 +370,9 @@ describe('message theme tokens (2.39.1)', () => {
     expect(supportsRule(CODE_MINE_INLINE).color).toBe('var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent))');
     expect(supportsRule(CODE_MINE_BLOCK, true).color).toBe('var(--nowo-chat-code-mine-block-text, var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent)))');
     const chip = supportsRule(MENTION_ME_MINE, true);
-    expect(chip.background).toMatch(/^var\(--nowo-chat-mention-me-mine-bg, var\(--nowo-chat-mention-me-bg, color-mix\(in srgb, var\(--nowo-chat-warn\)/);
-    expect(chip.color).toBe(`var(--nowo-chat-mention-me-mine-text, var(--nowo-chat-mention-me-text, ${inverse}))`);
+    expect(chip['--_nowo-chat-chip-bg']).toMatch(/^var\(--nowo-chat-mention-me-mine-bg, var\(--nowo-chat-mention-me-bg, color-mix\(in srgb, var\(--nowo-chat-warn\)/);
+    expect(chip.background).toBe('var(--_nowo-chat-chip-bg)');
+    expect(chip.color).toMatch(/^var\(--nowo-chat-mention-me-mine-text, var\(--nowo-chat-mention-me-text, rgb\(from var\(--_nowo-chat-chip-bg\) clamp\(/);
     // Without relative colours the own bubble keeps the neutral panel and the 2.43 chip.
     expect(rule(CODE_MINE_INLINE).color).toBe('var(--nowo-chat-code-mine-text, var(--nowo-chat-code-inline-text))');
     expect(rule(CODE_MINE_BLOCK, true).color).toBe('var(--nowo-chat-code-mine-block-text, var(--nowo-chat-code-mine-text, var(--nowo-chat-code-text)))');
@@ -340,7 +380,8 @@ describe('message theme tokens (2.39.1)', () => {
     expect(rule(MENTION_ME_MINE, true).color).toBe('var(--nowo-chat-mention-me-mine-text, var(--nowo-chat-mention-me-text, var(--nowo-chat-text)))');
     // An override wins over the derived default, and the block text over the shared one.
     expect(color(box.background as string, { ...BASE, '--nowo-chat-code-mine-bg': '#102030' })).toEqual([0x10, 0x20, 0x30, 1]);
-    expect(color(chip.color as string, { ...BASE, '--nowo-chat-mention-me-mine-text': '#010203' })).toEqual([1, 2, 3, 1]);
+    expect(chipPair(chip, { ...BASE, '--nowo-chat-mention-me-mine-text': '#010203' })[0]).toEqual([1, 2, 3, 1]);
+    expect(chipPair(chip, { ...BASE, '--nowo-chat-mention-me-text': '#040506' })[0]).toEqual([4, 5, 6, 1]);
     const block = supportsRule(CODE_MINE_BLOCK, true).color as string;
     expect(color(block, { ...BASE, '--nowo-chat-code-mine-text': '#111111', '--nowo-chat-code-mine-block-text': '#222222' })).toEqual([0x22, 0x22, 0x22, 1]);
     expect(color(block, { ...BASE, '--nowo-chat-code-mine-text': '#111111' })).toEqual([0x11, 0x11, 0x11, 1]);
