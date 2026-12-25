@@ -264,10 +264,15 @@ final readonly class ChatMessageActions
      * @param ChatUserInterface $user The user (who may read the conversation)
      * @param ChatMessage $message The first message to show as unread
      *
+     * @throws InvalidArgumentException 2.45 (C7): `history_not_markable` on imported history (never unread)
+     *
      * @return int|null The read marker now (null: nothing read)
      */
     public function markUnreadFrom(ChatUserInterface $user, ChatMessage $message): ?int
     {
+        if ($message->isHistory()) {
+            throw new InvalidArgumentException('history_not_markable');
+        }
         $conversation = $message->getConversation();
         $before       = $this->messages->findIdBefore($conversation, (int) $message->getId());
         $member       = $this->participants->findOneFor($conversation, $user) instanceof ChatParticipant;

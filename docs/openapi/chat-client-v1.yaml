@@ -146,12 +146,12 @@ paths:
         - name: before
           in: query
           required: false
-          description: Older than this message id. Not with after.
+          description: Older than this message in timeline order (2.45, its `(sortKey, id)`). Not with after.
           schema: { type: integer, minimum: 1 }
         - name: after
           in: query
           required: false
-          description: Newer than this message id (catch-up). Not with before.
+          description: Arrived after this message id (catch-up; 2.45, never a `history` row). Not with before.
           schema: { type: integer, minimum: 1 }
         - name: limit
           in: query
@@ -243,7 +243,8 @@ paths:
       summary: Edits one of the caller's own messages within the edit window (2.5, scope chat:write)
       description: >-
         403 read_only without posting rights; 403 edit_forbidden for someone else's message, a buzz, a tombstone or
-        after limits.editWindowSeconds. The same text again changes nothing. Idempotency-Key as send.
+        after limits.editWindowSeconds. 2.45: 409 history_immutable for a `history: true` message (imported history is
+        never edited, by anyone). The same text again changes nothing. Idempotency-Key as send.
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -306,12 +307,12 @@ paths:
         - name: before
           in: query
           required: false
-          description: Replies older than this id. Not with after.
+          description: Replies older than this one in timeline order (2.45, its `(sortKey, id)`). Not with after.
           schema: { type: integer, minimum: 1 }
         - name: after
           in: query
           required: false
-          description: Replies newer than this id (catch-up). Not with before.
+          description: Replies that arrived after this id (catch-up; 2.45, never a `history` row). Not with before.
           schema: { type: integer, minimum: 1 }
       responses:
         '200':
@@ -470,8 +471,9 @@ paths:
       description: >-
         Moves the caller's read cursor to just before the message, as the web UI; the receipts other people see do not
         move. Not the caller's own message, not an imported one, a conversation the caller may read in the request's
-        context; anything else (and message_menu.mark_unread off) answers the audited 404. The participant row is locked:
-        two devices never lose an update.
+        context; anything else (and message_menu.mark_unread off) answers the audited 404. 2.45: a `history: true`
+        message answers 409 history_not_markable (history is never unread; hide the action). The participant row is
+        locked: two devices never lose an update.
       parameters:
         - $ref: '#/components/parameters/Context'
         - $ref: '#/components/parameters/ConversationUuid'
@@ -3810,6 +3812,18 @@ components:
       properties:
         id: { type: integer }
         uuid: { type: string, format: uuid }
+        sortKey:
+          type: integer
+          format: int64
+          description: >-
+            2.45 — the timeline position (microseconds; exact as a JavaScript number until the year 2255). Sort a
+            timeline or a thread by `(sortKey, id)`; fall back to `id` when it is missing (an older server).
+        history:
+          type: boolean
+          description: >-
+            2.45 — written by a `merge` or `replace` import: never unread, never "new", never the list preview and never
+            in `?after=` catch-up; not editable (409 history_immutable) nor a "mark unread" target (409
+            history_not_markable). React, pin, save, reply and delete as any message.
         kind: { type: string, description: 'text, system, auto, support_topic, … and (2.16) `card` for a bot card.' }
         author:
           type: object

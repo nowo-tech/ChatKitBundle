@@ -744,6 +744,8 @@ final readonly class ChatClientApiController
         $menu         = $this->menu;
         $conversation = $this->find($request, $call, $uuid);
         $message      = $this->findMessage($request, $call, $conversation, $messageUuid);
+        // 2.45 (C7): history is never unread (before the menu rule, which refuses every imported row).
+        $this->deny($menu instanceof ChatMessageActions && $message->isHistory(), 'history_not_markable', Response::HTTP_CONFLICT);
         if (!$menu instanceof ChatMessageActions || !$this->voter->decide(ChatVoter::MARK_UNREAD, $message, $user)) {
             $this->guard->notFound($request, $call);
         }
@@ -1283,6 +1285,8 @@ final readonly class ChatClientApiController
         $message              = $this->findMessage($request, $call, $conversation, $messageUuid);
         $this->bodyFeatures($request, $call, [], 'attachments', $text);
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
+        // 2.45 (C6): imported history is never edited, by anyone (before the author rule).
+        $this->deny($message->isHistory(), 'history_immutable', Response::HTTP_CONFLICT);
         $this->deny(!$this->voter->decide(ChatVoter::EDIT, $message, $user), 'edit_forbidden', Response::HTTP_FORBIDDEN);
         [, $replayed] = $this->writing(static fn (): array => $idempotency->run(
             $user,
