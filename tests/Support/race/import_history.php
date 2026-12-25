@@ -19,6 +19,8 @@ declare(strict_types=1);
  * back, as for a killed worker).
  */
 
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
+use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Nowo\ChatKitBundle\Channel\ChatChannelManager;
@@ -67,7 +69,14 @@ $container = $kernel->getContainer();
 $em        = $container->get(TestKernel::ENTITY_MANAGER_ALIAS);
 assert($em instanceof EntityManagerInterface);
 $connection = $em->getConnection();
-$services   = $container->get('test.service_container');
+// A hang fails fast: no lock wait of this process lasts more than 15 s (the servers' default is 50 s, or none).
+$platform = $connection->getDatabasePlatform();
+if ($platform instanceof AbstractMySQLPlatform) {
+    $connection->executeStatement('SET SESSION innodb_lock_wait_timeout = 15');
+} elseif ($platform instanceof PostgreSQLPlatform) {
+    $connection->executeStatement("SET lock_timeout = '15s'");
+}
+$services = $container->get('test.service_container');
 assert($services instanceof ContainerInterface);
 $import = $services->get(ChatImportInterface::class);
 assert($import instanceof ChatImportInterface && $import instanceof ChatImportChannelAdvanceInterface);

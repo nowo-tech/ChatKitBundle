@@ -17,15 +17,21 @@ use function array_values;
 use function count;
 use function dirname;
 use function fclose;
+use function feof;
+use function implode;
 use function is_resource;
 use function json_decode;
 use function max;
 use function microtime;
 use function proc_close;
 use function proc_open;
+use function proc_terminate;
 use function sort;
+use function sprintf;
 use function str_starts_with;
 use function stream_get_contents;
+use function stream_set_blocking;
+use function usleep;
 
 use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
@@ -43,6 +49,9 @@ final class ChatImportHistoryRaceTest extends TestCase
 {
     /** Positions of the imported rows (2020) are below this; every native one is above. */
     private const int NATIVE_FLOOR = 1_600_000_000_000_000;
+
+    /** The longest a child may run (its lock waits end after 15 s: tests/Support/race/import_history.php). */
+    private const int CHILD_SECONDS = 90;
 
     protected function setUp(): void
     {
@@ -247,8 +256,7 @@ final class ChatImportHistoryRaceTest extends TestCase
     private function exitCode(array $arguments): int
     {
         $process = $this->start($arguments);
-        stream_get_contents($process['stdout']);
-        fclose($process['stdout']);
+        $this->drain($process);
 
         return proc_close($process['handle']);
     }
@@ -256,7 +264,7 @@ final class ChatImportHistoryRaceTest extends TestCase
     /**
      * @param list<string> $arguments
      *
-     * @return array{handle: resource, stdout: resource}
+     * @return array{handle: resource, stdout: resource, command: string}
      */
     private function start(array $arguments): array
     {
@@ -268,19 +276,48 @@ final class ChatImportHistoryRaceTest extends TestCase
             throw new RuntimeException('Could not start the race script.');
         }
 
-        return ['handle' => $handle, 'stdout' => $pipes[1]];
+        return ['handle' => $handle, 'stdout' => $pipes[1], 'command' => implode(' ', $arguments)];
     }
 
     /**
-     * @param array{handle: resource, stdout: resource} $process
+     * The child's whole output, within CHILD_SECONDS: a child that is still running then is killed and the test fails
+     * naming it (a hang never runs into the CI step's timeout with no name).
+     *
+     * @param array{handle: resource, stdout: resource, command: string} $process
+     */
+    private function drain(array $process): string
+    {
+        stream_set_blocking($process['stdout'], false);
+        $output   = '';
+        $deadline = microtime(true) + self::CHILD_SECONDS;
+        while (true) {
+            $output .= (string) stream_get_contents($process['stdout']);
+            // The child's stdout closes when it exits (its exit code stays for proc_close()).
+            if (feof($process['stdout'])) {
+                break;
+            }
+            if (microtime(true) > $deadline) {
+                proc_terminate($process['handle'], 9);
+                fclose($process['stdout']);
+                proc_close($process['handle']);
+                self::fail(sprintf('The race child "%s" ran for more than %d s.', $process['command'], self::CHILD_SECONDS));
+            }
+            usleep(20_000);
+        }
+        fclose($process['stdout']);
+
+        return $output;
+    }
+
+    /**
+     * @param array{handle: resource, stdout: resource, command: string} $process
      *
      * @return array<string, mixed>
      */
     private function finish(array $process): array
     {
-        $output = (string) stream_get_contents($process['stdout']);
-        fclose($process['stdout']);
-        $code = proc_close($process['handle']);
+        $output = $this->drain($process);
+        $code   = proc_close($process['handle']);
         self::assertSame(0, $code, $output);
         /** @var array<string, mixed> $decoded */
         $decoded = json_decode($output, true, 16, JSON_THROW_ON_ERROR);

@@ -580,7 +580,9 @@ jobs:
 
       - name: Run the race and look-alike key tests
         if: env.HEAVY == 'true'
-        timeout-minutes: 10
+        # 2.45: about 8 min on a normal runner; a slow one ran 1.7 times longer (run 51839284456). The history race
+        # children (ChatImportHistoryRaceTest) end their lock waits after 15 s and are killed after 90 s, naming the call.
+        timeout-minutes: 20
         env:
           CHAT_KIT_RACE_DATABASE_URL: ${{ matrix.url }}
           CHAT_KIT_RACE_ID_GENERATION: ${{ matrix.generation }}
