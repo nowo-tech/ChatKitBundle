@@ -1210,7 +1210,8 @@ export class ThreadView {
    * @param touched Ids changed live since the re-read started (filled by update() and merge()).
    */
   private async rereadShown(touched: Set<number>): Promise<void> {
-    const oldest = (this.messages[0] as ChatMessage).id;
+    // 2.45: the oldest shown line in timeline order `(sortKey, id)` (a history row's id says nothing of its place).
+    const oldest = this.messages[0] as ChatMessage;
     try {
       let page = await this.host.api.messages(this.summary.uuid);
       for (let pages = 1; ; pages += 1) {
@@ -1223,7 +1224,7 @@ export class ThreadView {
           true,
         );
         const first = page.messages[0];
-        if (first === undefined || !page.hasMore || first.id <= oldest || pages >= MAX_CATCH_UP_PAGES) {
+        if (first === undefined || !page.hasMore || timelineOrder(first, oldest) <= 0 || pages >= MAX_CATCH_UP_PAGES) {
           this.rereadAt = Date.now();
           return;
         }

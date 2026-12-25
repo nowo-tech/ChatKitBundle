@@ -17,6 +17,7 @@ use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
+use Nowo\ChatKitBundle\Entity\ChatImportRef;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
@@ -260,7 +261,7 @@ class ChatMessageRepository extends ServiceEntityRepository
      * 1.35: id of the newest message of the conversation before a message ("Mark unread from here").
      *
      * 2.45 (FR-MG-006): "before" is the timeline order `(sort_key, id)`, and only native rows count (history rows are
-     * never unread; C7 refuses the action on a history row). Native rows are increasing in both id and sort key, so the
+     * never unread, C7 refuses the action on a history row; no imported row counts, whatever its import mode). Native rows are increasing in both id and sort key, so the
      * answer is an exact read cursor.
      *
      * @param ChatConversation $conversation The conversation
@@ -274,9 +275,13 @@ class ChatMessageRepository extends ServiceEntityRepository
         // 2.42 (spec 027): the larger of the two timeline branches (broadcast replies are timeline messages).
         $best = null;
         foreach (['m.threadRoot IS NULL', 'm.threadBroadcast = true AND m.threadRoot IS NOT NULL AND m.deletedAt IS NULL'] as $branch) {
+            // Imported rows (any mode: their positions are their source times, not their id order) never count; a
+            // native system line (the channel's own lines) does.
             $qb = $this->createQueryBuilder('m')->select('MAX(m.id)')
                 ->where('m.conversation = :conversation AND m.history = false AND ' . $branch)
-                ->setParameter('conversation', $conversation);
+                ->andWhere('NOT EXISTS (SELECT ir.id FROM ' . ChatImportRef::class . ' ir WHERE ir.kind = :refKind AND ir.targetId = m.id)')
+                ->setParameter('conversation', $conversation)
+                ->setParameter('refKind', ChatImportRef::MESSAGE);
             self::below($qb, $anchor, $messageId);
             $id = $qb->getQuery()->getSingleScalarResult();
             if ($id !== null && ($best === null || (int) $id > $best)) {
@@ -536,7 +541,8 @@ class ChatMessageRepository extends ServiceEntityRepository
     {
         $qb = $this->createQueryBuilder('m');
         $this->refs->join($qb, 'm.author', 'a');
-        $qb->where('m.threadRoot = :root')->setParameter('root', $root)->setMaxResults($limit);
+        // 2.45: only the root's own conversation (a staged merge reply or one a restore has not moved yet is hidden).
+        $qb->where('m.threadRoot = :root AND m.conversation = :conversation')->setParameter('root', $root)->setParameter('conversation', $root->getConversation())->setMaxResults($limit);
         if ($afterId !== null) {
             /** @var list<ChatMessage> $newer */
             $newer = $qb->andWhere('m.id > :after AND m.history = false')->setParameter('after', $afterId)->orderBy('m.id', 'ASC')->getQuery()->getResult();
@@ -565,8 +571,9 @@ class ChatMessageRepository extends ServiceEntityRepository
     {
         /** @var list<ChatMessage> $rows */
         $rows = $this->createQueryBuilder('m')
-            ->where('m.threadRoot = :root AND m.threadBroadcast = true AND m.deletedAt IS NULL')
+            ->where('m.threadRoot = :root AND m.conversation = :conversation AND m.threadBroadcast = true AND m.deletedAt IS NULL')
             ->setParameter('root', $root)
+            ->setParameter('conversation', $root->getConversation())
             ->orderBy('m.id', 'DESC')
             ->setMaxResults($limit)
             ->getQuery()
@@ -616,8 +623,9 @@ class ChatMessageRepository extends ServiceEntityRepository
     {
         $rows = $this->createQueryBuilder('m')
             ->select('IDENTITY(m.threadRoot) AS root', 'MAX(m.id) AS latest')
-            // 2.45 (D4): a history reply is never "new" in a followed thread.
-            ->where('IDENTITY(m.threadRoot) IN (:ids) AND m.deletedAt IS NULL AND m.history = false')
+            ->innerJoin('m.threadRoot', 'tr')
+            // 2.45 (D4): a history reply is never "new" in a followed thread; only the root's own conversation.
+            ->where('IDENTITY(m.threadRoot) IN (:ids) AND m.deletedAt IS NULL AND m.history = false AND m.conversation = tr.conversation')
             ->groupBy('m.threadRoot')
             ->setParameter('ids', $rootIds)
             ->getQuery()
@@ -642,7 +650,9 @@ class ChatMessageRepository extends ServiceEntityRepository
         $qb = $this->createQueryBuilder('m');
         $this->refs->join($qb, 'm.author', 'a');
         /** @var list<ChatMessage> $rows */
-        $rows = $qb->where('IDENTITY(m.threadRoot) IN (:ids) AND m.deletedAt IS NULL')
+        $rows = $qb->innerJoin('m.threadRoot', 'tr')
+            // 2.45: only the root's own conversation (staged merge replies stay hidden until the seal).
+            ->where('IDENTITY(m.threadRoot) IN (:ids) AND m.deletedAt IS NULL AND m.conversation = tr.conversation')
             ->setParameter('ids', $rootIds)
             // 2.45: the newest in thread order.
             ->orderBy('m.sortKey', 'DESC')

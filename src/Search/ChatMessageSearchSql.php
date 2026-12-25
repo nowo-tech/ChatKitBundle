@@ -110,7 +110,11 @@ final readonly class ChatMessageSearchSql
             // 2.45 (D1): the keyset follows the order, `(sort_key, id)` newest first (history rows by their original time).
             $id      = 'm.' . $messages->getSingleIdentifierColumnName();
             $sortKey = 'm.' . $messages->getColumnName('sortKey');
-            $anchor  = $this->entityManager->getConnection()->fetchOne('SELECT ' . $messages->getColumnName('sortKey') . ' FROM ' . $messages->getTableName() . ' WHERE ' . $messages->getSingleIdentifierColumnName() . ' = ?', [$beforeId], [ParameterType::INTEGER]);
+            // The anchor only as a row this search may show (the same scope, conversation and filters): any other id
+            // tells nothing and falls back to the id bound.
+            $probe  = clone $qb;
+            $anchor = $probe->select($sortKey)->andWhere($id . ' = :anchorId')->setParameter('anchorId', $beforeId, ParameterType::INTEGER)
+                ->setMaxResults(1)->executeQuery()->fetchOne();
             $anchor === false
                 ? $qb->andWhere($id . ' < :beforeId')
                 : $qb->andWhere('(' . $sortKey . ' < :beforeKey OR (' . $sortKey . ' = :beforeKey AND ' . $id . ' < :beforeId))')->setParameter('beforeKey', (int) $anchor, ParameterType::INTEGER);
