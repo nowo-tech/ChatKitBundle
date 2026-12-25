@@ -219,7 +219,10 @@ class ChatChannelRepository extends ServiceEntityRepository
     public function findInScope(string $scopeKey, int $limit): array
     {
         /** @var list<ChatChannel> $channels */
-        $channels = $this->scoped($scopeKey)->andWhere('ch.deletedAt IS NULL')->setMaxResults($limit)->getQuery()->getResult();
+        // 2.45: hidden channels (a staging channel, a history snapshot, a channel being imported) before the limit.
+        $channels = $this->scoped($scopeKey)->andWhere('ch.deletedAt IS NULL AND ch.shadowKind IS NULL')
+            ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')->setParameter('importing', ChatChannel::IMPORTING)
+            ->setMaxResults($limit)->getQuery()->getResult();
 
         return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey && !$channel->isHidden()));
     }
@@ -283,6 +286,8 @@ class ChatChannelRepository extends ServiceEntityRepository
             ->where('ch.scopeKey IN (:scopes)')
             ->andWhere('ch.deletedAt IS NOT NULL')
             ->andWhere('ch.purgeStartedAt IS NULL')
+            // 2.45 (FR-MG-207): history snapshots are not channels of the *Deleted channels* list.
+            ->andWhere('ch.shadowKind IS NULL')
             ->setParameter('scopes', $scopes)
             ->orderBy('ch.deletedAt', 'DESC')
             ->addOrderBy('ch.id', 'DESC')

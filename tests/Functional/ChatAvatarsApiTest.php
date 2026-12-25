@@ -189,7 +189,7 @@ final class ChatAvatarsApiTest extends DatabaseTestCase
         $message = $this->getJson('/chat/api/conversations/' . $dm->getUuid() . '/messages')['messages'][0];
         self::assertNull($message['authorAvatarUrl']);
         self::assertSame([
-            'id', 'uuid', 'authorUuid', 'authorName', 'authorInitials', 'authorAvatarUrl', 'mine', 'kind', 'html', 'createdAt',
+            'id', 'uuid', 'sortKey', 'history', 'authorUuid', 'authorName', 'authorInitials', 'authorAvatarUrl', 'mine', 'kind', 'html', 'createdAt',
             'edited', 'deleted', 'moderated', 'reactions', 'mentions', 'mentionsMe', 'references', 'refsPending', 'pinned',
             'pinnedMessage',
         ], array_keys($message));

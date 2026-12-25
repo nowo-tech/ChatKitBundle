@@ -198,7 +198,7 @@ final class ChatTwinPortsEquivalenceTest extends TestCase
         array_walk_recursive($value, static function (mixed &$item, int|string $key) use ($names): void {
             if (is_string($item) && isset($names[$item])) {
                 $item = $names[$item];
-            } elseif (in_array($key, ['csrf', 'uuid', 'id', 'token', 'expiresAt', 'createdAt', 'lastMessageAt', 'editedAt', 'lastMessageId', 'conversationUuid', 'topic', 'at', 'time'], true) || (is_string($item) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-/', $item) === 1)) {
+            } elseif (in_array($key, ['csrf', 'uuid', 'id', 'sortKey', 'token', 'expiresAt', 'createdAt', 'lastMessageAt', 'editedAt', 'lastMessageId', 'conversationUuid', 'topic', 'at', 'time'], true) || (is_string($item) && preg_match('/^[0-9a-f]{8}-[0-9a-f]{4}-/', $item) === 1)) {
                 $item = '*';
             }
         });

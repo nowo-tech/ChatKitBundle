@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Channel\ChatChannelName;
 use Nowo\ChatKitBundle\Channel\ChatChannelRequestMemo;
 use Nowo\ChatKitBundle\Channel\ChatChannelRowMap;
 use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
+use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportPolicyInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
@@ -33,6 +34,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelChange;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatImportedEvent;
 use Nowo\ChatKitBundle\Event\ChatImportFinishedEvent;
@@ -45,6 +47,8 @@ use Nowo\ChatKitBundle\Model\Import\ChatImportReport;
 use Nowo\ChatKitBundle\Model\Import\ChatImportRunView;
 use Nowo\ChatKitBundle\Model\Import\ChatImportStart;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
+use Nowo\ChatKitBundle\Realtime\ChatPublisher;
+use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatChannelRuleRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -89,7 +93,7 @@ use function substr;
  *
  * Stateless (FrankenPHP worker mode without a kernel reset): every call reads the run, the policy and the rows again.
  */
-final readonly class ChatImporter implements ChatImportInterface
+final readonly class ChatImporter implements ChatImportInterface, ChatImportChannelAdvanceInterface
 {
     /** Most members per upsertChannel() call. */
     public const int MAX_MEMBERS = 5000;
@@ -120,6 +124,11 @@ final readonly class ChatImporter implements ChatImportInterface
      * @param int $maxGuests `import.max_guests`
      * @param int $maxPins `max_pins`
      * @param ChatChannelVoter|null $voter 2.39 (spec 024): decides whether the actor sees the channel holding a clashing name
+     * @param ChatImportHistory|null $history 2.45: the merge / replace steps (null: both refused `import_disabled`)
+     * @param int $stepBudgetMs 2.45: `import.step_budget_ms`
+     * @param ChatPublisher|null $publisher 2.45 (C3): the `chat.history_reloaded` hint after a merge or replace seal
+     * @param ChatRecipients|null $recipients 2.45 (C3): the hint's audience, the one of the channel's realtime events
+     *                                        (null: the members)
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -144,6 +153,10 @@ final readonly class ChatImporter implements ChatImportInterface
         private int $maxGuests = 500,
         private int $maxPins = 20,
         private ?ChatChannelVoter $voter = null,
+        private ?ChatImportHistory $history = null,
+        private int $stepBudgetMs = 20000,
+        private ?ChatPublisher $publisher = null,
+        private ?ChatRecipients $recipients = null,
     ) {
     }
 
@@ -249,6 +262,7 @@ final readonly class ChatImporter implements ChatImportInterface
 
         return $this->leased($runUuid, function (ChatImport $run) use ($channelKey, $messages): ChatImportChunkView {
             $runChannel = $this->importing($run, $channelKey);
+            $this->assertWritable($runChannel);
 
             return $this->retrying(fn (): ChatImportChunkView => $this->writer->write($run, $runChannel, $messages));
         });
@@ -261,14 +275,29 @@ final readonly class ChatImporter implements ChatImportInterface
     {
         return $this->leased($runUuid, function (ChatImport $run) use ($channelKey): ChatImportChannelView {
             $runChannel = $this->importing($run, $channelKey);
-            $runChannel = $this->retrying(fn (): ChatImportChannel => $this->write(fn (): ChatImportChannel => $this->sealUnit($run, $runChannel)));
-            $this->rowMap->reset();
-            $channel = $runChannel->getChannel();
-            $this->events?->dispatch(new ChatImportedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $channel->getUuid(), $channel->getConversation()->getUuid(), $run->getStartedByReference(), $runChannel->getCounts()));
-            // Q-I-14: no realtime hint; members see the channel on their next listing.
-            $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::Imported, $channel->getUuid(), $channel->getConversation()->getUuid(), $channel->getScopeKey(), $run->getStartedByReference(), ChatChannelCapacity::System, ChatChannelOrigin::Import, ['renamed' => false, 'madePrivate' => false]));
+            if ($runChannel->getNativeMode() === ChatImportNativeMode::Merge->value) {
+                // 2.45 (FR-MG-103): the seal moves the staged history in steps; `sealing` while rows remain.
+                $runChannel = $this->retrying(fn (): ChatImportChannel => $this->write(fn (): ChatImportChannel => $this->historySteps()->beginMerge($runChannel)));
 
-            return $this->view($runChannel, null);
+                return $this->advance($run, $runChannel);
+            }
+            $this->assertWritable($runChannel);
+            $runChannel = $this->retrying(fn (): ChatImportChannel => $this->write(fn (): ChatImportChannel => $this->sealUnit($run, $runChannel)));
+
+            return $this->sealed($run, $runChannel);
+        });
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function advanceChannel(string $runUuid, string $channelKey): ChatImportChannelView
+    {
+        return $this->leased($runUuid, function (ChatImport $run) use ($channelKey): ChatImportChannelView {
+            // A sealed or discarded channel has nothing pending: its view (a host's loop may ask once more).
+            $runChannel = $this->importing($run, $channelKey, true);
+
+            return $runChannel->isImporting() ? $this->advance($run, $runChannel) : $this->view($runChannel, null);
         });
     }
 
@@ -287,9 +316,7 @@ final readonly class ChatImporter implements ChatImportInterface
                 }
                 if ($row->getState() === ChatImportChannel::SEALED) {
                     ++$sealed;
-                    foreach ($row->getCounts() as $name => $amount) {
-                        $totals[$name] = ($totals[$name] ?? 0) + $amount;
-                    }
+                    $totals = $this->total($totals, $row);
                 }
             }
             $this->write(function () use ($run, $totals): void {
@@ -323,7 +350,112 @@ final readonly class ChatImporter implements ChatImportInterface
                 $this->purger->purgeConversation($conversation);
             }
             $this->rowMap->reset();
+            if ($runChannel->getPhase() === ChatImportChannel::RESTORING) {
+                // 2.45 (FR-MG-206): the snapshot's rows move back (advanceChannel() goes on until `discarded`).
+                $this->advance($run, $runChannel);
+            }
         });
+    }
+
+    /**
+     * 2.45 (D7): runs the pending phase's steps for at most `import.step_budget_ms`; a merge whose rows all moved runs
+     * its last unit and is sealed (with its events and the reload hint).
+     *
+     * @throws ChatImportException
+     */
+    private function advance(ChatImport $run, ChatImportChannel $runChannel): ChatImportChannelView
+    {
+        $until = $this->clock->now()->modify('+' . $this->stepBudgetMs . ' milliseconds');
+        do {
+            $phase = $runChannel->getPhase();
+            $done  = match ($phase) {
+                ChatImportChannel::MERGING   => $this->retrying(fn (): bool => $this->write(fn (): bool => $this->historySteps()->mergeStep($runChannel))),
+                ChatImportChannel::CLEARING  => $this->retrying(fn (): bool => $this->write(fn (): bool => $this->historySteps()->clearStep($run, $runChannel))),
+                ChatImportChannel::RESTORING => $this->retrying(fn (): bool => $this->write(fn (): bool => $this->restoreStep($runChannel))),
+                default                      => true,
+            };
+            if ($done && $phase === ChatImportChannel::MERGING) {
+                if ($this->retrying(fn (): bool => $this->write(fn (): bool => $this->historySteps()->finishMerge($run, $runChannel, self::LINE_KEY)))) {
+                    return $this->sealed($run, $runChannel);
+                }
+                $done = false;
+            }
+        } while (!$done && $this->clock->now() < $until);
+        $this->rowMap->reset();
+
+        return $this->view($runChannel, null);
+    }
+
+    /**
+     * One restoring step; with the last one (the run's channel discarded) the external key is released, in the same unit.
+     */
+    private function restoreStep(ChatImportChannel $runChannel): bool
+    {
+        if (!$this->historySteps()->restoreStep($runChannel)) {
+            return false;
+        }
+        $runChannel = ChatKitWrites::attach($this->entityManager, $runChannel);
+        if ($runChannel->getState() === ChatImportChannel::DISCARDED) {
+            $this->releaseKey($runChannel->getChannel(), $runChannel);
+        }
+
+        return true;
+    }
+
+    /**
+     * After a seal's commit: the audit events and, for a merge or a replace (C3), the reload hint to the members.
+     */
+    private function sealed(ChatImport $run, ChatImportChannel $runChannel): ChatImportChannelView
+    {
+        $this->rowMap->reset();
+        $channel = $runChannel->getChannel();
+        $mode    = $runChannel->getNativeMode();
+        $this->events?->dispatch(new ChatImportedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $channel->getUuid(), $channel->getConversation()->getUuid(), $run->getStartedByReference(), $runChannel->getCounts(), $mode));
+        // Q-I-14: no realtime hint; members see the channel on their next listing.
+        $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::Imported, $channel->getUuid(), $channel->getConversation()->getUuid(), $channel->getScopeKey(), $run->getStartedByReference(), ChatChannelCapacity::System, ChatChannelOrigin::Import, ['renamed' => false, 'madePrivate' => false]));
+        if ($mode === ChatImportNativeMode::Replace->value) {
+            $counts = $runChannel->getCounts();
+            $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::HistoryReplaced, $channel->getUuid(), $channel->getConversation()->getUuid(), $channel->getScopeKey(), $run->getStartedByReference(), ChatChannelCapacity::System, ChatChannelOrigin::Import, [
+                'cleared'      => $counts['cleared'] ?? 0,
+                'imported'     => ($counts['messages'] ?? 0) + ($counts['replies'] ?? 0),
+                'snapshotUuid' => $this->historySteps()->shadowOf($runChannel)?->getUuid(),
+            ]));
+        }
+        if ($mode !== ChatImportNativeMode::Refuse->value) {
+            // C3: open docks load the page again (no notification, no push).
+            // The audience of the channel's own realtime events (whoever may be viewing it), computed afresh.
+            $this->recipients?->forget($channel->getConversation());
+            $this->publisher?->publish('chat.history_reloaded', ['conversation' => $channel->getConversation()->getUuid()], $this->recipients?->of($channel->getConversation()) ?? $this->owned->members($channel));
+        }
+
+        return $this->view($runChannel, null);
+    }
+
+    /**
+     * 2.45: the merge / replace steps (wired by the container; a hand-built facade without them refuses both modes).
+     *
+     * @throws ChatImportException `import_disabled`
+     */
+    private function historySteps(): ChatImportHistory
+    {
+        return $this->history ?? throw new ChatImportException(ChatImportException::IMPORT_DISABLED);
+    }
+
+    /**
+     * 2.45: chunks and the seal of a `replace` wait for its clear (`channel_clearing`); a merge whose seal started, or a
+     * restore, takes no more chunks (`channel_sealed`).
+     *
+     * @throws ChatImportException
+     */
+    private function assertWritable(ChatImportChannel $runChannel): void
+    {
+        $phase = $runChannel->getPhase();
+        if ($phase === ChatImportChannel::CLEARING) {
+            throw new ChatImportException(ChatImportException::CHANNEL_CLEARING);
+        }
+        if ($phase === ChatImportChannel::MERGING || $phase === ChatImportChannel::RESTORING) {
+            throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+        }
     }
 
     /**
@@ -426,9 +558,11 @@ final readonly class ChatImporter implements ChatImportInterface
     /**
      * The importing channel of a key (ChatKit key or external key) in the run.
      *
+     * @param bool $any 2.45: a sealed or discarded channel too (advanceChannel())
+     *
      * @throws ChatImportException `channel_not_found`, `channel_sealed`
      */
-    private function importing(ChatImport $run, string $channelKey): ChatImportChannel
+    private function importing(ChatImport $run, string $channelKey, bool $any = false): ChatImportChannel
     {
         $row = $this->owned->owns($channelKey) ? $this->channels->findOneByKey($channelKey) : null;
         if (!$row instanceof ChatChannel) {
@@ -436,8 +570,11 @@ final readonly class ChatImporter implements ChatImportInterface
             $row = $id === null ? null : $this->channels->find($id);
         }
         $runChannel = $row instanceof ChatChannel && $row->getScopeKey() === $run->getScopeKey() ? $this->runChannels->findFor($run, $row) : null;
-        if (!$runChannel instanceof ChatImportChannel || $runChannel->getState() === ChatImportChannel::DISCARDED) {
+        if (!$runChannel instanceof ChatImportChannel || (!$any && $runChannel->getState() === ChatImportChannel::DISCARDED)) {
             throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
+        }
+        if ($any) {
+            return $runChannel;
         }
         if (!$runChannel->isImporting()) {
             throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
@@ -596,8 +733,9 @@ final readonly class ChatImporter implements ChatImportInterface
         $this->rules->freshRulesOf($target);
         $this->assertMayTarget($run, $target);
         $runChannel = $this->fresh($this->runChannels->findFor($run, $target));
-        if (!$runChannel instanceof ChatImportChannel && $target->isImporting()) {
-            // Audit ZMP-L4: another run is importing this channel; one run at a time.
+        if (!$runChannel instanceof ChatImportChannel && ($target->isImporting() || $this->runChannels->hasOpenRun($target))) {
+            // Audit ZMP-L4: another run is importing this channel; one run at a time (2.45: a merge too, though the
+            // channel stays visible).
             throw new ChatImportException(ChatImportException::CHANNEL_BUSY);
         }
         // One external key per channel: a channel another key imports into is not shared.
@@ -612,6 +750,14 @@ final readonly class ChatImporter implements ChatImportInterface
         if ($runChannel instanceof ChatImportChannel && !$runChannel->isImporting()) {
             throw new ChatImportException($runChannel->getState() === ChatImportChannel::SEALED ? ChatImportException::CHANNEL_SEALED : ChatImportException::CHANNEL_NOT_FOUND);
         }
+        if ($runChannel instanceof ChatImportChannel && $runChannel->getNativeMode() !== $input->nativeMode->value) {
+            throw new ChatImportException(ChatImportException::MODE_CHANGED);
+        }
+        if (!$runChannel instanceof ChatImportChannel && $input->nativeMode !== ChatImportNativeMode::Refuse) {
+            // 2.45: `merge` (a staging channel; the channel stays live, its floor and natives untouched) or `replace` (the
+            // host's allow, the channel hidden, its history moved into a trashed snapshot first).
+            $runChannel = $this->historySteps()->start($run, $target, $input->nativeMode, $now);
+        }
         if (!$runChannel instanceof ChatImportChannel) {
             $conversation = $target->getConversation();
             if ($this->hasNativeMessages($conversation)) {
@@ -623,7 +769,9 @@ final readonly class ChatImporter implements ChatImportInterface
             $runChannel = new ChatImportChannel($run, $target, ChatImportChannel::TARGET_EXISTING);
             $this->entityManager->persist($runChannel);
         }
-        $target->importing(true);
+        if ($runChannel->getNativeMode() !== ChatImportNativeMode::Merge->value) {
+            $target->importing(true);
+        }
         if (!$ref instanceof ChatImportRef) {
             $this->entityManager->persist(new ChatImportRef($run, $scope, ChatImportRef::CHANNEL, 0, $input->externalKey, (int) $target->getId(), $now));
         } elseif ($ref->getTargetId() !== (int) $target->getId()) {
@@ -887,6 +1035,8 @@ final readonly class ChatImporter implements ChatImportInterface
         if (!$runChannel->isImporting()) {
             throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
         }
+        $this->assertWritable($runChannel);
+        $replace    = $runChannel->getNativeMode() === ChatImportNativeMode::Replace->value;
         $now        = $this->clock->now();
         $connection = $this->entityManager->getConnection();
         $table      = $this->entityManager->getClassMetadata(ChatMessage::class)->getTableName();
@@ -908,13 +1058,19 @@ final readonly class ChatImporter implements ChatImportInterface
 
         // Q-I-17: "Imported from <source> on <date>", rendered per reader; below the read floor.
         $line = ChatMessage::importLine($conversation, self::LINE_KEY, NowoChatKitBundle::TRANSLATION_DOMAIN, $run->getSource(), $now);
+        if ($replace) {
+            // 2.45 (FR-MG-204, Q-MG-9): both lines are history (never unread nor notified).
+            $line->markHistory();
+            $this->historySteps()->replacedLine($run, $runChannel, $now);
+        }
         $this->entityManager->persist($line);
         $this->entityManager->flush();
         $delta = $conversation->getImportFloorMessageId() !== null;
         $conversation->raiseImportFloor((int) $line->getId());
         // Q-I-14: the list sorts the channel by its real last activity, not by the seal.
         $newest = $runChannel->getNewestCreatedAt();
-        if ($newest instanceof DateTimeImmutable && (!$delta || !$stored instanceof DateTimeImmutable || $newest > $stored)) {
+        // 2.45: a `replace` never moves it back (the channel's own activity stays the newest it had).
+        if ($newest instanceof DateTimeImmutable && ((!$delta && !$replace) || !$stored instanceof DateTimeImmutable || $newest > $stored)) {
             $conversation->touch($newest);
         }
         $row->importing(false);
@@ -935,6 +1091,24 @@ final readonly class ChatImporter implements ChatImportInterface
     {
         $runChannel = ChatKitWrites::attach($this->entityManager, $runChannel);
         $row        = ChatKitWrites::attach($this->entityManager, $runChannel->getChannel());
+        if ($runChannel->getNativeMode() === ChatImportNativeMode::Merge->value) {
+            // 2.45 (FR-MG-105): the target and the staging channel, then the staging conversation; the target's history
+            // was never touched.
+            $history = $this->historySteps();
+            $shadow  = $history->shadowOf($runChannel);
+            $this->channels->lockIds([(int) $row->getId(), ...($shadow instanceof ChatChannel ? [(int) $shadow->getId()] : [])]);
+            if ($shadow instanceof ChatChannel) {
+                $this->conversations->lockActivity($shadow->getConversation());
+            }
+            $this->entityManager->refresh($runChannel);
+            if (!$runChannel->isImporting()) {
+                throw new ChatImportException(ChatImportException::CHANNEL_SEALED);
+            }
+
+            $this->releaseKey($row, $runChannel);
+
+            return $history->discardMerge($runChannel);
+        }
         $this->channels->lock($row);
         $conversation = $row->getConversation();
         $this->conversations->lockActivity($conversation);
@@ -945,6 +1119,15 @@ final readonly class ChatImporter implements ChatImportInterface
         $id    = (int) $conversation->getId();
         $floor = $conversation->getImportFloorMessageId();
         $qb    = $this->entityManager->createQueryBuilder(...);
+        if ($runChannel->getNativeMode() === ChatImportNativeMode::Replace->value) {
+            if ($runChannel->getPhase() !== ChatImportChannel::RESTORING) {
+                // 2.45 (FR-MG-206): this run's rows go, then the snapshot's rows move back in steps (the key stays
+                // mapped until the last one, so a resumed run still finds the channel).
+                $this->historySteps()->beginRestore($runChannel, $this->refs->messagesWrittenBy($runChannel->getImport(), $id));
+            }
+
+            return null;
+        }
         if ($floor === null) {
             $this->refs->deleteContainer(ChatImportRef::MESSAGE, $id);
             $this->refs->deleteTargets(ChatImportRef::CHANNEL, [(int) $row->getId()]);
@@ -968,17 +1151,7 @@ final readonly class ChatImporter implements ChatImportInterface
             $qb()->delete(ChatMessage::class, 'm')->where('m.id IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
             ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessage::class, ChatReaction::class, ChatMessageLink::class]);
         }
-        $ref = $this->refs->channelRef($row->getScopeKey(), ['targetId' => (int) $row->getId()]);
-        if ($ref instanceof ChatImportRef && $ref->getImport() === $runChannel->getImport() && $runChannel->getTarget() === ChatImportChannel::TARGET_EXISTING) {
-            // Audit ZPE-L4: a key this run moved here points back at the channel it left; a key it mapped first goes.
-            $was = $this->refs->movedBy($row->getScopeKey(), $ref->getExternalId(), $runChannel->getImport());
-            if ($was instanceof ChatImportRef) {
-                $ref->repoint(null, $was->getTargetId());
-                $this->entityManager->remove($was);
-            } else {
-                $this->entityManager->remove($ref);
-            }
-        }
+        $this->releaseKey($row, $runChannel);
         $runChannel->discard();
         $row->importing(false);
 
@@ -986,11 +1159,34 @@ final readonly class ChatImporter implements ChatImportInterface
     }
 
     /**
+     * Audit ZPE-L4: on a discard, a key this run moved to the kept channel points back at the channel it left; a key it
+     * mapped first goes.
+     */
+    private function releaseKey(ChatChannel $row, ChatImportChannel $runChannel): void
+    {
+        $ref = $this->refs->channelRef($row->getScopeKey(), ['targetId' => (int) $row->getId()]);
+        if (!$ref instanceof ChatImportRef || $ref->getImport() !== $runChannel->getImport() || $runChannel->getTarget() !== ChatImportChannel::TARGET_EXISTING) {
+            return;
+        }
+        $was = $this->refs->movedBy($row->getScopeKey(), $ref->getExternalId(), $runChannel->getImport());
+        if ($was instanceof ChatImportRef) {
+            $ref->repoint(null, $was->getTargetId());
+            $this->entityManager->remove($was);
+
+            return;
+        }
+        $this->entityManager->remove($ref);
+    }
+
+    /**
      * The view of a run's channel.
      */
     private function view(ChatImportChannel $runChannel, ?string $externalKey): ChatImportChannelView
     {
-        $row = $runChannel->getChannel();
+        $row   = $runChannel->getChannel();
+        $phase = $runChannel->getPhase();
+        // 2.45: the pending phase's rows and the snapshot of a `replace`.
+        $shadow = $phase === null ? null : $this->history?->shadowOf($runChannel);
 
         return new ChatImportChannelView(
             $row->getKey(),
@@ -998,11 +1194,15 @@ final readonly class ChatImporter implements ChatImportInterface
             $row->getUuid(),
             $row->getConversation()->getUuid(),
             $row->getName(),
-            $runChannel->getState(),
+            $phase === ChatImportChannel::MERGING ? ChatImportChannelView::SEALING : $runChannel->getState(),
             $runChannel->wasRenamed(),
             $runChannel->getLastExternalId(),
             $runChannel->getCounts(),
             $runChannel->getTarget(),
+            $runChannel->getNativeMode(),
+            $phase ?? $runChannel->getState(),
+            $phase === null ? 0 : ($this->history?->remaining($runChannel) ?? 0),
+            $shadow instanceof ChatChannel && $shadow->getShadowKind() === ChatChannel::SHADOW_HISTORY ? $shadow->getUuid() : null,
         );
     }
 
@@ -1017,6 +1217,28 @@ final readonly class ChatImporter implements ChatImportInterface
     }
 
     /**
+     * The totals with a channel's counts added; 2.45 (Q-MG-19): a sealed `merge` / `replace` channel counts in
+     * `channelsMerged` / `channelsReplaced`.
+     *
+     * @param array<string, int> $totals
+     *
+     * @return array<string, int>
+     */
+    private function total(array $totals, ChatImportChannel $row): array
+    {
+        foreach ($row->getCounts() as $name => $amount) {
+            $totals[$name] = ($totals[$name] ?? 0) + $amount;
+        }
+        $mode = $row->getNativeMode();
+        if ($row->getState() === ChatImportChannel::SEALED && $mode !== ChatImportNativeMode::Refuse->value) {
+            $key          = $mode === ChatImportNativeMode::Merge->value ? 'channelsMerged' : 'channelsReplaced';
+            $totals[$key] = ($totals[$key] ?? 0) + 1;
+        }
+
+        return $totals;
+    }
+
+    /**
      * The run with its channels and totals.
      */
     private function report(ChatImport $run): ChatImportReport
@@ -1026,9 +1248,7 @@ final readonly class ChatImporter implements ChatImportInterface
         foreach ($this->runChannels->findByRun($run) as $row) {
             $views[] = $this->view($row, null);
             if ($row->getState() !== ChatImportChannel::DISCARDED) {
-                foreach ($row->getCounts() as $name => $amount) {
-                    $totals[$name] = ($totals[$name] ?? 0) + $amount;
-                }
+                $totals = $this->total($totals, $row);
             }
         }
 

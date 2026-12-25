@@ -64,6 +64,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Channel errors and imports (2.39)](#channel-errors-and-imports-239)
 - [Channel delete and trash (2.40)](#channel-delete-and-trash-240)
 - [Also send to the conversation (2.42)](#also-send-to-the-conversation-242)
+- [Import history: merge, replace and snapshots (2.45)](#import-history-merge-replace-and-snapshots-245)
 - [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
 
 ## Turning it on
@@ -2073,6 +2074,31 @@ not a copy — the same uuid, reactions, edits and delete in both places.
   refuses a `broadcast` field (`422 unsupported_field`, like any unknown field); the web edit does not read it. A broadcast reply is
   never pinned. Reading the conversation does not move the thread's read cursor.
 - **Realtime**: see [Realtime](#realtime): the `message` hint carries `threadBroadcast: true`.
+
+## Import history: merge, replace and snapshots (2.45)
+
+Contract "merge into native". An import into a kept channel may **merge** its history among the native messages by
+time, or **replace** the channel's history (the host's `ChatHistoryReplacePolicyInterface` decides).
+
+- **Payload.** Every message gains `sortKey` (JSON integer, microseconds) and `history` (bool). Sort a timeline or a
+  thread by `(sortKey, id)`, by `id` when `sortKey` is missing. `?before=<id>` pages by the anchor's pair; `?after=<id>`
+  is arrival order and never returns a `history` row.
+- **History rows** are never unread, never "new", never the conversation preview and never a thread's newest reply.
+  `PATCH` (edit) on one answers `409 history_immutable`; `POST .../unread` (web: `POST
+  conversations/{uuid}/messages/{messageUuid}/unread`) answers `409 history_not_markable`. React, pin, save, reply and
+  delete as usual.
+- **Realtime.** `chat.history_reloaded` `{conversation: <uuid>}` (both `realtime_events` modes) after a merge or replace
+  is sealed and after a history restore: load the open page again. No notification.
+- **`GET channels/{uuid}/history`** (web API): the channel's history snapshots the caller may restore (its admins and
+  the scope's moderators; a private channel's members only): `{snapshots: [{uuid, replacedAt, purgeAt, messages}]}`.
+- **`POST channels/{uuid}/history/{snapshotUuid}/restore`**: moves a snapshot's messages back (same ids, read, never
+  new), keeps the imported ones, posts a "history restored" line: `{restored, skipped}` (`skipped`: snapshot rows not restored because the newer import
+  brought the same source message; the channel keeps that row, and the skipped row's replies, reactions, saves and pin
+  go to it, a person's duplicate dropped; the skipped row's own text, link previews and mentions go, and so does an
+  author's edit of a row imported before 2.45, with its revisions). Unknown, expired, not yours:
+  the same `404 not_found`; while an import runs on the channel `409 channel_busy`. Snapshots are never listed in the
+  channel trash nor restored as channels; `nowo:chat:purge` removes them after `channels.trash_days` unless the host's
+  `holdsPurge()` holds the channel.
 
 ## Implementing the ports (Beacon)
 

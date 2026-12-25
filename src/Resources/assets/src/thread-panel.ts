@@ -15,7 +15,7 @@
 import { type CardActionHost, wireCardMenus, wireCardRuns } from './card-actions';
 import { ChatApiError } from './api';
 import { builtinIcon, h } from './dom';
-import { exactTimeLabel, startsGroup, t, timeLabel } from './format';
+import { exactTimeLabel, startsGroup, t, timeLabel, timelineOrder } from './format';
 import { stripReservedAttributes } from './message-menu';
 import { newIdempotencyKey } from './forward-dialog';
 import type { AttachmentStub, ChatMessage, ThreadPage, ThreadReplyExtra } from './types';
@@ -423,7 +423,8 @@ export class ThreadPanel {
     for (const reply of incoming) {
       known.set(reply.id, reply);
     }
-    this.replies = [...known.values()].sort((a, b) => a.id - b.id);
+    // 2.45: thread order (imported replies by their original time, a native reply after them).
+    this.replies = [...known.values()].sort(timelineOrder);
     const kept = new Map<number, HTMLElement>();
     for (const row of this.log.querySelectorAll<HTMLElement>(':scope > [data-part="thread-reply"]')) {
       const replyId = Number(row.dataset.id);

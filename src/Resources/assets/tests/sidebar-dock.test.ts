@@ -202,6 +202,31 @@ describe('ChatDock sidebar', () => {
     expect(api.sidebar.mock.calls.length).toBeGreaterThan(again);
   });
 
+  it('places imported history by sort key, never marks it read or new, and reloads on the history hint (2.45)', async () => {
+    // The native 50 arrived last; the history rows 61 and 62 (imported later) sort by their original time.
+    api.messages.mockResolvedValue({ messages: [message({ id: 61, sortKey: 100, history: true, html: '<p>old</p>' }), message({ id: 50, sortKey: 300, html: '<p>native</p>' }), message({ id: 62, sortKey: 200, history: true, html: '<p>older</p>' })], hasMore: false, readUpTo: null, readers: [] });
+    const { dock, page, q } = mountPage([summary('g', { kind: 'channel', title: '#general' })]);
+    await dock.start();
+    q('chat-sidebar-item-channels-general').click();
+    await flush();
+    const shown = page.querySelector('.nowo-chat-pagemode__thread')?.textContent ?? '';
+    expect(shown.indexOf('old')).toBeGreaterThanOrEqual(0);
+    expect(shown.indexOf('old')).toBeLessThan(shown.indexOf('older'));
+    expect(shown.indexOf('older')).toBeLessThan(shown.indexOf('native'));
+    const view = page.querySelector('.nowo-chat-pagemode__thread .nowo-chat-window') as HTMLElement;
+    view.dispatchEvent(new Event('pointerdown'));
+    // The read cursor goes on the newest arrival, never on a history row.
+    expect(api.markRead).toHaveBeenCalledWith('g', 50);
+    const calls = api.messages.mock.calls.length;
+    realtime?.onEvent({ type: 'chat.history_reloaded', conversation: 'g' });
+    await flush();
+    expect(api.messages.mock.calls.length).toBe(calls + 1);
+    // A hint for a conversation without a window does nothing.
+    realtime?.onEvent({ type: 'chat.history_reloaded', conversation: 'nope' });
+    await flush();
+    expect(api.messages.mock.calls.length).toBe(calls + 1);
+  });
+
   it('lists flat while a filter or a search is on, and keeps the last sections when the sidebar fails', async () => {
     const { dock, page, list } = mountPage([summary('a', { unread: 1 })]);
     await dock.start();

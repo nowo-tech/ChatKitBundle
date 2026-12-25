@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Search;
 
 use DateTimeImmutable;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\AbstractPlatform;
 use Doctrine\DBAL\Platforms\PostgreSQLPlatform;
@@ -106,7 +107,18 @@ final readonly class ChatMessageSearchSql
             $qb->andWhere('EXISTS (SELECT 1 FROM ' . $links->getTableName() . ' ml WHERE ml.' . $links->getSingleAssociationJoinColumnName('message') . ' = m.' . $messages->getSingleIdentifierColumnName() . ')');
         }
         if ($beforeId !== null) {
-            $qb->andWhere('m.' . $messages->getSingleIdentifierColumnName() . ' < :beforeId')->setParameter('beforeId', $beforeId);
+            // 2.45 (D1): the keyset follows the order, `(sort_key, id)` newest first (history rows by their original time).
+            $id      = 'm.' . $messages->getSingleIdentifierColumnName();
+            $sortKey = 'm.' . $messages->getColumnName('sortKey');
+            // The anchor only as a row this search may show (the same scope, conversation and filters): any other id
+            // tells nothing and falls back to the id bound.
+            $probe  = clone $qb;
+            $anchor = $probe->select($sortKey)->andWhere($id . ' = :anchorId')->setParameter('anchorId', $beforeId, ParameterType::INTEGER)
+                ->setMaxResults(1)->executeQuery()->fetchOne();
+            $anchor === false
+                ? $qb->andWhere($id . ' < :beforeId')
+                : $qb->andWhere('(' . $sortKey . ' < :beforeKey OR (' . $sortKey . ' = :beforeKey AND ' . $id . ' < :beforeId))')->setParameter('beforeKey', (int) $anchor, ParameterType::INTEGER);
+            $qb->setParameter('beforeId', $beforeId, ParameterType::INTEGER);
         }
         if (!$this->matchWords($qb, $query->words)) {
             // Full-text platforms only (audit VA-7): covered by tests/Database on MySQL, MariaDB and PostgreSQL.
@@ -153,7 +165,9 @@ final readonly class ChatMessageSearchSql
             ->andWhere('(m.' . $messages->getSingleAssociationJoinColumnName('threadRoot') . ' IS NULL OR r.' . $messages->getColumnName('createdAt') . ' >= :cutoff)')
             ->setParameter('kinds', self::KINDS, ArrayParameterType::STRING)
             ->setParameter('cutoff', $cutoff, Types::DATETIME_IMMUTABLE)
-            ->orderBy('m.' . $messages->getSingleIdentifierColumnName(), 'DESC');
+            // 2.45 (D1): newest first in timeline order (a history row by its original time, never as the newest).
+            ->orderBy('m.' . $messages->getColumnName('sortKey'), 'DESC')
+            ->addOrderBy('m.' . $messages->getSingleIdentifierColumnName(), 'DESC');
         if ($author !== null) {
             $qb->andWhere('m.' . $this->userColumn($messages, 'author') . ' = :author')->setParameter('author', $author);
         }

@@ -1047,7 +1047,9 @@ final class ChatApiController extends AbstractController
     #[Route('/conversations/{uuid}/messages/{messageUuid}', name: 'edit', requirements: ['uuid' => self::UUID, 'messageUuid' => self::UUID], methods: ['PATCH'])]
     public function edit(string $uuid, string $messageUuid, Request $request): JsonResponse
     {
-        $user    = $this->writer($request);
+        $user = $this->writer($request);
+        // 2.45 (C6): imported history is never edited, by anyone (before the author rule).
+        $this->refuseHistory($uuid, $messageUuid, 'history_immutable');
         $message = $this->findMessage($uuid, $messageUuid, ChatVoter::EDIT);
         try {
             $this->chat->edit($message, (string) ($this->payload($request)['body'] ?? ''));
@@ -1117,6 +1119,9 @@ final class ChatApiController extends AbstractController
         $user = $this->writer($request);
         $menu = $this->menu();
         $this->deny(!$menu->markUnreadEnabled(), 'not_found', Response::HTTP_NOT_FOUND);
+
+        // 2.45 (C7): history is never unread (before the menu rule, which refuses every imported row).
+        $this->refuseHistory($uuid, $messageUuid, 'history_not_markable');
 
         return $this->json(['readUpTo' => $menu->markUnreadFrom($user, $this->findMessage($uuid, $messageUuid, ChatVoter::MARK_UNREAD))]);
     }
@@ -2097,6 +2102,16 @@ final class ChatApiController extends AbstractController
         }
 
         return $message;
+    }
+
+    /**
+     * 2.45 (C6, C7): 409 with `$code` for a history row of a conversation the caller may read (anything else goes on to
+     * the action's own rule).
+     */
+    private function refuseHistory(string $uuid, string $messageUuid, string $code): void
+    {
+        $message = $this->messages->findOneInConversation($this->find($uuid, ChatVoter::VIEW), $messageUuid);
+        $this->deny($message instanceof ChatMessage && $message->isHistory(), $code, Response::HTTP_CONFLICT);
     }
 
     /** 1.36: threads (404 when they are off). */

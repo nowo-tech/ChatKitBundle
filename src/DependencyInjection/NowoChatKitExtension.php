@@ -59,6 +59,7 @@ use Nowo\ChatKitBundle\Event\ChatMessageEditedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageSentEvent;
 use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
 use Nowo\ChatKitBundle\Import\ChatImporter;
+use Nowo\ChatKitBundle\Import\ChatImportHistory;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\ChatUserReferenceInterface;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
@@ -139,6 +140,7 @@ use function is_a;
 use function is_array;
 use function is_string;
 use function max;
+use function min;
 use function sprintf;
 use function strval;
 
@@ -767,7 +769,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
     /**
      * 2.25 (spec 011): the import facade. Off, every call throws `import_disabled`; on, the host's policy is wired in.
      *
-     * @param array{enabled: bool, policy: string|null, chunk_size: int, chunk_bytes: int, max_guests: int, lease_seconds: int} $import The processed `import` options
+     * @param array{enabled: bool, policy: string|null, chunk_size: int, chunk_bytes: int, max_guests: int, lease_seconds: int, replace_policy: string|null, merge_batch: int, step_budget_ms: int} $import The processed `import` options
      */
     private function registerImport(ContainerBuilder $container, array $import): void
     {
@@ -778,7 +780,13 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
             ->setArgument('$policy', $import['policy'] === null ? null : new Reference($import['policy']))
             ->setArgument('$enabled', $import['enabled'])
             ->setArgument('$leaseSeconds', $import['lease_seconds'])
-            ->setArgument('$maxGuests', $import['max_guests']);
+            ->setArgument('$maxGuests', $import['max_guests'])
+            // 2.45: a call's steps stay well below its lease (at most half of it).
+            ->setArgument('$stepBudgetMs', min($import['step_budget_ms'], $import['lease_seconds'] * 500));
+        // 2.45: the merge / replace steps.
+        $container->getDefinition(ChatImportHistory::class)
+            ->setArgument('$replacePolicy', $import['replace_policy'] === null ? null : new Reference($import['replace_policy']))
+            ->setArgument('$mergeBatch', $import['merge_batch']);
         $container->getDefinition(ChatImportChunkWriter::class)
             ->setArgument('$chunkSize', $import['chunk_size'])
             ->setArgument('$chunkBytes', $import['chunk_bytes']);

@@ -1400,10 +1400,23 @@ final class Configuration implements ConfigurationInterface
                     ->info('How long one call holds its run (a killed worker frees it after this many seconds).')
                     ->defaultValue(120)->min(10)->max(3600)
                 ->end()
+                ->scalarNode('replace_policy')
+                    ->info('2.45: service id of Nowo\\ChatKitBundle\\Contract\\ChatHistoryReplacePolicyInterface; without it every `replace` import is refused (replace_forbidden).')
+                    ->defaultNull()
+                ->end()
+                ->integerNode('merge_batch')
+                    ->info('2.45 (Q-MG-16): most top-level messages (with their replies) one merge / replace step moves.')
+                    ->defaultValue(500)->min(1)->max(5000)
+                ->end()
+                ->integerNode('step_budget_ms')
+                    ->info('2.45 (Q-MG-16): how long one sealChannel() / advanceChannel() call runs steps (capped at half of import.lease_seconds).')
+                    ->defaultValue(20000)->min(100)->max(1800000)
+                ->end()
             ->end()
             ->validate()
                 ->ifTrue(static fn (array $import): bool => $import['enabled'] === true && $import['policy'] === null)
                 ->thenInvalid('import.enabled needs import.policy (a service implementing Nowo\\ChatKitBundle\\Contract\\ChatImportPolicyInterface).')
+            ->end()
             ->end();
 
         return $node;

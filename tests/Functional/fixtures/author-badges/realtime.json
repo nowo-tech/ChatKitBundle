@@ -10,6 +10,8 @@
             "message": {
                 "id": 4,
                 "uuid": "<uuid>",
+                "sortKey":<key>,
+                "history": false,
                 "authorUuid": "<uuid>",
                 "authorName": "Luis <b>",
                 "authorInitials": "L",

@@ -246,6 +246,31 @@ export interface GroupedMessage {
  * @param current Message being rendered.
  * @returns True when the current message starts a new group.
  */
+/**
+ * 2.45: timeline order of two messages, `(sortKey, id)` ascending; id order when either has no sort key (an older
+ * server).
+ *
+ * @param a A message.
+ * @param b Another message.
+ * @returns Negative, zero or positive, as Array.prototype.sort() expects.
+ */
+export function timelineOrder(a: { id: number; sortKey?: number }, b: { id: number; sortKey?: number }): number {
+  if (a.sortKey !== undefined && b.sortKey !== undefined && a.sortKey !== b.sortKey) {
+    return a.sortKey - b.sortKey;
+  }
+  return a.id - b.id;
+}
+
+/**
+ * 2.45: whether a message counts as an arrival (unread, "New messages", the list preview): history rows never do.
+ *
+ * @param message A message.
+ * @returns False for a history row.
+ */
+export function isArrival(message: { history?: boolean }): boolean {
+  return message.history !== true;
+}
+
 export function startsGroup(
   previous: GroupedMessage | undefined,
   current: GroupedMessage,

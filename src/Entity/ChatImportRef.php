@@ -24,6 +24,8 @@ use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
 #[ORM\Table(name: 'nowo_chat_import_ref')]
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_import_ref', columns: ['scope_key', 'kind', 'container_id', 'external_id'])]
 #[ORM\Index(name: 'idx_nowo_chat_import_ref_target', columns: ['kind', 'target_id'])]
+// 2.45: the history steps read a container's mappings and join on them (every scope, so no scope_key prefix).
+#[ORM\Index(name: 'idx_nowo_chat_import_ref_container', columns: ['kind', 'container_id', 'external_id'])]
 class ChatImportRef
 {
     public const string CHANNEL = 'channel';

@@ -292,8 +292,11 @@ final readonly class ChatPresenter
         $placeholder = $message->isImportPlaceholder();
 
         return [
-            'id'         => $message->getId(),
-            'uuid'       => $message->getUuid(),
+            'id'   => $message->getId(),
+            'uuid' => $message->getUuid(),
+            // 2.45 (D8, C2): the timeline position (microseconds, a JSON integer: exact in JS) and the history flag.
+            'sortKey'    => $message->getSortKey(),
+            'history'    => $message->isHistory(),
             'authorUuid' => $author?->getChatPublicId(),
             // 2.39 (spec 024): a channel or system line has no author name (its text names who did it, if anyone).
             'authorName' => match (true) {

@@ -41,6 +41,7 @@ use Nowo\ChatKitBundle\Contract\ChatAuthorBadgeProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface;
 use Nowo\ChatKitBundle\Contract\ChatBotCardsInterface;
 use Nowo\ChatKitBundle\Contract\ChatCardUpdatesInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
@@ -48,6 +49,7 @@ use Nowo\ChatKitBundle\Contract\ChatDigestSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatGuestAuthorsInterface;
 use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMentionInboxInterface;
@@ -82,6 +84,7 @@ use Nowo\ChatKitBundle\Http\ChatConflictResponseFormatter;
 use Nowo\ChatKitBundle\Import\ChatGuestAuthors;
 use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
 use Nowo\ChatKitBundle\Import\ChatImporter;
+use Nowo\ChatKitBundle\Import\ChatImportHistory;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Link\ChatLinkUrls;
 use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
@@ -193,6 +196,9 @@ return static function (ContainerConfigurator $container): void {
             '../../Support/ChatRetention.php',
             // 1.30: a static helper of the row locks, never a service.
             '../../Doctrine/ChatKitRowLock.php',
+            // 2.45: the sort key helpers are static; the entity listener is built by Doctrine's resolver.
+            '../../History/ChatSortKeys.php',
+            '../../Doctrine/ChatMessageSortKeyListener.php',
             // 1.37: search value objects and pure helpers; the schema listener and the SearchKit provider are registered by
             // the extension only when their options are on (the provider also needs nowo-tech/search-kit-bundle).
             '../../Search/{ChatSearchText,ChatMessageSearchQuery,ChatMessageSearchHit,ChatMessageSearchPage,ChatMessageSearchRun,ChatSearchScope,ChatSearchQueryException,ChatSearchSchemaListener}.php',
@@ -398,6 +404,8 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(ChatMentionInboxInterface::class, ChatMentionInbox::class);
     // 2.19 (spec 010): ChatKit-owned channels for host code and MCP tools.
     $services->alias(ChatChannelsInterface::class, ChatChannels::class)->public();
+    // 2.45 (Q-MG-20): history snapshots on their own interface, the same facade.
+    $services->alias(ChatChannelHistoryInterface::class, ChatChannels::class)->public();
     // 2.11: notification previews (the host replaces the maximum's alias) and the desktop heartbeats.
     $services->alias(ChatNotificationPreviewsInterface::class, ChatNotificationPreviews::class)->public();
     $services->alias(ChatNotificationPreviewPolicyInterface::class, NoChatPreviewMaximum::class);
@@ -564,6 +572,10 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$retention', service(RetentionPolicyProviderInterface::class));
     // 2.25 (spec 011): the import facade (host code only); the extension wires the policy and the limits.
     $services->alias(ChatImportInterface::class, ChatImporter::class)->public();
+    // 2.45 (Q-MG-20): the merge / replace steps on their own interface (no BC break of ChatImportInterface).
+    $services->alias(ChatImportChannelAdvanceInterface::class, ChatImporter::class)->public();
+    $services->get(ChatImportHistory::class)
+        ->arg('$maxPins', param('nowo_chat_kit.max_pins'));
     $services->alias(ChatGuestAuthorsInterface::class, ChatGuestAuthors::class)->public();
     $services->get(ChatImporter::class)
         ->arg('$maxPins', param('nowo_chat_kit.max_pins'));

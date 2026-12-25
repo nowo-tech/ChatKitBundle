@@ -126,6 +126,13 @@ class ChatConversation
     #[ORM\Column(name: 'import_floor_message_id', nullable: true)]
     private ?int $importFloorMessageId = null;
 
+    /**
+     * 2.45 (D2): the highest `sort_key` given to a native message of this conversation, written under the conversation's
+     * row lock in the unit that inserts the message (ChatSortKeys). Never changed in memory once the row is stored.
+     */
+    #[ORM\Column(name: 'last_sort_key', type: 'bigint', options: ['default' => 0])]
+    private int|string $lastSortKey = 0;
+
     #[ORM\Column(name: 'last_message_at')]
     private DateTimeImmutable $lastMessageAt;
 
@@ -701,6 +708,27 @@ class ChatConversation
     public function readUpTo(?int $cursor): ?int
     {
         return $this->importFloorMessageId === null ? $cursor : max($cursor ?? 0, $this->importFloorMessageId);
+    }
+
+    /**
+     * 2.45 (D2): the highest native `sort_key` known to this object (exact only for a conversation not stored yet).
+     */
+    public function getLastSortKey(): int
+    {
+        return (int) $this->lastSortKey;
+    }
+
+    /**
+     * 2.45 (D2): a conversation not stored yet takes the key of its first messages in memory (inserted with it).
+     *
+     * @param int $sortKey The key just given to a message
+     */
+    public function placedUpTo(int $sortKey): void
+    {
+        if ($sortKey > (int) $this->lastSortKey) {
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->lastSortKey = $sortKey;
+        }
     }
 
     /**
