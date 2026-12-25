@@ -470,8 +470,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `-mine` tokens above (a darker or lighter mix of the accent, with the text colour on the accent). Set
   `--nowo-chat-code-mine-bg`, `-text` and `-border` to the neutral values to get the 2.39.1 look back.
 
+- **Icon-only Close and Reopen on the full-page list.** The row buttons (`.nowo-chat-page__row-archive`) now carry the UiKit
+  `btn_icon` slot and an empty `data-icon` slot (`close` = `tabler:x`, `unarchive` = `tabler:arrow-back-up`, filled by the
+  dock from the application's UX Icons or the built-in SVG); the visible text is gone, the `aria-label` and `title` stay.
+  Deferred: `.nowo-chat-page__row-archive`, `__status` and `__archived-link` keep their current look. They move to the
+  UiKit `btn_ghost` slot (with hover and `focus-visible` styles) once UiKit ships it; UiKit has no such slot up to 2.88.1.
+
 ### Tests
 
+- Functional: the Close and Reopen buttons of the page are icon-only and keep `aria-label` and `title`; Vitest: the dock
+  fills their icon slots. The author-badges `page.html` golden was updated.
 - `ChatOwnedChannelsUndeletableTest`: the `resolving` flag is restored after an exception escapes the compute closure,
   and a second scope on the same instance asks the batch policy again.
 

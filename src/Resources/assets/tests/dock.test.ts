@@ -1731,6 +1731,20 @@ describe('ChatDock', () => {
       document.getElementById('page')?.click();
     });
 
+    it('fills the icon slot of the icon-only Close and Reopen buttons of the chat page (2.44)', async () => {
+      document.body.insertAdjacentHTML(
+        'beforeend',
+        '<ul id="icons"><li><button class="nowo-chat-page__row-archive" data-nowo-chat-archive="a" aria-label="Close"><span data-icon="close" data-icon-size="16" aria-hidden="true"></span></button></li>' +
+          '<li><button class="nowo-chat-page__row-archive" data-nowo-chat-unarchive="b" aria-label="Reopen"><span data-icon="unarchive" data-icon-size="16" aria-hidden="true"></span></button></li></ul>',
+      );
+      const { dock } = mount([summary('a')]);
+      await dock.start();
+      const slots = [...document.querySelectorAll<HTMLElement>('#icons [data-icon]')];
+      expect(slots).toHaveLength(2);
+      slots.forEach((slot) => expect(slot.querySelector('svg')).not.toBeNull());
+      document.getElementById('icons')?.remove();
+    });
+
     it('reloads the pinned links of the open window on a links event (1.19)', async () => {
       api.pinnedLinks.mockResolvedValue({ links: [], canManage: true, max: 5 });
       const links = { enabled: true, allowHttp: false, maxPinned: 5, titleMaxLength: 120, urlMaxLength: 2048, providers: [] };

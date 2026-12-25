@@ -170,6 +170,9 @@ From **2.43.x**. A minor release with no schema change, no configuration change 
   neutral `--nowo-chat-code-*` panel; the chip naming the viewer has `--nowo-chat-mention-me-mine-bg` / `-text`. To keep
   the 2.43 look, set the three code tokens to `var(--nowo-chat-code-bg)`, `var(--nowo-chat-code-inline-text)` and
   `var(--nowo-chat-code-border)`. The defaults keep 4.5:1 in light, dark and more-contrast; check your own values.
+- **Close and Reopen buttons on the full-page list are icon-only.** The visible text is replaced by an icon (the dock fills
+  `<span data-icon="close">` / `data-icon="unarchive"`); `aria-label` and `title` are unchanged. Hosts that override
+  `page.html.twig` keep their own markup. A style that targeted the text of `.nowo-chat-page__row-archive` no longer has any.
 - A bubble is at most as wide as the message column and a wide code line scrolls inside the code block. If a host
   stylesheet relied on the bubble growing with a long `<pre>`, set `max-inline-size: none` on `.nowo-chat-bubble`.
 
