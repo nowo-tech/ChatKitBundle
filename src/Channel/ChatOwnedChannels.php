@@ -4,9 +4,12 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Channel;
 
+use Closure;
 use LogicException;
 use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelBatchDeletePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelDeletePolicyInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef;
 use Nowo\ChatKitBundle\Contract\ChatChannelExplorePolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelVisibilityPolicyInterface;
@@ -25,12 +28,14 @@ use Psr\Log\LoggerInterface;
 use Throwable;
 
 use function array_filter;
+use function array_is_list;
 use function array_map;
 use function array_values;
 use function count;
 use function get_debug_type;
 use function implode;
 use function in_array;
+use function is_array;
 use function is_string;
 use function mb_substr;
 use function sort;
@@ -54,6 +59,9 @@ final readonly class ChatOwnedChannels
     /** 2.23.1: the request's channel rows and rules (one read per channel, in batches). */
     private ChatChannelRowMap $map;
 
+    /** 2.43: the undeletable marks of the channel list being built (call scoped, see withUndeletableScope()). */
+    private ChatChannelUndeletableScope $undeletable;
+
     /**
      * @param bool $enabled `channels.enabled`
      * @param string $prefix `channels.key_prefix`
@@ -75,7 +83,8 @@ final readonly class ChatOwnedChannels
         private array $undeletableNames = [],
         private int $trashDays = 30,
     ) {
-        $this->map = $rows ?? new ChatChannelRowMap($channels, $rules);
+        $this->map         = $rows ?? new ChatChannelRowMap($channels, $rules);
+        $this->undeletable = new ChatChannelUndeletableScope();
     }
 
     /**
@@ -515,20 +524,33 @@ final readonly class ChatOwnedChannels
     /**
      * 2.40 (spec 025): whether the channel may never be deleted: its name is one of `channels.undeletable_names`
      * (compared by look-alike skeleton), or the optional ChatChannelDeletePolicyInterface of `channels.policy` marks
-     * it. A failing port answers "undeletable" (fail closed; the class only is logged). Never memoised.
+     * it. A failing port answers "undeletable" (fail closed; the class only is logged). Never memoised across calls:
+     * 2.43: inside withUndeletableScope() the marks of that list answer the channels it holds, every other channel asks
+     * the port.
      *
      * @param ChannelRow $channel The channel
      */
     public function isUndeletable(ChannelRow $channel): bool
     {
-        $skeleton = ChatChannelName::skeleton($channel->getName());
-        foreach ($this->undeletableNames as $name) {
-            if (ChatChannelName::skeleton($name) === $skeleton) {
-                return true;
-            }
+        if ($this->undeletableByName($channel)) {
+            return true;
         }
         if (!$this->policy instanceof ChatChannelDeletePolicyInterface) {
             return false;
+        }
+        // 2.43: a row of the list being built: its marks, resolved by the first question (one batch call per scope).
+        if ($this->undeletable->holds($channel->getUuid())) {
+            $marks = $this->undeletable->marks();
+            if ($marks === null) {
+                // Audit L-1: a policy that calls back into ChatKit during its batch call gets "undeletable", no port call.
+                if ($this->undeletable->resolving()) {
+                    return true;
+                }
+                $rows  = $this->undeletable->rows();
+                $marks = $this->undeletable->resolveWith(fn (): array => $this->marksOf($rows));
+            }
+
+            return $marks[$channel->getUuid()] ?? true;
         }
         try {
             return $this->policy->isUndeletable($channel->getScopeKey(), $channel->getKey(), $channel->getUuid());
@@ -536,6 +558,84 @@ final readonly class ChatOwnedChannels
             $this->logger?->warning('ChatKit: the channel delete policy failed; the channel cannot be deleted.', ['policy' => get_debug_type($this->policy), 'exception' => $failure::class]);
 
             return true;
+        }
+    }
+
+    /**
+     * 2.43: the undeletable channels among these rows: the names of `channels.undeletable_names` first (look-alike
+     * skeleton, no port question for them), then ONE ChatChannelBatchDeletePolicyInterface::undeletableUuids() call for
+     * the rest. A policy with only ChatChannelDeletePolicyInterface is asked once per remaining row, as before. A failing
+     * batch, or one that answers anything but a list of strings, marks every row asked (fail closed; the class only is
+     * logged); uuids that were not asked are ignored.
+     *
+     * @param list<ChannelRow> $rows The channels
+     *
+     * @return array<string, true> channel uuid => true, for the undeletable ones
+     */
+    public function undeletableAmong(array $rows): array
+    {
+        $undeletable = [];
+        $asked       = [];
+        foreach ($rows as $row) {
+            if ($this->undeletableByName($row)) {
+                $undeletable[$row->getUuid()] = true;
+            } else {
+                $asked[] = $row;
+            }
+        }
+        $policy = $this->policy;
+        if ($asked === [] || !$policy instanceof ChatChannelDeletePolicyInterface) {
+            return $undeletable;
+        }
+        if (!$policy instanceof ChatChannelBatchDeletePolicyInterface) {
+            foreach ($asked as $row) {
+                if ($this->isUndeletable($row)) {
+                    $undeletable[$row->getUuid()] = true;
+                }
+            }
+
+            return $undeletable;
+        }
+        $marked = $this->askBatch($policy, $asked);
+        foreach ($asked as $row) {
+            if (isset($marked[$row->getUuid()])) {
+                $undeletable[$row->getUuid()] = true;
+            }
+        }
+
+        return $undeletable;
+    }
+
+    /**
+     * 2.43: runs `$build` (a channel list) with these rows in an undeletable scope, so every isUndeletable() of the list
+     * (ChatChannelVoter::DELETE, `permissions.delete`) answers from one undeletableAmong() of all its rows. Lazy: the
+     * port is asked only by the first question for a row of the scope that no configured name answers (a viewer who
+     * manages nothing asks nothing), at most once per scope; a failing batch keeps every row undeletable for the rest
+     * of the scope, with no retry. Call scoped: the state is put back in a `finally` (an exception too), a nested scope
+     * puts back the outer one, and nothing is kept across calls or requests. With no batch policy the list asks per
+     * row, as before. A question asked while the batch call runs (a policy calling back into ChatKit) answers
+     * "undeletable" for the rows of the scope, without a port call.
+     *
+     * `$build` must evaluate eagerly (build the arrays, not generators or closures run later): a value evaluated after
+     * the scope ends asks the single port again.
+     *
+     * @template T
+     *
+     * @param list<ChannelRow> $rows The channels of the list
+     * @param Closure(): T $build Builds the list
+     *
+     * @return T
+     */
+    public function withUndeletableScope(array $rows, Closure $build): mixed
+    {
+        if ($rows === [] || !$this->policy instanceof ChatChannelBatchDeletePolicyInterface) {
+            return $build();
+        }
+        $previous = $this->undeletable->enter($rows);
+        try {
+            return $build();
+        } finally {
+            $this->undeletable->restore($previous);
         }
     }
 
@@ -579,6 +679,90 @@ final readonly class ChatOwnedChannels
         sort($keys);
 
         return $this->memo->remember('group-members:' . strlen($scopeKey) . '#' . $scopeKey . ':' . implode(',', $keys), static fn (): array => $source->members($groups, $scopeKey));
+    }
+
+    /**
+     * 2.43: the marks of a scope's rows (channel uuid => undeletable), from one undeletableAmong().
+     *
+     * @param list<ChannelRow> $rows The scope's rows
+     *
+     * @return array<string, bool>
+     */
+    private function marksOf(array $rows): array
+    {
+        $undeletable = $this->undeletableAmong($rows);
+        $marks       = [];
+        foreach ($rows as $row) {
+            $marks[$row->getUuid()] = isset($undeletable[$row->getUuid()]);
+        }
+
+        return $marks;
+    }
+
+    /**
+     * Whether the channel's name is one of `channels.undeletable_names` (look-alike skeleton).
+     */
+    private function undeletableByName(ChannelRow $channel): bool
+    {
+        $skeleton = ChatChannelName::skeleton($channel->getName());
+        foreach ($this->undeletableNames as $name) {
+            if (ChatChannelName::skeleton($name) === $skeleton) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * 2.43: the batch question for these rows; every row asked when it fails or answers anything but a list of strings.
+     *
+     * @param list<ChannelRow> $asked The rows asked
+     *
+     * @return array<string, true> channel uuid => true (uuids that were not asked included; the caller drops them)
+     */
+    private function askBatch(ChatChannelBatchDeletePolicyInterface $policy, array $asked): array
+    {
+        $refs = array_map(static fn (ChannelRow $row): ChatChannelDeleteRef => new ChatChannelDeleteRef($row->getScopeKey(), $row->getKey(), $row->getUuid()), $asked);
+        try {
+            $answer = self::uuidList($policy->undeletableUuids($refs));
+            if ($answer !== null) {
+                $marked = [];
+                foreach ($answer as $uuid) {
+                    $marked[$uuid] = true;
+                }
+
+                return $marked;
+            }
+            $this->logger?->warning('ChatKit: the channel delete policy answered something else than a list of uuids; the channels cannot be deleted.', ['policy' => get_debug_type($policy)]);
+        } catch (Throwable $failure) {
+            $this->logger?->warning('ChatKit: the channel delete policy failed; the channels cannot be deleted.', ['policy' => get_debug_type($policy), 'exception' => $failure::class]);
+        }
+        $marked = [];
+        foreach ($asked as $row) {
+            $marked[$row->getUuid()] = true;
+        }
+
+        return $marked;
+    }
+
+    /**
+     * 2.43: the answer of a batch policy when it is a list of strings; null for anything else (the port is host code).
+     *
+     * @return list<string>|null
+     */
+    private static function uuidList(mixed $answer): ?array
+    {
+        if (!is_array($answer) || !array_is_list($answer)) {
+            return null;
+        }
+        foreach ($answer as $uuid) {
+            if (!is_string($uuid)) {
+                return null;
+            }
+        }
+
+        return $answer;
     }
 
     private function reachable(ChatUserInterface $user): bool

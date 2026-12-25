@@ -16,6 +16,8 @@ namespace Nowo\ChatKitBundle\Contract;
  * Framework-free (REQ-ARCH-001 rules 1 and 3). Asked on every request, never memoised across requests. An exception
  * answers "undeletable" (fail closed; the class is logged, never the message). Detected with `instanceof` on the
  * `channels.policy` service: a decorator or proxy of it must implement and forward this interface.
+ *
+ * 2.43: implement ChatChannelBatchDeletePolicyInterface instead to answer a channel list in one call.
  */
 interface ChatChannelDeletePolicyInterface
 {

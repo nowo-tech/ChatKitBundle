@@ -1375,7 +1375,14 @@ $channels->restoreChannel($actor, $channelUuid);            // ['channel' => …
 Who: the channel's admins and the moderators of its scope; for a **private** channel a moderator must be a member of
 it (anyone else gets `404 not_found`, as for an unknown channel). Mark the channels that must stay with
 `channels.undeletable_names` or a `ChatChannelDeletePolicyInterface` on `channels.policy` (a rename does not escape
-the port, which identifies channels by key and uuid). See [API.md](API.md#channel-delete-and-trash-240).
+the port, which identifies channels by key and uuid). 2.43: implement `ChatChannelBatchDeletePolicyInterface` instead
+(it extends it) so a host call of `ChatChannelsInterface::channelsFor()` (a Beacon or MCP channel list) asks at most
+once, and only when it first needs a delete permission — `undeletableUuids(list<ChatChannelDeleteRef>)` answers the
+uuids of the list
+that must stay, for the channels whose name is not configured; single reads still call `isUndeletable()`. A failing
+or malformed batch answer marks the whole list undeletable (fail closed), uuids not asked are ignored (answer them
+byte for byte as given), `undeletableUuids()` must not call back into ChatKit, and a decorator of the policy must
+forward the interface. See [API.md](API.md#channel-delete-and-trash-240).
 
 ## Importing chat history (2.25)
 
