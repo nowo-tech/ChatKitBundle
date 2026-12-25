@@ -2195,10 +2195,13 @@ final readonly class ChatClientApiController
     {
         $counts = $this->reactionCounts($reactions, $user);
         $row    = [
-            'id'     => $view['id'],
-            'uuid'   => $view['uuid'],
-            'kind'   => $view['kind'],
-            'author' => [
+            'id'   => $view['id'],
+            'uuid' => $view['uuid'],
+            // 2.45 (C2): the timeline position (microseconds, a JSON integer) and whether a merge / replace import wrote it.
+            'sortKey' => $view['sortKey'],
+            'history' => $view['history'],
+            'kind'    => $view['kind'],
+            'author'  => [
                 'uuid'      => $view['authorUuid'],
                 'name'      => $view['authorName'],
                 'initials'  => $view['authorInitials'],

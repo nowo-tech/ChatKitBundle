@@ -37,6 +37,7 @@ use function count;
 use function ksort;
 use function max;
 use function strtr;
+use function usort;
 
 /**
  * Queries for messages: cursor pages, latest message per conversation, unread counts and the retention purge.
@@ -135,17 +136,22 @@ class ChatMessageRepository extends ServiceEntityRepository
      * Cursor page: the `limit` messages older than `beforeId` (newest page when null), returned
      * oldest first for rendering. `afterId` instead returns what arrived after it (reconnect catch-up).
      *
+     * 2.45 (D1, C1): the timeline is in `(sort_key, id)` order: `beforeId` resolves to its pair and the older page is the
+     * keyset below that pair, so no row is skipped or repeated around imported history; `afterId` is arrival (a newer id)
+     * and never returns a history row (they come with the `chat.history_reloaded` hint instead).
+     *
      * @param ChatConversation $conversation The conversation
      * @param int $limit Page size
-     * @param int|null $beforeId Return messages older than this id; null for the newest page
-     * @param int|null $afterId Return messages newer than this id instead (takes precedence)
+     * @param int|null $beforeId Return messages older than this one (in timeline order); null for the newest page
+     * @param int|null $afterId Return messages that arrived after this id instead (takes precedence)
      *
      * @return list<ChatMessage> The page, oldest first
      */
     public function findPage(ChatConversation $conversation, int $limit, ?int $beforeId = null, ?int $afterId = null): array
     {
+        $anchor = $afterId === null && $beforeId !== null ? $this->sortKeyOf($conversation, $beforeId) : null;
         // 1.36: thread replies are not part of the main timeline; 2.42 (spec 027): broadcast replies are. Two
-        // index-friendly branches (never an OR across the two columns), merged by id.
+        // index-friendly branches (never an OR across the two columns), merged by position.
         $rows = [];
         foreach ([false, true] as $broadcast) {
             $qb = $this->createQueryBuilder('m');
@@ -155,12 +161,12 @@ class ChatMessageRepository extends ServiceEntityRepository
                 ->setParameter('conversation', $conversation)
                 ->setMaxResults($limit);
             if ($afterId !== null) {
-                $qb->andWhere('m.id > :after')->setParameter('after', $afterId)->orderBy('m.id', 'ASC');
+                $qb->andWhere('m.id > :after AND m.history = false')->setParameter('after', $afterId)->orderBy('m.id', 'ASC');
             } else {
                 if ($beforeId !== null) {
-                    $qb->andWhere('m.id < :before')->setParameter('before', $beforeId);
+                    self::below($qb, $anchor, $beforeId);
                 }
-                $qb->orderBy('m.id', 'DESC');
+                $qb->orderBy('m.sortKey', 'DESC')->addOrderBy('m.id', 'DESC');
             }
             /** @var list<ChatMessage> $branch */
             $branch = $qb->getQuery()->getResult();
@@ -168,11 +174,67 @@ class ChatMessageRepository extends ServiceEntityRepository
                 $rows[(int) $message->getId()] = $message;
             }
         }
-        ksort($rows);
-        $rows = array_values($rows);
+        if ($afterId !== null) {
+            ksort($rows);
+            $rows = array_values($rows);
 
-        // The newest `limit` (older page) or the oldest `limit` after the cursor (catch-up), oldest first.
-        return $afterId !== null ? array_slice($rows, 0, $limit) : array_slice($rows, max(0, count($rows) - $limit));
+            // The oldest `limit` after the cursor (catch-up), in arrival order.
+            return array_slice($rows, 0, $limit);
+        }
+        $rows = self::inTimelineOrder($rows);
+
+        // The newest `limit` (older page), oldest first.
+        return array_slice($rows, max(0, count($rows) - $limit));
+    }
+
+    /**
+     * 2.45 (C1): the `sort_key` of a message of the conversation (the keyset anchor); null when it is not there.
+     *
+     * @param ChatConversation $conversation The conversation
+     * @param int $messageId The anchor
+     */
+    public function sortKeyOf(ChatConversation $conversation, int $messageId): ?int
+    {
+        /** @var list<int|string> $found */
+        $found = $this->createQueryBuilder('m')->select('m.sortKey')
+            ->where('m.id = :id AND m.conversation = :conversation')
+            ->setParameter('id', $messageId)
+            ->setParameter('conversation', $conversation)
+            ->getQuery()
+            ->getSingleColumnResult();
+
+        return $found === [] ? null : (int) $found[0];
+    }
+
+    /**
+     * 2.45 (C1): the keyset bound "before the pair (sort key, id)" on alias `m`; an anchor that is gone falls back to the
+     * id bound (best effort: a purged or moved anchor).
+     */
+    private static function below(QueryBuilder $qb, ?int $sortKey, int $id): void
+    {
+        if ($sortKey === null) {
+            $qb->andWhere('m.id < :before')->setParameter('before', $id);
+
+            return;
+        }
+        $qb->andWhere('(m.sortKey < :beforeKey OR (m.sortKey = :beforeKey AND m.id < :before))')
+            ->setParameter('beforeKey', $sortKey)
+            ->setParameter('before', $id);
+    }
+
+    /**
+     * 2.45 (D1): messages in timeline order, `(sort_key, id)` ascending.
+     *
+     * @param array<ChatMessage> $rows
+     *
+     * @return list<ChatMessage>
+     */
+    public static function inTimelineOrder(array $rows): array
+    {
+        $rows = array_values($rows);
+        usort($rows, static fn (ChatMessage $a, ChatMessage $b): int => [$a->getSortKey(), (int) $a->getId()] <=> [$b->getSortKey(), (int) $b->getId()]);
+
+        return $rows;
     }
 
     /**
@@ -197,6 +259,10 @@ class ChatMessageRepository extends ServiceEntityRepository
     /**
      * 1.35: id of the newest message of the conversation before a message ("Mark unread from here").
      *
+     * 2.45 (FR-MG-006): "before" is the timeline order `(sort_key, id)`, and only native rows count (history rows are
+     * never unread; C7 refuses the action on a history row). Native rows are increasing in both id and sort key, so the
+     * answer is an exact read cursor.
+     *
      * @param ChatConversation $conversation The conversation
      * @param int $messageId The message
      *
@@ -204,15 +270,15 @@ class ChatMessageRepository extends ServiceEntityRepository
      */
     public function findIdBefore(ChatConversation $conversation, int $messageId): ?int
     {
+        $anchor = $this->sortKeyOf($conversation, $messageId);
         // 2.42 (spec 027): the larger of the two timeline branches (broadcast replies are timeline messages).
         $best = null;
         foreach (['m.threadRoot IS NULL', 'm.threadBroadcast = true AND m.threadRoot IS NOT NULL AND m.deletedAt IS NULL'] as $branch) {
-            $id = $this->createQueryBuilder('m')->select('MAX(m.id)')
-                ->where('m.conversation = :conversation AND m.id < :id AND ' . $branch)
-                ->setParameter('conversation', $conversation)
-                ->setParameter('id', $messageId)
-                ->getQuery()
-                ->getSingleScalarResult();
+            $qb = $this->createQueryBuilder('m')->select('MAX(m.id)')
+                ->where('m.conversation = :conversation AND m.history = false AND ' . $branch)
+                ->setParameter('conversation', $conversation);
+            self::below($qb, $anchor, $messageId);
+            $id = $qb->getQuery()->getSingleScalarResult();
             if ($id !== null && ($best === null || (int) $id > $best)) {
                 $best = (int) $id;
             }
@@ -231,10 +297,11 @@ class ChatMessageRepository extends ServiceEntityRepository
     public function findLatest(ChatConversation $conversation): ?ChatMessage
     {
         // 1.36: of the main timeline (a thread reply is not the conversation's newest message); 2.42: a broadcast one is.
-        $latest = $this->findOneBy(['conversation' => $conversation, 'threadRoot' => null], ['id' => 'DESC']);
+        // 2.45 (D4): never a history row (the list preview and the read cursor cap are about arrivals).
+        $latest = $this->findOneBy(['conversation' => $conversation, 'threadRoot' => null, 'history' => false], ['id' => 'DESC']);
         /** @var list<ChatMessage> $broadcast */
         $broadcast = $this->createQueryBuilder('m')
-            ->where('m.conversation = :conversation AND m.threadBroadcast = true AND m.threadRoot IS NOT NULL AND m.deletedAt IS NULL')
+            ->where('m.conversation = :conversation AND m.threadBroadcast = true AND m.threadRoot IS NOT NULL AND m.deletedAt IS NULL AND m.history = false')
             ->setParameter('conversation', $conversation)
             ->orderBy('m.id', 'DESC')
             ->setMaxResults(1)
@@ -251,6 +318,9 @@ class ChatMessageRepository extends ServiceEntityRepository
      *
      * 2.25 (spec 011): messages up to the conversation's import read floor are read for everyone (one more lower bound on
      * `id`, the conversation joined by primary key; the unread index stays usable).
+     *
+     * 2.45 (D4, FR-MG-006): history rows (a `merge` / `replace` import) are never unread (`history` is the last column of
+     * the unread index, so it stays covering).
      *
      * @param int|string $userId Key of the reader (ChatUserReferences::key())
      * @param list<int> $conversationIds Conversations to count
@@ -281,6 +351,7 @@ class ChatMessageRepository extends ServiceEntityRepository
               WHERE m.conversation_id IN (:ids)
                 AND ' . $timeline . '
                 AND m.deleted_at IS NULL
+                AND m.history = :history
                 AND (m.author_id IS NULL OR ' . $otherAuthor . ')
                 AND m.id > COALESCE(p.last_read_message_id, 0)
                 AND m.id > COALESCE(c.import_floor_message_id, 0)
@@ -288,8 +359,8 @@ class ChatMessageRepository extends ServiceEntityRepository
         $rows = $em->getConnection()->fetchAllAssociative(
             'SELECT u.cid AS cid, SUM(u.n) AS n FROM (' . $branch('m.thread_root_id IS NULL') . ' UNION ALL ' . $branch('m.thread_broadcast = :broadcast AND m.thread_root_id IS NOT NULL') . ') u GROUP BY u.cid',
             // 1.24: in `doctrine.user_reference: id` the user columns hold the id as text.
-            ['user' => $this->refs->sqlValue($userId), 'ids' => $conversationIds, 'broadcast' => true],
-            ['ids' => ArrayParameterType::INTEGER, 'broadcast' => ParameterType::BOOLEAN],
+            ['user' => $this->refs->sqlValue($userId), 'ids' => $conversationIds, 'broadcast' => true, 'history' => false],
+            ['ids' => ArrayParameterType::INTEGER, 'broadcast' => ParameterType::BOOLEAN, 'history' => ParameterType::BOOLEAN],
         );
         $counts = [];
         foreach ($rows as $row) {
@@ -313,7 +384,8 @@ class ChatMessageRepository extends ServiceEntityRepository
         }
         // 2.42 (spec 027): the newest of each conversation over both timeline branches.
         $newest = [];
-        foreach (['m2.threadRoot IS NULL', 'm2.threadBroadcast = true AND m2.threadRoot IS NOT NULL AND m2.deletedAt IS NULL'] as $branch) {
+        // 2.45 (D4): never a history row (natives are in id order, so the highest id is the newest of the timeline).
+        foreach (['m2.threadRoot IS NULL AND m2.history = false', 'm2.threadBroadcast = true AND m2.threadRoot IS NOT NULL AND m2.deletedAt IS NULL AND m2.history = false'] as $branch) {
             /** @var list<array{cid: int|string, latest: int|string}> $found */
             $found = $this->createQueryBuilder('m2')
                 ->select('IDENTITY(m2.conversation) AS cid', 'MAX(m2.id) AS latest')
@@ -450,10 +522,13 @@ class ChatMessageRepository extends ServiceEntityRepository
     /**
      * 1.36: a page of a thread's replies, oldest first (`afterId`: what arrived after it; `beforeId`: the older page).
      *
+     * 2.45 (D1, C1, C5): in `(sort_key, id)` order (imported replies by their original time, a native reply after them);
+     * `beforeId` resolves to its pair (keyset); `afterId` is arrival and never returns a history row.
+     *
      * @param ChatMessage $root The root
      * @param int $limit Page size
-     * @param int|null $beforeId Replies older than this id; null for the newest page
-     * @param int|null $afterId Replies newer than this id instead (takes precedence)
+     * @param int|null $beforeId Replies older than this one; null for the newest page
+     * @param int|null $afterId Replies that arrived after this id instead (takes precedence)
      *
      * @return list<ChatMessage> The page, oldest first
      */
@@ -464,15 +539,15 @@ class ChatMessageRepository extends ServiceEntityRepository
         $qb->where('m.threadRoot = :root')->setParameter('root', $root)->setMaxResults($limit);
         if ($afterId !== null) {
             /** @var list<ChatMessage> $newer */
-            $newer = $qb->andWhere('m.id > :after')->setParameter('after', $afterId)->orderBy('m.id', 'ASC')->getQuery()->getResult();
+            $newer = $qb->andWhere('m.id > :after AND m.history = false')->setParameter('after', $afterId)->orderBy('m.id', 'ASC')->getQuery()->getResult();
 
             return $newer;
         }
         if ($beforeId !== null) {
-            $qb->andWhere('m.id < :before')->setParameter('before', $beforeId);
+            self::below($qb, $this->sortKeyOf($root->getConversation(), $beforeId), $beforeId);
         }
         /** @var list<ChatMessage> $rows */
-        $rows = $qb->orderBy('m.id', 'DESC')->getQuery()->getResult();
+        $rows = $qb->orderBy('m.sortKey', 'DESC')->addOrderBy('m.id', 'DESC')->getQuery()->getResult();
 
         return array_reverse($rows);
     }
@@ -541,7 +616,8 @@ class ChatMessageRepository extends ServiceEntityRepository
     {
         $rows = $this->createQueryBuilder('m')
             ->select('IDENTITY(m.threadRoot) AS root', 'MAX(m.id) AS latest')
-            ->where('IDENTITY(m.threadRoot) IN (:ids) AND m.deletedAt IS NULL')
+            // 2.45 (D4): a history reply is never "new" in a followed thread.
+            ->where('IDENTITY(m.threadRoot) IN (:ids) AND m.deletedAt IS NULL AND m.history = false')
             ->groupBy('m.threadRoot')
             ->setParameter('ids', $rootIds)
             ->getQuery()
@@ -568,7 +644,9 @@ class ChatMessageRepository extends ServiceEntityRepository
         /** @var list<ChatMessage> $rows */
         $rows = $qb->where('IDENTITY(m.threadRoot) IN (:ids) AND m.deletedAt IS NULL')
             ->setParameter('ids', $rootIds)
-            ->orderBy('m.id', 'DESC')
+            // 2.45: the newest in thread order.
+            ->orderBy('m.sortKey', 'DESC')
+            ->addOrderBy('m.id', 'DESC')
             ->setMaxResults(count($rootIds) * 20)
             ->getQuery()
             ->getResult();
@@ -629,6 +707,8 @@ class ChatMessageRepository extends ServiceEntityRepository
             ->where('m.conversation = :conversation AND m.pinnedAt IS NOT NULL AND m.deletedAt IS NULL')
             ->setParameter('conversation', $conversation)
             ->orderBy('m.pinnedAt', 'DESC')
+            // 2.45: pins of one time in timeline order.
+            ->addOrderBy('m.sortKey', 'DESC')
             ->addOrderBy('m.id', 'DESC')
             ->setMaxResults($limit)
             ->getQuery()
