@@ -38,10 +38,12 @@ use Symfony\Component\Clock\ClockInterface;
 use Symfony\Component\Uid\Uuid;
 
 use function array_chunk;
+use function array_keys;
 use function array_map;
 use function array_slice;
+use function array_values;
 use function count;
-use function in_array;
+use function implode;
 use function intval;
 use function is_array;
 use function is_string;
@@ -558,14 +560,13 @@ final readonly class ChatImportHistory
         $saved     = $this->entityManager->getClassMetadata(ChatSavedMessage::class)->getTableName();
         $int       = ParameterType::INTEGER;
         $gone      = [];
-        // A JSON column compared as text (PostgreSQL has no LIKE on json).
-        $metaText = $connection->getDatabasePlatform() instanceof PostgreSQLPlatform ? 'CAST(meta AS TEXT)' : 'meta';
+        $renamed   = [];
         foreach ($pairs as [$source, $kept]) {
             $source = (int) $source;
             $kept   = (int) $kept;
-            $row    = $connection->fetchAssociative('SELECT thread_root_id, pinned_at FROM ' . $table . ' WHERE id = ?', [$kept], [$int]);
+            $row    = $connection->fetchAssociative('SELECT thread_root_id, pinned_at FROM ' . $table . ' WHERE id = ? AND conversation_id = ?', [$kept, $to], [$int, $int]);
             if ($row === false) {
-                // A mapping whose row is gone maps nothing: it goes, and the source row moves as any other.
+                // A mapping whose row is gone (or elsewhere) maps nothing: it goes, and the source row moves as any other.
                 $connection->executeStatement('DELETE FROM ' . $refs . ' WHERE kind = ? AND container_id = ? AND target_id = ?', [ChatImportRef::MESSAGE, $to, $kept], [ParameterType::STRING, $int, $int]);
 
                 continue;
@@ -589,33 +590,37 @@ final readonly class ChatImportHistory
             if ($move !== []) {
                 $connection->executeStatement('UPDATE ' . $reactions . ' SET message_id = ? WHERE id IN (?)', [$kept, $move], [$int, ArrayParameterType::INTEGER]);
             }
-            $savers = array_map(intval(...), $connection->fetchFirstColumn('SELECT user_id FROM ' . $saved . ' WHERE message_id = ?', [$kept], [$int]));
-            $move   = [];
+            // User references compared as text (an id or, with `user_reference: string`, any reference).
+            $savers = [];
+            foreach ($connection->fetchFirstColumn('SELECT user_id FROM ' . $saved . ' WHERE message_id = ?', [$kept], [$int]) as $user) {
+                $savers[(string) $user] = true;
+            }
+            $move = [];
             foreach ($connection->fetchAllNumeric('SELECT id, user_id FROM ' . $saved . ' WHERE message_id = ?', [$source], [$int]) as [$save, $user]) {
-                if (!in_array((int) $user, $savers, true)) {
-                    $savers[] = (int) $user;
-                    $move[]   = (int) $save;
+                if (!isset($savers[(string) $user])) {
+                    $savers[(string) $user] = true;
+                    $move[]                 = (int) $save;
                 }
             }
             if ($move !== []) {
                 $connection->executeStatement('UPDATE ' . $saved . ' SET message_id = ? WHERE id IN (?)', [$kept, $move], [$int, ArrayParameterType::INTEGER]);
             }
-            $pin = $row['pinned_at'] === null ? $connection->fetchAssociative('SELECT pinned_at, pinned_by_id FROM ' . $table . ' WHERE id = ? AND pinned_at IS NOT NULL', [$source], [$int]) : false;
-            if ($pin !== false) {
-                $connection->executeStatement('UPDATE ' . $table . ' SET pinned_at = ?, pinned_by_id = ? WHERE id = ? AND pinned_at IS NULL', [$pin['pinned_at'], $pin['pinned_by_id'], $kept], [ParameterType::STRING, $pin['pinned_by_id'] === null ? ParameterType::NULL : $int, $int]);
+            if ($row['pinned_at'] === null) {
+                // Copied in SQL (the pinner column's type follows `user_reference`); the derived tables keep MySQL from
+                // refusing a subquery on the updated table (error 1093).
+                $connection->executeStatement(
+                    'UPDATE ' . $table . ' SET pinned_at = (SELECT p.pinned_at FROM (SELECT pinned_at FROM ' . $table . ' WHERE id = ?) p),'
+                    . ' pinned_by_id = (SELECT q.pinned_by_id FROM (SELECT pinned_by_id FROM ' . $table . ' WHERE id = ?) q)'
+                    . ' WHERE id = ? AND pinned_at IS NULL AND EXISTS (SELECT 1 FROM (SELECT id FROM ' . $table . ' WHERE id = ? AND pinned_at IS NOT NULL) r)',
+                    [$source, $source, $kept, $source],
+                    [$int, $int, $int, $int],
+                );
             }
-            // The "pinned a message" lines name the row by uuid: they name the kept one now.
-            $uuids = $connection->fetchAllKeyValue('SELECT id, uuid FROM ' . $table . ' WHERE id IN (?, ?)', [$source, $kept], [$int, $int]);
-            if (isset($uuids[$source], $uuids[$kept])) {
-                foreach ($connection->fetchAllKeyValue('SELECT id, meta FROM ' . $table . ' WHERE conversation_id IN (?, ?) AND kind = ? AND ' . $metaText . ' LIKE ?', [$from, $to, ChatMessage::KIND_PIN, '%' . $uuids[$source] . '%'], [$int, $int, ParameterType::STRING, ParameterType::STRING]) as $line => $meta) {
-                    $data = is_string($meta) ? json_decode($meta, true) : null;
-                    if (is_array($data) && ($data['message'] ?? null) === $uuids[$source]) {
-                        $data['message'] = $uuids[$kept];
-                        $connection->executeStatement('UPDATE ' . $table . ' SET meta = ? WHERE id = ?', [json_encode($data, JSON_THROW_ON_ERROR), $line], [ParameterType::STRING, $int]);
-                    }
-                }
-            }
-            $gone[] = $source;
+            $renamed[$source] = $kept;
+            $gone[]           = $source;
+        }
+        if ($renamed !== []) {
+            $this->repointPinLines($from, $to, $renamed);
         }
         if ($gone !== []) {
             $this->refs->deleteTargets(ChatImportRef::MESSAGE, $gone);
@@ -624,6 +629,46 @@ final readonly class ChatImportHistory
         }
 
         return [count($pairs), count($gone)];
+    }
+
+    /**
+     * The "pinned a message" lines name a row by uuid: those naming a dropped row name the kept one now (one read for
+     * the whole step).
+     *
+     * @param non-empty-array<int, int> $renamed Dropped row id => kept row id
+     */
+    private function repointPinLines(int $from, int $to, array $renamed): void
+    {
+        $connection = $this->entityManager->getConnection();
+        $table      = $this->table();
+        $int        = ParameterType::INTEGER;
+        $uuids      = $connection->fetchAllKeyValue('SELECT id, uuid FROM ' . $table . ' WHERE id IN (?)', [[...array_keys($renamed), ...array_values($renamed)]], [ArrayParameterType::INTEGER]);
+        $names      = [];
+        foreach ($renamed as $source => $kept) {
+            if (isset($uuids[$source], $uuids[$kept])) {
+                $names[(string) $uuids[$source]] = (string) $uuids[$kept];
+            }
+        }
+        if ($names === []) {
+            return;
+        }
+        // A JSON column compared as text (PostgreSQL has no LIKE on json).
+        $metaText = $connection->getDatabasePlatform() instanceof PostgreSQLPlatform ? 'CAST(meta AS TEXT)' : 'meta';
+        $likes    = [];
+        $params   = [$from, $to, ChatMessage::KIND_PIN];
+        $types    = [$int, $int, ParameterType::STRING];
+        foreach (array_keys($names) as $uuid) {
+            $likes[]  = $metaText . ' LIKE ?';
+            $params[] = '%' . $uuid . '%';
+            $types[]  = ParameterType::STRING;
+        }
+        foreach ($connection->fetchAllKeyValue('SELECT id, meta FROM ' . $table . ' WHERE conversation_id IN (?, ?) AND kind = ? AND (' . implode(' OR ', $likes) . ')', $params, $types) as $line => $meta) {
+            $data = is_string($meta) ? json_decode($meta, true) : null;
+            if (is_array($data) && is_string($data['message'] ?? null) && isset($names[$data['message']])) {
+                $data['message'] = $names[$data['message']];
+                $connection->executeStatement('UPDATE ' . $table . ' SET meta = ? WHERE id = ?', [json_encode($data, JSON_THROW_ON_ERROR), $line], [ParameterType::STRING, $int]);
+            }
+        }
     }
 
     /**

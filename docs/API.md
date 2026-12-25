@@ -2094,7 +2094,8 @@ time, or **replace** the channel's history (the host's `ChatHistoryReplacePolicy
 - **`POST channels/{uuid}/history/{snapshotUuid}/restore`**: moves a snapshot's messages back (same ids, read, never
   new), keeps the imported ones, posts a "history restored" line: `{restored, skipped}` (`skipped`: snapshot rows not restored because the newer import
   brought the same source message; the channel keeps that row, and the skipped row's replies, reactions, saves and pin
-  go to it, a person's duplicate dropped; the skipped row's own text, link previews and mentions go). Unknown, expired, not yours:
+  go to it, a person's duplicate dropped; the skipped row's own text, link previews and mentions go, and so does an
+  author's edit of a row imported before 2.45, with its revisions). Unknown, expired, not yours:
   the same `404 not_found`; while an import runs on the channel `409 channel_busy`. Snapshots are never listed in the
   channel trash nor restored as channels; `nowo:chat:purge` removes them after `channels.trash_days` unless the host's
   `holdsPurge()` holds the channel.

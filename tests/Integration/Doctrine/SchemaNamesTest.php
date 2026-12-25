@@ -257,8 +257,9 @@ final class SchemaNamesTest extends TestCase
         ],
         'nowo_chat_import_ref' => [
             'indexes' => [
-                'IDX_5A88A1CEB6A263D9'            => 'import_id',
-                'idx_nowo_chat_import_ref_target' => 'kind,target_id',
+                'IDX_5A88A1CEB6A263D9'               => 'import_id',
+                'idx_nowo_chat_import_ref_container' => 'kind,container_id,external_id',
+                'idx_nowo_chat_import_ref_target'    => 'kind,target_id',
             ],
             'unique' => [
                 'uniq_nowo_chat_import_ref' => 'scope_key,kind,container_id,external_id',
@@ -578,8 +579,9 @@ final class SchemaNamesTest extends TestCase
         ],
         'chat_import_ref' => [
             'indexes' => [
-                'IDX_47F3DB85B6A263D9'       => 'import_id',
-                'idx_chat_import_ref_target' => 'kind,target_id',
+                'IDX_47F3DB85B6A263D9'          => 'import_id',
+                'idx_chat_import_ref_container' => 'kind,container_id,external_id',
+                'idx_chat_import_ref_target'    => 'kind,target_id',
             ],
             'unique' => [
                 'uniq_chat_import_ref' => 'scope_key,kind,container_id,external_id',

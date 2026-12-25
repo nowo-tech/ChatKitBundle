@@ -484,7 +484,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   /chat/api/channels/{uuid}/history/{snapshotUuid}/restore` (the spec 025 restore rule): natives come back read with
   their ids, imported rows stay, a snapshot row whose source message the newer import brought again is not restored
   (the message shows once; its replies, reactions, saves and pin go to the newer row, a person's duplicate reaction or
-  save dropped; its own text, link previews and mentions go; counted in `skipped`), a `chat.import.restored_line`
+  save dropped; its own text, link previews and mentions go, and so does an author's edit of a row imported before
+  2.45, with its revisions; counted in `skipped`), a `chat.import.restored_line`
   line is posted, `ChatChannelChangedEvent` `history_restored`; each step reads the channel again under its locks (an
   import begun meanwhile: `409 channel_busy`; a snapshot past its purge time: `404`). Snapshots are never listed nor restored as channels; `nowo:chat:purge`
   purges them after `channels.trash_days` unless `holdsPurge()` holds the channel.
@@ -492,6 +493,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   conversation lock, imported rows their original time, never in the future) and `history` flag; command
   `nowo:chat:sort-key-backfill` for older rows (per conversation, order kept, resumable; a row a 2.44 worker writes
   during a rolling deploy is filled between its neighbours by id, never at the conversation's start).
+- Index `idx_nowo_chat_import_ref_container` `(kind, container_id, external_id)` on the import mappings (the history
+  steps' duplicate checks; DDL in UPGRADING).
 - Payloads gain `sortKey` (JSON integer) and `history`; realtime event `chat.history_reloaded` (C3), sent to the
   audience of the channel's own realtime events.
 

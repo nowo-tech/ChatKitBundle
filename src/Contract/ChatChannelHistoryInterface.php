@@ -25,7 +25,8 @@ interface ChatChannelHistoryInterface
      * the newer row, so the timeline shows the message once) and counts in `skipped`. What hangs on the skipped row
      * goes to the kept one: its replies (under it, or under its thread's root when it is a reply), reactions and saves
      * (a person's duplicate dropped) and its pin (when the kept row has none); the skipped row's own text, link
-     * previews and mentions go with it (the kept row has the newer import's version). A "previous history restored" line is posted
+     * previews and mentions go with it (the kept row has the newer import's version), and so does an author's edit of a
+     * row imported before 2.45, with its revisions. A "previous history restored" line is posted
      * and open docks reload (`chat.history_reloaded`). The spec 025 restore rule, on the channel.
      *
      * @param ChatUserInterface $actor Who restores (an admin of the channel or a moderator of its scope)

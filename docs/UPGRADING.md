@@ -181,6 +181,7 @@ ALTER TABLE nowo_chat_message ADD sort_key BIGINT DEFAULT 0 NOT NULL, ADD histor
 ALTER TABLE nowo_chat_conversation ADD last_sort_key BIGINT DEFAULT 0 NOT NULL, ALGORITHM=INSTANT;
 ALTER TABLE nowo_chat_channel ADD shadow_of_id INT DEFAULT NULL, ADD shadow_kind VARCHAR(8) DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_channel_shadow ON nowo_chat_channel (shadow_of_id);
+CREATE INDEX idx_nowo_chat_import_ref_container ON nowo_chat_import_ref (kind, container_id, external_id) ALGORITHM=INPLACE LOCK=NONE;
 ALTER TABLE nowo_chat_import_channel ADD native_mode VARCHAR(8) DEFAULT NULL, ADD phase VARCHAR(12) DEFAULT NULL,
   ADD checkpoint_id BIGINT DEFAULT NULL, ADD shadow_channel_id INT DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_message_timeline ON nowo_chat_message (conversation_id, thread_root_id, sort_key, id) ALGORITHM=INPLACE LOCK=NONE;
@@ -194,6 +195,7 @@ ALTER TABLE nowo_chat_message ADD sort_key BIGINT DEFAULT 0 NOT NULL, ADD histor
 ALTER TABLE nowo_chat_conversation ADD last_sort_key BIGINT DEFAULT 0 NOT NULL;
 ALTER TABLE nowo_chat_channel ADD shadow_of_id INT DEFAULT NULL, ADD shadow_kind VARCHAR(8) DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_channel_shadow ON nowo_chat_channel (shadow_of_id);
+CREATE INDEX CONCURRENTLY idx_nowo_chat_import_ref_container ON nowo_chat_import_ref (kind, container_id, external_id);
 ALTER TABLE nowo_chat_import_channel ADD native_mode VARCHAR(8) DEFAULT NULL, ADD phase VARCHAR(12) DEFAULT NULL,
   ADD checkpoint_id BIGINT DEFAULT NULL, ADD shadow_channel_id INT DEFAULT NULL;
 CREATE INDEX CONCURRENTLY idx_nowo_chat_message_timeline ON nowo_chat_message (conversation_id, thread_root_id, sort_key, id);
@@ -211,6 +213,7 @@ ALTER TABLE nowo_chat_conversation ADD COLUMN last_sort_key BIGINT DEFAULT 0 NOT
 ALTER TABLE nowo_chat_channel ADD COLUMN shadow_of_id INTEGER DEFAULT NULL;
 ALTER TABLE nowo_chat_channel ADD COLUMN shadow_kind VARCHAR(8) DEFAULT NULL;
 CREATE INDEX idx_nowo_chat_channel_shadow ON nowo_chat_channel (shadow_of_id);
+CREATE INDEX idx_nowo_chat_import_ref_container ON nowo_chat_import_ref (kind, container_id, external_id);
 ALTER TABLE nowo_chat_import_channel ADD COLUMN native_mode VARCHAR(8) DEFAULT NULL;
 ALTER TABLE nowo_chat_import_channel ADD COLUMN phase VARCHAR(12) DEFAULT NULL;
 ALTER TABLE nowo_chat_import_channel ADD COLUMN checkpoint_id BIGINT DEFAULT NULL;
@@ -223,7 +226,8 @@ CREATE INDEX idx_nowo_chat_message_unread ON nowo_chat_message (conversation_id,
 ```
 
 **Cost on big tables:** two `BIGINT` and one boolean per message (about 17 bytes) plus one new and two rebuilt indexes
-(about 4 to 5 GB of index data on 50 million messages). The online builds hold metadata locks briefly but take I/O for
+(about 4 to 5 GB of index data on 50 million messages), and one new index on the import mappings (about the size of
+their unique index). The online builds hold metadata locks briefly but take I/O for
 minutes to hours; plan a quiet window.
 
 **2. Backfill** (after the 2.45 code is deployed): `php bin/console nowo:chat:sort-key-backfill [--batch=5000]

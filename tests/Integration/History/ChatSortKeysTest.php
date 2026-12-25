@@ -22,6 +22,8 @@ use function intval;
 use function max;
 use function sort;
 
+use const PHP_INT_MAX;
+
 /**
  * 2.45 (D1–D3, section 10): every native insert path stamps an increasing `sort_key` under the conversation's lock
  * (ChatMessageSortKeyListener), an imported row takes its original time, and `nowo:chat:sort-key-backfill` fills the rows
@@ -176,6 +178,33 @@ final class ChatSortKeysTest extends ImportTestCase
         $sorted   = $timeline;
         sort($sorted);
         self::assertSame($sorted, $timeline, 'the id order, exactly');
+    }
+
+    public function testHistoryRowsAreNeverTheBackfillsBounds(): void
+    {
+        $ana          = $this->user('Ana');
+        $chat         = $this->get(ChatService::class);
+        $channel      = $this->createChannel($ana, 'general');
+        $conversation = $channel->getConversation();
+        for ($n = 1; $n <= 5; ++$n) {
+            $chat->send($ana, $conversation, 'm' . $n);
+        }
+        $ids        = array_map(static fn (ChatMessage $message): int => (int) $message->getId(), $this->messagesOf($channel->getKey()));
+        $count      = count($ids);
+        $connection = $this->em->getConnection();
+        // A late native row (no key) with, right above it by id, a history row whose key is a source time years ago,
+        // and right below it another one with a key in the future of every native row.
+        $connection->executeStatement('UPDATE nowo_chat_message SET sort_key = 0 WHERE id = ?', [$ids[$count - 3]], [ParameterType::INTEGER]);
+        $connection->executeStatement('UPDATE nowo_chat_message SET history = ?, sort_key = 5 WHERE id = ?', [true, $ids[$count - 2]], [ParameterType::BOOLEAN, ParameterType::INTEGER]);
+        $connection->executeStatement('UPDATE nowo_chat_message SET history = ?, sort_key = ? WHERE id = ?', [true, PHP_INT_MAX - 10, $ids[$count - 4]], [ParameterType::BOOLEAN, ParameterType::INTEGER, ParameterType::INTEGER]);
+        $keys = static fn (): array => array_map(intval(...), $connection->fetchAllKeyValue('SELECT id, sort_key FROM nowo_chat_message WHERE conversation_id = ? ORDER BY id', [$conversation->getId()]));
+
+        $tester = new CommandTester(new ChatSortKeyBackfillCommand($this->em));
+        self::assertSame(0, $tester->execute([]));
+        $after = $keys();
+        self::assertGreaterThan($after[$ids[$count - 5]], $after[$ids[$count - 3]], 'above its native neighbour below');
+        self::assertLessThan($after[$ids[$count - 1]], $after[$ids[$count - 3]], 'below its native neighbour above, not below the history row');
+        self::assertSame(5, $after[$ids[$count - 2]]);
     }
 
     /**
