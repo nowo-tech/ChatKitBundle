@@ -10,7 +10,7 @@ import { wireCardMenus, wireCardRuns } from './card-actions';
 import { h, prefersReducedMotion, setBadge } from './dom';
 import { applyFormat, type Format, formatHelp, QuickRepliesMenu, shortcutFormat } from './composer-tools';
 import { emojiPicker, insertAtCaret } from './emoji';
-import { dayLabel, isNewDay, paintMessageTime, startsGroup, t, timeLabel } from './format';
+import { dayLabel, isArrival, isNewDay, paintMessageTime, startsGroup, t, timeLabel, timelineOrder } from './format';
 import { decodeMentions, markOwnMentions, MentionAutocomplete, mentionsViewer } from './mention';
 import { decodeReferences, ReferenceAutocomplete } from './reference';
 import { openChannelSettings } from './channels';
@@ -498,7 +498,8 @@ export class ThreadView {
    * @returns The id, or 0 without messages.
    */
   lastId(): number {
-    return this.messages.at(-1)?.id ?? 0;
+    // 2.45: the newest arrival (a history row placed last by its time is not where the read cursor goes).
+    return this.messages.findLast(isArrival)?.id ?? 0;
   }
 
   /**
@@ -1094,7 +1095,8 @@ export class ThreadView {
         return;
       }
       const page = await this.host.api.messages(this.summary.uuid);
-      this.messages = page.messages;
+      // 2.45: timeline order, also from a server that sent them otherwise.
+      this.messages = [...page.messages].sort(timelineOrder);
       this.hasMore = page.hasMore;
       // The newest page is complete up to its last message.
       this.syncedUpTo = this.lastId();
@@ -1352,8 +1354,9 @@ export class ThreadView {
     this.links?.messagesChanged();
     const wasAtBottom = this.isNearBottom();
     const previousLast = this.messages.at(-1);
-    this.messages = [...known.values()].sort((a, b) => a.id - b.id);
-    const fromOthers = fresh.filter((message) => !message.mine);
+    // 2.45: timeline order (imported history among the natives); a history row is never "new".
+    this.messages = [...known.values()].sort(timelineOrder);
+    const fromOthers = fresh.filter((message) => !message.mine && isArrival(message));
     for (const message of fromOthers) {
       const typist = message.authorUuid !== null ? this.typists.get(message.authorUuid) : undefined;
       if (typist !== undefined && message.authorUuid !== null) {
@@ -2218,7 +2221,7 @@ export class ThreadView {
     }
     if (message.kind === 'buzz') {
       const line = templates.clone('buzz-line');
-      line.classList.toggle('is-new', this.paintedUpTo > 0 && message.id > this.paintedUpTo);
+      line.classList.toggle('is-new', this.paintedUpTo > 0 && message.id > this.paintedUpTo && isArrival(message));
       text(line, 'text', `${t(i18n, 'buzz_sent', { name: message.mine ? t(i18n, 'you') : message.authorName ?? '' })} · ${timeLabel(message.createdAt, locale)}`);
       nodes.push(line);
       return nodes;
@@ -2590,6 +2593,7 @@ export class ThreadView {
         forward: offered.forward === true && (endpoints.forward ?? '') !== '' && message.hasCards !== true && (message.attachments?.length ?? 0) === 0,
       },
       saved,
+      history: message.history === true,
       // 2.41: the pane's root is not pinned nor threaded again from the pane (the channel's copy still is).
       reply: (message.threadRootUuid !== undefined && !(message.threadBroadcast === true && article.dataset.threadRole === undefined)) || article.dataset.threadRole !== undefined,
     });
@@ -3343,7 +3347,7 @@ export class ThreadView {
 
   /** Marks the thread read when the user can see its newest message (expanded, visible tab, scrolled to the bottom). */
   private maybeMarkRead(): void {
-    const last = this.messages.at(-1);
+    const last = this.messages.findLast(isArrival);
     if (last === undefined || this.readHeld || this.unreadHold !== null || this.minimised || document.visibilityState !== 'visible' || !this.isNearBottom() || last.id <= this.readUpTo) {
       return;
     }

@@ -10,7 +10,7 @@ import { openCreateChannelDialog, openExploreChannels } from './channels';
 import { emptyStateBlock } from './empty-state';
 import { FilterSelect, type ListFilter } from './list-filter';
 import { h, setBadge } from './dom';
-import { listTimeLabel, t } from './format';
+import { isArrival, listTimeLabel, t } from './format';
 import { ChatRealtime } from './realtime';
 import { PREFS_EVENT } from './prefs';
 import { playOnce } from './sounds';
@@ -1118,7 +1118,8 @@ export class ChatDock implements ThreadHost {
    */
   messagesChanged(uuid: string, messages: ChatMessage[], hasMore: boolean, fresh: ChatMessage[]): void {
     this.cache.write(uuid, messages, hasMore);
-    const last = messages.at(-1);
+    // 2.45: the list preview and the unread count follow arrivals, never an imported history row.
+    const last = messages.findLast(isArrival);
     const summary = this.conversations.get(uuid);
     if (summary !== undefined && last !== undefined) {
       // 1.26.1: the server's unread count already includes the messages up to its lastMessageId (a catch-up after a
@@ -1129,7 +1130,7 @@ export class ChatDock implements ThreadHost {
       summary.lastMessage = { preview: plain(last.html, false, t(this.config.i18n, 'card_secret')).slice(0, 90), deleted: last.deleted, moderated: last.moderated, buzz: last.kind === 'buzz', pin: last.kind === 'pin', system: last.kind === 'system', mine: last.mine, authorName: last.kind === 'system' ? null : last.authorName };
       const view = this.windows.get(uuid);
       if (view !== undefined && view.isMinimised) {
-        summary.unread += fresh.filter((message) => !message.mine && message.id > counted).length;
+        summary.unread += fresh.filter((message) => !message.mine && isArrival(message) && message.id > counted).length;
         view.applySummary(summary);
       }
       this.renderList();
@@ -1683,6 +1684,11 @@ export class ChatDock implements ThreadHost {
         this.close(event.conversationUuid);
       }
       void this.refreshList(true);
+      return;
+    }
+    if (event.type === 'chat.history_reloaded') {
+      // 2.45 (C3): history was placed among the messages: the open window loads its page again; nobody is notified.
+      void this.windows.get(event.conversation)?.reload();
       return;
     }
     if (event.type === 'list') {

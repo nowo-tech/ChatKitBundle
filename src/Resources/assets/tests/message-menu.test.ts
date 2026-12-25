@@ -26,6 +26,14 @@ describe('message menu (1.33)', () => {
     expect(visibleItems(rules({ offered, canSend: false }))).toMatchObject({ thread: false, forward: true });
   });
 
+  it('never offers Edit nor Mark unread on an imported history row (2.45, C6 / C7)', () => {
+    const offered = { mark_unread: true };
+    expect(visibleItems(rules({ mine: true, offered }))).toMatchObject({ edit: true, 'mark-unread': false });
+    expect(visibleItems(rules({ offered }))).toMatchObject({ 'mark-unread': true });
+    expect(visibleItems(rules({ mine: true, offered, history: true }))).toMatchObject({ edit: false, reply: true, delete: true });
+    expect(visibleItems(rules({ offered, history: true }))).toMatchObject({ 'mark-unread': false, reply: true });
+  });
+
   it('strips UiKit context-menu and card attributes, keeping the others', () => {
     const root = document.createElement('div');
     root.setAttribute('data-nowo-ui-card', '');

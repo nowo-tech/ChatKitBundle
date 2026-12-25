@@ -128,3 +128,13 @@ describe('chat format', () => {
   });
 });
 
+describe('timeline order (2.45)', () => {
+  it('sorts by sort key then id, and by id when a key is missing', async () => {
+    const { isArrival, timelineOrder } = await import('../src/format');
+    const rows = [{ id: 5, sortKey: 30 }, { id: 9, sortKey: 10 }, { id: 7, sortKey: 30 }, { id: 2 }];
+    expect([...rows].sort(timelineOrder).map((row) => row.id)).toEqual([2, 9, 5, 7]);
+    expect(timelineOrder({ id: 3 }, { id: 1, sortKey: 5 })).toBe(2);
+    expect(isArrival({ history: true })).toBe(false);
+    expect(isArrival({})).toBe(true);
+  });
+});

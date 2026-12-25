@@ -93,6 +93,13 @@ export interface AuthorBadge {
 
 export interface ChatMessage {
   id: number;
+  /**
+   * 2.45: the timeline position (microseconds since the epoch, a JSON integer). Timelines and threads sort by
+   * `(sortKey, id)`; absent from an older server: id order.
+   */
+  sortKey?: number;
+  /** 2.45: written by a `merge` / `replace` import: never unread, never "new", its text never edited. */
+  history?: boolean;
   uuid: string;
   authorUuid: string | null;
   /** 2.39: null on a channel or system line (`kind: system`). */
@@ -475,7 +482,12 @@ export type RealtimeEvent =
   /** 2.7 (spec 259): one of the viewer's own attachments changed state (ids and the state only). */
   | { type: 'attachment'; conversationUuid: string; attachmentUuid: string; state: AttachmentState }
   /** 2.40 (spec 025): a channel the person could see was deleted: its window closes and its row leaves the list. */
-  | { type: 'channel_deleted'; conversationUuid: string; channelUuid: string };
+  | { type: 'channel_deleted'; conversationUuid: string; channelUuid: string }
+  /**
+   * 2.45 (C3): an import placed history among the conversation's messages (a merge or replace seal, a restore): an open
+   * window loads its page again (no notification, no sound).
+   */
+  | { type: 'chat.history_reloaded'; conversation: string };
 
 /** 2.7 (spec 259): where a file is in its life (readers only ever see `clean`). */
 export type AttachmentState = 'uploaded' | 'scanning' | 'clean' | 'blocked' | 'failed';

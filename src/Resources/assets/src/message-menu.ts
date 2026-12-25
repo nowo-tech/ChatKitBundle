@@ -42,6 +42,8 @@ export interface MessageMenuRules {
   saved?: boolean;
   /** 1.36: the message is a thread reply (no Pin, no "Reply in thread" from the main timeline). */
   reply?: boolean;
+  /** 2.45 (C6, C7): an imported history row: never edited, never "Mark unread from here". */
+  history?: boolean;
 }
 
 /** The items of the menu, by `data-part`. */
@@ -59,7 +61,7 @@ export function visibleItems(rules: MessageMenuRules): Record<MessageMenuItem, b
   const offered = (name: string): boolean => rules.usable && rules.offered?.[name] === true;
   return {
     reply: rules.usable && rules.canSend,
-    edit: own && rules.canSend,
+    edit: own && rules.canSend && rules.history !== true,
     'copy-link': rules.usable && rules.canLink,
     pin: rules.usable && rules.canPin && rules.reply !== true,
     delete: own,
@@ -68,7 +70,7 @@ export function visibleItems(rules: MessageMenuRules): Record<MessageMenuItem, b
     quote: offered('quote') && rules.canSend,
     'copy-text': offered('copy_text'),
     save: offered('save'),
-    'mark-unread': offered('mark_unread') && !rules.mine,
+    'mark-unread': offered('mark_unread') && !rules.mine && rules.history !== true,
     info: offered('info'),
     // 1.36: a thread under a message of the main timeline, for whoever may write; Forward for whoever reads it.
     thread: offered('thread') && rules.canSend && rules.reply !== true,
