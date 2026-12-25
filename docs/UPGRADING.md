@@ -208,7 +208,18 @@ ALTER INDEX idx_nowo_chat_message_unread_2 RENAME TO idx_nowo_chat_message_unrea
 ALTER TABLE nowo_chat_message ADD COLUMN sort_key BIGINT DEFAULT 0 NOT NULL;
 ALTER TABLE nowo_chat_message ADD COLUMN history BOOLEAN DEFAULT 0 NOT NULL;
 ALTER TABLE nowo_chat_conversation ADD COLUMN last_sort_key BIGINT DEFAULT 0 NOT NULL;
--- … the channel and import-channel columns as above, then DROP INDEX / CREATE INDEX for the three message indexes
+ALTER TABLE nowo_chat_channel ADD COLUMN shadow_of_id INTEGER DEFAULT NULL;
+ALTER TABLE nowo_chat_channel ADD COLUMN shadow_kind VARCHAR(8) DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_shadow ON nowo_chat_channel (shadow_of_id);
+ALTER TABLE nowo_chat_import_channel ADD COLUMN native_mode VARCHAR(8) DEFAULT NULL;
+ALTER TABLE nowo_chat_import_channel ADD COLUMN phase VARCHAR(12) DEFAULT NULL;
+ALTER TABLE nowo_chat_import_channel ADD COLUMN checkpoint_id BIGINT DEFAULT NULL;
+ALTER TABLE nowo_chat_import_channel ADD COLUMN shadow_channel_id INTEGER DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_message_timeline ON nowo_chat_message (conversation_id, thread_root_id, sort_key, id);
+DROP INDEX idx_nowo_chat_message_broadcast;
+CREATE INDEX idx_nowo_chat_message_broadcast ON nowo_chat_message (conversation_id, thread_broadcast, sort_key, id);
+DROP INDEX idx_nowo_chat_message_unread;
+CREATE INDEX idx_nowo_chat_message_unread ON nowo_chat_message (conversation_id, thread_root_id, id, author_id, deleted_at, history);
 ```
 
 **Cost on big tables:** two `BIGINT` and one boolean per message (about 17 bytes) plus one new and two rebuilt indexes
@@ -218,10 +229,12 @@ minutes to hours; plan a quiet window.
 **2. Backfill** (after the 2.45 code is deployed): `php bin/console nowo:chat:sort-key-backfill [--batch=5000]
 [--after-conversation=<id>]` fills the timeline position of the rows written before 2.45, one conversation at a time
 under its row lock, newest first, so every conversation keeps exactly its current (id) order. It is idempotent and
-resumable (it prints the conversation to resume after when it stops on a transient failure, exit code 75); rows that
-2.44 code still wrote during a rolling deploy are filled too. Until a conversation is filled, its reads already show the
-id order (a row without a position sorts first, by id, which is the order it had) and a `merge` or `replace` import into
-that channel is refused `import_disabled` (Q-MG-17). Run it once more after the last 2.44 worker is gone.
+resumable (it prints the conversation to resume after when it stops on a transient failure, exit code 75). Rows that
+2.44 code still writes during a rolling deploy (after the first run) are filled too, each between its neighbours by id:
+above the newest filled row with a smaller id and below the oldest filled row with a larger id (or now), so a late
+row lands where it arrived, never at the conversation's start, and its unread state stays right. Until a conversation
+is filled, its reads already show the id order (a row without a position sorts first, by id, which is the order it
+had) and a `merge` or `replace` import into that channel is refused `import_disabled` (Q-MG-17). Run it once more after the last 2.44 worker is gone.
 
 **3. What changes for everyone:**
 
@@ -238,12 +251,15 @@ that channel is refused `import_disabled` (Q-MG-17). Run it once more after the 
   replace on the new `ChatImportChannelAdvanceInterface` (implemented by the same import facade). Value objects and
   events only gain appended constructor arguments with defaults.
 - **Locks during a merge seal.** Each bounded move step (`import.merge_batch` rows) takes the target channel row
-  `FOR SHARE` and, on MySQL / MariaDB only (the messages' foreign key), the target conversation row shared, for that
-  one step. A native send in the channel takes the conversation row exclusive, so it may wait for the step in progress
-  (never longer than one step: about `merge_batch` row updates); it never waits for a whole seal, and never for a merge
-  chunk (chunks write into the staging channel). PostgreSQL takes no lock on the target conversation in the move
-  steps. The seal's last unit (thread counters, the pin cap, the import line, deleting the staging channel) locks the
-  target channel and conversation exclusive on every engine, for that one short unit.
+  `FOR SHARE` (`LOCK IN SHARE MODE` on MariaDB) and, on MySQL / MariaDB only, the target conversation row shared, for
+  that one step. A native send in the channel locks the conversation row exclusive (`FOR UPDATE` on MySQL / MariaDB,
+  `FOR NO KEY UPDATE` on PostgreSQL), so on MySQL / MariaDB it may wait for the step in progress: a bounded wait (one
+  step, about `merge_batch` row updates), never a whole seal, never a merge chunk (chunks write into the staging
+  channel), and no deadlock (every writer takes the channel row first, then the conversation). On PostgreSQL the move
+  step takes no explicit lock on the target conversation; its foreign-key checks take `FOR KEY SHARE` on that row,
+  which a send's `FOR NO KEY UPDATE` does not wait for. The seal's last unit (thread counters, the pin cap, the import
+  line, deleting the staging channel) locks the target channel and conversation exclusive on every engine, for that one
+  short unit.
 - `ChatChannelTrash` takes an optional `ChatImportHistory` and `ChatImporter` optional `ChatImportHistory`,
   `$stepBudgetMs` and `ChatPublisher` arguments (appended; autowired).
 

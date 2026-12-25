@@ -472,7 +472,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     its history moves into a trashed "history snapshot" in steps (`phase: clearing`, counts `cleared`, `clearedThreads`,
     `clearedPins`, `clearedReactions`, `clearedAttachments`), then the import fills it; the seal adds the
     `chat.import.replaced_line` history line (7 locales) and `ChatChannelChangedEvent` `history_replaced`. A discard
-    moves the old history back (`phase: restoring`).
+    moves the old history back (`phase: restoring`). The read floor stays (rows below it stay read); the seal never
+    moves the channel's activity time back.
   - New `ChatImportChannelAdvanceInterface::advanceChannel()` (on its own interface, Q-MG-20) runs the pending steps
     within `import.step_budget_ms`; every step is one idempotent, checkpointed unit under the run's lease.
   - `ChatImportChannelView` gains `nativeMode`, `phase`, `remaining`, `snapshotUuid`; report and finished-event totals
@@ -482,18 +483,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   interface, Q-MG-20: `ChatChannelsInterface` is unchanged), routes `GET /chat/api/channels/{uuid}/history` and `POST
   /chat/api/channels/{uuid}/history/{snapshotUuid}/restore` (the spec 025 restore rule): natives come back read with
   their ids, imported rows stay, a snapshot row whose source message the newer import brought again is not restored
-  (no duplicate; its native replies move under the newer row; counted in `skipped`), a `chat.import.restored_line`
-  line is posted, `ChatChannelChangedEvent` `history_restored`. Snapshots are never listed nor restored as channels; `nowo:chat:purge`
+  (the message shows once; its replies, reactions, saves and pin go to the newer row, a person's duplicate reaction or
+  save dropped; its own text, link previews and mentions go; counted in `skipped`), a `chat.import.restored_line`
+  line is posted, `ChatChannelChangedEvent` `history_restored`; each step reads the channel again under its locks (an
+  import begun meanwhile: `409 channel_busy`; a snapshot past its purge time: `404`). Snapshots are never listed nor restored as channels; `nowo:chat:purge`
   purges them after `channels.trash_days` unless `holdsPurge()` holds the channel.
 - **Timeline position** `nowo_chat_message.sort_key` (microseconds; natives `max(created_at, last + 1)` under the
   conversation lock, imported rows their original time, never in the future) and `history` flag; command
-  `nowo:chat:sort-key-backfill` for older rows (per conversation, order kept, resumable).
-- Payloads gain `sortKey` (JSON integer) and `history`; realtime event `chat.history_reloaded` (C3).
+  `nowo:chat:sort-key-backfill` for older rows (per conversation, order kept, resumable; a row a 2.44 worker writes
+  during a rolling deploy is filled between its neighbours by id, never at the conversation's start).
+- Payloads gain `sortKey` (JSON integer) and `history`; realtime event `chat.history_reloaded` (C3), sent to the
+  audience of the channel's own realtime events.
 
 ### Changed
 
 - Every timeline, thread, latest, preview, unread, mark-unread, pinned and search read orders and bounds by
-  `(sort_key, id)`; `?before=` pages by the anchor's pair (keyset, C1); `?after=` never returns history.
+  `(sort_key, id)`; `?before=` pages by the anchor's pair (keyset, C1; a search anchor counts only as a row that search
+  may show); `?after=` never returns history. Mark-unread's cursor skips every imported row (any mode), never the
+  channel's own lines. Staged merge replies never show in a live thread before the seal. The channel listing leaves
+  hidden channels out before its limit.
 - History rows are never unread, never new, never the list preview and never a thread's newest reply (D4). A history
   reply is never "also sent to the channel" (C5). Editing a history row is `409 history_immutable`, "Mark unread" on
   one `409 history_not_markable` (C6, C7); the dock hides both actions. A native reply under an imported root never
