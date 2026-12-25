@@ -9,6 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - [[Unreleased]](#unreleased)
   - [Added](#added)
   - [Changed](#changed)
+  - [Known follow-ups](#known-follow-ups)
   - [Tests](#tests)
 - [[2.44.0] - 2026-12-25](#2440---2026-12-25)
   - [Added](#added-1)
@@ -477,10 +478,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `ChatImportChannelView` gains `nativeMode`, `phase`, `remaining`, `snapshotUuid`; report and finished-event totals
     `channelsMerged`, `channelsReplaced`; `ChatImportedEvent::$nativeMode`; new reasons `replace_forbidden`,
     `channel_clearing`, `mode_changed`.
-- **History snapshots**: `ChatChannelsInterface::historySnapshots()` / `restoreHistory()`, routes `GET
-  /chat/api/channels/{uuid}/history` and `POST /chat/api/channels/{uuid}/history/{snapshotUuid}/restore` (the spec 025
-  restore rule): natives come back read with their ids, imported rows stay, a `chat.import.restored_line` line is posted,
-  `ChatChannelChangedEvent` `history_restored`. Snapshots are never listed nor restored as channels; `nowo:chat:purge`
+- **History snapshots**: new `ChatChannelHistoryInterface::historySnapshots()` / `restoreHistory()` (its own
+  interface, Q-MG-20: `ChatChannelsInterface` is unchanged), routes `GET /chat/api/channels/{uuid}/history` and `POST
+  /chat/api/channels/{uuid}/history/{snapshotUuid}/restore` (the spec 025 restore rule): natives come back read with
+  their ids, imported rows stay, a snapshot row whose source message the newer import brought again is not restored
+  (no duplicate; its native replies move under the newer row; counted in `skipped`), a `chat.import.restored_line`
+  line is posted, `ChatChannelChangedEvent` `history_restored`. Snapshots are never listed nor restored as channels; `nowo:chat:purge`
   purges them after `channels.trash_days` unless `holdsPurge()` holds the channel.
 - **Timeline position** `nowo_chat_message.sort_key` (microseconds; natives `max(created_at, last + 1)` under the
   conversation lock, imported rows their original time, never in the future) and `history` flag; command
@@ -497,6 +500,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   makes its imported author a follower (Q-MG-21).
 - The dock sorts by `sortKey` (id when missing), keeps history out of the "new" marker, the read cursor and unread
   counts, and reloads an open window on `chat.history_reloaded`.
+
+### Known follow-ups
+
+- The dock has no "Previous histories" view yet: the snapshots are listed and restored through the API
+  (`ChatChannelHistoryInterface` and the two routes above) only.
 
 ### Tests
 

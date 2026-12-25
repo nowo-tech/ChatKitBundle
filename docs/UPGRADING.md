@@ -232,9 +232,18 @@ that channel is refused `import_disabled` (Q-MG-17). Run it once more after the 
   history restore: open windows load their page again (no notification).
 - Editing a history row is refused `409 history_immutable`; "Mark unread from here" on one `409 history_not_markable`
   (web and client API). React, pin, save, reply and delete stay allowed.
-- `ChatChannelsInterface` gains `restoreHistory()` and `historySnapshots()`; a host that **implements or decorates** it
-  adds them. `ChatImportInterface` is unchanged: the steps of a merge / replace are on the new
-  `ChatImportChannelAdvanceInterface` (Q-MG-20), implemented by the same facade.
+- **No public interface changes** (Q-MG-20): `ChatChannelsInterface` and `ChatImportInterface` keep their 2.44
+  methods. The history snapshots are on the new `ChatChannelHistoryInterface` (`restoreHistory()`,
+  `historySnapshots()`, implemented by the same `ChatChannels` facade, its own public alias) and the steps of a merge /
+  replace on the new `ChatImportChannelAdvanceInterface` (implemented by the same import facade). Value objects and
+  events only gain appended constructor arguments with defaults.
+- **Locks during a merge seal.** Each bounded move step (`import.merge_batch` rows) takes the target channel row
+  `FOR SHARE` and, on MySQL / MariaDB only (the messages' foreign key), the target conversation row shared, for that
+  one step. A native send in the channel takes the conversation row exclusive, so it may wait for the step in progress
+  (never longer than one step: about `merge_batch` row updates); it never waits for a whole seal, and never for a merge
+  chunk (chunks write into the staging channel). PostgreSQL takes no lock on the target conversation in the move
+  steps. The seal's last unit (thread counters, the pin cap, the import line, deleting the staging channel) locks the
+  target channel and conversation exclusive on every engine, for that one short unit.
 - `ChatChannelTrash` takes an optional `ChatImportHistory` and `ChatImporter` optional `ChatImportHistory`,
   `$stepBudgetMs` and `ChatPublisher` arguments (appended; autowired).
 
@@ -247,8 +256,9 @@ that channel is refused `import_disabled` (Q-MG-17). Run it once more after the 
 `import.replace_policy`, `import.merge_batch` (500) and `import.step_budget_ms` (20000, capped at half of
 `import.lease_seconds`). The history snapshots of a channel (`GET /chat/api/channels/{uuid}/history`) can be restored
 by its admins and the scope's moderators until `channels.trash_days` (`POST
-/chat/api/channels/{uuid}/history/{snapshotUuid}/restore`); `nowo:chat:purge` purges them afterwards unless
-`holdsPurge()` holds the channel.
+/chat/api/channels/{uuid}/history/{snapshotUuid}/restore`, answering `{restored, skipped}`: a snapshot row whose
+source message the newer import brought again is not restored, the channel keeps the newer row); `nowo:chat:purge`
+purges them afterwards unless `holdsPurge()` holds the channel.
 
 ## To 2.44.0 (unreleased)
 
