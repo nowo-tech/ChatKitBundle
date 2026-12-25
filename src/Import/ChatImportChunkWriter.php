@@ -21,6 +21,7 @@ use Nowo\ChatKitBundle\Entity\ChatImportRef;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatReaction;
+use Nowo\ChatKitBundle\History\ChatSortKeys;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChunkView;
@@ -325,11 +326,15 @@ final readonly class ChatImportChunkWriter
             if ($existing instanceof ChatMessage) {
                 // Q-I-7: the parent arrived: the placeholder is filled in place (its id, thread and replies stay).
                 $existing->fillImported($author, $guest, $body['body'], $body['html'], $message->createdAt, $message->editedAt);
+                // 2.45 (D3): the placeholder takes its parent's original time.
+                $existing->placeAt(ChatSortKeys::imported($message->createdAt, $now));
                 $row = $existing;
                 $this->add($counts, 'placeholdersFilled');
             } else {
                 $row = ChatMessage::imported($conversation, $author, $guest, $body['body'], $body['html'], $message->createdAt, $source, $now);
                 $row->importedEdit($message->editedAt);
+                // 2.45 (D3): placed by its original time (never in the future).
+                $row->placeAt(ChatSortKeys::imported($message->createdAt, $now));
                 $this->entityManager->persist($row);
                 $byExternal[$message->externalId] = $row;
                 $newRefs[$message->externalId]    = $row;
@@ -341,6 +346,7 @@ final readonly class ChatImportChunkWriter
                     // Q-I-7: the parent is later in the export, or not in it: a placeholder root takes the reply now.
                     // Audit ZMP-L6: authored by no one until the parent arrives (never the replier's).
                     $root = ChatMessage::importPlaceholder($conversation, $message->createdAt->modify('-1 second'), $source, $now);
+                    $root->placeAt(ChatSortKeys::imported($root->getCreatedAt(), $now));
                     $this->entityManager->persist($root);
                     $byExternal[$parent] = $root;
                     $newRefs[$parent]    = $root;

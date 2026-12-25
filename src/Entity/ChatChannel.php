@@ -28,6 +28,7 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_name', columns: ['scope_key', 'name_key'])]
 #[ORM\Index(name: 'idx_nowo_chat_channel_explore', columns: ['scope_key', 'visibility', 'archived_at'])]
 #[ORM\Index(name: 'idx_nowo_chat_channel_deleted', columns: ['deleted_at'])]
+#[ORM\Index(name: 'idx_nowo_chat_channel_shadow', columns: ['shadow_of_id'])]
 class ChatChannel
 {
     /** 2.25 (spec 011): `import_state` of a channel an import is writing. */
@@ -41,6 +42,15 @@ class ChatChannel
      * (ChatChannelName::skeleton() trims it), so a trashed channel never holds a name.
      */
     public const string TRASHED_NAME_KEY_PREFIX = '-deleted-';
+
+    /** 2.45 (FR-MG-101): the prefix of `name_key` of a `merge` staging channel (never a name). */
+    public const string SHADOW_NAME_KEY_PREFIX = '-shadow-';
+
+    /** 2.45 (D5): `shadow_kind` of the hidden channel a `merge` import writes into before the rows move. */
+    public const string SHADOW_STAGING = 'staging';
+
+    /** 2.45 (D6): `shadow_kind` of the trashed "history snapshot" a `replace` import moved the old history into. */
+    public const string SHADOW_HISTORY = 'history';
 
     /** Longest description (characters). */
     public const int DESCRIPTION_MAX_LENGTH = 250;
@@ -106,6 +116,17 @@ class ChatChannel
      */
     #[ORM\Column(name: 'purge_started_at', nullable: true)]
     private ?DateTimeImmutable $purgeStartedAt = null;
+
+    /**
+     * 2.45 (D5, D6): the channel this shadow row belongs to (a plain bound, no foreign key, like the read floor); null
+     * for every real channel.
+     */
+    #[ORM\Column(name: 'shadow_of_id', nullable: true)]
+    private ?int $shadowOfId = null;
+
+    /** 2.45: `staging` (a `merge`) or `history` (a `replace` snapshot); null for every real channel. */
+    #[ORM\Column(name: 'shadow_kind', length: 8, nullable: true)]
+    private ?string $shadowKind = null;
 
     /** Bumped by every settings change (`expectedVersion` of the edits). */
     #[ORM\Column(options: ['default' => 1])]
@@ -375,6 +396,71 @@ class ChatChannel
     {
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->purgeStartedAt ??= $now;
+    }
+
+    /**
+     * 2.45 (D5): a hidden `merge` staging channel of `$target` (importing, its own conversation, no name taken).
+     *
+     * @param ChatChannel $target The channel the rows move into at seal (stored)
+     * @param ChatConversation $conversation The staging conversation
+     * @param DateTimeImmutable $now Creation time
+     */
+    public static function staging(self $target, ChatConversation $conversation, DateTimeImmutable $now): self
+    {
+        $row = new self($conversation, $target->scopeKey, $target->name, null, $target->visibility, null, $now);
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $row->nameKey = self::SHADOW_NAME_KEY_PREFIX . $row->uuid;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $row->shadowOfId = (int) $target->getId();
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $row->shadowKind = self::SHADOW_STAGING;
+        $row->importing(true);
+
+        return $row;
+    }
+
+    /**
+     * 2.45 (D6, FR-MG-201): the "history snapshot" of `$target` a `replace` import moves the old history into: created
+     * already in the trash (restorable with ChatChannelsInterface::restoreHistory() until the purge, never as a channel).
+     *
+     * @param ChatChannel $target The channel whose history is replaced (stored)
+     * @param ChatConversation $conversation The snapshot conversation
+     * @param DateTimeImmutable $now Creation time (also its time in the trash)
+     */
+    public static function snapshot(self $target, ChatConversation $conversation, DateTimeImmutable $now): self
+    {
+        $row = new self($conversation, $target->scopeKey, $target->name, null, $target->visibility, null, $now);
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $row->shadowOfId = (int) $target->getId();
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $row->shadowKind = self::SHADOW_HISTORY;
+        $row->trash($now);
+
+        return $row;
+    }
+
+    /**
+     * 2.45: the channel this shadow row belongs to; null for a real channel.
+     */
+    public function getShadowOfId(): ?int
+    {
+        return $this->shadowOfId;
+    }
+
+    /**
+     * 2.45: `staging`, `history` or null (a real channel).
+     */
+    public function getShadowKind(): ?string
+    {
+        return $this->shadowKind;
+    }
+
+    /**
+     * 2.45: whether this row is a shadow (a `merge` staging channel or a `replace` snapshot), never a channel of anyone.
+     */
+    public function isShadow(): bool
+    {
+        return $this->shadowKind !== null;
     }
 
     /**

@@ -193,6 +193,9 @@ return static function (ContainerConfigurator $container): void {
             '../../Support/ChatRetention.php',
             // 1.30: a static helper of the row locks, never a service.
             '../../Doctrine/ChatKitRowLock.php',
+            // 2.45: the sort key helpers are static; the entity listener is built by Doctrine's resolver.
+            '../../History/ChatSortKeys.php',
+            '../../Doctrine/ChatMessageSortKeyListener.php',
             // 1.37: search value objects and pure helpers; the schema listener and the SearchKit provider are registered by
             // the extension only when their options are on (the provider also needs nowo-tech/search-kit-bundle).
             '../../Search/{ChatSearchText,ChatMessageSearchQuery,ChatMessageSearchHit,ChatMessageSearchPage,ChatMessageSearchRun,ChatSearchScope,ChatSearchQueryException,ChatSearchSchemaListener}.php',

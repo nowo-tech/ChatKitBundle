@@ -144,6 +144,7 @@ final class SchemaNamesTest extends TestCase
                 'IDX_B0493CF4B03A8386'          => 'created_by_id',
                 'idx_nowo_chat_channel_deleted' => 'deleted_at',
                 'idx_nowo_chat_channel_explore' => 'scope_key,visibility,archived_at',
+                'idx_nowo_chat_channel_shadow'  => 'shadow_of_id',
             ],
             'unique' => [
                 'uniq_nowo_chat_channel_conversation' => 'conversation_id',
@@ -275,10 +276,11 @@ final class SchemaNamesTest extends TestCase
                 'IDX_A40D82CCC76F1F52'            => 'deleted_by_id',
                 'IDX_A40D82CCC8BC80CF'            => 'thread_root_id',
                 'IDX_A40D82CCF675F31B'            => 'author_id',
-                'idx_nowo_chat_message_broadcast' => 'conversation_id,thread_broadcast,id',
+                'idx_nowo_chat_message_broadcast' => 'conversation_id,thread_broadcast,sort_key,id',
                 'idx_nowo_chat_message_created'   => 'created_at',
                 'idx_nowo_chat_message_guest'     => 'guest_author_id',
-                'idx_nowo_chat_message_unread'    => 'conversation_id,thread_root_id,id,author_id,deleted_at',
+                'idx_nowo_chat_message_timeline'  => 'conversation_id,thread_root_id,sort_key,id',
+                'idx_nowo_chat_message_unread'    => 'conversation_id,thread_root_id,id,author_id,deleted_at,history',
             ],
             'unique' => [
                 'uniq_nowo_chat_message_uuid' => 'uuid',
@@ -463,6 +465,7 @@ final class SchemaNamesTest extends TestCase
                 'IDX_EEF7422EB03A8386'     => 'created_by_id',
                 'idx_chat_channel_deleted' => 'deleted_at',
                 'idx_chat_channel_explore' => 'scope_key,visibility,archived_at',
+                'idx_chat_channel_shadow'  => 'shadow_of_id',
             ],
             'unique' => [
                 'uniq_chat_channel_conversation' => 'conversation_id',
@@ -594,10 +597,11 @@ final class SchemaNamesTest extends TestCase
                 'IDX_FAB3FC16C76F1F52'       => 'deleted_by_id',
                 'IDX_FAB3FC16C8BC80CF'       => 'thread_root_id',
                 'IDX_FAB3FC16F675F31B'       => 'author_id',
-                'idx_chat_message_broadcast' => 'conversation_id,thread_broadcast,id',
+                'idx_chat_message_broadcast' => 'conversation_id,thread_broadcast,sort_key,id',
                 'idx_chat_message_created'   => 'created_at',
                 'idx_chat_message_guest'     => 'guest_author_id',
-                'idx_chat_message_unread'    => 'conversation_id,thread_root_id,id,author_id,deleted_at',
+                'idx_chat_message_timeline'  => 'conversation_id,thread_root_id,sort_key,id',
+                'idx_chat_message_unread'    => 'conversation_id,thread_root_id,id,author_id,deleted_at,history',
             ],
             'unique' => [
                 'uniq_chat_message_uuid' => 'uuid',

@@ -22,6 +22,15 @@ class ChatImportChannel
     public const string SEALED    = 'sealed';
     public const string DISCARDED = 'discarded';
 
+    /** 2.45 (D7): a `replace` moving the old history into its snapshot (the channel hidden). */
+    public const string CLEARING = 'clearing';
+
+    /** 2.45 (D7): a `merge` moving the staged history into the target (the seal, in steps). */
+    public const string MERGING = 'merging';
+
+    /** 2.45 (FR-MG-206): a discarded `replace` moving the old history back. */
+    public const string RESTORING = 'restoring';
+
     /** 2.39 (spec 024): the run created the channel. */
     public const string TARGET_CREATED = 'created';
 
@@ -52,6 +61,25 @@ class ChatImportChannel
     /** 2.39 (spec 024): `created` or `existing`; null on rows written before 2.39 (read as `created`). */
     #[ORM\Column(length: 8, nullable: true)]
     private ?string $target;
+
+    /** 2.45: `refuse` (null: a row of an older version), `merge` or `replace` (ChatImportNativeMode). */
+    #[ORM\Column(name: 'native_mode', length: 8, nullable: true)]
+    private ?string $nativeMode = null;
+
+    /**
+     * 2.45 (D7): the pending phase of a `merge` / `replace` channel: `importing`, `clearing`, `merging`, `restoring`,
+     * `sealed`, `discarded`; null for a `refuse` channel.
+     */
+    #[ORM\Column(length: 12, nullable: true)]
+    private ?string $phase = null;
+
+    /** 2.45 (D7): the last message id a resumable step moved (the next step starts above it). */
+    #[ORM\Column(name: 'checkpoint_id', type: 'bigint', nullable: true)]
+    private int|string|null $checkpointId = null;
+
+    /** 2.45 (D5, D6): the staging channel (`merge`) or the history snapshot (`replace`) of this channel's run. */
+    #[ORM\Column(name: 'shadow_channel_id', nullable: true)]
+    private ?int $shadowChannelId = null;
 
     /** Whether the last upsertChannel() renamed the source name (reported, not stored). */
     private bool $renamed = false;
@@ -221,6 +249,10 @@ class ChatImportChannel
     {
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->state = self::SEALED;
+        if ($this->phase !== null) {
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->phase = self::SEALED;
+        }
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->sealedAt = $now;
     }
@@ -232,5 +264,102 @@ class ChatImportChannel
     {
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->state = self::DISCARDED;
+        if ($this->phase !== null) {
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->phase = self::DISCARDED;
+        }
+    }
+
+    /**
+     * 2.45: the native mode this run imports the channel with (`refuse` for rows of older versions).
+     */
+    public function getNativeMode(): string
+    {
+        return $this->nativeMode ?? 'refuse';
+    }
+
+    /**
+     * 2.45: the pending phase (null for a `refuse` channel).
+     */
+    public function getPhase(): ?string
+    {
+        return $this->phase;
+    }
+
+    /**
+     * 2.45: the last message id a step moved (0 before the first step).
+     */
+    public function getCheckpointId(): int
+    {
+        return (int) $this->checkpointId;
+    }
+
+    /**
+     * 2.45: the shadow channel id (staging or snapshot); null for a `refuse` channel.
+     */
+    public function getShadowChannelId(): ?int
+    {
+        return $this->shadowChannelId;
+    }
+
+    /**
+     * 2.45: records the native mode and the first phase on the run's first upsert of the channel.
+     *
+     * @param string $nativeMode `merge` or `replace`
+     * @param string $phase `importing` (merge) or `clearing` (replace)
+     * @param int $shadowChannelId The staging channel or the snapshot
+     */
+    public function begin(string $nativeMode, string $phase, int $shadowChannelId): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->nativeMode = $nativeMode;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->phase = $phase;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->shadowChannelId = $shadowChannelId;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->checkpointId = 0;
+    }
+
+    /**
+     * 2.45: records the `refuse` mode of a kept channel (the explicit default).
+     */
+    public function refuseNatives(): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->nativeMode = 'refuse';
+    }
+
+    /**
+     * 2.45 (D7): moves to the next phase; the checkpoint starts again from 0.
+     *
+     * @param string $phase The new phase
+     */
+    public function enter(string $phase): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->phase = $phase;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->checkpointId = 0;
+    }
+
+    /**
+     * 2.45 (D7): the last message id a step moved.
+     *
+     * @param int $id The highest id of the step
+     */
+    public function checkpoint(int $id): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->checkpointId = $id;
+    }
+
+    /**
+     * 2.45: the shadow channel is gone (the staging deleted at the end of a merge).
+     */
+    public function dropShadow(): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->shadowChannelId = null;
     }
 }

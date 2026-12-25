@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 use InvalidArgumentException;
 use LogicException;
+use Nowo\ChatKitBundle\Doctrine\ChatMessageSortKeyListener;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Model\ChatBotIdentity;
 use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
@@ -26,10 +27,12 @@ use const DATE_ATOM;
 #[ORM\Entity(repositoryClass: ChatMessageRepository::class)]
 #[ORM\Table(name: 'nowo_chat_message')]
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_message_uuid', columns: ['uuid'])]
-#[ORM\Index(name: 'idx_nowo_chat_message_unread', columns: ['conversation_id', 'thread_root_id', 'id', 'author_id', 'deleted_at'])]
+#[ORM\Index(name: 'idx_nowo_chat_message_unread', columns: ['conversation_id', 'thread_root_id', 'id', 'author_id', 'deleted_at', 'history'])]
+#[ORM\Index(name: 'idx_nowo_chat_message_timeline', columns: ['conversation_id', 'thread_root_id', 'sort_key', 'id'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_created', columns: ['created_at'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_guest', columns: ['guest_author_id'])]
-#[ORM\Index(name: 'idx_nowo_chat_message_broadcast', columns: ['conversation_id', 'thread_broadcast', 'id'])]
+#[ORM\Index(name: 'idx_nowo_chat_message_broadcast', columns: ['conversation_id', 'thread_broadcast', 'sort_key', 'id'])]
+#[ORM\EntityListeners([ChatMessageSortKeyListener::class])]
 class ChatMessage
 {
     use PublicIdTrait;
@@ -184,6 +187,24 @@ class ChatMessage
     /** 2.20 (CK-MCP-ORIGIN): the origin of the latest edit (null: never edited, or a person made the latest edit). */
     #[ORM\Column(name: 'edited_origin', length: 32, nullable: true)]
     private ?string $editedOrigin = null;
+
+    /**
+     * 2.45 (D1): the timeline position, in microseconds since the epoch. Every timeline and thread read orders by
+     * `(sort_key, id)` (the id breaks ties). A native row gets `max(created_at, conversation.last_sort_key + 1)` under the
+     * conversation's row lock (ChatMessageSortKeyListener), so natives keep exactly their id order; an imported row gets
+     * its original time (never in the future). 0 = a row written before 2.45 and not yet filled by
+     * `nowo:chat:sort-key-backfill` (such rows sort first, in id order, which is the order they had).
+     */
+    #[ORM\Column(name: 'sort_key', type: 'bigint', options: ['default' => 0])]
+    private int|string $sortKey = 0;
+
+    /**
+     * 2.45 (D4): a row written by a `merge` or `replace` import (history among the native messages): outside read
+     * accounting (never unread, never "new", never the newest of the list preview, never in `?after=` catch-up) and its
+     * imported text is never edited (`history_immutable`).
+     */
+    #[ORM\Column(name: 'history', options: ['default' => false])]
+    private bool $history = false;
 
     /**
      * Creates a text message, stamped with a new public uuid.
@@ -1133,5 +1154,41 @@ class ChatMessage
 
         return ($this->meta['moderated'] ?? false) === true
             || ($this->deletedBy instanceof ChatUserInterface && !$this->isAuthoredBy($this->deletedBy));
+    }
+
+    /**
+     * 2.45 (D1): the timeline position (microseconds since the epoch; 0 = not filled yet).
+     */
+    public function getSortKey(): int
+    {
+        return (int) $this->sortKey;
+    }
+
+    /**
+     * 2.45: sets the timeline position once (ChatSortKeys); a placeholder filled in place takes its parent's time again.
+     *
+     * @param int $sortKey Microseconds since the epoch (at least 1)
+     */
+    public function placeAt(int $sortKey): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->sortKey = $sortKey;
+    }
+
+    /**
+     * 2.45 (D4): whether a `merge` or `replace` import wrote this row.
+     */
+    public function isHistory(): bool
+    {
+        return $this->history;
+    }
+
+    /**
+     * 2.45 (D4): marks a row a `merge` or `replace` import writes (before it is stored).
+     */
+    public function markHistory(): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->history = true;
     }
 }
