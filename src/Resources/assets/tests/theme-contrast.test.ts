@@ -50,7 +50,7 @@ const CONTRAST_DARK = declarations(body('@media (prefers-contrast: more) {\n  :w
 const CONTRAST_DARK_SYSTEM = declarations(body('@media (prefers-contrast: more) and (prefers-color-scheme: dark) {\n  :where(:root:not([data-theme="light"])) {'));
 
 /** A top-level rule (`selector {` at the start of a line). */
-const rule = (selector: string): Tokens => declarations(body(`\n${selector} {`));
+const rule = (selector: string, last = false): Tokens => declarations(body(`\n${selector} {`, last ? CSS.lastIndexOf(`\n${selector} {`) : 0));
 /** A rule inside the first `@media (prefers-contrast: more)` block that has it. */
 const contrastRule = (selector: string): Tokens => {
   for (const m of CSS.matchAll(/\n@media \(prefers-contrast: more\) \{/g)) {
@@ -59,6 +59,18 @@ const contrastRule = (selector: string): Tokens => {
     if (at >= 0) return declarations(media.slice(at, media.indexOf('}', at)).split('{')[1] ?? '');
   }
   throw new Error(`no contrast rule for ${selector}`);
+};
+
+const RELATIVE = '@supports (color: rgb(from red r g b))';
+/** A rule inside the top-level `@supports (color: rgb(from …))` block that has it (browsers with relative colours). */
+const supportsRule = (selector: string, last = false): Tokens => {
+  for (const m of CSS.matchAll(/\n@supports \(color: rgb\(from red r g b\)\) \{/g)) {
+    const block = body(m[0], m.index);
+    const header = `\n  ${selector.replaceAll('\n', '\n  ')} {`;
+    const at = last ? block.lastIndexOf(header) : block.indexOf(header);
+    if (at >= 0) return declarations(block.slice(at, block.indexOf('}', at)).split('{')[1] ?? '');
+  }
+  throw new Error(`no ${RELATIVE} rule for ${selector}`);
 };
 
 const THEMES: Record<string, [Tokens, boolean]> = {
@@ -124,6 +136,34 @@ function parse(value: string): Rgba {
 
     return [byte(0), byte(2), byte(4), 1];
   }
+  if (v.startsWith('rgb(from ')) {
+    // rgb(from <colour> <r> <g> <b>) with r, g, b or calc(255 - r|g|b) channels.
+    const rest = v.slice('rgb(from '.length, -1).trim();
+    let end = 0;
+    if (/^[a-z-]+\(/.test(rest)) {
+      let depth = 0;
+      for (; end < rest.length; end++) {
+        if (rest[end] === '(') depth++;
+        if (rest[end] === ')' && --depth === 0) {
+          end++;
+          break;
+        }
+      }
+    } else {
+      end = rest.search(/\s/);
+    }
+    const origin = parse(rest.slice(0, end));
+    const channels = rest.slice(end).trim().match(/calc\(255 - [rgb]\)|[rgb]/g) ?? [];
+    expect(channels, v).toHaveLength(3);
+    const out = channels.map((channel) => {
+      const named = channel.startsWith('calc') ? channel.slice(-2, -1) : channel;
+      const source = must(origin['rgb'.indexOf(named) as 0 | 1 | 2], channel);
+
+      return channel.startsWith('calc') ? 255 - source : source;
+    });
+
+    return [out[0] as number, out[1] as number, out[2] as number, origin[3]];
+  }
   if (v.startsWith('color-mix(')) {
     const [space, first, second] = args(inner(v));
     expect(space).toBe('in srgb');
@@ -173,19 +213,29 @@ function ratio(a: Rgba, b: Rgba): number {
 
 const MENTION = '.nowo-chat-mention';
 const MENTION_MINE = '.nowo-chat-msg--mine .nowo-chat-mention';
-const MENTION_ME = '.nowo-chat-mention.is-me';
+const MENTION_ME = '.nowo-chat-mention.is-me,\n.nowo-chat-msg--mine .nowo-chat-mention.is-me';
 const MENTION_ME_MINE = '.nowo-chat-msg--mine .nowo-chat-mention.is-me';
 const CODE_MINE = '.nowo-chat-msg--mine .nowo-chat-bubble code,\n.nowo-chat-msg--mine .nowo-chat-bubble pre';
+const CODE_MINE_INLINE = '.nowo-chat-msg--mine .nowo-chat-bubble code';
+const CODE_MINE_BLOCK = '.nowo-chat-msg--mine .nowo-chat-bubble pre';
 const LINK = '.nowo-chat-bubble a:not([class])';
 const LINK_MINE = '.nowo-chat-msg--mine .nowo-chat-bubble a:not([class])';
-const DERIVED = ['mention', 'mention-text', 'mention-bg', 'mention-mine-text', 'mention-mine-bg', 'mention-me-text', 'mention-me-bg', 'mentioned-bg', 'mentioned-edge', 'mention-me-mine-text', 'mention-me-mine-bg', 'code-mine-bg', 'code-mine-text', 'code-mine-border', 'link-text', 'link-bg', 'link-mine-text'].map((n) => `--nowo-chat-${n}`);
+const DERIVED = ['mention', 'mention-text', 'mention-bg', 'mention-mine-text', 'mention-mine-bg', 'mention-me-text', 'mention-me-bg', 'mentioned-bg', 'mentioned-edge', 'mention-me-mine-text', 'mention-me-mine-bg', 'code-mine-bg', 'code-mine-text', 'code-mine-block-text', 'code-mine-border', 'link-text', 'link-bg', 'link-mine-text'].map((n) => `--nowo-chat-${n}`);
 
-/** The colour pairs as the browser paints them with `tokens` in effect on the element. */
-function pairs(tokens: Tokens, contrast: boolean): Array<[string, Rgba, Rgba]> {
+/**
+ * The colour pairs as the browser paints them with `tokens` in effect on the element. `modern` is a browser with
+ * relative colour syntax (the own-bubble defaults mix with the inverse of the text on the accent); without it the own
+ * bubble keeps the neutral code panel and the chip of every other bubble.
+ */
+function pairs(tokens: Tokens, contrast: boolean, modern = true): Array<[string, Rgba, Rgba]> {
   const paint = (selector: string, prop: string, overridden = false): Rgba =>
     color(must((overridden ? contrastRule(selector) : rule(selector))[prop], `${selector} ${prop}`), tokens);
+  const mineRule = (selector: string, last = false): Tokens => (modern ? supportsRule(selector, last) : rule(selector, last));
+  const mineColor = (decl: Tokens, prop: string): Rgba => color(must(decl[prop], prop), tokens);
   const bubble = color('var(--nowo-chat-surface-muted)', tokens);
   const mine = color('var(--nowo-chat-accent)', tokens);
+  const box = mineRule(CODE_MINE);
+  const chip = mineRule(MENTION_ME_MINE, true);
 
   return [
     ['code text', paint('.nowo-chat-bubble pre', 'color'), paint('.nowo-chat-bubble pre', 'background')],
@@ -193,8 +243,9 @@ function pairs(tokens: Tokens, contrast: boolean): Array<[string, Rgba, Rgba]> {
     ['mention', paint(MENTION, 'color', contrast), paint(MENTION, 'background')],
     ['mention on your own bubble', paint(MENTION_MINE, 'color', contrast), paint(MENTION_MINE, 'background')],
     ['mention of the viewer', paint(MENTION_ME, 'color'), paint(MENTION_ME, 'background')],
-    ['mention of the viewer on your own bubble', paint(MENTION_ME_MINE, 'color'), paint(MENTION_ME_MINE, 'background')],
-    ['code on your own bubble', paint(CODE_MINE, 'color'), paint(CODE_MINE, 'background')],
+    ['mention of the viewer on your own bubble', mineColor(chip, 'color'), mineColor(chip, 'background')],
+    ['inline code on your own bubble', mineColor(mineRule(CODE_MINE_INLINE), 'color'), mineColor(box, 'background')],
+    ['code block on your own bubble', mineColor(mineRule(CODE_MINE_BLOCK, true), 'color'), mineColor(box, 'background')],
     ['link', paint(LINK, 'color', contrast), over(paint(LINK, 'background'), bubble)],
     ['link on your own bubble', paint(LINK_MINE, 'color'), mine],
   ];
@@ -226,32 +277,76 @@ describe('message theme tokens (2.39.1)', () => {
     expect(color(must(rule(MENTION_MINE).background, 'background'), overridden)).toEqual([0xff, 0xee, 0xaa, 1]);
   });
 
-  it.each(Object.entries(THEMES))('keeps code, inline code, mentions and links at 4.5:1 or more (%s)', (_name, [tokens, contrast]) => {
-    for (const [label, text, background] of pairs(tokens, contrast)) {
+  const check = (tokens: Tokens, contrast: boolean, modern: boolean): void => {
+    for (const [label, text, background] of pairs(tokens, contrast, modern)) {
       expect(text[3], label).toBe(1);
       // Code panels and chips are opaque: the bubble colour never shows through.
       if (!label.startsWith('link')) expect(background[3], label).toBe(1);
       expect(ratio(text, background), label).toBeGreaterThanOrEqual(4.5);
     }
+  };
+
+  it.each(Object.entries(THEMES))('keeps code, inline code, mentions and links at 4.5:1 or more (%s)', (_name, [tokens, contrast]) => {
+    check(tokens, contrast, true);
+  });
+
+  it.each(Object.entries(THEMES))('keeps the same 4.5:1 without relative colours (%s): the neutral panel and chip of every bubble', (_name, [tokens, contrast]) => {
+    check(tokens, contrast, false);
+  });
+
+  // 2.44 audit M1: host themes whose text and text-on-accent have the SAME lightness (a dark page with a dark accent
+  // and white text on it, a light page with a light accent and dark text on it). The defaults mix with the inverse of
+  // the text on the accent, never with the page text, so both stay readable.
+  const HOSTS: Record<string, Tokens> = {
+    'dark page, dark accent #1264a3, white on it, light text': { ...THEMES.dark![0], '--nowo-chat-accent': '#1264a3', '--nowo-chat-on-accent': '#ffffff', '--nowo-chat-text': '#e6ece9', '--nowo-chat-surface': '#0f1115', '--nowo-chat-surface-muted': '#1b1e24' },
+    'light page, light accent #9ad1f5, dark on it, dark text': { ...BASE, '--nowo-chat-accent': '#9ad1f5', '--nowo-chat-on-accent': '#0f1a14', '--nowo-chat-text': '#1d2521' },
+    'light page, dark accent #1264a3, white on it, dark text': { ...BASE, '--nowo-chat-accent': '#1264a3', '--nowo-chat-on-accent': '#ffffff', '--nowo-chat-text': '#1d2521' },
+    'dark page, light accent #9ad1f5, dark on it, light text': { ...THEMES.dark![0], '--nowo-chat-accent': '#9ad1f5', '--nowo-chat-on-accent': '#0f1a14', '--nowo-chat-text': '#e6ece9' },
+  };
+
+  it.each(Object.entries(HOSTS))('keeps own-bubble code and the viewer chip at 4.5:1 on a host theme (%s)', (_name, tokens) => {
+    for (const [label, text, background] of pairs(tokens, false, true).filter(([label]) => /^(inline code|code block|mention of the viewer) on your own bubble$/.test(label))) {
+      expect(background[3], label).toBe(1);
+      expect(ratio(text, background), label).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+
+  it('explains the audit case: mixing with the page text would not have read', () => {
+    const tokens = HOSTS['dark page, dark accent #1264a3, white on it, light text'] as Tokens;
+    const old = color('color-mix(in srgb, var(--nowo-chat-text) 30%, var(--nowo-chat-accent))', tokens);
+    expect(ratio(color('var(--nowo-chat-on-accent)', tokens), old)).toBeLessThan(4.5);
   });
 
   it('derives the own-bubble code and viewer-mention defaults from the bubble colours (2.44)', () => {
     // Literal :root values would not follow a themed subtree: the defaults are var() fallbacks with color-mix().
     for (const block of [BASE, CONTRAST_LIGHT, DARK, CONTRAST_DARK]) {
-      for (const name of ['mention-me-mine-bg', 'mention-me-mine-text', 'code-mine-bg', 'code-mine-text', 'code-mine-border']) {
+      for (const name of ['mention-me-mine-bg', 'mention-me-mine-text', 'code-mine-bg', 'code-mine-text', 'code-mine-block-text', 'code-mine-border']) {
         expect(block, name).not.toHaveProperty([`--nowo-chat-${name}`]);
       }
     }
-    const code = rule(CODE_MINE);
-    expect(code.background).toMatch(/^var\(--nowo-chat-code-mine-bg, color-mix\(in srgb,/);
-    expect(code.color).toBe('var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent))');
-    expect(code['border-color']).toMatch(/^var\(--nowo-chat-code-mine-border, color-mix\(in srgb,/);
-    const chip = rule(MENTION_ME_MINE);
-    expect(chip.background).toMatch(/^var\(--nowo-chat-mention-me-mine-bg, var\(--nowo-chat-mention-me-bg, color-mix\(in srgb,/);
-    expect(chip.color).toMatch(/^var\(--nowo-chat-mention-me-mine-text, var\(--nowo-chat-mention-me-text,/);
-    // An override wins over the derived default.
-    expect(color(code.background as string, { ...BASE, '--nowo-chat-code-mine-bg': '#102030' })).toEqual([0x10, 0x20, 0x30, 1]);
+    const inverse = 'rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b))';
+    const box = supportsRule(CODE_MINE);
+    expect(box.background).toBe(`var(--nowo-chat-code-mine-bg, color-mix(in srgb, ${inverse} 30%, var(--nowo-chat-accent)))`);
+    expect(box['border-color']).toBe(`var(--nowo-chat-code-mine-border, color-mix(in srgb, ${inverse} 50%, var(--nowo-chat-accent)))`);
+    expect(supportsRule(CODE_MINE_INLINE).color).toBe('var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent))');
+    expect(supportsRule(CODE_MINE_BLOCK, true).color).toBe('var(--nowo-chat-code-mine-block-text, var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent)))');
+    const chip = supportsRule(MENTION_ME_MINE, true);
+    expect(chip.background).toMatch(/^var\(--nowo-chat-mention-me-mine-bg, var\(--nowo-chat-mention-me-bg, color-mix\(in srgb, var\(--nowo-chat-warn\)/);
+    expect(chip.color).toBe(`var(--nowo-chat-mention-me-mine-text, var(--nowo-chat-mention-me-text, ${inverse}))`);
+    // Without relative colours the own bubble keeps the neutral panel and the 2.43 chip.
+    expect(rule(CODE_MINE_INLINE).color).toBe('var(--nowo-chat-code-mine-text, var(--nowo-chat-code-inline-text))');
+    expect(rule(CODE_MINE_BLOCK, true).color).toBe('var(--nowo-chat-code-mine-block-text, var(--nowo-chat-code-mine-text, var(--nowo-chat-code-text)))');
+    expect(rule(CODE_MINE).background).toBe('var(--nowo-chat-code-mine-bg, var(--nowo-chat-code-bg))');
+    expect(rule(MENTION_ME_MINE, true).color).toBe('var(--nowo-chat-mention-me-mine-text, var(--nowo-chat-mention-me-text, var(--nowo-chat-text)))');
+    // An override wins over the derived default, and the block text over the shared one.
+    expect(color(box.background as string, { ...BASE, '--nowo-chat-code-mine-bg': '#102030' })).toEqual([0x10, 0x20, 0x30, 1]);
     expect(color(chip.color as string, { ...BASE, '--nowo-chat-mention-me-mine-text': '#010203' })).toEqual([1, 2, 3, 1]);
+    const block = supportsRule(CODE_MINE_BLOCK, true).color as string;
+    expect(color(block, { ...BASE, '--nowo-chat-code-mine-text': '#111111', '--nowo-chat-code-mine-block-text': '#222222' })).toEqual([0x22, 0x22, 0x22, 1]);
+    expect(color(block, { ...BASE, '--nowo-chat-code-mine-text': '#111111' })).toEqual([0x11, 0x11, 0x11, 1]);
+    // The thumb of the scrollbar of an own-bubble code block follows the border token.
+    expect(CSS).toMatch(/\.nowo-chat-msg--mine \.nowo-chat-bubble pre::-webkit-scrollbar-thumb \{\s*background: var\(--nowo-chat-code-mine-border,/);
+    expect(CSS).toMatch(/\.nowo-chat-msg--mine \.nowo-chat-bubble pre \{\s*scrollbar-color: var\(--nowo-chat-code-mine-border,/);
   });
 
   it('keeps a long code line inside the bubble and the clone of inline code fragments (2.44)', () => {

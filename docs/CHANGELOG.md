@@ -454,12 +454,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Added
 
 - **Own-bubble tokens for code and the viewer's mention.** `--nowo-chat-code-mine-bg`, `--nowo-chat-code-mine-text` and
-  `--nowo-chat-code-mine-border` paint inline code and `<pre>` inside your own (`.nowo-chat-msg--mine`) bubble;
+  `--nowo-chat-code-mine-border` paint inline code and `<pre>` inside your own (`.nowo-chat-msg--mine`) bubble, and
+  `--nowo-chat-code-mine-block-text` (falling back to `-mine-text`) the text of `<pre>` only (the border token also
+  tints the scrollbar thumb of the block);
   `--nowo-chat-mention-me-mine-bg` and `--nowo-chat-mention-me-mine-text` paint the chip naming the viewer there (they
-  fall back to `--nowo-chat-mention-me-bg` / `-me-text`, as the other `-mine` tokens do). The defaults are derived from
-  the own-bubble colours with `color-mix()` (not declared on `:root`, so a themed subtree follows) and keep 4.5:1 in
-  the light, dark and more-contrast schemes, checked by `theme-contrast.test.ts` (own-bubble code 8.4:1 light / 8.9:1
-  dark, viewer chip 11.9:1 light / 7.2:1 dark).
+  fall back to `--nowo-chat-mention-me-bg` / `-me-text`, as the other `-mine` tokens do). The defaults mix the accent
+  with the INVERSE of `--nowo-chat-on-accent` (relative colour syntax, inside `@supports (color: rgb(from red r g b))`)
+  and use that inverse as the chip text, so they read whatever the host palette (not declared on `:root`, so a themed
+  subtree follows). They keep 4.5:1 in the light, dark and more-contrast schemes and on host palettes whose page text
+  and text-on-accent have the same lightness, checked by `theme-contrast.test.ts` (own-bubble code 9.9:1 light / 8.8:1
+  dark, viewer chip 15.9:1 light / 7.0:1 dark; host accent `#1264a3` with white on it: code 9.8:1, chip 17.2:1).
+  Browsers without relative colours keep the neutral code panel and the chip of every other bubble (the 2.43 look).
 
 ### Changed
 
@@ -467,19 +472,23 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `<pre>` (`overflow-x: auto`) instead of widening the bubble. Inline code gets `box-decoration-break: clone` (with the
   `-webkit-` prefix) so a wrapped fragment keeps its padding, border and radius on every line.
 - **Own-bubble code panel.** Code in your own bubble no longer uses the neutral `--nowo-chat-code-*` panel but the
-  `-mine` tokens above (a darker or lighter mix of the accent, with the text colour on the accent). Set
-  `--nowo-chat-code-mine-bg`, `-text` and `-border` to the neutral values to get the 2.39.1 look back.
+  `-mine` tokens above (a darker or lighter mix of the accent, with the text colour on the accent). To get the 2.43
+  look back set `--nowo-chat-code-mine-bg: var(--nowo-chat-code-bg)`, `-mine-border: var(--nowo-chat-code-border)`,
+  `-mine-text: var(--nowo-chat-code-inline-text)` and `-mine-block-text: var(--nowo-chat-code-text)`.
 
 - **Icon-only Close and Reopen on the full-page list.** The row buttons (`.nowo-chat-page__row-archive`) now carry the UiKit
-  `btn_icon` slot and an empty `data-icon` slot (`close` = `tabler:x`, `unarchive` = `tabler:arrow-back-up`, filled by the
-  dock from the application's UX Icons or the built-in SVG); the visible text is gone, the `aria-label` and `title` stay.
+  `btn_icon` slot and a `data-icon` slot (`close` = `tabler:x`, `unarchive` = `tabler:arrow-back-up`). The SVG of the
+  application's UX Icons is rendered on the server (the page context variable `row_icons`, from `ChatDockExtension::icons(['close', 'unarchive'])`;
+  `nowo_chat_icons()` now takes the same optional list of icon names), so the button is not empty before the script runs; without UX Icons the dock fills the slot with the
+  built-in SVG. The visible text is gone, the `aria-label` and `title` stay.
   Deferred: `.nowo-chat-page__row-archive`, `__status` and `__archived-link` keep their current look. They move to the
   UiKit `btn_ghost` slot (with hover and `focus-visible` styles) once UiKit ships it; UiKit has no such slot up to 2.88.1.
 
 ### Tests
 
-- Functional: the Close and Reopen buttons of the page are icon-only and keep `aria-label` and `title`; Vitest: the dock
-  fills their icon slots. The author-badges `page.html` golden was updated.
+- Functional: the Close and Reopen buttons of the page are icon-only, keep `aria-label` and `title` and hold the SVG in
+  the server HTML; Vitest: the dock fills an empty slot from the UX Icons template and leaves a server SVG alone; contrast
+  tests for host palettes and for browsers without relative colours. The author-badges `page.html` golden was updated.
 - `ChatOwnedChannelsUndeletableTest`: the `resolving` flag is restored after an exception escapes the compute closure,
   and a second scope on the same instance asks the batch policy again.
 

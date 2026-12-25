@@ -35,7 +35,7 @@
   /* @mentions (1.7) and links (2.39.1): the chip, the chip naming the viewer, a message that mentions the viewer and
      plain links in a message. Their colours (--nowo-chat-mention, -mention-text, -mention-bg, -mention-mine-text,
      -mention-mine-bg, -mention-me-text, -mention-me-bg, -mention-me-mine-text, -mention-me-mine-bg, -mentioned-bg,
-     -mentioned-edge, -link-text, -link-bg, -link-mine-text, and from 2.44 -code-mine-bg, -code-mine-text, -code-mine-border) are not declared here: each use falls back to a mix of the accent / warn / surface tokens of the
+     -mentioned-edge, -link-text, -link-bg, -link-mine-text, and from 2.44 -code-mine-bg, -code-mine-text, -code-mine-block-text, -code-mine-border) are not declared here: each use falls back to a mix of the accent / warn / surface tokens of the
      element itself, so a host that themes a subtree (.nowo-chat, .nowo-chat-page, a dialog) gets matching chips. Set
      any of them, anywhere, to override it. The chips are opaque (mixed with the surface), so they read the same on every
      bubble, the accent bubble of your own messages included. Only the tint strengths are declared here. */
@@ -989,14 +989,34 @@
   font-size: inherit;
   overflow-wrap: normal;
 }
-/* 2.44: code in your own (accent) bubble. The -mine tokens default to a mix of the bubble colours (the accent, the
-   text on it and the page text, which is the opposite polarity of the text on the accent), so the panel stays apart
-   from the bubble and keeps 4.5:1 in light and dark; set any of them to override. */
+/* 2.44: code in your own (accent) bubble. Without relative colour syntax it keeps the neutral panel of every other
+   bubble (the --nowo-chat-code-* tokens, 2.43 look). With it, the -mine tokens default to a mix of the accent and the
+   INVERSE of the text on it (so the panel moves away from the bubble text whatever the host theme: dark text on a
+   light accent, white text on a dark accent), with the text on the accent as the text colour; set any of them to
+   override. Inline code and code blocks have their own text token (-mine-text, -mine-block-text). */
 .nowo-chat-msg--mine .nowo-chat-bubble code,
 .nowo-chat-msg--mine .nowo-chat-bubble pre {
-  border-color: var(--nowo-chat-code-mine-border, color-mix(in srgb, var(--nowo-chat-text) 50%, var(--nowo-chat-accent)));
-  background: var(--nowo-chat-code-mine-bg, color-mix(in srgb, var(--nowo-chat-text) 30%, var(--nowo-chat-accent)));
-  color: var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent));
+  border-color: var(--nowo-chat-code-mine-border, var(--nowo-chat-code-border));
+  background: var(--nowo-chat-code-mine-bg, var(--nowo-chat-code-bg));
+}
+.nowo-chat-msg--mine .nowo-chat-bubble code {
+  color: var(--nowo-chat-code-mine-text, var(--nowo-chat-code-inline-text));
+}
+.nowo-chat-msg--mine .nowo-chat-bubble pre {
+  color: var(--nowo-chat-code-mine-block-text, var(--nowo-chat-code-mine-text, var(--nowo-chat-code-text)));
+}
+@supports (color: rgb(from red r g b)) {
+  .nowo-chat-msg--mine .nowo-chat-bubble code,
+  .nowo-chat-msg--mine .nowo-chat-bubble pre {
+    border-color: var(--nowo-chat-code-mine-border, color-mix(in srgb, rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b)) 50%, var(--nowo-chat-accent)));
+    background: var(--nowo-chat-code-mine-bg, color-mix(in srgb, rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b)) 30%, var(--nowo-chat-accent)));
+  }
+  .nowo-chat-msg--mine .nowo-chat-bubble code {
+    color: var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent));
+  }
+  .nowo-chat-msg--mine .nowo-chat-bubble pre {
+    color: var(--nowo-chat-code-mine-block-text, var(--nowo-chat-code-mine-text, var(--nowo-chat-on-accent)));
+  }
 }
 .nowo-chat-msg--mine .nowo-chat-bubble pre code {
   border: 0;
@@ -1953,6 +1973,25 @@
     scrollbar-color: var(--nowo-ui-scrollbar-thumb, color-mix(in srgb, var(--nowo-chat-text) 28%, transparent)) var(--nowo-ui-scrollbar-track, transparent);
   }
 }
+/* 2.44: the scrollbar thumb of a code block in your own bubble follows --nowo-chat-code-mine-border. */
+@supports not selector(::-webkit-scrollbar) {
+  .nowo-chat-msg--mine .nowo-chat-bubble pre {
+    scrollbar-color: var(--nowo-chat-code-mine-border, var(--nowo-ui-scrollbar-thumb, color-mix(in srgb, var(--nowo-chat-text) 28%, transparent))) var(--nowo-ui-scrollbar-track, transparent);
+  }
+  @supports (color: rgb(from red r g b)) {
+    .nowo-chat-msg--mine .nowo-chat-bubble pre {
+      scrollbar-color: var(--nowo-chat-code-mine-border, color-mix(in srgb, rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b)) 50%, var(--nowo-chat-accent))) var(--nowo-ui-scrollbar-track, transparent);
+    }
+  }
+}
+.nowo-chat-msg--mine .nowo-chat-bubble pre::-webkit-scrollbar-thumb {
+  background: var(--nowo-chat-code-mine-border, var(--nowo-ui-scrollbar-thumb, color-mix(in srgb, var(--nowo-chat-text) 28%, transparent)));
+}
+@supports (color: rgb(from red r g b)) {
+  .nowo-chat-msg--mine .nowo-chat-bubble pre::-webkit-scrollbar-thumb {
+    background: var(--nowo-chat-code-mine-border, color-mix(in srgb, rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b)) 50%, var(--nowo-chat-accent)));
+  }
+}
 .nowo-chat-window__body::-webkit-scrollbar,
 .nowo-chat-list::-webkit-scrollbar,
 .nowo-chat-picker__results::-webkit-scrollbar,
@@ -2696,17 +2735,25 @@
   }
 }
 
-.nowo-chat-mention.is-me {
+.nowo-chat-mention.is-me,
+.nowo-chat-msg--mine .nowo-chat-mention.is-me {
   background: var(--nowo-chat-mention-me-bg, color-mix(in srgb, var(--nowo-chat-warn) var(--nowo-chat-mention-me-tint, 32%), var(--nowo-chat-surface)));
   color: var(--nowo-chat-mention-me-text, var(--nowo-chat-text));
 }
 
-/* 2.44: the chip naming the viewer on your own bubble. -mine-bg / -mine-text fall back to -me-bg / -me-text when a
-   host sets those; the default is the warn tint over the text colour on the accent (opaque, so it reads the same on
-   the accent), with the page text on it. */
+/* 2.44: the chip naming the viewer on your own bubble. -mine-bg / -mine-text fall back to -me-bg / -me-text when a host
+   sets those. Where relative colour syntax exists the default is the warn tint over the text colour on the accent with
+   the INVERSE of that colour as text (a light chip with dark text on a white-on-accent bubble, a dark chip with light
+   text on a dark-on-accent one), so it reads whatever the host theme; elsewhere it stays the chip of every other bubble. */
 .nowo-chat-msg--mine .nowo-chat-mention.is-me {
-  background: var(--nowo-chat-mention-me-mine-bg, var(--nowo-chat-mention-me-bg, color-mix(in srgb, var(--nowo-chat-warn) var(--nowo-chat-mention-me-tint, 32%), var(--nowo-chat-on-accent))));
+  background: var(--nowo-chat-mention-me-mine-bg, var(--nowo-chat-mention-me-bg, color-mix(in srgb, var(--nowo-chat-warn) var(--nowo-chat-mention-me-tint, 32%), var(--nowo-chat-surface))));
   color: var(--nowo-chat-mention-me-mine-text, var(--nowo-chat-mention-me-text, var(--nowo-chat-text)));
+}
+@supports (color: rgb(from red r g b)) {
+  .nowo-chat-msg--mine .nowo-chat-mention.is-me {
+    background: var(--nowo-chat-mention-me-mine-bg, var(--nowo-chat-mention-me-bg, color-mix(in srgb, var(--nowo-chat-warn) var(--nowo-chat-mention-me-tint, 32%), var(--nowo-chat-on-accent))));
+    color: var(--nowo-chat-mention-me-mine-text, var(--nowo-chat-mention-me-text, rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b))));
+  }
 }
 
 @media (forced-colors: active) {
@@ -3514,6 +3561,11 @@ a.nowo-chat-ref:focus-visible {
 .nowo-chat-page__list li > .nowo-chat-page__row {
   flex: 1;
   min-width: 0;
+}
+
+.nowo-chat-page__row-archive [data-icon] > svg {
+  inline-size: 16px;
+  block-size: 16px;
 }
 
 .nowo-chat-page__archived-link {

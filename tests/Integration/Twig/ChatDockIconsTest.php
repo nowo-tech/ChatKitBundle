@@ -16,9 +16,10 @@ final class ChatDockIconsTest extends DatabaseTestCase
     {
         $icons = $this->get(ChatDockExtension::class)->icons();
 
-        self::assertEqualsCanonicalizing(['close', 'send'], array_keys($icons));
+        self::assertEqualsCanonicalizing(['close', 'send', 'unarchive'], array_keys($icons));
         self::assertStringContainsString('<svg', (string) $icons['send']);
         self::assertStringContainsString('aria-hidden="true"', (string) $icons['send']);
+        self::assertSame(['close'], array_keys($this->get(ChatDockExtension::class)->icons(['close', 'chat'])), 'only the asked icons the set has');
         self::assertArrayNotHasKey('chat', $icons, 'tabler:message-circle is not in the test icon set');
 
         $html = $this->renderDockTemplates();

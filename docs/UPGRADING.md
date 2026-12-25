@@ -166,12 +166,20 @@ This guide lists the changes integrators must apply when upgrading between versi
 From **2.43.x**. A minor release with no schema change, no configuration change and nothing required.
 
 - **Code in your own bubble changes colour.** Inline code and code blocks in your own messages now use
-  `--nowo-chat-code-mine-bg` / `-text` / `-border` (a mix of the accent, the text on it and the page text) instead of the
-  neutral `--nowo-chat-code-*` panel; the chip naming the viewer has `--nowo-chat-mention-me-mine-bg` / `-text`. To keep
-  the 2.43 look, set the three code tokens to `var(--nowo-chat-code-bg)`, `var(--nowo-chat-code-inline-text)` and
-  `var(--nowo-chat-code-border)`. The defaults keep 4.5:1 in light, dark and more-contrast; check your own values.
-- **Close and Reopen buttons on the full-page list are icon-only.** The visible text is replaced by an icon (the dock fills
-  `<span data-icon="close">` / `data-icon="unarchive"`); `aria-label` and `title` are unchanged. Hosts that override
+  `--nowo-chat-code-mine-bg` / `-text` / `-block-text` / `-border` (a mix of the accent and the inverse of the text on
+  it) instead of the neutral `--nowo-chat-code-*` panel; the chip naming the viewer has `--nowo-chat-mention-me-mine-bg` /
+  `-text`. To keep the 2.43 look, set `--nowo-chat-code-mine-bg: var(--nowo-chat-code-bg)`,
+  `--nowo-chat-code-mine-border: var(--nowo-chat-code-border)`,
+  `--nowo-chat-code-mine-text: var(--nowo-chat-code-inline-text)` (inline code) and
+  `--nowo-chat-code-mine-block-text: var(--nowo-chat-code-text)` (code blocks), and the chip tokens to
+  `--nowo-chat-mention-me-bg` / `-me-text` values (or leave them unset in a browser without relative colours).
+- **Condition for the defaults.** They read at 4.5:1 or more when `--nowo-chat-accent` and `--nowo-chat-on-accent`
+  themselves contrast, whatever the page text colour (the defaults use the inverse of the text on the accent, not
+  `--nowo-chat-text`). Browsers without relative colour syntax keep the neutral panel and chip of 2.43. A host that sets
+  an accent with a low-contrast text on it should set the `-mine` tokens too; check them again with your palette.
+- **Close and Reopen buttons on the full-page list are icon-only.** The visible text is replaced by an icon (the server renders
+  the SVG of your UX Icons in `<span data-icon="close">` / `data-icon="unarchive"`, or the dock fills the empty slot with the
+  built-in SVG; the page context has a new `row_icons` variable for it, a host template that overrides the buttons can ignore it); `aria-label` and `title` are unchanged. Hosts that override
   `page.html.twig` keep their own markup. A style that targeted the text of `.nowo-chat-page__row-archive` no longer has any.
 - A bubble is at most as wide as the message column and a wide code line scrolls inside the code block. If a host
   stylesheet relied on the bubble growing with a long `<pre>`, set `max-inline-size: none` on `.nowo-chat-bubble`.

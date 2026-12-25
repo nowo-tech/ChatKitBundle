@@ -2879,19 +2879,26 @@ more contrast) are on `:root`.
 | `--nowo-chat-mention-mine-text` / `-mine-bg` | fall back to the two above | same | same | the chip in your own messages (override only to differ there) |
 | `--nowo-chat-mention-me-text` | falls back to `--nowo-chat-text` (11.9:1) | same (6.5:1) | same (12.8:1 / 8.0:1) | chip naming the viewer (`is-me`) |
 | `--nowo-chat-mention-me-bg` | warn `--nowo-chat-mention-me-tint` (32%) on surface | same | 24% | chip naming the viewer |
-| `--nowo-chat-mention-me-mine-text` | falls back to `--nowo-chat-mention-me-text`, then `--nowo-chat-text` (11.9:1) | same (7.2:1) | same (12.8:1 / 8.9:1) | 2.44: chip naming the viewer in your own bubble |
-| `--nowo-chat-mention-me-mine-bg` | falls back to `--nowo-chat-mention-me-bg`, then warn `--nowo-chat-mention-me-tint` (32%) mixed with `--nowo-chat-on-accent` | same | 24% | 2.44: the same chip, on your own accent bubble |
-| `--nowo-chat-code-mine-bg` | `color-mix(in srgb, --nowo-chat-text 30%, --nowo-chat-accent)` | same | same | 2.44: inline code and code blocks in your own bubble |
-| `--nowo-chat-code-mine-text` | falls back to `--nowo-chat-on-accent` (8.4:1) | same (8.9:1) | same (8.4:1 / 8.9:1) | their text |
-| `--nowo-chat-code-mine-border` | `color-mix(in srgb, --nowo-chat-text 50%, --nowo-chat-accent)` | same | same | their 1px edge |
+| `--nowo-chat-mention-me-mine-text` | falls back to `--nowo-chat-mention-me-text`, then the inverse of `--nowo-chat-on-accent` (`rgb(from … calc(255 - r) …)`, 15.9:1); no relative colours: `--nowo-chat-text` (11.9:1) | same (7.0:1) | same (17.1:1 / 8.7:1) | 2.44: chip naming the viewer in your own bubble |
+| `--nowo-chat-mention-me-mine-bg` | falls back to `--nowo-chat-mention-me-bg`, then warn `--nowo-chat-mention-me-tint` (32%) mixed with `--nowo-chat-on-accent`; no relative colours: the chip of every bubble | same | 24% | 2.44: the same chip, on your own accent bubble |
+| `--nowo-chat-code-mine-bg` | `color-mix(in srgb, <inverse of --nowo-chat-on-accent> 30%, --nowo-chat-accent)`; no relative colours: `--nowo-chat-code-bg` | same | same | 2.44: inline code and code blocks in your own bubble |
+| `--nowo-chat-code-mine-text` | falls back to `--nowo-chat-on-accent` (9.9:1); no relative colours: `--nowo-chat-code-inline-text` | same (8.8:1) | same | 2.44: their text (inline code, and code blocks unless `-block-text` is set) |
+| `--nowo-chat-code-mine-block-text` | falls back to `--nowo-chat-code-mine-text`; no relative colours: `--nowo-chat-code-text` | same | same | 2.44: the text of code blocks (`<pre>`) in your own bubble |
+| `--nowo-chat-code-mine-border` | `color-mix(in srgb, <inverse of --nowo-chat-on-accent> 50%, --nowo-chat-accent)`; no relative colours: `--nowo-chat-code-border` | same | same | 2.44: their 1px edge and the scrollbar thumb of a code block |
 | `--nowo-chat-link-text` | accent (5.3:1) | accent (5.1:1) | accent-strong (7.9:1 / 7.2:1) | plain links in other people's messages |
 | `--nowo-chat-link-bg` | accent `--nowo-chat-link-tint` (6%), translucent | same | 0% (transparent) | their background |
 | `--nowo-chat-link-mine-text` | falls back to `--nowo-chat-on-accent` (6.3:1) | same (7.1:1) | same | plain links in your own messages |
 
 2.44: in your own bubble the code panel and the chip naming the viewer have their own tokens (`--nowo-chat-code-mine-*`,
 `--nowo-chat-mention-me-mine-*`). Like the other mention and link colours they are not declared on `:root`: the defaults
-are mixes of the bubble colours (`--nowo-chat-accent`, `--nowo-chat-on-accent`, `--nowo-chat-text`, `--nowo-chat-warn`),
-so a subtree that maps those gets matching panels, and setting one of them anywhere overrides it. The bubble is never
+are mixes of the bubble colours (`--nowo-chat-accent`, `--nowo-chat-on-accent`, `--nowo-chat-warn`) and the INVERSE of the
+text on the accent (`rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b))`), so the panel
+moves away from the bubble text whatever the theme: white text on a dark accent gets a darker panel, dark text on a
+light accent a lighter one, and the chip text is that inverse colour. Both are 4.5:1 or more as long as the accent and
+the text on it themselves contrast (a host with accent `#1264a3`, white on it and light page text: code 9.8:1, chip
+17.2:1). Browsers without relative colour syntax (`@supports (color: rgb(from red r g b))`) keep the neutral code panel
+and the chip of every other bubble (the 2.43 look). A subtree that maps those tokens gets matching panels, and setting
+one of them anywhere overrides it. The bubble is never
 wider than the message column (`max-inline-size: 100%`): a long line of a code block scrolls inside its `<pre>`, and inline
 code that wraps keeps its edge and padding on every line (`box-decoration-break: clone`).
 

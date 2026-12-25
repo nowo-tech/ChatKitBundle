@@ -128,6 +128,7 @@ final class ChatPageTest extends DatabaseTestCase
         self::assertStringContainsString('nowo-ui-btn--icon', (string) $close->attr('class'));
         self::assertSame('close', $close->filter('[data-icon]')->attr('data-icon'));
         self::assertSame('', trim($close->text()), 'icon-only: no visible text');
+        self::assertCount(1, $close->filter('[data-icon="close"] > svg'), 'the SVG is in the server HTML');
         self::assertSame('Close — Luis', $close->attr('aria-label'));
         self::assertStringStartsWith('Close', (string) $close->attr('title'));
         self::assertNotSame('', (string) $close->attr('title'));
@@ -138,6 +139,7 @@ final class ChatPageTest extends DatabaseTestCase
         self::assertStringContainsString('nowo-ui-btn--icon', (string) $reopen->attr('class'));
         self::assertSame('unarchive', $reopen->filter('[data-icon]')->attr('data-icon'));
         self::assertSame('', trim($reopen->text()));
+        self::assertCount(1, $reopen->filter('[data-icon="unarchive"] > svg'), 'the SVG is in the server HTML');
         self::assertSame('Reopen — Luis', $reopen->attr('aria-label'));
         self::assertNotSame('', (string) $reopen->attr('title'));
     }
