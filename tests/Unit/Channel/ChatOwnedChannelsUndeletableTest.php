@@ -116,6 +116,42 @@ final class ChatOwnedChannelsUndeletableTest extends TestCase
         self::assertTrue($owned->withUndeletableScope([$ops], static fn (): bool => $owned->isUndeletable($outside)));
     }
 
+    public function testAPolicyThatCallsBackIntoChatKitMakesOneBatchCallAndNeverRecurses(): void
+    {
+        [$ops, $dev, $qa] = $this->rows('Ops', 'Dev', 'Qa');
+        $policy           = $this->batchPolicy();
+        $policy->expects(self::never())->method('isUndeletable');
+        $owned = $this->owned($policy);
+        /** @var ArrayObject<string, mixed> $inner */
+        $inner = new ArrayObject();
+        $policy->expects(self::once())->method('undeletableUuids')->willReturnCallback(static function () use ($owned, $ops, $dev, $qa, $inner): array {
+            // Re-entrant reads of the same list, and a nested list started from inside the batch call.
+            $inner['ops']    = $owned->isUndeletable($ops);
+            $inner['dev']    = $owned->isUndeletable($dev);
+            $inner['nested'] = $owned->withUndeletableScope([$qa], static fn (): bool => $owned->isUndeletable($qa));
+
+            return [];
+        });
+
+        $marks = $owned->withUndeletableScope([$ops, $dev], static fn (): array => [$owned->isUndeletable($ops), $owned->isUndeletable($dev)]);
+
+        self::assertSame(['ops' => true, 'dev' => true, 'nested' => true], $inner->getArrayCopy(), 'fail closed while the batch call runs');
+        self::assertSame([false, false], $marks, 'the outer answer wins');
+    }
+
+    public function testAMalformedAnswerLogsThePolicyClassButNeverThePayload(): void
+    {
+        [$ops]  = $this->rows('Ops');
+        $policy = $this->batchPolicy();
+        $policy->method('undeletableUuids')->willReturn([424242, 'payload-uuid-secret']);
+
+        self::assertSame([$ops->getUuid() => true], $this->owned($policy)->undeletableAmong([$ops]));
+        self::assertCount(1, $this->logger->lines);
+        self::assertStringContainsString($policy::class, $this->logger->lines[0]);
+        self::assertStringNotContainsString('424242', $this->logger->lines[0]);
+        self::assertStringNotContainsString('payload-uuid-secret', $this->logger->lines[0]);
+    }
+
     public function testASingleOnlyPolicyIsAskedPerRowWithTheSameAnswers(): void
     {
         [$general, $ops, $dev, $qa] = $this->rows('General', 'Ops', 'Dev', 'Qa');

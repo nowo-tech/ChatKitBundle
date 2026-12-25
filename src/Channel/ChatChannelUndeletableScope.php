@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Channel;
 
+use Closure;
 use Nowo\ChatKitBundle\Entity\ChatChannel as ChannelRow;
 
 use function array_values;
@@ -24,6 +25,9 @@ final class ChatChannelUndeletableScope
 
     /** @var array<string, bool>|null channel uuid => undeletable, once resolved */
     private ?array $marks = null;
+
+    /** Audit L-1: true while the batch call of a list runs (nested lists keep it). */
+    private bool $resolving = false;
 
     /**
      * Whether the current list holds the channel (false outside a list).
@@ -56,14 +60,33 @@ final class ChatChannelUndeletableScope
     }
 
     /**
-     * Keeps the marks of the current list for the rest of the scope and answers them.
+     * Whether the marks are being resolved (the batch call is running). A row held then answers "undeletable" without a
+     * port call, so a policy that calls back into ChatKit never recurses (audit L-1).
+     */
+    public function resolving(): bool
+    {
+        return $this->resolving;
+    }
+
+    /**
+     * Resolves the marks of the current list with `$compute` (the one batch call), keeps them for the rest of the scope
+     * and answers them. resolving() is true while `$compute` runs and is put back in a `finally`.
      *
-     * @param array<string, bool> $marks channel uuid => undeletable
+     * @param Closure(): array<string, bool> $compute channel uuid => undeletable
      *
      * @return array<string, bool>
      */
-    public function resolve(array $marks): array
+    public function resolveWith(Closure $compute): array
     {
+        $was = $this->resolving;
+        // @igor-ignore - Call-scoped flag of one channel list, put back in a finally right below.
+        $this->resolving = true;
+        try {
+            $marks = $compute();
+        } finally {
+            // @igor-ignore - Call-scoped flag of one channel list, put back in this finally.
+            $this->resolving = $was;
+        }
         // @igor-ignore - Call-scoped marks of one channel list, put back in a finally by ChatOwnedChannels::withUndeletableScope().
         $this->marks = $marks;
 
@@ -72,6 +95,7 @@ final class ChatChannelUndeletableScope
 
     /**
      * Starts a list with these rows (marks not resolved) and answers the previous state (put it back with restore()).
+     * A list started while a batch call runs keeps resolving() true: its rows answer "undeletable" without the port.
      *
      * @param list<ChannelRow> $rows The channels of the list
      *

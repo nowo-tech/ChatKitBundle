@@ -540,7 +540,15 @@ final readonly class ChatOwnedChannels
         }
         // 2.43: a row of the list being built: its marks, resolved by the first question (one batch call per scope).
         if ($this->undeletable->holds($channel->getUuid())) {
-            $marks = $this->undeletable->marks() ?? $this->undeletable->resolve($this->marksOf($this->undeletable->rows()));
+            $marks = $this->undeletable->marks();
+            if ($marks === null) {
+                // Audit L-1: a policy that calls back into ChatKit during its batch call gets "undeletable", no port call.
+                if ($this->undeletable->resolving()) {
+                    return true;
+                }
+                $rows  = $this->undeletable->rows();
+                $marks = $this->undeletable->resolveWith(fn (): array => $this->marksOf($rows));
+            }
 
             return $marks[$channel->getUuid()] ?? true;
         }
@@ -605,7 +613,11 @@ final readonly class ChatOwnedChannels
      * manages nothing asks nothing), at most once per scope; a failing batch keeps every row undeletable for the rest
      * of the scope, with no retry. Call scoped: the state is put back in a `finally` (an exception too), a nested scope
      * puts back the outer one, and nothing is kept across calls or requests. With no batch policy the list asks per
-     * row, as before.
+     * row, as before. A question asked while the batch call runs (a policy calling back into ChatKit) answers
+     * "undeletable" for the rows of the scope, without a port call.
+     *
+     * `$build` must evaluate eagerly (build the arrays, not generators or closures run later): a value evaluated after
+     * the scope ends asks the single port again.
      *
      * @template T
      *

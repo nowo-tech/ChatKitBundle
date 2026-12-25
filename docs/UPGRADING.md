@@ -162,12 +162,13 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## To 2.43.0 (unreleased)
 
-From **2.42.x**. A minor release with no schema change and nothing to do: the channel list now asks the delete policy
-once per list instead of once per channel when the policy supports it.
+From **2.42.x**. A minor release with no schema change and nothing to do: for host callers of `ChatChannelsInterface::channelsFor()` (for example Beacon or MCP channel lists),
+the list now asks the delete policy once instead of once per channel when the policy supports it. ChatKit's own
+sidebar, page and client API lists never ask the delete policy (they carry no permissions).
 
 - **Optional: answer a channel list in one call.** If your `channels.policy` service implements
   `ChatChannelDeletePolicyInterface`, implement `ChatChannelBatchDeletePolicyInterface` instead (it extends it) and add
-  `undeletableUuids()`. It is called at most once per channel list, and only when the list first needs a
+  `undeletableUuids()`. It is called at most once per `ChatChannelsInterface::channelsFor()` list, and only when the list first needs a
   `permissions.delete` (a viewer who manages nothing causes no call). It gets the channels of that list whose name is
   not in `channels.undeletable_names`, as
   `Nowo\ChatKitBundle\Contract\ChatChannelDeleteRef` values, and answers the uuids among them that may never be deleted:
@@ -186,7 +187,9 @@ once per list instead of once per channel when the policy supports it.
 
   Keep `isUndeletable()` with the same answer: single reads (one channel, a delete under the channel lock) still call
   it. Answer a list of strings only: an exception or any other answer marks every channel of the list undeletable
-  (fail closed); uuids that were not asked are ignored. Never memoise the answer across requests.
+  (fail closed); uuids that were not asked are ignored. Never memoise the answer across requests. Answer the uuids byte for byte as given
+  (`channelUuid`); any other string is ignored. Do not call back into ChatKit (`isUndeletable()`, the channel voter,
+  a channel list) from `undeletableUuids()`: while it runs, every channel of the list answers undeletable.
 - **Decorators.** A decorator or proxy of `channels.policy` must implement and forward
   `ChatChannelBatchDeletePolicyInterface` too; without it the list falls back to one `isUndeletable()` per channel.
 - Without the new interface nothing changes (the 2.42 behaviour).

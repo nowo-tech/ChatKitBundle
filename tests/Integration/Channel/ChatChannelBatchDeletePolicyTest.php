@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Integration\Channel;
 
+use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
@@ -83,6 +84,30 @@ final class ChatChannelBatchDeletePolicyTest extends ChannelTestCase
         }
         self::assertSame([], $policy->batchCalls);
         self::assertSame([], $policy->singleCalls);
+    }
+
+    public function testADeleteAfterTheListAsksTheSinglePortAgain(): void
+    {
+        $ana    = $this->user('Ana');
+        $ops    = $this->createChannel($ana, 'Ops');
+        $policy = $this->batch();
+        $facade = $this->get(ChatChannelsInterface::class);
+        $list   = $facade->channelsFor($ana);
+        self::assertTrue($list[0]['permissions']['delete']);
+        self::assertCount(1, $policy->batchCalls);
+
+        // The host marks the channel after the list was drawn: the delete reads the single port, not the list.
+        $this->get(TestChannelPolicy::class)->undeletable[$ops->getUuid()] = true;
+        $policy->singleCalls                                               = [];
+        try {
+            $facade->deleteChannel($ana, $ops->getUuid(), 'Ops');
+            self::fail('deleted an undeletable channel');
+        } catch (ChatChannelActionException $refused) {
+            self::assertSame('channel_undeletable', $refused->error);
+            self::assertSame(409, $refused->status);
+        }
+        self::assertContains($ops->getUuid(), $policy->singleCalls);
+        self::assertCount(1, $policy->batchCalls, 'no batch call for the delete');
     }
 
     public function testAFailingBatchMarksTheWholeListUndeletable(): void

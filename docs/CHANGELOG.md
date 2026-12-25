@@ -458,14 +458,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
-- **The channel list asks the delete policy once.** `ChatChannelsInterface::channelsFor()` (the sidebar, the client
-  API and the web channel lists) no longer asks the delete policy once per channel for `permissions.delete`: names of
+- **The channel list asks the delete policy once.** For host callers of `ChatChannelsInterface::channelsFor()` (for example Beacon or MCP channel lists), the list no longer
+  asks the delete policy once per channel for `permissions.delete`: names of
   `channels.undeletable_names` are matched first (no port call for them), then one `undeletableUuids()` call covers the
   rest. The call is lazy: it is made by the first delete-permission question of the list (a viewer who manages none
   of the channels makes no call at all), at most once per list; when it fails, the whole list stays undeletable with
   no retry. The marks are call scoped (set for the list, put back in a `finally`, nested lists restore the outer marks),
   never kept across calls or requests, so FrankenPHP worker mode needs no reset. A single read (one channel, a
-  delete) still calls `isUndeletable()`. The *Deleted channels* list is unchanged: it only checks `RESTORE`, which
+  delete) still calls `isUndeletable()`. A policy that calls back into ChatKit during the batch call gets
+  "undeletable" for the list's channels, without a second call. ChatKit's own sidebar, page and client API lists read
+  channels through the channel port, which carries no permissions, so they never asked the delete policy. The
+  *Deleted channels* list is unchanged: it only checks `RESTORE`, which
   never asks the delete policy.
 
 ### Tests
@@ -473,7 +476,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Unit and integration tests for the batch policy: one call for N channels with the named rows skipped, the per-row
   fallback of a single-only policy, fail closed (an exception, a non-string entry, not a list, uuids not asked), the
   marks cleared after an exception inside the list, nested scopes, no port call for a viewer who manages nothing, no
-  second batch call after a failure, and the single port for a channel outside the list.
+  second batch call after a failure, the single port for a channel outside the list, a re-entrant policy (one batch
+  call, no recursion), a delete refused through the single port after the list, and a malformed answer logged without
+  its payload.
 
 ## [2.42.0] - 2026-12-24
 
