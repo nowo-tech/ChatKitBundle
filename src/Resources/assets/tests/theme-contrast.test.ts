@@ -64,7 +64,7 @@ const contrastRule = (selector: string): Tokens => {
 const RELATIVE = '@supports (color: rgb(from red …))';
 /** A rule inside the top-level `@supports (color: rgb(from …))` block that has it (browsers with relative colours). */
 const supportsRule = (selector: string, last = false): Tokens => {
-  for (const m of CSS.matchAll(/\n@supports \(color: rgb\(from red [^\n]*\)\) \{/g)) {
+  for (const m of CSS.matchAll(/\n@supports \(color: (?:rgb|color)\(from red [^\n]*\)\) \{/g)) {
     const block = body(m[0], m.index);
     const header = `\n  ${selector.replaceAll('\n', '\n  ')} {`;
     const at = last ? block.lastIndexOf(header) : block.indexOf(header);
@@ -125,6 +125,41 @@ function substitute(value: string, tokens: Tokens): string {
   return v;
 }
 
+const SRGB_TO_XYZ = [
+  [0.4123907992659595, 0.357584339383878, 0.1804807884018343],
+  [0.21263900587151036, 0.715168678767756, 0.07219231536073371],
+  [0.01933081871559185, 0.11919477979462599, 0.9505321522496606],
+] as const;
+const XYZ_TO_SRGB = [
+  [3.2409699419045226, -1.537383177570094, -0.4986107602930034],
+  [-0.9692436362808796, 1.8759675015077202, 0.04155505740717559],
+  [0.05563007969699366, -0.20397695888897652, 1.0569715142428786],
+] as const;
+
+/** sRGB (0-255) to XYZ D65: y is the WCAG relative luminance. */
+function toXyz([r, g, b]: Rgba): [number, number, number] {
+  const linear = [r, g, b].map((c) => {
+    const s = c / 255;
+
+    return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  });
+  const row = (m: readonly number[]): number => (m[0] as number) * (linear[0] as number) + (m[1] as number) * (linear[1] as number) + (m[2] as number) * (linear[2] as number);
+
+  return [row(SRGB_TO_XYZ[0]), row(SRGB_TO_XYZ[1]), row(SRGB_TO_XYZ[2])];
+}
+
+/** XYZ D65 to sRGB (0-255), clipped to the gamut. */
+function fromXyz([x, y, z]: [number, number, number]): [number, number, number] {
+  const encode = (l: number): number => {
+    const c = Math.min(Math.max(l, 0), 1);
+
+    return 255 * (c <= 0.0031308 ? 12.92 * c : 1.055 * c ** (1 / 2.4) - 0.055);
+  };
+  const row = (m: readonly number[]): number => encode((m[0] as number) * x + (m[1] as number) * y + (m[2] as number) * z);
+
+  return [row(XYZ_TO_SRGB[0]), row(XYZ_TO_SRGB[1]), row(XYZ_TO_SRGB[2])];
+}
+
 function parse(value: string): Rgba {
   const v = value.trim();
   if (v === 'transparent') return [0, 0, 0, 0];
@@ -135,6 +170,51 @@ function parse(value: string): Rgba {
     const byte = (i: number): number => parseInt(h.slice(i, i + 2), 16);
 
     return [byte(0), byte(2), byte(4), 1];
+  }
+  if (v.startsWith('color(from ')) {
+    // color(from <colour> xyz-d65 <x> <y> <z> / <alpha>): the origin in XYZ (D65), channels as calc()/clamp() expressions of x, y, z.
+    const rest = v.slice('color(from '.length, -1).trim();
+    let end = 0;
+    if (/^[a-z-]+\(/.test(rest)) {
+      let depth = 0;
+      for (; end < rest.length; end++) {
+        if (rest[end] === '(') depth++;
+        if (rest[end] === ')' && --depth === 0) {
+          end++;
+          break;
+        }
+      }
+    } else {
+      end = rest.search(/\s/);
+    }
+    const [x, y, z] = toXyz(parse(rest.slice(0, end)));
+    const tokens: string[] = [];
+    let depth = 0;
+    let current = '';
+    for (const char of rest.slice(end).trim()) {
+      if (char === '(') depth++;
+      if (char === ')') depth--;
+      if (/\s/.test(char) && depth === 0) {
+        if (current !== '') tokens.push(current);
+        current = '';
+      } else {
+        current += char;
+      }
+    }
+    if (current !== '') tokens.push(current);
+    expect(tokens[0], v).toBe('xyz-d65');
+    expect(tokens[4], v).toBe('/');
+    expect(tokens, v).toHaveLength(6);
+    const calc = (n: number): number => n;
+    const clamp = (low: number, value: number, high: number): number => Math.min(Math.max(value, low), high);
+    const evaluate = (expression: string): number => {
+      expect(expression, 'channel expression').toMatch(/^[\d\s.+\-*/(),xyzcalmpe]+$/);
+
+      return new Function('x', 'y', 'z', 'calc', 'clamp', `return ${expression};`)(x, y, z, calc, clamp) as number;
+    };
+    const [r, g, b] = fromXyz([evaluate(must(tokens[1], v)), evaluate(must(tokens[2], v)), evaluate(must(tokens[3], v))]);
+
+    return [r, g, b, evaluate(must(tokens[5], v))];
   }
   if (v.startsWith('rgb(from ')) {
     // rgb(from <colour> <r> <g> <b>) with r, g, b or calc(255 - r|g|b) channels.
@@ -248,7 +328,8 @@ function chipPair(chip: Tokens, tokens: Tokens): [Rgba, Rgba] {
   const local = Object.fromEntries(Object.entries(chip).filter(([name]) => name.startsWith('--_')).map(([name, value]) => [name, substitute(value, tokens)]));
   const withLocal = { ...tokens, ...local };
 
-  return [color(must(chip.color, 'color'), withLocal), color(must(chip.background, 'background'), withLocal)];
+  // The chip may be translucent: the text is judged against the chip composited over your own (accent) bubble.
+  return [color(must(chip.color, 'color'), withLocal), over(color(must(chip.background, 'background'), withLocal), color('var(--nowo-chat-accent)', tokens))];
 }
 
 function pairs(tokens: Tokens, contrast: boolean, modern = true): Array<[string, Rgba, Rgba]> {
@@ -350,6 +431,62 @@ describe('message theme tokens (2.39.1)', () => {
     expect(chipPair(supportsRule(MENTION_ME_MINE, true), { ...host, '--nowo-chat-mention-me-text': '#123456' })[0]).toEqual([0x12, 0x34, 0x56, 1]);
   });
 
+  // ZPWV2-M1: the text is opaque white or black chosen on the chip colour (alpha ignored), never translucent.
+  it.each([
+    ['dark host #1264a3, warn #f0b429', { ...(HOSTS['dark page, dark accent #1264a3, white on it, light text'] as Tokens), '--nowo-chat-warn': '#f0b429' }],
+    ['dark theme, accent #5fb38a', THEMES.dark![0]],
+  ])('keeps a translucent host chip (color-mix 32 percent of warn over transparent) opaque and readable over the own bubble (%s)', (_name, base) => {
+    const host = { ...base, '--nowo-chat-mention-me-bg': 'color-mix(in srgb, var(--nowo-chat-warn) 32%, transparent)' };
+    const chip = supportsRule(MENTION_ME_MINE, true);
+    const [text, composited] = chipPair(chip, host);
+    expect(text[3]).toBe(1);
+    expect(color(must(chip.background, 'background'), { ...host, '--_nowo-chat-chip-bg': substitute(must(chip['--_nowo-chat-chip-bg'], 'chip'), host) })[3]).toBeCloseTo(0.32, 5);
+    expect(ratio(text, composited)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  // Known bound: the text is judged on the chip colour alone, so a translucent chip over a mid-tone bubble can fall just
+  // under 4.5:1 (the amber chip reads as black text, but over the dark green accent bubble the mix is a mid tone). Hosts
+  // should set an opaque --nowo-chat-mention-me-mine-bg.
+  it('documents the translucent bound on the light default palette: opaque text, a little under 4.5:1', () => {
+    const host = { ...BASE, '--nowo-chat-mention-me-bg': 'color-mix(in srgb, var(--nowo-chat-warn) 32%, transparent)' };
+    const [text, composited] = chipPair(supportsRule(MENTION_ME_MINE, true), host);
+    expect(text[3]).toBe(1);
+    expect(ratio(text, composited)).toBeGreaterThanOrEqual(4.3);
+    expect(ratio(text, composited)).toBeLessThan(4.5);
+  });
+
+  const luminanceOf = (rgb: Rgba): number => luminance(rgb);
+  const textOn = (bg: string): [Rgba, Rgba] => {
+    const host = { ...BASE, '--nowo-chat-mention-me-bg': bg };
+    const [text, background] = chipPair(supportsRule(MENTION_ME_MINE, true), host);
+
+    return [text, background];
+  };
+
+  it.each(['#3a7bd5', '#d63384', 'rgb(216,84,159)', '#757575', '#767676', '#747474', '#777777', '#e0291a', '#00a000', '#0000ff', '#808000'])('picks white or black at 4.58:1 or more on the chip colour %s', (bg) => {
+    const hex = bg.startsWith('rgb(') ? `#${(bg.match(/\d+/g) ?? []).map((n) => Number(n).toString(16).padStart(2, '0')).join('')}` : bg;
+    const [text, background] = textOn(hex);
+    expect(text[3]).toBe(1);
+    expect(ratio(text, background)).toBeGreaterThanOrEqual(4.57);
+  });
+
+  it('switches on the exact relative luminance 0.179 over a grid of colours', () => {
+    let worst = 100;
+    for (let r = 0; r <= 255; r += 51) {
+      for (let g = 0; g <= 255; g += 51) {
+        for (let b = 0; b <= 255; b += 51) {
+          const hex = `#${[r, g, b].map((n) => n.toString(16).padStart(2, '0')).join('')}`;
+          const [text, background] = textOn(hex);
+          worst = Math.min(worst, ratio(text, background));
+          expect(text[3], hex).toBe(1);
+          // White below the threshold, black above it.
+          expect(luminanceOf(text) > 0.5, hex).toBe(luminanceOf(background) < 0.179);
+        }
+      }
+    }
+    expect(worst).toBeGreaterThanOrEqual(4.57);
+  });
+
   it('explains the audit case: mixing with the page text would not have read', () => {
     const tokens = HOSTS['dark page, dark accent #1264a3, white on it, light text'] as Tokens;
     const old = color('color-mix(in srgb, var(--nowo-chat-text) 30%, var(--nowo-chat-accent))', tokens);
@@ -372,7 +509,13 @@ describe('message theme tokens (2.39.1)', () => {
     const chip = supportsRule(MENTION_ME_MINE, true);
     expect(chip['--_nowo-chat-chip-bg']).toMatch(/^var\(--nowo-chat-mention-me-mine-bg, var\(--nowo-chat-mention-me-bg, color-mix\(in srgb, var\(--nowo-chat-warn\)/);
     expect(chip.background).toBe('var(--_nowo-chat-chip-bg)');
-    expect(chip.color).toMatch(/^var\(--nowo-chat-mention-me-mine-text, var\(--nowo-chat-mention-me-text, rgb\(from var\(--_nowo-chat-chip-bg\) clamp\(/);
+    expect(chip.color).toMatch(/^var\(--nowo-chat-mention-me-mine-text, var\(--nowo-chat-mention-me-text, color\(from var\(--_nowo-chat-chip-bg\) xyz-d65 calc\(clamp\(0, calc\(\(0\.179 - y\) \* 1e6\), 1\)/);
+    // The @supports probe tests the exact expression the rule uses (with `red` as the origin).
+    const probe = /\n@supports \(color: (color\(from red xyz-d65 [^\n]*\))\) \{/.exec(CSS)?.[1];
+    expect(probe).toBeDefined();
+    expect(chip.color).toContain((probe as string).replace('from red', 'from var(--_nowo-chat-chip-bg)'));
+    // Every relative-colour @supports probe is the expression its block uses (code panel and thumb: rgb inverse; chip: xyz).
+    expect([...CSS.matchAll(/\n *@supports \(color: (rgb|color)\(from red /g)].map((m) => m[1]).sort()).toEqual(['color', 'rgb', 'rgb', 'rgb']);
     // Without relative colours the own bubble keeps the neutral panel and the 2.43 chip.
     expect(rule(CODE_MINE_INLINE).color).toBe('var(--nowo-chat-code-mine-text, var(--nowo-chat-code-inline-text))');
     expect(rule(CODE_MINE_BLOCK, true).color).toBe('var(--nowo-chat-code-mine-block-text, var(--nowo-chat-code-mine-text, var(--nowo-chat-code-text)))');

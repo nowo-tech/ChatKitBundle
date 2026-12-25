@@ -175,7 +175,7 @@ From **2.43.x**. A minor release with no schema change, no configuration change 
   `--nowo-chat-mention-me-bg` / `-me-text` values (or leave them unset in a browser without relative colours).
 - **Condition for the defaults.** They read at 4.5:1 or more when the text on the accent (`--nowo-chat-on-accent`)
   is near white or near black, whatever the page text colour (the defaults use the inverse of the text on the accent, not
-  `--nowo-chat-text`; the viewer chip text is black or white, whichever reads on the chip background in effect, so a host that
+  `--nowo-chat-text`; the viewer chip text is opaque white or black, chosen on the relative luminance (0.179) of the chip colour itself (a translucent `-me-bg` is judged without what lies behind it, so set an opaque `--nowo-chat-mention-me-mine-bg`), so a host that
   sets only `--nowo-chat-mention-me-bg` still gets a readable chip, and `--nowo-chat-mention-me-text` /
   `-mine-text` always win). Browsers without relative colour syntax keep the neutral panel and chip of 2.43. A host that sets
   an accent with a low-contrast text on it should set the `-mine` tokens too; check them again with your palette.
