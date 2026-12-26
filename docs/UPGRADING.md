@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.46.0 (unreleased)](#to-2460-unreleased)
 - [To 2.45.0 (unreleased)](#to-2450-unreleased)
 - [To 2.44.0 (unreleased)](#to-2440-unreleased)
 - [To 2.43.0 (unreleased)](#to-2430-unreleased)
@@ -161,6 +162,52 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.46.0 (unreleased)
+
+From **2.45.x**. A minor release with no schema change and nothing to do: *Channel settings* in the dock may now show
+links to pages of your application. Nothing changes until a service implements the new optional port.
+
+To add links (Beacon: *Previous histories* for managers), implement
+`Nowo\ChatKitBundle\Contract\ChatChannelSettingsLinksInterface`; with autoconfiguration the service is tagged
+`nowo_chat_kit.channel_settings_links` (without it, add the tag yourself):
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatChannelSettingsLinksInterface;
+use Nowo\ChatKitBundle\Model\ChatChannelView;
+use Nowo\ChatKitBundle\Model\ChatHostLink;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+use Symfony\Component\Routing\Generator\UrlGeneratorInterface;
+use Symfony\Contracts\Translation\TranslatorInterface;
+
+final readonly class ChannelSettingsLinks implements ChatChannelSettingsLinksInterface
+{
+    public function __construct(private TranslatorInterface $translator, private UrlGeneratorInterface $urls)
+    {
+    }
+
+    public function linksFor(ChatUserInterface $viewer, ChatChannelView $channel): array
+    {
+        if (!$channel->canManage) {
+            return [];
+        }
+
+        return [new ChatHostLink($this->translator->trans('chat.previous_histories'), $this->urls->generate('app_chat_histories', ['channel' => $channel->uuid]), 'history')];
+    }
+}
+```
+
+- Decide per viewer inside the port and check the person again on the page (a link is not a grant).
+- `ChatHostLink` throws `InvalidArgumentException` for a label that is empty, longer than 80 characters or carries
+  control / bidirectional characters, a URL that is not a same-origin path in printable ASCII (one leading `/`, no
+  `//`, backslash, scheme, whitespace or control character; percent-encode the rest), or an icon outside
+  `^[a-z0-9-]{1,64}$`. A throw while you build the list drops every link of your provider for that request (logged
+  with the classes only); build each link defensively if one bad value must not hide the others.
+- Icons are drawn by the dock's icon helper: with `icon_set: ux_icon` add the key to the `icons` map (for example
+  `icons: {history: 'tabler:history'}`), otherwise a built-in dock icon of that name, else the `link` icon.
+- At most 10 links are shown. The port is asked on every settings read of the dock: keep it cheap and stateless.
+- A JavaScript client of `GET /chat/api/channels/{uuid}` may now see a `links` key next to `channel` (only when a
+  provider exists).
 
 ## To 2.45.0 (unreleased)
 
