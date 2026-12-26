@@ -585,6 +585,16 @@ export interface ChannelView {
   permissions: { manage: boolean; archive: boolean; leave: boolean; addMembers: boolean; makePublic?: boolean; delete?: boolean };
 }
 
+/**
+ * 2.46: a host link of *Channel settings* (`links` of `GET /chat/api/channels/{uuid}`, ChatChannelSettingsLinksInterface):
+ * a translated plain-text label, a same-origin path and an icon key. Present only when the host has a provider.
+ */
+export interface HostLink {
+  label: string;
+  url: string;
+  icon: string;
+}
+
 /** 2.19: a person in a channel picker or rule. */
 export interface ChannelPerson {
   uuid: string;

@@ -779,7 +779,8 @@ export class ThreadView {
         if (block === null || actions === null || this.element.querySelector('[data-part="channel-settings"]') !== null) {
           return;
         }
-        const host = { api: this.host.api, endpoints: channels.endpoints, i18n: this.host.config.i18n, trashDays: channels.trashDays, locale: this.host.config.locale };
+        // 2.46: the dock's icon helper draws the host links' icons (an unknown key: the `link` icon).
+        const host = { api: this.host.api, endpoints: channels.endpoints, i18n: this.host.config.i18n, trashDays: channels.trashDays, locale: this.host.config.locale, icon: (name: string, size?: number) => this.host.templates.icon(name, size ?? 16, 'link') };
         const changed = (): void => this.host.conversationChanged({ ...this.summary });
         // 2.40 (spec 025): a deleted channel's window closes.
         const deleted = (): void => this.host.close(this.summary.uuid);

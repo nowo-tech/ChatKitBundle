@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ChatApiError } from '../src/api';
-import { channelError, channelUrl, membersBody, memberPicker, openChannelSettings, openCreateChannelDialog, openDeletedChannels, openExploreChannels, type ChannelsHost } from '../src/channels';
+import { channelError, channelUrl, MAX_HOST_LINKS, membersBody, memberPicker, openChannelSettings, openCreateChannelDialog, openDeletedChannels, openExploreChannels, renderHostLinks, type ChannelsHost } from '../src/channels';
 import type { ChannelEndpoints, ChannelView, ExploreChannel, TrashedChannel } from '../src/types';
 
 const endpoints: ChannelEndpoints = {
@@ -602,5 +602,95 @@ describe('Delete channel and Deleted channels (2.40, spec 025)', () => {
     dialog.remove();
     const plain = openExploreChannels({ ...explore, endpoints }, null, vi.fn());
     expect(part(plain, 'channel-trash-open').hidden).toBe(true);
+  });
+});
+
+describe('2.46 host links of Channel settings', () => {
+  afterEach(() => {
+    document.body.replaceChildren();
+    vi.restoreAllMocks();
+  });
+
+  /** A host whose settings answer carries `links` (one list per read, the last one repeated). */
+  const linksHost = (...answers: unknown[]): ChannelsHost => {
+    const { host } = fakeHost();
+    const base = host.api.channelRead as unknown as (url: string) => Promise<unknown>;
+    let read = 0;
+    const icon = vi.fn((name: string): Element => {
+      const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      svg.setAttribute('data-icon-name', name);
+      return svg;
+    });
+    return {
+      ...host,
+      i18n: { ...i18n, channel_links: 'Related pages' },
+      icon,
+      api: {
+        ...host.api,
+        channelRead: vi.fn(async (url: string): Promise<unknown> => {
+          if (url !== '/api/channels/ch-1') {
+            return base(url);
+          }
+          const links = answers[Math.min(read, answers.length - 1)];
+          read += 1;
+          return links === undefined ? { channel: view() } : { channel: view(), links };
+        }) as never,
+      },
+    };
+  };
+
+  it('draws the links as plain links in a named navigation region, the label as text', async () => {
+    const label = '<img src=x onerror="alert(1)">History';
+    const host = linksHost([{ label, url: '/projects/7/chat-history?x=1', icon: 'history' }, { label: 'Board', url: '/b', icon: 'layout-board' }]);
+    const dialog = await openChannelSettings(host, 'ch-1', null, vi.fn());
+    const nav = part(dialog, 'channel-links');
+    expect(nav.tagName).toBe('NAV');
+    expect(nav.hidden).toBe(false);
+    const title = nav.querySelector('h3') as HTMLElement;
+    expect(title.textContent).toBe('Related pages');
+    expect(nav.getAttribute('aria-labelledby')).toBe(title.id);
+    expect(part(dialog, 'channel-links-list').getAttribute('role')).toBe('list');
+    const anchors = dialog.querySelectorAll<HTMLAnchorElement>('[data-part="channel-link"]');
+    expect(anchors).toHaveLength(2);
+    const first = anchors[0] as HTMLAnchorElement;
+    expect(first.getAttribute('href')).toBe('/projects/7/chat-history?x=1');
+    expect(first.textContent).toBe(label);
+    expect(first.querySelector('img')).toBeNull();
+    expect(first.getAttribute('target')).toBeNull();
+    const glyph = first.querySelector('.nowo-chat-channel__link-icon') as HTMLElement;
+    expect(glyph.getAttribute('aria-hidden')).toBe('true');
+    expect(glyph.querySelector('svg')?.getAttribute('data-icon-name')).toBe('history');
+    expect(host.icon).toHaveBeenCalledWith('history', 16);
+  });
+
+  it('shows no region without links, and redraws them on every read', async () => {
+    const host = linksHost(undefined, [{ label: 'Later', url: '/later', icon: 'link' }]);
+    const dialog = await openChannelSettings(host, 'ch-1', null, vi.fn());
+    // The dialog reads the settings twice when it opens; the second answer has a link.
+    expect(dialog.querySelectorAll('[data-part="channel-link"]')).toHaveLength(1);
+    const empty = linksHost(undefined);
+    const plain = await openChannelSettings(empty, 'ch-1', null, vi.fn());
+    expect(part(plain, 'channel-links').hidden).toBe(true);
+    expect(plain.querySelectorAll('[data-part="channel-link"]')).toHaveLength(0);
+  });
+
+  it('skips unsafe or malformed links and caps the list', () => {
+    const unsafe = ['//evil.example', '/\\evil', 'https://evil.example/', 'javascript:alert(1)', '/a b', '/a\nb', '/caf\u00e9', '', 'relative'];
+    const items = renderHostLinks([
+      ...unsafe.map((url) => ({ label: 'Bad', url, icon: 'link' })),
+      { label: 'Bad icon', url: '/ok', icon: 'Bad Icon' },
+      { label: '   ', url: '/ok', icon: 'link' },
+      { label: 3, url: '/ok', icon: 'link' },
+      null,
+      'text',
+      { label: 'Good', url: '/good', icon: 'link' },
+    ]);
+    expect(items.map((item) => item.querySelector('a')?.getAttribute('href'))).toEqual(['/good']);
+    expect(renderHostLinks('nope')).toEqual([]);
+    expect(renderHostLinks(undefined)).toEqual([]);
+    const many = renderHostLinks(Array.from({ length: MAX_HOST_LINKS + 5 }, (_, index) => ({ label: `L${index}`, url: `/l/${index}`, icon: 'link' })));
+    expect(many).toHaveLength(MAX_HOST_LINKS);
+    // Without the dock's icons: links without an icon.
+    expect(many[0]?.querySelector('.nowo-chat-channel__link-icon')).toBeNull();
   });
 });

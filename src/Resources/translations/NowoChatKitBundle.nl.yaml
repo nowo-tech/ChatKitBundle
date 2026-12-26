@@ -420,6 +420,7 @@ chat:
   channel_settings: 'Kanaalinstellingen'
   channel_save: 'Opslaan'
   channel_members: 'Leden'
+  channel_links: 'Gerelateerde pagina''s'
   channel_add_members: 'Leden toevoegen'
   channel_archive: 'Voor iedereen archiveren'
   channel_unarchive: 'Terugzetten'
