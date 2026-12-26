@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Unit\DependencyInjection;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Contract\ChatCardProviderInterface;
+use Nowo\ChatKitBundle\Contract\ChatChannelSettingsLinksInterface;
 use Nowo\ChatKitBundle\Contract\ChatComposerActionProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessageMenuSlotProviderInterface;
 use Nowo\ChatKitBundle\DependencyInjection\NowoChatKitExtension;
@@ -106,6 +107,8 @@ final class NowoChatKitExtensionMessageMenuTest extends TestCase
         self::assertArrayHasKey(ChatCardProviderInterface::class, $container->getAutoconfiguredInstanceof());
         self::assertArrayHasKey(ChatComposerActionProviderInterface::class, $container->getAutoconfiguredInstanceof());
         self::assertArrayHasKey(ChatMessageMenuSlotProviderInterface::class, $container->getAutoconfiguredInstanceof());
+        // 2.46: host links of Channel settings, likewise.
+        self::assertSame([[]], $container->getAutoconfiguredInstanceof()[ChatChannelSettingsLinksInterface::class]->getTag(ChatChannelSettingsLinksInterface::TAG));
         foreach ([['slot:Bad'], ['slot:a', 'slot:a'], ['slot:'], [1]] as $order) {
             try {
                 $this->load(['order' => $order]);

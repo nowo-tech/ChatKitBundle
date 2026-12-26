@@ -38,7 +38,7 @@ abstract class DatabaseTestCase extends TestCase
 
     protected function setUp(): void
     {
-        $this->kernel = new TestKernel($this->chatKitConfig(), false, $this->sidebarProviders(), $this->grantReferences(), $this->twinPorts(), $this->authorBadges(), $this->hostTransactionRunner(), $this->runtimeSettings(), $this->uiKitContextMenus(), $this->hostFixtures(), null, $this->cardProviders(), $this->attachments(), $this->settingsProvider(), $this->botCards(), $this->webUrls(), $this->contextDirectory());
+        $this->kernel = new TestKernel($this->chatKitConfig(), false, $this->sidebarProviders(), $this->grantReferences(), $this->twinPorts(), $this->authorBadges(), $this->hostTransactionRunner(), $this->runtimeSettings(), $this->uiKitContextMenus(), $this->hostFixtures(), null, $this->cardProviders(), $this->attachments(), $this->settingsProvider(), $this->botCards(), $this->webUrls(), $this->contextDirectory(), $this->channelSettingsLinks());
         $this->kernel->boot();
         $em = $this->kernel->getContainer()->get(TestKernel::ENTITY_MANAGER_ALIAS);
         assert($em instanceof EntityManagerInterface);
@@ -162,6 +162,14 @@ abstract class DatabaseTestCase extends TestCase
      * 2.28: whether the kernel aliases ChatContextDirectoryInterface to TestContextDirectory (people per context).
      */
     protected function contextDirectory(): bool
+    {
+        return false;
+    }
+
+    /**
+     * 2.46: whether the kernel registers TestChannelSettingsLinks (host links of Channel settings) and the recording logger.
+     */
+    protected function channelSettingsLinks(): bool
     {
         return false;
     }

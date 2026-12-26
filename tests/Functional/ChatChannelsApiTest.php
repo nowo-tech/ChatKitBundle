@@ -10,6 +10,7 @@ use Symfony\Bundle\FrameworkBundle\KernelBrowser;
 use Symfony\Component\HttpFoundation\Request;
 
 use function array_column;
+use function array_keys;
 use function assert;
 use function json_decode;
 use function json_encode;
@@ -60,7 +61,9 @@ final class ChatChannelsApiTest extends ChannelTestCase
         // The people picker of the channel leaves out who is in it already.
         self::assertSame(['Bea'], array_column($this->call('GET', '/chat/api/channels/people?channel=' . $channel['uuid'])['people'], 'name'));
 
-        $base    = '/chat/api/channels/' . $channel['uuid'];
+        $base = '/chat/api/channels/' . $channel['uuid'];
+        // 2.46: without a ChatChannelSettingsLinksInterface the settings answer is unchanged (no `links` key).
+        self::assertSame(['channel'], array_keys($this->call('GET', $base)));
         $updated = $this->call('PATCH', $base, ['name' => 'Design team', 'description' => 'Weekly', 'version' => $channel['version']])['channel'];
         self::assertSame('Design team', $updated['name']);
         self::assertSame('channel_conflict', $this->call('PATCH', $base, ['name' => 'x y', 'version' => $channel['version']], 409)['error']);

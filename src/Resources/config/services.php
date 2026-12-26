@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Card\ChatCardActions;
 use Nowo\ChatKitBundle\Card\ChatCardUpdates;
 use Nowo\ChatKitBundle\Channel\ChatChannelRowMap;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
+use Nowo\ChatKitBundle\Channel\ChatChannelSettingsLinks;
 use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
@@ -577,6 +578,9 @@ return static function (ContainerConfigurator $container): void {
     $services->get(ChatImportHistory::class)
         ->arg('$maxPins', param('nowo_chat_kit.max_pins'));
     $services->alias(ChatGuestAuthorsInterface::class, ChatGuestAuthors::class)->public();
+    // 2.46: host links of the dock's Channel settings (a failing provider is logged and skipped).
+    $services->get(ChatChannelSettingsLinks::class)
+        ->arg('$logger', service('logger')->nullOnInvalid());
     $services->get(ChatImporter::class)
         ->arg('$maxPins', param('nowo_chat_kit.max_pins'));
     $services->get(ChatImportChunkWriter::class)
