@@ -34,6 +34,7 @@
     - [How the host application adopts it](#how-the-host-application-adopts-it)
 - [ChatKit-owned channels (2.19)](#chatkit-owned-channels-219)
   - [Deleting a channel (2.40)](#deleting-a-channel-240)
+  - [Host links in *Channel settings* (2.46)](#host-links-in-channel-settings-246)
 - [Importing chat history (2.25)](#importing-chat-history-225)
   - [Importing into an existing channel (2.39)](#importing-into-an-existing-channel-239)
 - [Client API for native clients (2.4)](#client-api-for-native-clients-24)
@@ -1383,6 +1384,49 @@ that must stay, for the channels whose name is not configured; single reads stil
 or malformed batch answer marks the whole list undeletable (fail closed), uuids not asked are ignored (answer them
 byte for byte as given), `undeletableUuids()` must not call back into ChatKit, and a decorator of the policy must
 forward the interface. See [API.md](API.md#channel-delete-and-trash-240).
+
+### Host links in *Channel settings* (2.46)
+
+*Channel settings* can list links to pages of your application, for example Beacon's *Previous histories* for the
+people who manage the channel. Implement the optional port; with autoconfiguration the service is tagged
+`nowo_chat_kit.channel_settings_links` (several providers are asked in tag priority order):
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatChannelSettingsLinksInterface;
+use Nowo\ChatKitBundle\Model\ChatChannelView;
+use Nowo\ChatKitBundle\Model\ChatHostLink;
+use Nowo\ChatKitBundle\Model\ChatUserInterface;
+
+final readonly class ChannelSettingsLinks implements ChatChannelSettingsLinksInterface
+{
+    public function linksFor(ChatUserInterface $viewer, ChatChannelView $channel): array
+    {
+        return $channel->canManage
+            ? [new ChatHostLink('Previous histories', '/chat/channels/' . $channel->uuid . '/histories', 'history')]
+            : [];
+    }
+}
+```
+
+- **Per viewer:** `ChatChannelView` is the channel as the viewer sees it (`uuid`, `key`, `conversationUuid`,
+  `scopeKey`, `name`, `visibility`, `archived`, `myRole` — `admin`, `member` or null for a moderator or a visitor of a
+  public channel —, `canManage`). Return only what this person may follow, and check them again on the page.
+- **Values:** `ChatHostLink` validates in its constructor (`InvalidArgumentException` otherwise): `label` is plain
+  text you already translated (1–80 characters, no control or bidirectional characters); `url` is a same-origin path:
+  one leading `/`, printable ASCII only (percent-encode the rest), never `//`, a backslash, a scheme, whitespace or a
+  control character, at most 2048 bytes; `icon` matches `^[a-z0-9-]{1,64}$`.
+- **Where:** the dock's `GET /chat/api/channels/{uuid}` answers `links: [{label, url, icon}]` next to `channel` when
+  at least one provider exists (none: no `links` key, the answer is as before). The dialog draws them as plain links
+  under *Related pages* (`chat.channel_links`), each label through `textContent` and its icon from the dock's icon
+  helper (`icons` map with `icon_set: ux_icon`, for example `icons: {history: 'tabler:history'}`; else a built-in dock
+  icon; else `link`). The links are read again on every settings read (open and after each change). The client API
+  v1 and MCP do not carry them (the paths are web pages of your application).
+- **Limits and failures:** at most 10 links (`ChatChannelSettingsLinks::MAX_LINKS`; once full, later providers are
+  not asked). A provider that throws — also a `ChatHostLink` refused while it builds its list — shows none of its
+  links for that request; an element that is not a `ChatHostLink` is dropped alone. Both are logged as warnings with
+  the classes only, never the exception message, and the settings always open (fail closed, the other providers still
+  answer).
+- **Worker mode:** asked on every read and never memoised by ChatKit; keep the provider cheap and stateless.
 
 ## Importing chat history (2.25)
 

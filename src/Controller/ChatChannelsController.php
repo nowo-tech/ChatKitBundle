@@ -9,6 +9,7 @@ use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
 use Nowo\ChatKitBundle\Channel\ChatChannelExplorer;
 use Nowo\ChatKitBundle\Channel\ChatChannelInput;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
+use Nowo\ChatKitBundle\Channel\ChatChannelSettingsLinks;
 use Nowo\ChatKitBundle\ClientApi\ChatWebContext;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
@@ -43,6 +44,7 @@ use const JSON_THROW_ON_ERROR;
  * - `POST /api/channels`: create (`{name, description?, visibility?, scope?, members?: {people: [{uuid, role?}], groups:
  *   [{type, id}]}}`, optional `Idempotency-Key`) → 201 `{channel}` (200 on a replay).
  * - `GET|PATCH /api/channels/{uuid}`: the settings / change name, description, visibility (`version` → 409 on a stale one).
+ *   2.46: the GET also answers `links` (the host's ChatChannelSettingsLinksInterface links) when a provider exists.
  * - `POST|DELETE /api/channels/{uuid}/archive`: archive for everyone / unarchive.
  * - 2.40 `DELETE /api/channels/{uuid}` (`{name}`: the channel's name typed again): into the trash;
  *   `GET /api/channels/trash?scope=&limit=`: the channels the person may restore; `POST /api/channels/{uuid}/restore`.
@@ -65,6 +67,7 @@ final class ChatChannelsController extends AbstractController
      * @param int $maxRules `channels.max_rules_per_request`
      * @param ChatCurrentUserPort|null $currentUser Who the signed-in user is in the chat
      * @param ChatWebContext|null $webContext 2.24: the host's context narrows Explore
+     * @param ChatChannelSettingsLinks|null $links 2.46: the host links of the settings
      */
     public function __construct(
         private readonly ChatChannels $channels,
@@ -77,6 +80,7 @@ final class ChatChannelsController extends AbstractController
         private readonly int $maxRules = 50,
         private readonly ?ChatCurrentUserPort $currentUser = null,
         private readonly ?ChatWebContext $webContext = null,
+        private readonly ?ChatChannelSettingsLinks $links = null,
     ) {
     }
 
@@ -170,16 +174,23 @@ final class ChatChannelsController extends AbstractController
     }
 
     /**
-     * The channel's settings and the caller's permissions.
+     * The channel's settings and the caller's permissions. 2.46: with a ChatChannelSettingsLinksInterface provider, also
+     * `links: [{label, url, icon}]` (at most ChatChannelSettingsLinks::MAX_LINKS; a failing provider shows none of its
+     * own); without one the answer is unchanged.
      *
-     * @return JsonResponse `{channel}`
+     * @return JsonResponse `{channel}` or `{channel, links}`
      */
     #[Route('/channels/{uuid}', name: 'channel', requirements: ['uuid' => ChatApiController::UUID], methods: ['GET'])]
     public function show(string $uuid): JsonResponse
     {
         $user = $this->reader();
 
-        return $this->run(fn (): JsonResponse => $this->json(['channel' => $this->channels->get($user, $uuid)]));
+        return $this->run(function () use ($user, $uuid): JsonResponse {
+            $channel = $this->channels->get($user, $uuid);
+            $links   = $this->links?->linksFor($user, $channel);
+
+            return $this->json(['channel' => $channel] + ($links === null ? [] : ['links' => $links]));
+        });
     }
 
     /**

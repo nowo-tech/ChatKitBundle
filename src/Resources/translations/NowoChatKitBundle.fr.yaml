@@ -420,6 +420,7 @@ chat:
   channel_settings: 'Paramètres du canal'
   channel_save: 'Enregistrer'
   channel_members: 'Membres'
+  channel_links: 'Pages associées'
   channel_add_members: 'Ajouter des membres'
   channel_archive: 'Archiver pour tous'
   channel_unarchive: 'Désarchiver'

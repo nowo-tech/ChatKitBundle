@@ -7,6 +7,7 @@
  * (CSP). Every refusal shows the server's code as a translated sentence (`channel_error_<code>`, else a generic one).
  * 2.39 (spec 024): a refusal of the settings form shows on its field (name, description, visibility) or above the save
  * button, never only at the bottom of the dialog; confirmations are the house modal ({@link confirmDialog}).
+ * 2.46: the host's links of the settings (`links`), plain links with the dock's icon ({@link renderHostLinks}).
  */
 import { ChatApiError, type ChatApi } from './api';
 import { confirmDialog } from './confirm-dialog';
@@ -14,7 +15,7 @@ import { h } from './dom';
 import { t } from './format';
 import { newIdempotencyKey } from './forward-dialog';
 import { closeDialog, presentDialog } from './message-info';
-import type { ChannelEndpoints, ChannelGroup, ChannelPerson, ChannelRule, ChannelView, ExploreChannel, TrashedChannel } from './types';
+import type { ChannelEndpoints, ChannelGroup, ChannelPerson, ChannelRule, ChannelView, ExploreChannel, HostLink, TrashedChannel } from './types';
 
 /** What the dialogs need from the dock. */
 export interface ChannelsHost {
@@ -50,6 +51,44 @@ interface Picked {
 
 /** Milliseconds the pickers wait for the typing to pause. */
 const SEARCH_DELAY = 250;
+
+/** 2.46: most host links shown in *Channel settings* (the server caps them too). */
+export const MAX_HOST_LINKS = 10;
+
+/** 2.46: a same-origin path (one leading `/`, printable ASCII, no `//`, backslash, space or control character). */
+const HOST_LINK_URL = /^\/(?![/\\])[\x21-\x5B\x5D-\x7E]*$/;
+
+/** 2.46: an icon key. */
+const HOST_LINK_ICON = /^[a-z0-9-]{1,64}$/;
+
+/**
+ * 2.46: the host links of *Channel settings* as list items: each a plain `<a href>` (the label through `textContent`,
+ * the icon from the dock's icon helper, hidden from assistive technology). The server validated them already; a link
+ * whose URL, icon or label does not pass the same rules here is skipped anyway, and at most MAX_HOST_LINKS are drawn.
+ *
+ * @param links The `links` of the settings answer (anything: checked here).
+ * @param icon The dock's icons; absent: links without an icon.
+ * @returns The `<li>` elements.
+ */
+export function renderHostLinks(links: unknown, icon?: (name: string, size?: number) => Element): HTMLLIElement[] {
+  if (!Array.isArray(links)) {
+    return [];
+  }
+  const items: HTMLLIElement[] = [];
+  for (const candidate of links as unknown[]) {
+    if (items.length >= MAX_HOST_LINKS) {
+      break;
+    }
+    const link = candidate as Partial<HostLink> | null;
+    if (link === null || typeof link !== 'object' || typeof link.label !== 'string' || link.label.trim() === '' || typeof link.url !== 'string' || !HOST_LINK_URL.test(link.url) || typeof link.icon !== 'string' || !HOST_LINK_ICON.test(link.icon)) {
+      continue;
+    }
+    const glyph = icon === undefined ? null : h('span', { class: 'nowo-chat-channel__link-icon', 'aria-hidden': 'true' }, icon(link.icon, 16));
+    const anchor = h('a', { class: 'nowo-chat-channel__link', href: link.url, 'data-part': 'channel-link' }, glyph, h('span', { class: 'nowo-chat-channel__link-label', text: link.label }));
+    items.push(h('li', { class: 'nowo-chat-channel__link-item' }, anchor));
+  }
+  return items;
+}
 
 /**
  * The URL of a channel route with its placeholders filled.
@@ -350,6 +389,20 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
     input.setAttribute('aria-describedby', message.id);
     input.focus();
   };
+  // 2.46: the host's links (`links`), a named navigation region hidden while there is none.
+  const linksTitle = h('h3', { class: 'nowo-chat-channel__subtitle', id: `${id}-links-title`, text: t(host.i18n, 'channel_links') });
+  const linksList = h('ul', { class: 'nowo-chat-channel__links', role: 'list', 'data-part': 'channel-links-list' });
+  const links = h('nav', { class: 'nowo-chat-channel__links-nav', 'aria-labelledby': linksTitle.id, 'data-part': 'channel-links', hidden: true }, linksTitle, linksList);
+  /**
+   * Draws the host links of one settings answer.
+   *
+   * @param answer The `links` of the answer (absent: none).
+   */
+  const paintLinks = (answer: unknown): void => {
+    const items = renderHostLinks(answer, host.icon);
+    linksList.replaceChildren(...items);
+    links.hidden = items.length === 0;
+  };
   const members = h('ul', { class: 'nowo-chat-channel__members', role: 'list', 'data-part': 'channel-members', 'aria-label': t(host.i18n, 'channel_members') });
   const picker = memberPicker(host, { channel: uuid }, id);
   const add = h('button', { type: 'button', class: 'nowo-chat-channel__submit', 'data-part': 'channel-add-members', text: t(host.i18n, 'channel_add_members') });
@@ -364,7 +417,7 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
     'dialog',
     { class: 'nowo-chat-dialog nowo-chat-dialog--md nowo-chat-channel', 'aria-labelledby': title.id, 'data-part': 'channel-settings-dialog' },
     h('header', { class: 'nowo-chat-dialog__header' }, title, cross),
-    h('div', { class: 'nowo-chat-dialog__body' }, banner, details, h('h3', { class: 'nowo-chat-channel__subtitle', text: t(host.i18n, 'channel_members') }), members, adding, status),
+    h('div', { class: 'nowo-chat-dialog__body' }, banner, details, links, h('h3', { class: 'nowo-chat-channel__subtitle', text: t(host.i18n, 'channel_members') }), members, adding, status),
     h('footer', { class: 'nowo-chat-dialog__footer nowo-chat-channel__actions' }, archive, leave, remove, close),
   );
 
@@ -402,7 +455,10 @@ export async function openChannelSettings(host: ChannelsHost, uuid: string, retu
     );
   };
   const refresh = async (): Promise<void> => {
-    channel = (await host.api.channelRead<{ channel: ChannelView }>(channelUrl(host.endpoints.channel, uuid))).channel;
+    // 2.46: every read of the settings also redraws the host links (the host decides per viewer, per read).
+    const read = await host.api.channelRead<{ channel: ChannelView; links?: HostLink[] }>(channelUrl(host.endpoints.channel, uuid));
+    channel = read.channel;
+    paintLinks(read.links);
     name.value = channel.name;
     description.value = channel.description ?? '';
     isPrivate.checked = channel.visibility === 'private';

@@ -47,6 +47,7 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestBatchChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelImportSource;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelSettingsLinks;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientContextPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientFeaturePolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestClientPrincipalResolver;
@@ -158,6 +159,7 @@ final class TestKernel extends Kernel
         private readonly bool $botCards = false,
         private readonly bool $webUrls = false,
         private readonly bool $contextDirectory = false,
+        private readonly bool $channelSettingsLinks = false,
     ) {
         // Own environment for the routing.controllers-only host: its container class must not collide with the
         // default one (PHP keeps the first declared class, whose lazy ghosts live in another cache dir). 2.0: likewise
@@ -241,7 +243,7 @@ final class TestKernel extends Kernel
 
     public function getCacheDir(): string
     {
-        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments, $this->settingsProvider, $this->botCards, $this->webUrls, $this->contextDirectory])) . '/cache';
+        return sys_get_temp_dir() . '/nowo-chat-kit-bundle/' . md5(serialize([$this->chatKitConfig, $this->hostControllersRoutesOnly, $this->sidebarProviders, $this->grantReferences, self::databaseUrl(), getenv('CHAT_KIT_RACE_ID_GENERATION'), self::userReference(), $this->usesTwinPorts(), $this->usesHostFixtures(), $this->authorBadges, $this->scriptedRunner, $this->runtimeSettings, $this->uiKitContextMenus, $this->removedPortsFixture, $this->cardProviders, $this->attachments, $this->settingsProvider, $this->botCards, $this->webUrls, $this->contextDirectory, $this->channelSettingsLinks])) . '/cache';
     }
 
     public function getLogDir(): string
@@ -332,6 +334,12 @@ final class TestKernel extends Kernel
             }
             // SC-001: every log record of the kernel is captured (the framework's default logger is only registered
             // when no `logger` service exists).
+            $services->set('logger', RecordingLogger::class);
+            $services->alias(LoggerInterface::class, 'logger');
+        }
+        // 2.46: a host links provider of Channel settings (autoconfigured, like an application's), and the recording logger.
+        if ($this->channelSettingsLinks) {
+            $services->set(TestChannelSettingsLinks::class)->autoconfigure();
             $services->set('logger', RecordingLogger::class);
             $services->alias(LoggerInterface::class, 'logger');
         }
