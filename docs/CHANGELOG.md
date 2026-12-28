@@ -473,10 +473,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `ChatImportedDirectChannelsInterface::list()` takes a `held` filter (`true` hidden only, `false` visible only,
   `null` all).
 - Members find their own imported direct conversations by name in *Explore channels*.
+- `ChatImportedEvent::$held` and `details.held` on the `imported` ChatChannelChangedEvent.
 
 ### Changed
 
-- Web Push reads the recipient's access again at delivery.
+- Web Push reads the recipient's access again at delivery, once per delivery for ChatKit's own channels.
 - The bundle's PHP image includes `pdo_pgsql`.
 
 ## [2.47.0] - 2026-12-28

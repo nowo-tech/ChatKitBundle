@@ -16,6 +16,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
+use Nowo\ChatKitBundle\Event\ChatImportedEvent;
 use Nowo\ChatKitBundle\Import\ChatImportException;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectChannelView;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
@@ -27,14 +28,19 @@ use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingPushSender;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingRealtime;
+use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
 
+use function array_fill_keys;
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function array_replace_recursive;
 use function array_slice;
 use function count;
+use function range;
+use function str_contains;
 
 /**
  * 2.48: an imported direct conversation created hidden by its import (`held`), the host's list filter, the push that
@@ -54,6 +60,7 @@ final class ChatImportedDirectHeldTest extends ImportTestCase
         [$ana, $bob, $mod]   = [$this->user('Ana'), $this->user('Bob'), $this->user('Mod Mia')];
         $realtime            = $this->get(RecordingRealtime::class);
         $heard               = $this->record(ChatChannelChangedEvent::class);
+        $sealed              = $this->record(ChatImportedEvent::class);
         $run                 = $this->begin($ana);
         $realtime->published = [];
 
@@ -67,9 +74,12 @@ final class ChatImportedDirectHeldTest extends ImportTestCase
         self::assertSame($view->channelUuid, $again->channelUuid);
         $this->importer()->importMessages($run, self::KEY, [self::text('1.0', $ana, 'a private word', 1)]);
         $this->importer()->sealChannel($run, self::KEY);
+        self::assertSame(ChatImportException::CHANNEL_SEALED, self::importRefusal(fn (): mixed => $this->importer()->upsertChannel($run, self::input([$ana, $bob], true))), 'its own run after the seal: sealed');
         $this->importer()->finish($run);
         self::assertSame(['hidden'], array_values(array_filter(array_map(static fn (ChatChannelChangedEvent $event): string => $event->change->value, $heard->events), static fn (string $change): bool => $change === 'hidden')));
         self::assertSame([], $realtime->published);
+        self::assertSame([true], array_map(static fn (ChatImportedEvent $event): bool => $event->held, $sealed->events));
+        self::assertSame([true], self::importedHeld($heard->events));
         $this->assertSeenByNobody($view->channelUuid, [$ana, $bob, $mod]);
         $row = $this->row($view->channelKey);
         self::assertTrue($row->isHeld() && $row->isImportedDirect());
@@ -83,6 +93,8 @@ final class ChatImportedDirectHeldTest extends ImportTestCase
         $this->importer()->upsertChannel($next, self::input([$ana, $bob], true));
         $this->importer()->sealChannel($next, self::KEY);
         self::assertFalse($this->row($view->channelKey)->isHeld());
+        self::assertSame([true, false], array_map(static fn (ChatImportedEvent $event): bool => $event->held, $sealed->events));
+        self::assertSame([true, false], self::importedHeld($heard->events));
         self::assertSame([], array_values(array_filter(array_slice($heard->events, $count), static fn (ChatChannelChangedEvent $event): bool => $event->change->value === 'hidden')));
         $this->get(ChatAccess::class)->reset();
         self::assertSame($row->getUuid(), $this->get(ChatChannelsInterface::class)->get($ana, $row->getUuid())['uuid']);
@@ -150,6 +162,38 @@ final class ChatImportedDirectHeldTest extends ImportTestCase
         self::assertSame([], $deliver(), 'removed after it was queued: dropped');
     }
 
+    public function testTheDeliveryReadsAChannelsMembersOnceWhateverTheirNumber(): void
+    {
+        $ana     = $this->user('Ana');
+        $counter = $this->get(QueryCounter::class);
+        $sender  = $this->get(RecordingPushSender::class);
+        $chat    = $this->get(ChatService::class);
+        $reads   = [];
+        foreach ([10, 40] as $size) {
+            $people = [];
+            foreach (range(1, $size) as $i) {
+                $people[] = $this->enablePush($this->user('P' . $size . '-' . $i));
+            }
+            $channel = $this->createChannel($ana, 'team-' . $size, ChatChannelVisibility::Private, array_fill_keys(array_map(static fn (TestUser $user): string => $user->getChatPublicId(), $people), ChatChannelRole::Member));
+            $message = $chat->send($ana, $channel->getConversation(), 'hello');
+            foreach ($people as $person) {
+                $chat->participant($channel->getConversation(), $person);
+            }
+            $this->em->flush();
+            $ids = array_map(static fn (TestUser $user): int => (int) $user->getId(), $people);
+            $this->em->clear();
+            $this->get(ChatAccess::class)->reset();
+            $sender->sent = [];
+            $counter->clear();
+            $this->get(ChatPushDispatcher::class)(new DeliverChatPushMessage((int) $message->getId(), $ids));
+            self::assertCount($size, self::recipients($sender), 'every member is told');
+            $reads[$size] = count(array_filter($counter->queries(), static fn (string $sql): bool => str_contains($sql, 'nowo_chat_channel_rule')));
+        }
+
+        self::assertGreaterThan(0, $reads[10]);
+        self::assertSame($reads[10], $reads[40], 'the rules are read the same number of times for 10 and 40 members');
+    }
+
     public function testMembersFindTheirOwnImportedDirectConversationByName(): void
     {
         [$ana, $bob, $eve, $mod] = [$this->user('Ana'), $this->user('Bob'), $this->user('Eve'), $this->user('Mod Mia')];
@@ -211,6 +255,16 @@ final class ChatImportedDirectHeldTest extends ImportTestCase
         $this->importer()->finish($run);
 
         return $view->channelUuid;
+    }
+
+    /**
+     * @param list<ChatChannelChangedEvent> $events
+     *
+     * @return list<mixed> The `held` detail of the `imported` events
+     */
+    private static function importedHeld(array $events): array
+    {
+        return array_values(array_map(static fn (ChatChannelChangedEvent $event): mixed => $event->details['held'] ?? null, array_filter($events, static fn (ChatChannelChangedEvent $event): bool => $event->change->value === 'imported')));
     }
 
     /**

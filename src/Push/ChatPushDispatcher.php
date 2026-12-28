@@ -5,11 +5,13 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Push;
 
 use DateTimeImmutable;
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\ClientApi\ChatClientVisibility;
 use Nowo\ChatKitBundle\Contract\ChatConversationContextInterface;
 use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -64,6 +66,7 @@ final readonly class ChatPushDispatcher
      * @param string $payloadMode 2.11: `full` (title, body …) or `ids` (`{v, kind, id, url, tag}`, `push_payload`)
      * @param bool $desktopDedupe 2.11: skip people whose desktop client shows notifications (`push_desktop_dedupe`)
      * @param ChatConversationContextInterface|null $contexts 2.11: the conversation's context for the dedupe; null: none
+     * @param ChatOwnedChannels|null $owned 2.48: ChatKit's own channels, whose members are read once per delivery
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.14: `push_url` and `push_icon` (2.15: also `push_preview` and `push_payload`) asked on every delivery; null keeps $urlTemplate, $icon, $preview and $payloadMode
      */
     public function __construct(
@@ -85,6 +88,7 @@ final readonly class ChatPushDispatcher
         private bool $desktopDedupe = false,
         private ?ChatConversationContextInterface $contexts = null,
         private ?ChatKitConfigProviderInterface $runtimeSettings = null,
+        private ?ChatOwnedChannels $owned = null,
     ) {
     }
 
@@ -112,12 +116,25 @@ final readonly class ChatPushDispatcher
         $settings = $this->settings->forUsers($users);
 
         $recipients = [];
+        // 2.48: who may read it now, resolved once for this delivery (local only: nothing kept between deliveries).
+        $readers  = null;
+        $resolved = false;
         foreach ($participants as $participant) {
             $user        = $participant->getUser();
             $preferences = $settings[(string) ChatUserReferences::key($user)];
-            // 2.48: read access again at delivery (a push queued before the conversation was hidden or the person
-            // removed is dropped).
-            if (!$this->access->isReachable($user) || !$this->access->canView($message->getConversation(), $user) || !$preferences->isPushEnabled() || $preferences->getStatus($now) === 'dnd' || ($presence[$user->getChatPublicId()]['appOpen'] ?? false)) {
+            if (!$this->access->isReachable($user) || !$preferences->isPushEnabled() || $preferences->getStatus($now) === 'dnd' || ($presence[$user->getChatPublicId()]['appOpen'] ?? false)) {
+                continue;
+            }
+            // 2.48: read access again at delivery (a push queued before the conversation was hidden or the person was
+            // removed is dropped), after the cheap filters.
+            if (!$resolved) {
+                $readers  = $this->readers($message);
+                $resolved = true;
+            }
+            if ($readers === false) {
+                return; // The channel is gone or hidden: nobody is told.
+            }
+            if ($readers === null ? !$this->access->canView($message->getConversation(), $user) : !isset($readers[(string) ChatUserReferences::key($user)])) {
                 continue;
             }
             if ($this->isSilenced($participant, $message, $now) || ($message->isBuzz() && !$preferences->isBuzzEnabled())) {
@@ -212,5 +229,32 @@ final readonly class ChatPushDispatcher
             'icon'  => $icon,
             'badge' => $icon,
         ], static fn (?string $value): bool => $value !== null);
+    }
+
+    /**
+     * 2.48: the readers of a ChatKit-owned channel now, by user key, read once per delivery (its row and its members:
+     * a constant number of queries, whatever the number of recipients); false when the channel is gone or hidden (the
+     * whole delivery is dropped). Null for any other conversation (direct, support, a host channel): each recipient is
+     * checked with ChatAccess::canView().
+     *
+     * @return array<string, true>|false|null
+     */
+    private function readers(ChatMessage $message): array|false|null
+    {
+        $conversation = $message->getConversation();
+        $key          = $conversation->isChannel() ? (string) $conversation->getChannelKey() : '';
+        if (!$this->owned instanceof ChatOwnedChannels || $key === '' || !$this->owned->owns($key)) {
+            return null;
+        }
+        $row = $this->owned->row($key);
+        if (!$row instanceof ChatChannel) {
+            return false;
+        }
+        $readers = [];
+        foreach ($this->owned->members($row) as $member) {
+            $readers[(string) ChatUserReferences::key($member)] = true;
+        }
+
+        return $readers;
     }
 }

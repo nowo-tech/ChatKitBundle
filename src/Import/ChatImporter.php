@@ -420,9 +420,9 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         $this->rowMap->reset();
         $channel = $runChannel->getChannel();
         $mode    = $runChannel->getNativeMode();
-        $this->events?->dispatch(new ChatImportedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $channel->getUuid(), $channel->getConversation()->getUuid(), $run->getStartedByReference(), $runChannel->getCounts(), $mode));
+        $this->events?->dispatch(new ChatImportedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $channel->getUuid(), $channel->getConversation()->getUuid(), $run->getStartedByReference(), $runChannel->getCounts(), $mode, $channel->isHeld()));
         // Q-I-14: no realtime hint; members see the channel on their next listing.
-        $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::Imported, $channel->getUuid(), $channel->getConversation()->getUuid(), $channel->getScopeKey(), $run->getStartedByReference(), ChatChannelCapacity::System, ChatChannelOrigin::Import, ['renamed' => false, 'madePrivate' => false]));
+        $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::Imported, $channel->getUuid(), $channel->getConversation()->getUuid(), $channel->getScopeKey(), $run->getStartedByReference(), ChatChannelCapacity::System, ChatChannelOrigin::Import, ['renamed' => false, 'madePrivate' => false, 'held' => $channel->isHeld()]));
         if ($mode === ChatImportNativeMode::Replace->value) {
             $counts = $runChannel->getCounts();
             $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::HistoryReplaced, $channel->getUuid(), $channel->getConversation()->getUuid(), $channel->getScopeKey(), $run->getStartedByReference(), ChatChannelCapacity::System, ChatChannelOrigin::Import, [
