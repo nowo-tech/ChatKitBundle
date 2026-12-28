@@ -63,7 +63,7 @@ interface ChatChannelsInterface
      * @param string $scopeKey The scope
      * @param int $limit At most this many
      *
-     * @return list<array{uuid: string, key: string, conversationUuid: string, name: string, description: string|null, visibility: string, archived: bool}>
+     * @return list<array{uuid: string, key: string, conversationUuid: string, name: string, description: string|null, visibility: string, archived: bool, kind: string}>
      */
     public function channelsOf(string $scopeKey, int $limit = 200): array;
 

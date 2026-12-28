@@ -461,6 +461,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Imported direct conversations (2.47.0).** `ChatImportChannel` takes `direct: true` for a conversation that was a
+  direct or group direct message in the source: the channel is private, every member is a plain member, its kind is
+  `imported_direct` (`kind` in the channel views, `ChatChannelRef`, `channelsOf()` and the import views). New host port
+  `Nowo\ChatKitBundle\Contract\ChatImportedDirectChannelsInterface` (`list`, `get`, `hide`, `unhide`, `discard`,
+  `markImportedDirect`), with the events `hidden`, `unhidden` and `discarded` of `ChatChannelChangedEvent`.
+- New import refusals `kind_changed`, `channel_held` and `channel_discarded`; new channel error
+  `imported_direct_locked` (409) in 7 locales.
+
+### Changed
+
+- Imported direct conversations are locked: their members may only leave; settings, members, archive and delete are
+  refused.
+- Non-member moderators can no longer add members to or publish private channels (they may still rename, archive and
+  remove members). `permissions.addMembers` / `permissions.makePublic` in the channel views follow.
+- A re-import never changes the members of a channel after the run that created it.
+- On imported direct conversations only person rules count, and their names never clash with channel names.
+- `markImportedDirect()` skips channels the import did not create, channels with group rules and channels an import
+  is writing.
+- An import with `direct: true` into an existing channel is refused (`kind_changed`).
+- `ChatMessagingInterface::purgeChannel()` and `deleteConversation()` return `false` for a channel ChatKit owns (use
+  the trash or the new port).
+
+### Fixed
+
+- Imported direct conversations are locked; non-member moderators can no longer add members to or publish private
+  channels.
+
+### Tests
+
+- Locks, refusals, the host port (idempotency, resumption) and a discard against a re-import on MySQL, MariaDB and
+  PostgreSQL.
+
 ## [2.46.0] - 2026-12-26
 
 ### Added

@@ -39,6 +39,7 @@ final readonly class ChatImportChannelView
      * @param int $remaining 2.45: rows still to clear, move or restore (0 when none)
      * @param string|null $snapshotUuid 2.45: the trashed history snapshot of a `replace` (restorable with
      *                                  ChatChannelHistoryInterface::restoreHistory()); null otherwise
+     * @param string $kind 2.47: `channel`, or `imported_direct` (ChatChannelKind)
      */
     public function __construct(
         public string $channelKey,
@@ -55,6 +56,7 @@ final readonly class ChatImportChannelView
         public string $phase = self::IMPORTING,
         public int $remaining = 0,
         public ?string $snapshotUuid = null,
+        public string $kind = 'channel',
     ) {
     }
 

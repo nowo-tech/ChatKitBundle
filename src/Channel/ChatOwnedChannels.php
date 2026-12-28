@@ -393,7 +393,7 @@ final readonly class ChatOwnedChannels
             return null;
         }
         $mine = [];
-        foreach ($this->groupsOf($user, $channel->getScopeKey()) as $ref) {
+        foreach ($channel->isImportedDirect() ? [] : $this->groupsOf($user, $channel->getScopeKey()) as $ref) {
             $mine[$ref->key()] = true;
         }
         $viaGroup = null;
@@ -401,7 +401,8 @@ final readonly class ChatOwnedChannels
             if ($rule->isPerson() && $rule->getUserReference() !== null && $rule->getUserReference() === ChatUserReferences::reference($user)) {
                 return $rule;
             }
-            $group = $rule->getGroup();
+            // 2.47: an imported direct conversation has person members only (a group rule grants nothing there).
+            $group = $channel->isImportedDirect() ? null : $rule->getGroup();
             if ($viaGroup === null && $group instanceof ChatGroupRef && isset($mine[$group->key()])) {
                 $viaGroup = $rule;
             }
@@ -445,7 +446,7 @@ final readonly class ChatOwnedChannels
             $groups = [];
             foreach ($this->map->rulesOf($channel) as $rule) {
                 $user  = $rule->getUser();
-                $group = $rule->getGroup();
+                $group = $channel->isImportedDirect() ? null : $rule->getGroup();
                 if ($user instanceof ChatUserInterface) {
                     $people[] = $user;
                 } elseif ($group instanceof ChatGroupRef) {
@@ -490,7 +491,7 @@ final readonly class ChatOwnedChannels
         $groups = [];
         foreach ($this->map->rulesOf($channel) as $rule) {
             $user  = $rule->getUser();
-            $group = $rule->getGroup();
+            $group = $channel->isImportedDirect() ? null : $rule->getGroup(); // 2.47: person members only there.
             if ($user instanceof ChatUserInterface) {
                 $people[] = $user;
             } elseif ($group instanceof ChatGroupRef) {

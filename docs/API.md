@@ -813,6 +813,13 @@ whose scope `contextOf()` maps to that context.
 
 The writes spend the per-token write budget and the person's action budget. Shapes: `docs/openapi/chat-client-v1.yaml`.
 
+**2.47 — imported direct conversations and moderators.** The `channel` object and the channel rows carry `kind`
+(`channel` or `imported_direct`). On an `imported_direct` channel every write route above except `leave` (and the
+removal of one's own rule) answers **`409 imported_direct_locked`** to a member, and `404 not_found` to anyone else,
+moderators included; its `permissions` are all `false` but `leave`. A moderator who is not a member of a private
+channel gets `403 manage_forbidden` on `POST channels/{uuid}/members` and on `PATCH channels/{uuid}` to `public`
+(`permissions.addMembers` / `permissions.makePublic` are `false`).
+
 ### Explore and join (2.21)
 
 Offered with the other channel routes (`me.features.channelExplore`, same value as `channelManagement`).

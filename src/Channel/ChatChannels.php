@@ -148,6 +148,7 @@ final readonly class ChatChannels implements ChatChannelsInterface, ChatChannelH
                 $row->isArchived(),
                 $unread[$id] ?? 0,
                 ($mentioned[$id] ?? 0) > 0,
+                $row->getKind()->value,
             );
         }, $rows);
     }
@@ -169,6 +170,7 @@ final readonly class ChatChannels implements ChatChannelsInterface, ChatChannelH
             'description'      => $row->getDescription(),
             'visibility'       => $row->getVisibility()->value,
             'archived'         => $row->isArchived(),
+            'kind'             => $row->getKind()->value,
         ], array_values(array_filter($this->channels->findInScope($scopeKey, min(1000, max(1, $limit))), fn (ChannelRow $row): bool => $this->owned->owns($row->getKey())))));
     }
 

@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.47.0 (unreleased)](#to-2470-unreleased)
 - [To 2.46.0 (unreleased)](#to-2460-unreleased)
 - [To 2.45.0 (unreleased)](#to-2450-unreleased)
 - [To 2.44.0 (unreleased)](#to-2440-unreleased)
@@ -162,6 +163,70 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.47.0 (unreleased)
+
+From **2.46.x**. A minor release with a **schema change** and two behaviour changes.
+
+### Schema
+
+Two columns and an index on `nowo_chat_channel` (`doctrine:schema:update` or a migration of your own):
+
+```sql
+-- MySQL / MariaDB
+ALTER TABLE nowo_chat_channel ADD kind VARCHAR(16) DEFAULT 'channel' NOT NULL, ADD held_at DATETIME DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_kind ON nowo_chat_channel (scope_key, kind);
+
+-- PostgreSQL
+ALTER TABLE nowo_chat_channel ADD kind VARCHAR(16) DEFAULT 'channel' NOT NULL;
+ALTER TABLE nowo_chat_channel ADD held_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_kind ON nowo_chat_channel (scope_key, kind);
+
+-- SQLite
+ALTER TABLE nowo_chat_channel ADD COLUMN kind VARCHAR(16) DEFAULT 'channel' NOT NULL;
+ALTER TABLE nowo_chat_channel ADD COLUMN held_at DATETIME DEFAULT NULL;
+CREATE INDEX idx_nowo_chat_channel_kind ON nowo_chat_channel (scope_key, kind);
+```
+
+Every existing row becomes a plain channel (`kind = 'channel'`, not held).
+
+### Imported direct conversations
+
+- Pass `direct: true` on `ChatImportChannel` for a source direct message or group direct message (for Slack: `im` and
+  `mpim`). The channel is private, its members are plain members, nobody may add people, change it, archive it or
+  delete it (`409 imported_direct_locked` to a member, `404` to anyone else, moderators included); a member may leave.
+  `direct` with `targetChannelUuid` is `invalid_body`; an import never targets one (`target_forbidden`).
+- A key imported once keeps its kind: `kind_changed` when `direct` differs; `channel_held` while the host hides it;
+  `channel_discarded` once discarded (the mapping is a tombstone, so a later import never brings it back).
+- **Backfill:** ChatKit cannot tell which existing channels came from a direct message. If you imported some before
+  2.47, call `ChatImportedDirectChannelsInterface::markImportedDirect($scopeKey, $externalKeys)` with their source
+  keys (at most 500 a call): each one becomes private and locked (a public one loses its non-members' sight; a
+  `visibility_changed` event is dispatched), and its name stops holding a name. Skipped, and not counted: a channel
+  the import did not create (an existing channel imported into with `targetChannelUuid`), a channel with a group rule
+  (remove the group rules first) and a channel an import is writing now.
+- On an imported direct conversation only person rules count: a group rule grants nothing. Its `name_key` is
+  `-direct-<uuid>`, so its name never clashes with a name people choose (no `name_taken`).
+- Hide, unhide and discard go through the host port only (no member actor): `hide()` / `unhide()` return false when
+  nothing changes; `discard()` is resumable — `DISCARDING` until its purge is done, then `DISCARDED`, then `GONE`; a
+  discard cut short is also finished by `nowo:chat:purge`. A conversation an import is writing is `channel_busy`;
+  so is one whose import run was abandoned while open, until the host discards that run
+  (`ChatImportInterface::discardChannel()`).
+  Reasons match `^[a-z0-9_]{1,40}$`; the operator reference is at most 191 characters with no control characters.
+
+### Moderators and private channels
+
+A moderator who is not a member of a private channel may no longer add members (themselves included) or make it public
+(`403 manage_forbidden`); they may still rename it, archive it and remove members. To add people to such a channel,
+have one of its members add them. `permissions.addMembers` and `permissions.makePublic` in the channel views are false
+in that case.
+
+### Other changes
+
+- A re-import never changes the members of a channel after the run that created it (it reported `membersAdded` for an
+  empty channel before).
+- `ChatMessagingInterface::purgeChannel()` and `deleteConversation()` return `false` for a channel ChatKit owns:
+  delete it through the trash (`deleteChannel`, `nowo:chat:purge`) or, for an imported direct conversation, the new
+  port.
 
 ## To 2.46.0 (unreleased)
 

@@ -44,6 +44,13 @@ class ChatImportRef
     /** 2.40 (spec 025, D4): a `channel_was` row parked while its channel is in the trash. */
     public const string TRASHED_WAS = 'trash_was';
 
+    /**
+     * 2.47: the mapping of an imported direct conversation the host discarded (`target_id` = the channel's former row
+     * id, `container_id` 0): a later import of the same key is refused (`channel_discarded`), so a discarded
+     * conversation never comes back. Kept for good (an opaque source key, no content).
+     */
+    public const string CHANNEL_GONE = 'channel_gone';
+
     #[ORM\Id]
     #[ORM\GeneratedValue]
     #[ORM\Column(type: 'bigint')]

@@ -440,6 +440,7 @@ chat:
   channel_error_last_admin: 'Sei l’ultimo admin: nomina prima un altro admin.'
   channel_error_leave_through_group: 'Sei membro tramite un gruppo; chiudi invece il canale.'
   channel_error_manage_forbidden: 'Solo gli admin del canale possono farlo.'
+  channel_error_imported_direct_locked: 'Nessuno può aggiungere persone a una conversazione diretta importata, renderla pubblica o modificarla. Puoi solo uscirne.'
   channel_error_create_forbidden: 'Non puoi creare canali qui.'
   channel_error_limit_reached: 'Hai raggiunto il limite di canali.'
   channel_error_archived: 'Il canale è archiviato.'

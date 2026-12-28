@@ -44,6 +44,15 @@ final class ChatImportException extends RuntimeException
     /** 2.45: a later upsert of the run's channel asks another `nativeMode`. */
     public const string MODE_CHANGED = 'mode_changed';
 
+    /** 2.47: the key's channel is of another kind than the input asks (ChatImportChannel::$direct). */
+    public const string KIND_CHANGED = 'kind_changed';
+
+    /** 2.47: the key's imported direct conversation is hidden by the host (ChatImportedDirectChannelsInterface::hide()). */
+    public const string CHANNEL_HELD = 'channel_held';
+
+    /** 2.47: the key's imported direct conversation was discarded by the host; it is never imported again. */
+    public const string CHANNEL_DISCARDED = 'channel_discarded';
+
     /** 2.39 (spec 024): {@see self::$conflictReason} of a `channel_conflict`: another channel of the scope holds the name. */
     public const string CONFLICT_NAME_TAKEN = 'name_taken';
     /** 2.39 (spec 024): {@see self::$conflictReason}: another external key already imports into the target channel. */

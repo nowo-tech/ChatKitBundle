@@ -3337,6 +3337,7 @@ components:
         name: { type: string }
         description: { type: [string, 'null'] }
         visibility: { type: string, enum: [public, private] }
+        kind: { type: string, enum: [channel, imported_direct], description: '2.47: imported_direct is a locked imported direct conversation (members may only leave).' }
         archived: { type: boolean }
         archivedAt: { type: [string, 'null'], format: date-time }
         archivedBy: { type: [object, 'null'], description: '{name} or {moderator: true}' }
@@ -3350,7 +3351,7 @@ components:
             manage: { type: boolean }
             archive: { type: boolean }
             leave: { type: boolean }
-            addMembers: { type: boolean }
+            addMembers: { type: boolean, description: '2.47: false for a moderator who is not a member of a private channel, and on an imported direct conversation.' }
             makePublic: { type: boolean, description: '2.22: the caller may set the visibility to public now. Only meaningful on a private channel: false where the host allows no public channel in its scope (PATCH to public answers 403 visibility_forbidden). On a channel that is already public it equals manage, whatever the host rule: keeping it public asks nothing.' }
             delete: { type: boolean, description: '2.40 (spec 025): the caller may delete the channel into the trash (an admin of it or a moderator of its scope, and the channel is not undeletable). The client API has no delete route yet: the web does it.' }
     ChannelCreate:

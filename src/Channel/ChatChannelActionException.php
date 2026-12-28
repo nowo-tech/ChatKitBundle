@@ -16,10 +16,14 @@ use Throwable;
  * `archived`, `idempotency_conflict`, `not_member` (2.21: a replayed join after a leave); 422 `invalid_name`
  * (details.reason), `description_length`, `scope_required`,
  * `unknown_member`, `member_not_allowed`, `not_a_person`, `leave_through_group` (details.group), `too_many_rules`,
- * `idempotency_mismatch`.
+ * `idempotency_mismatch`. 2.47: 409 `imported_direct_locked` (an imported direct conversation: nobody adds members to
+ * it, makes it public, joins, manages, archives or deletes it; a member may only leave).
  */
 final class ChatChannelActionException extends RuntimeException
 {
+    /** 2.47: the code of a change refused on an imported direct conversation. */
+    public const string IMPORTED_DIRECT_LOCKED = 'imported_direct_locked';
+
     /**
      * @param string $error The error code
      * @param int $status The HTTP status
@@ -49,5 +53,13 @@ final class ChatChannelActionException extends RuntimeException
     public static function forbidden(): self
     {
         return new self('manage_forbidden', 403);
+    }
+
+    /**
+     * 2.47: 409 `imported_direct_locked` (a change of an imported direct conversation, asked by one of its members).
+     */
+    public static function importedDirectLocked(): self
+    {
+        return new self(self::IMPORTED_DIRECT_LOCKED, 409);
     }
 }
