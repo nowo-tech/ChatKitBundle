@@ -202,13 +202,23 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         }
 
         return $this->leased($runUuid, function (ChatImport $run) use ($channel): ChatImportChannelView {
-            $runChannel = $this->retrying(function () use ($run, $channel): ChatImportChannel {
+            $heldNow    = false;
+            $runChannel = $this->retrying(function () use ($run, $channel, &$heldNow): ChatImportChannel {
                 // Audit ZPE-L1: the rows are found before the transaction; the unit starts with their locks.
                 [$target, $ref, $mapped, $kept] = $this->resolve($run, $channel);
+                $heldNow                        = false;
 
-                return $this->write(fn (): ChatImportChannel => $this->upsertUnit($run, $channel, $target, $ref, $mapped, $kept));
+                return $this->write(function () use ($run, $channel, $target, $ref, $mapped, $kept, &$heldNow): ChatImportChannel {
+                    return $this->upsertUnit($run, $channel, $target, $ref, $mapped, $kept, $heldNow);
+                });
             });
             $this->rowMap->reset();
+            if ($heldNow) {
+                // 2.48: created hidden (after the commit, as ChatImportedDirectChannelsInterface::hide(); no realtime hint:
+                // nobody ever saw it).
+                $row = $runChannel->getChannel();
+                $this->events?->dispatch(new ChatChannelChangedEvent(ChatChannelChange::Hidden, $row->getUuid(), $row->getConversation()->getUuid(), $row->getScopeKey(), null, ChatChannelCapacity::System, ChatChannelOrigin::System, ['reason' => null, 'members' => $this->rules->countRules($row)]));
+            }
 
             return $this->view($runChannel, $channel->externalKey);
         });
@@ -591,7 +601,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
      *
      * @throws ChatImportException
      */
-    private function upsertUnit(ChatImport $run, ChannelInput $input, ?ChatChannel $target, ?ChatImportRef $ref, ?ChatChannel $mapped, bool $kept): ChatImportChannel
+    private function upsertUnit(ChatImport $run, ChannelInput $input, ?ChatChannel $target, ?ChatImportRef $ref, ?ChatChannel $mapped, bool $kept, bool &$heldNow = false): ChatImportChannel
     {
         // Audit ZPE-L1: the first statements are the locks (channel rows in id order, then the conversation written
         // into), so every read below sees what committed while the unit waited (MySQL / MariaDB REPEATABLE READ take
@@ -646,11 +656,12 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 // 2.47: a key keeps its kind (an imported direct conversation never becomes a channel, nor the reverse).
                 throw new ChatImportException(ChatImportException::KIND_CHANGED);
             }
-            if ($mapped->isHeld()) {
-                throw new ChatImportException(ChatImportException::CHANNEL_HELD);
-            }
             $row        = $mapped;
             $runChannel = $this->fresh($this->runChannels->findFor($run, $row));
+            if ($row->isHeld() && (!$runChannel instanceof ChatImportChannel || $runChannel->getTarget() !== ChatImportChannel::TARGET_CREATED)) {
+                // Hidden by the host: no later run writes into it (2.48: the run that created it hidden goes on).
+                throw new ChatImportException(ChatImportException::CHANNEL_HELD);
+            }
             if ($runChannel instanceof ChatImportChannel && !$runChannel->isImporting()) {
                 throw new ChatImportException($runChannel->getState() === ChatImportChannel::SEALED ? ChatImportException::CHANNEL_SEALED : ChatImportException::CHANNEL_NOT_FOUND);
             }
@@ -707,6 +718,11 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             $row = new ChatChannel($conversation, $scope, $name, ChatImportRules::plain($input->topic, ChatChannel::DESCRIPTION_MAX_LENGTH), self::visibilityOf($input), $creator, $created, $uuid);
             if ($input->direct) {
                 $row->markImportedDirect($created);
+                if ($input->held) {
+                    // 2.48: hidden from the insert on (the same unit): never visible to anyone, no hint ever sent.
+                    $row->hold($now, $now);
+                    $heldNow = true;
+                }
             }
             $row->importing(true);
             $this->entityManager->persist($row);

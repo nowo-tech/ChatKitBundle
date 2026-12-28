@@ -45,8 +45,12 @@ final readonly class ChatImportChannel
      *                                         ignored on a channel the import creates
      * @param bool $direct 2.47: a direct or group conversation of the source (an imported direct conversation:
      *                     private and locked; `$visibility` is ignored)
+     * @param bool $held 2.48: with `direct` only — the run that creates the conversation creates it hidden (as
+     *                   ChatImportedDirectChannelsInterface::hide(), in the same unit as the insert: nobody ever sees it
+     *                   until the host shows it); ignored on later runs
      *
-     * @throws ChatImportException `invalid_external_id`; 2.47: `invalid_body` (`direct` with a target)
+     * @throws ChatImportException `invalid_external_id`; 2.47: `invalid_body` (`direct` with a target; 2.48: `held`
+     *                             without `direct`)
      */
     public function __construct(
         public string $externalKey,
@@ -62,11 +66,12 @@ final readonly class ChatImportChannel
         public bool $allowSuffix = false,
         public ChatImportNativeMode $nativeMode = ChatImportNativeMode::Refuse,
         public bool $direct = false,
+        public bool $held = false,
     ) {
         if (!ChatImportRules::isExternalId($externalKey)) {
             throw new ChatImportException(ChatImportException::INVALID_EXTERNAL_ID);
         }
-        if ($direct && $targetChannelUuid !== null) {
+        if (($direct && $targetChannelUuid !== null) || ($held && !$direct)) {
             throw new ChatImportException(ChatImportException::INVALID_BODY);
         }
     }

@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.48.0 (unreleased)](#to-2480-unreleased)
 - [To 2.47.0 (unreleased)](#to-2470-unreleased)
 - [To 2.46.0 (unreleased)](#to-2460-unreleased)
 - [To 2.45.0 (unreleased)](#to-2450-unreleased)
@@ -163,6 +164,23 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.48.0 (unreleased)
+
+From **2.47.x**. A minor release with no schema change.
+
+- **Import hidden:** `new ChatImportChannel(..., direct: true, held: true)` creates the imported direct conversation
+  hidden, in the same unit of work as its insert: nobody sees it at any moment and no realtime hint is sent. A `hidden`
+  `ChatChannelChangedEvent` (origin `system`, `details: {reason: null, members}`) follows the commit, as for
+  `ChatImportedDirectChannelsInterface::hide()`. `held` without `direct` is `invalid_body`. It counts only in the run
+  that creates the conversation: later runs ignore it, and a run into a conversation the host hides is still
+  `channel_held`. Show it with `unhide()`.
+- **List filter:** `ChatImportedDirectChannelsInterface::list($scopeKey, $afterUuid, $limit, $held)` — `true` for
+  the hidden ones only, `false` for the visible ones only, `null` (default) for all; the cursor is unchanged.
+- **Push:** a queued Web Push is dropped at delivery when its recipient may no longer read the conversation (hidden,
+  removed, out of scope).
+- **Explore:** members find their own imported direct conversations by name; nobody else ever does.
+- **Docker:** the bundle's PHP image installs `pdo_pgsql` (rebuild it: `make up`).
 
 ## To 2.47.0 (unreleased)
 

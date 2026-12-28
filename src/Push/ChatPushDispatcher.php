@@ -115,7 +115,9 @@ final readonly class ChatPushDispatcher
         foreach ($participants as $participant) {
             $user        = $participant->getUser();
             $preferences = $settings[(string) ChatUserReferences::key($user)];
-            if (!$this->access->isReachable($user) || !$preferences->isPushEnabled() || $preferences->getStatus($now) === 'dnd' || ($presence[$user->getChatPublicId()]['appOpen'] ?? false)) {
+            // 2.48: read access again at delivery (a push queued before the conversation was hidden or the person
+            // removed is dropped).
+            if (!$this->access->isReachable($user) || !$this->access->canView($message->getConversation(), $user) || !$preferences->isPushEnabled() || $preferences->getStatus($now) === 'dnd' || ($presence[$user->getChatPublicId()]['appOpen'] ?? false)) {
                 continue;
             }
             if ($this->isSilenced($participant, $message, $now) || ($message->isBuzz() && !$preferences->isBuzzEnabled())) {
