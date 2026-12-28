@@ -220,6 +220,9 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
                     return null;
                 }
                 $this->conversations->lockActivity($row->getConversation());
+                if (!$this->markable($row)) {
+                    return null;
+                }
                 $public = !$row->isPrivate();
                 $row->markImportedDirect($this->clock->now());
 
@@ -238,6 +241,25 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
         }
 
         return $marked;
+    }
+
+    /**
+     * Under the channel's lock: whether markImportedDirect() may mark this channel — one an import created (never an
+     * existing channel an import only wrote into), with person members only (a group rule could widen it) and no import
+     * writing it now (as hide and discard).
+     */
+    private function markable(ChannelRow $row): bool
+    {
+        if ($row->isImporting() || $this->runChannels->hasOpenRun($row) || !$this->runChannels->wasCreatedByImport($row)) {
+            return false;
+        }
+        foreach ($this->rules->freshRulesOf($row) as $rule) {
+            if (!$rule->isPerson()) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

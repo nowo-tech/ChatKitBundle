@@ -201,19 +201,24 @@ Every existing row becomes a plain channel (`kind = 'channel'`, not held).
 - **Backfill:** ChatKit cannot tell which existing channels came from a direct message. If you imported some before
   2.47, call `ChatImportedDirectChannelsInterface::markImportedDirect($scopeKey, $externalKeys)` with their source
   keys (at most 500 a call): each one becomes private and locked (a public one loses its non-members' sight; a
-  `visibility_changed` event is dispatched).
+  `visibility_changed` event is dispatched), and its name stops holding a name. Skipped, and not counted: a channel
+  the import did not create (an existing channel imported into with `targetChannelUuid`), a channel with a group rule
+  (remove the group rules first) and a channel an import is writing now.
+- On an imported direct conversation only person rules count: a group rule grants nothing. Its `name_key` is
+  `-direct-<uuid>`, so its name never clashes with a name people choose (no `name_taken`).
 - Hide, unhide and discard go through the host port only (no member actor): `hide()` / `unhide()` return false when
   nothing changes; `discard()` is resumable — `DISCARDING` until its purge is done, then `DISCARDED`, then `GONE`; a
-  discard cut short is also finished by `nowo:chat:purge`. A conversation an import is writing is `channel_busy`.
+  discard cut short is also finished by `nowo:chat:purge`. A conversation an import is writing is `channel_busy`;
+  so is one whose import run was abandoned while open, until the host discards that run
+  (`ChatImportInterface::discardChannel()`).
   Reasons match `^[a-z0-9_]{1,40}$`; the operator reference is at most 191 characters with no control characters.
 
 ### Moderators and private channels
 
 A moderator who is not a member of a private channel may no longer add members (themselves included) or make it public
-(`403 manage_forbidden`); they may still rename it, archive it and remove members. This replaces the 2.19 re-staffing
-of a private channel by a non-member moderator (Q-A-8): to re-staff one, have a member add the people, or make the
-moderator a member through your own administration. `permissions.addMembers` and `permissions.makePublic` in the
-channel views are false in that case.
+(`403 manage_forbidden`); they may still rename it, archive it and remove members. To add people to such a channel,
+have one of its members add them. `permissions.addMembers` and `permissions.makePublic` in the channel views are false
+in that case.
 
 ### Other changes
 

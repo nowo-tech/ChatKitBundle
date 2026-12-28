@@ -195,13 +195,14 @@ class ChatChannelRepository extends ServiceEntityRepository
         $n = 0;
         foreach ($groups as $scope => $refs) {
             foreach ($refs as $ref) {
-                $or[] = sprintf('(ch.scopeKey = :gs%1$d AND r.kind = :gk AND r.groupType = :gt%1$d AND r.groupId = :gi%1$d)', $n);
+                // 2.47: a group rule grants nothing on an imported direct conversation.
+                $or[] = sprintf('(ch.scopeKey = :gs%1$d AND ch.kind <> :direct AND r.kind = :gk AND r.groupType = :gt%1$d AND r.groupId = :gi%1$d)', $n);
                 $qb->setParameter('gs' . $n, (string) $scope)->setParameter('gt' . $n, $ref->type)->setParameter('gi' . $n, $ref->id);
                 ++$n;
             }
         }
         if ($n > 0) {
-            $qb->setParameter('gk', ChatChannelRuleKind::Group);
+            $qb->setParameter('gk', ChatChannelRuleKind::Group)->setParameter('direct', ChatChannelKind::ImportedDirect);
         }
         $sub->andWhere('(' . implode(' OR ', $or) . ')');
         $qb->andWhere($qb->expr()->exists($sub->getDQL()));

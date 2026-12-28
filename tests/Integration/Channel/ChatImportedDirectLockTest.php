@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Integration\Channel;
 
 use Closure;
+use DateTimeImmutable;
 use Nowo\ChatKitBundle\Channel\ChatChannelActionException;
+use Nowo\ChatKitBundle\Channel\ChatOwnedChannels;
 use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
 use Nowo\ChatKitBundle\Contract\ChatChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportedDirectChannelsInterface;
@@ -20,6 +22,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Import\ChatImportException;
 use Nowo\ChatKitBundle\Model\ChatChannelDraft;
+use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
 use Nowo\ChatKitBundle\Model\Import\ChatImportMember;
 use Nowo\ChatKitBundle\Model\Import\ChatImportStart;
@@ -33,6 +36,7 @@ use Symfony\Component\Uid\Uuid;
 use function array_map;
 use function array_values;
 use function count;
+use function sort;
 
 /**
  * 2.47: an imported direct conversation is private and locked — its members may only leave; nobody else learns it
@@ -164,9 +168,22 @@ final class ChatImportedDirectLockTest extends ImportTestCase
             self::assertSame([], $facade->explore($stranger)['channels']);
             self::assertFalse($this->get(ChatAccess::class)->canView($row->getConversation(), $stranger));
         }
-        // A name clash names no channel the moderator cannot see.
-        $clash = self::exception(fn (): mixed => $this->manager()->create($mod, new ChatChannelDraft($row->getName(), null, ChatChannelVisibility::Private), ChatChannelOrigin::Web));
-        self::assertSame(['name_taken', 409, []], [$clash->error, $clash->status, $clash->details]);
+        // Its name holds no name: a channel of the same name is no clash, so nothing tells it exists.
+        self::assertStringStartsWith(ChatChannel::DIRECT_NAME_KEY_PREFIX, $row->getNameKey());
+        $same = $this->manager()->create($mod, new ChatChannelDraft($row->getName(), null, ChatChannelVisibility::Private), ChatChannelOrigin::Web)[0];
+        self::assertSame($row->getName(), $same->getName());
+        // And a re-import keeps the direct conversation's name as the source says, never suffixed.
+        $run  = $this->begin($ana, 'job-names');
+        $view = $this->importer()->upsertChannel($run, self::input([$ana, $bob]));
+        self::assertSame($row->getName(), $view->name);
+        $this->importer()->sealChannel($run, $view->channelKey);
+        self::assertStringStartsWith(ChatChannel::DIRECT_NAME_KEY_PREFIX, $this->row($row->getKey())->getNameKey());
+        // Renamed in the source: renamed, still holding no name.
+        $run  = $this->begin($ana, 'job-rename');
+        $view = $this->importer()->upsertChannel($run, new ChatImportChannel(self::KEY, 'mpdm-ana--bob--eve', null, ChatChannelVisibility::Private, [new ChatImportMember($ana)], direct: true));
+        $this->importer()->sealChannel($run, $view->channelKey);
+        $renamed = $this->row($row->getKey());
+        self::assertSame(['mpdm-ana--bob--eve', ChatChannel::DIRECT_NAME_KEY_PREFIX . $renamed->getUuid()], [$renamed->getName(), $renamed->getNameKey()]);
     }
 
     public function testAChannelMarkedWhileTheRequestWaitedIsLockedUnderTheLock(): void
@@ -219,6 +236,48 @@ final class ChatImportedDirectLockTest extends ImportTestCase
         self::assertTrue($host->discard($row->getUuid())->isDone());
         self::assertSame(ChatImportException::CHANNEL_DISCARDED, self::importRefusal(fn (): mixed => $this->importer()->upsertChannel($run, self::input([$ana]))));
         self::assertSame(ChatImportException::CHANNEL_DISCARDED, self::importRefusal(fn (): mixed => $this->importer()->upsertChannel($this->importer()->begin(new ChatImportStart(self::SCOPE, 'other_chat', 'job-5', $ana))->uuid, self::input([$ana]))));
+    }
+
+    public function testAGroupRuleGrantsNothingOnIt(): void
+    {
+        [$ana, $bob, $eve] = [$this->user('Ana'), $this->user('Bob'), $this->user('Eve')];
+        $row               = $this->direct([$ana, $bob]);
+        // A group rule written before 2.47 (or by hand): Eve is in the group.
+        $this->groupSource()->members["user_group\ndesign"] = ['Eve', 'Ana'];
+        $this->em->persist(ChatChannelRule::group($this->em->find(ChatChannel::class, $row->getId()) ?? self::fail('row'), new ChatGroupRef('user_group', 'design'), null, new DateTimeImmutable()));
+        $this->em->flush();
+        $this->em->clear();
+        $row    = $this->row($row->getKey());
+        $facade = $this->get(ChatChannelsInterface::class);
+        $owned  = $this->get(ChatOwnedChannels::class);
+
+        self::assertFalse($this->get(ChatChannelVoter::class)->decide(ChatChannelVoter::SEE, $row, $eve));
+        self::assertFalse($owned->isMember($eve, $row));
+        self::assertNull($owned->membershipOf($eve, $row));
+        self::assertSame([], $facade->channelsFor($eve));
+        self::assertFalse($facade->canWrite($eve, $row->getUuid()));
+        self::assertFalse($this->get(ChatAccess::class)->canView($row->getConversation(), $eve));
+        self::assertSame(['not_found', 404], self::refusal(static fn (): mixed => $facade->get($eve, $row->getUuid())));
+        self::assertSame(2, $owned->memberCount($row)['count']);
+        $members = array_map(static fn ($user): string => $user->getChatDisplayName(), $owned->members($row));
+        sort($members);
+        self::assertSame(['Ana', 'Bob'], $members);
+        // Ana stays a member through her person rule.
+        self::assertTrue($owned->membershipOf($ana, $row)?->isPerson());
+    }
+
+    public function testADirectImportIntoAnExistingChannelIsRefused(): void
+    {
+        $ana     = $this->user('Ana');
+        $channel = $this->createChannel($ana, 'ops', ChatChannelVisibility::Private);
+        $run     = $this->begin($ana);
+        $view    = $this->importer()->upsertChannel($run, new ChatImportChannel('other_chat:T1:C5', 'ops', targetChannelUuid: $channel->getUuid()));
+        $this->importer()->sealChannel($run, $view->channelKey);
+        $run = $this->begin($ana, 'job-2');
+
+        // The key was imported into a channel people made: it never becomes a direct conversation.
+        self::assertSame(ChatImportException::KIND_CHANGED, self::importRefusal(fn (): mixed => $this->importer()->upsertChannel($run, new ChatImportChannel('other_chat:T1:C5', 'ops', direct: true))));
+        self::assertFalse($this->row($channel->getKey())->isImportedDirect());
     }
 
     public function testTheWholeConversationPurgeRefusesAChannelChatKitOwns(): void

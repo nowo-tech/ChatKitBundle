@@ -102,7 +102,10 @@ interface ChatImportedDirectChannelsInterface
     /**
      * Marks channels imported before 2.47 as imported direct conversations, by the source keys they were imported from
      * (a backfill: the host knows which of its keys were direct or group conversations). Each becomes private and
-     * locked; keys that map to no channel of the scope, or to one in the trash, are skipped. Idempotent.
+     * locked, and its name stops holding a name (a name people choose never clashes with it). Skipped (not counted):
+     * keys that map to no channel of the scope or to one in the trash; a channel the import did not create (an existing
+     * channel an import only wrote into, `targetChannelUuid`); a channel with a group rule (a group could widen it:
+     * remove the group rules first); a channel an import is writing now (as hide and discard). Idempotent.
      *
      * @param string $scopeKey The scope the keys were imported into
      * @param list<string> $externalKeys The source keys (at most MARK_MAX)

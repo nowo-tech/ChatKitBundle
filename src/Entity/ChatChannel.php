@@ -45,6 +45,12 @@ class ChatChannel
      */
     public const string TRASHED_NAME_KEY_PREFIX = '-deleted-';
 
+    /**
+     * 2.47: the prefix of `name_key` of an imported direct conversation (followed by its uuid): its name never holds a
+     * name people choose, so a name clash never tells that it exists.
+     */
+    public const string DIRECT_NAME_KEY_PREFIX = '-direct-';
+
     /** 2.45 (FR-MG-101): the prefix of `name_key` of a `merge` staging channel (never a name). */
     public const string SHADOW_NAME_KEY_PREFIX = '-shadow-';
 
@@ -512,6 +518,10 @@ class ChatChannel
         $this->kind = ChatChannelKind::ImportedDirect;
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->visibility = ChatChannelVisibility::Private;
+        if (!$this->isDeleted()) {
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->nameKey = self::DIRECT_NAME_KEY_PREFIX . $this->uuid;
+        }
         $this->changed($now);
     }
 
@@ -583,7 +593,7 @@ class ChatChannel
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->name = $name;
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
-        $this->nameKey = ChatChannelName::skeleton($name);
+        $this->nameKey = $this->isImportedDirect() ? self::DIRECT_NAME_KEY_PREFIX . $this->uuid : ChatChannelName::skeleton($name);
         $this->changed($now);
     }
 

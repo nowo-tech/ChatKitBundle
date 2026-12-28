@@ -25,6 +25,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatConversationDeletedEvent;
+use Nowo\ChatKitBundle\Model\ChatGroupRef;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectDiscardResult;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
 use Nowo\ChatKitBundle\Model\Import\ChatImportMember;
@@ -233,6 +234,39 @@ final class ChatImportedDirectChannelsTest extends ImportTestCase
 
         self::assertSame(ChatImportedDirectDiscardResult::DISCARDED, $host->discard($row->getUuid())->state);
         self::assertSame(['purged'], array_map(static fn (ChatChannelChangedEvent $event): string => $event->change->value, $changes->events));
+    }
+
+    public function testMarkSkipsChannelsItMayNotLock(): void
+    {
+        [$ana, $eve] = [$this->user('Ana'), $this->user('Eve')];
+        $host        = $this->host();
+
+        // Only imported into: a channel people made.
+        $native = $this->createChannel($ana, 'ops', ChatChannelVisibility::Private);
+        $run    = $this->begin($ana, 'job-target');
+        $target = $this->importer()->upsertChannel($run, new ChatImportChannel('other_chat:T1:C5', 'ops', targetChannelUuid: $native->getUuid()));
+        $this->importer()->sealChannel($run, $target->channelKey);
+        // A group rule (a group could widen it).
+        $run   = $this->begin($ana, 'job-group');
+        $group = $this->importer()->upsertChannel($run, new ChatImportChannel('other_chat:T1:G1', 'mpdm-group', null, ChatChannelVisibility::Private, [new ChatImportMember($ana)]));
+        $this->importer()->sealChannel($run, $group->channelKey);
+        $this->em->persist(ChatChannelRule::group($this->row($group->channelKey), new ChatGroupRef('user_group', 'design'), null, new DateTimeImmutable()));
+        $this->em->flush();
+        // An import writing it now.
+        $run  = $this->begin($ana, 'job-open');
+        $open = $this->importer()->upsertChannel($run, new ChatImportChannel('other_chat:T1:G2', 'mpdm-open', null, ChatChannelVisibility::Private, [new ChatImportMember($ana)]));
+
+        self::assertSame(0, $host->markImportedDirect(self::SCOPE, ['other_chat:T1:C5', 'other_chat:T1:G1', 'other_chat:T1:G2']));
+        foreach ([$native->getKey(), $group->channelKey, $open->channelKey] as $key) {
+            self::assertFalse($this->row($key)->isImportedDirect(), $key);
+        }
+
+        // Once sealed it is marked, and its name stops holding a name.
+        $this->importer()->sealChannel($run, $open->channelKey);
+        self::assertSame(1, $host->markImportedDirect(self::SCOPE, ['other_chat:T1:G2']));
+        $marked = $this->row($open->channelKey);
+        self::assertSame(ChatChannel::DIRECT_NAME_KEY_PREFIX . $marked->getUuid(), $marked->getNameKey());
+        self::assertSame('mpdm-open', $this->createChannel($eve, 'mpdm-open', ChatChannelVisibility::Private)->getName());
     }
 
     public function testTheHostListsAndMarksTheConversationsOfAScope(): void

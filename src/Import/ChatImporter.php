@@ -671,7 +671,12 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             }
             $row->importing(true);
             $renamed = false;
-            if ($row->getName() !== $base && !str_starts_with($row->getName(), $base . '-')) {
+            if ($row->isImportedDirect()) {
+                // 2.47: its name holds no name (DIRECT_NAME_KEY_PREFIX): never suffixed, never in a clash.
+                if ($row->getName() !== $base) {
+                    $row->rename($base, $now);
+                }
+            } elseif ($row->getName() !== $base && !str_starts_with($row->getName(), $base . '-')) {
                 [$name, $renamed] = $this->freeName($run, $input, $base, $row);
                 $row->rename($name, $now);
             } else {
@@ -690,8 +695,9 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 $row->changeVisibility(self::visibilityOf($input), $now);
             }
         } else {
-            $first            = true;
-            [$name, $renamed] = $this->freeName($run, $input, $base, null);
+            $first = true;
+            // 2.47: an imported direct conversation's name holds no name (DIRECT_NAME_KEY_PREFIX).
+            [$name, $renamed] = $input->direct ? [$base, false] : $this->freeName($run, $input, $base, null);
             $created          = $input->createdAt ?? $now;
             // Audit ZMP-L2: a creator outside the run's scope (or unreachable) is not written.
             $creator      = $input->createdBy instanceof ChatUserInterface && $this->owned->inScope($input->createdBy, $scope) && $this->owned->isReachable($input->createdBy) ? $input->createdBy : null;
@@ -741,6 +747,11 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
     private function keptUnit(ChatImport $run, ChannelInput $input, ChatChannel $target, ?ChatImportRef $ref, ?ChatChannel $mapped, DateTimeImmutable $now): ChatImportChannel
     {
         $scope = $run->getScopeKey();
+        if ($input->direct) {
+            // 2.47: a direct conversation is never imported into an existing channel (a key imported into one keeps
+            // that kind).
+            throw new ChatImportException(ChatImportException::KIND_CHANGED);
+        }
         // The caller holds the locks (the channels, then the target's conversation) and read the rows again under them.
         $this->rules->freshRulesOf($target);
         $this->assertMayTarget($run, $target);

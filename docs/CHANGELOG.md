@@ -478,6 +478,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Non-member moderators can no longer add members to or publish private channels (they may still rename, archive and
   remove members). `permissions.addMembers` / `permissions.makePublic` in the channel views follow.
 - A re-import never changes the members of a channel after the run that created it.
+- On imported direct conversations only person rules count, and their names never clash with channel names.
+- `markImportedDirect()` skips channels the import did not create, channels with group rules and channels an import
+  is writing.
+- An import with `direct: true` into an existing channel is refused (`kind_changed`).
 - `ChatMessagingInterface::purgeChannel()` and `deleteConversation()` return `false` for a channel ChatKit owns (use
   the trash or the new port).
 
