@@ -19,6 +19,7 @@ final readonly class ChatChannelRef
      * @param bool $archived Whether the channel is archived (read only)
      * @param int $unread Unread top-level messages of other people (the same count as the conversation list)
      * @param bool $mentioned Whether an unread message mentions the person
+     * @param string $kind 2.47: `channel`, or `imported_direct` (an imported direct conversation: ChatChannelKind)
      */
     public function __construct(
         public string $key,
@@ -29,13 +30,14 @@ final readonly class ChatChannelRef
         public bool $archived,
         public int $unread,
         public bool $mentioned,
+        public string $kind = 'channel',
     ) {
     }
 
     /**
      * The same values as an array (JSON answers).
      *
-     * @return array{key: string, uuid: string, conversationUuid: string, name: string, visibility: string, archived: bool, unread: int, mentioned: bool}
+     * @return array{key: string, uuid: string, conversationUuid: string, name: string, visibility: string, archived: bool, unread: int, mentioned: bool, kind: string}
      */
     public function toArray(): array
     {
@@ -48,6 +50,7 @@ final readonly class ChatChannelRef
             'archived'         => $this->archived,
             'unread'           => $this->unread,
             'mentioned'        => $this->mentioned,
+            'kind'             => $this->kind,
         ];
     }
 }

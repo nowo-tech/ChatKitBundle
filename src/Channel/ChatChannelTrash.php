@@ -458,6 +458,38 @@ final readonly class ChatChannelTrash
     }
 
     /**
+     * 2.47: goes on with the purge of a channel whose purge began (ChatChannel::isPurging(): an imported direct
+     * conversation the host discards), whatever its time in the trash, in at most `$maxBatches` units of work.
+     *
+     * @internal ChatImportedDirectChannels only
+     *
+     * @param int $channelId The channel's row id
+     * @param int $maxBatches The most units of work
+     *
+     * @return array{done: bool, messages: int, batches: int} Whether nothing is left of it, the messages deleted and the units used
+     */
+    public function purgeStarted(int $channelId, int $maxBatches): array
+    {
+        $ids     = [];
+        $batches = 0;
+        while ($batches < $maxBatches) {
+            ++$batches;
+            $unit = $this->purgeUnit($channelId, $this->clock->now());
+            if ($unit === null) {
+                return ['done' => true, 'messages' => count($ids), 'batches' => $batches]; // Gone already.
+            }
+            $ids = array_merge($ids, $unit['messageIds']);
+            if ($unit['done'] !== null) {
+                $this->purged($unit['done'], $ids);
+
+                return ['done' => true, 'messages' => count($ids), 'batches' => $batches];
+            }
+        }
+
+        return ['done' => false, 'messages' => count($ids), 'batches' => $batches];
+    }
+
+    /**
      * The purge time of a channel deleted at that moment.
      */
     public function purgeAt(DateTimeImmutable $deletedAt): DateTimeImmutable
@@ -600,6 +632,12 @@ final readonly class ChatChannelTrash
     {
         if (!$this->voter->decide(ChatChannelVoter::SEE, $channel, $actor)) {
             throw ChatChannelActionException::notFound();
+        }
+        if ($channel->isImportedDirect()) {
+            // 2.47: only the host discards an imported direct conversation (ChatImportedDirectChannelsInterface).
+            $this->events?->dispatch(new ChatChannelDeniedEvent(ChatChannelActionException::IMPORTED_DIRECT_LOCKED, ChatUserReferences::reference($actor), $channel->getUuid(), $channel->getScopeKey(), $origin));
+
+            throw ChatChannelActionException::importedDirectLocked();
         }
         if (!$this->voter->decide(ChatChannelVoter::MANAGE, $channel, $actor)) {
             $this->events?->dispatch(new ChatChannelDeniedEvent('manage_forbidden', ChatUserReferences::reference($actor), $channel->getUuid(), $channel->getScopeKey(), $origin));

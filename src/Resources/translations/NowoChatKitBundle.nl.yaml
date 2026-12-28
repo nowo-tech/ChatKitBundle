@@ -440,6 +440,7 @@ chat:
   channel_error_last_admin: 'Je bent de laatste beheerder: wijs eerst een andere beheerder aan.'
   channel_error_leave_through_group: 'Je bent lid via een groep; sluit het kanaal in plaats daarvan.'
   channel_error_manage_forbidden: 'Alleen kanaalbeheerders kunnen dit doen.'
+  channel_error_imported_direct_locked: 'Niemand kan mensen toevoegen aan een geïmporteerd direct gesprek, het openbaar maken of wijzigen. Je kunt het alleen verlaten.'
   channel_error_create_forbidden: 'Je kunt hier geen kanalen aanmaken.'
   channel_error_limit_reached: 'Je hebt het kanaallimiet bereikt.'
   channel_error_archived: 'Het kanaal is gearchiveerd.'

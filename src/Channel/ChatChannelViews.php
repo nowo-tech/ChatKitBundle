@@ -51,6 +51,8 @@ final readonly class ChatChannelViews
         $membership = $this->owned->membershipOf($viewer, $channel);
         $archivedBy = $channel->getArchivedBy();
         $manage     = $this->voter->decide(ChatChannelVoter::MANAGE, $channel, $viewer);
+        // 2.47: who is not a member of a private channel (a moderator) may not add members to it nor make it public.
+        $opens = $manage && (!$channel->isPrivate() || $membership instanceof ChatChannelRule);
 
         return [
             'uuid'             => $channel->getUuid(),
@@ -59,9 +61,11 @@ final readonly class ChatChannelViews
             'name'             => $channel->getName(),
             'description'      => $channel->getDescription(),
             'visibility'       => $channel->getVisibility()->value,
-            'archived'         => $channel->isArchived(),
-            'archivedAt'       => $channel->getArchivedAt()?->format(DATE_ATOM),
-            'archivedBy'       => match (true) {
+            // 2.47: `channel` or `imported_direct` (ChatChannelKind: an imported direct conversation, locked).
+            'kind'       => $channel->getKind()->value,
+            'archived'   => $channel->isArchived(),
+            'archivedAt' => $channel->getArchivedAt()?->format(DATE_ATOM),
+            'archivedBy' => match (true) {
                 !$channel->isArchived()                  => null,
                 $channel->isArchivedByModerator()        => ['moderator' => true],
                 $archivedBy instanceof ChatUserInterface => ['name' => $archivedBy->getChatDisplayName()],
@@ -75,9 +79,9 @@ final readonly class ChatChannelViews
                 'manage'     => $manage,
                 'archive'    => $this->voter->decide(ChatChannelVoter::ARCHIVE, $channel, $viewer),
                 'leave'      => $this->voter->decide(ChatChannelVoter::LEAVE, $channel, $viewer),
-                'addMembers' => $manage && !$channel->isArchived(),
+                'addMembers' => $opens && !$channel->isArchived(),
                 // 2.22: the visibility may be set to public (already public: true while the actor may manage it).
-                'makePublic' => $manage && (!$channel->isPrivate() || $this->owned->allowsPublic($viewer, $channel->getScopeKey())),
+                'makePublic' => $opens && (!$channel->isPrivate() || $this->owned->allowsPublic($viewer, $channel->getScopeKey())),
                 // 2.40 (spec 025): delete into the trash (never an undeletable channel).
                 'delete' => $manage && $this->voter->decide(ChatChannelVoter::DELETE, $channel, $viewer),
             ],

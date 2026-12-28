@@ -350,7 +350,9 @@ is always re-read: a person removed from a user group in the host loses the chan
 - **creator default**: the creator gets a person rule with role `admin`. ChatKit records `created_by` for audit only;
   being the creator grants nothing after a demotion.
 - **moderator** (host policy, not a role stored by ChatKit): everything an admin does on channels of the scope, without
-  being a member. A moderator who is not a member never reads the messages of a private channel (no `VIEW`); on a
+  being a member, except that (2.47) on a private channel they are not a member of they may not add members
+  (themselves included) or make it public — both would let them read it. A moderator who is not a member never reads
+  the messages of a private channel (no `VIEW`); on a
   public channel they read like anyone who could join. A moderator is never shown by name: system lines say "A
   moderator …" (Q-A-6), and the existing "Removed by a moderator" rule is unchanged.
 - Admin via a group (for example "project managers are admins") is out of scope (Q-A-4).
@@ -421,7 +423,8 @@ the last admin, which leaves the channel admin-less until they promote someone).
 
 ### Members add, remove, promote, demote
 
-- Add people or groups: admins and moderators. Same checks as create; an existing rule is a no-op (reported as
+- Add people or groups: admins and moderators (2.47: a moderator only on a channel that is public or that they are a
+  member of — this narrows the re-staffing of Q-A-8). Same checks as create; an existing rule is a no-op (reported as
   `unchanged`). A person added as `admin` directly is allowed for admins and moderators.
 - Remove a rule: admins and moderators; removing one's own person rule is a leave.
 - Promote / demote (`role`): person rules only (`422 not_a_person`).

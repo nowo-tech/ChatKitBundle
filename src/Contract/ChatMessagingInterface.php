@@ -297,11 +297,14 @@ interface ChatMessagingInterface
      * own use case first (e.g. a purge of deleted rooms after N days). Runs in one transaction on ChatKit's own entity
      * manager; never wrap it in your runner. Idempotent: a call for a conversation that is gone (or that another call is
      * deleting at the same moment) returns false and throws nothing. ChatConversationDeletedEvent (ids only) follows the
-     * commit.
+     * commit. 2.47: the conversation of a channel ChatKit owns is never deleted here (false): its channel goes through
+     * the trash (ChatChannelsInterface::deleteChannel(), `nowo:chat:purge`) or, for an imported direct conversation,
+     * ChatImportedDirectChannelsInterface::discard().
      *
      * @param string $conversationUuid Public uuid of the conversation (compared byte for byte)
      *
-     * @return bool True when this call deleted it; false when no conversation has exactly this uuid
+     * @return bool True when this call deleted it; false when no conversation has exactly this uuid, or when it belongs
+     *              to a channel ChatKit owns (2.47)
      */
     public function deleteConversation(string $conversationUuid): bool;
 
@@ -312,7 +315,8 @@ interface ChatMessagingInterface
      *
      * @param string $channelKey The application channel key (ChatChannel::$key)
      *
-     * @return bool True when this call deleted it; false when no channel conversation has exactly this key
+     * @return bool True when this call deleted it; false when no channel conversation has exactly this key, or when it
+     *              is the conversation of a channel ChatKit owns (2.47)
      */
     public function purgeChannel(string $channelKey): bool;
 }

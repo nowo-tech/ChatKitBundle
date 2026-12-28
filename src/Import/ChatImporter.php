@@ -642,6 +642,13 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         }
         $base = $this->baseName($input);
         if ($mapped instanceof ChatChannel) {
+            if ($mapped->isImportedDirect() !== $input->direct) {
+                // 2.47: a key keeps its kind (an imported direct conversation never becomes a channel, nor the reverse).
+                throw new ChatImportException(ChatImportException::KIND_CHANGED);
+            }
+            if ($mapped->isHeld()) {
+                throw new ChatImportException(ChatImportException::CHANNEL_HELD);
+            }
             $row        = $mapped;
             $runChannel = $this->fresh($this->runChannels->findFor($run, $row));
             if ($runChannel instanceof ChatImportChannel && !$runChannel->isImporting()) {
@@ -674,11 +681,13 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             if ($description !== $row->getDescription()) {
                 $row->describe($description, $now);
             }
-            // Audit ZMP-L3: visibility and members are the source's only until the first seal; a delta never undoes
-            // what the channel's admins changed since (a private channel stays private, a removed person stays out).
-            $first = $row->getConversation()->getImportFloorMessageId() === null;
-            if ($first && $input->visibility !== $row->getVisibility()) {
-                $row->changeVisibility($input->visibility, $now);
+            // Audit ZMP-L3: visibility and members are the source's only in the run that created the channel (until its
+            // seal); a later run never undoes what the channel's admins changed since (a private channel stays private,
+            // a removed person stays out). 2.47: decided by the run, not by the read floor (an empty conversation has
+            // none).
+            $first = $runChannel->getTarget() === ChatImportChannel::TARGET_CREATED;
+            if ($first && self::visibilityOf($input) !== $row->getVisibility()) {
+                $row->changeVisibility(self::visibilityOf($input), $now);
             }
         } else {
             $first            = true;
@@ -689,7 +698,10 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             $uuid         = Uuid::v7()->toRfc4122();
             $conversation = ChatConversation::channel($this->owned->prefix() . $uuid, $created);
             $this->entityManager->persist($conversation);
-            $row = new ChatChannel($conversation, $scope, $name, ChatImportRules::plain($input->topic, ChatChannel::DESCRIPTION_MAX_LENGTH), $input->visibility, $creator, $created, $uuid);
+            $row = new ChatChannel($conversation, $scope, $name, ChatImportRules::plain($input->topic, ChatChannel::DESCRIPTION_MAX_LENGTH), self::visibilityOf($input), $creator, $created, $uuid);
+            if ($input->direct) {
+                $row->markImportedDirect($created);
+            }
             $row->importing(true);
             $this->entityManager->persist($row);
             $this->entityManager->flush();
@@ -818,6 +830,10 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
             }
         }
+        if (!$ref instanceof ChatImportRef && $this->refs->isGone($scope, $input->externalKey)) {
+            // 2.47: a discarded imported direct conversation never comes back.
+            throw new ChatImportException(ChatImportException::CHANNEL_DISCARDED);
+        }
 
         return [$target, $ref, $mapped, $mapped instanceof ChatChannel && !$this->runChannels->wasCreatedByImport($mapped)];
     }
@@ -867,7 +883,9 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             && $this->owned->isReachable($actor)
             && (!$row->isPrivate() || $this->owned->isMember($actor, $row))
             && ($this->owned->isAdmin($actor, $row) || $this->owned->isModerator($actor, $row))
-            && !$row->isArchived();
+            && !$row->isArchived()
+            // 2.47: nothing is imported into an imported direct conversation.
+            && !$row->isImportedDirect();
         if (!$allowed) {
             throw new ChatImportException(ChatImportException::TARGET_FORBIDDEN);
         }
@@ -887,7 +905,9 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         if ($input->members === []) {
             return [0, 0];
         }
-        $kept     = $actor instanceof ChatUserInterface;
+        $kept = $actor instanceof ChatUserInterface;
+        // 2.47: an imported direct conversation has members only (nobody manages it).
+        $plain    = $kept || $row->isImportedDirect();
         $existing = [];
         foreach ($row->getId() === null ? [] : $this->rules->rulesOf($row) as $rule) {
             if ($rule->isPerson()) {
@@ -909,13 +929,13 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             }
             $rule = $existing[$ref] ?? null;
             if ($rule instanceof ChatChannelRule) {
-                if (!$kept && $member->role === ChatChannelRole::Admin && !$rule->isAdmin()) {
+                if (!$plain && $member->role === ChatChannelRole::Admin && !$rule->isAdmin()) {
                     $rule->changeRole(ChatChannelRole::Admin);
                 }
 
                 continue;
             }
-            $existing[$ref] = ChatChannelRule::person($row, $member->user, $kept ? ChatChannelRole::Member : $member->role, null, $now);
+            $existing[$ref] = ChatChannelRule::person($row, $member->user, $plain ? ChatChannelRole::Member : $member->role, null, $now);
             $this->entityManager->persist($existing[$ref]);
             ++$added;
         }
@@ -954,7 +974,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         if (!$holder instanceof ChatChannel) {
             return [$base, false];
         }
-        $visibility = $except instanceof ChatChannel && $except->getConversation()->getImportFloorMessageId() !== null ? $except->getVisibility() : $input->visibility;
+        $visibility = $except instanceof ChatChannel && $except->getConversation()->getImportFloorMessageId() !== null ? $except->getVisibility() : self::visibilityOf($input);
         if (!$input->allowSuffix || ($holder->isPrivate() && $visibility === ChatChannelVisibility::Public)) {
             // `archived` follows the channel settings' `details.archived`: only for a holder the actor can see or choose.
             $choosable = $this->choosable($run, $holder);
@@ -1203,7 +1223,16 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             $phase ?? $runChannel->getState(),
             $phase === null ? 0 : ($this->history?->remaining($runChannel) ?? 0),
             $shadow instanceof ChatChannel && $shadow->getShadowKind() === ChatChannel::SHADOW_HISTORY ? $shadow->getUuid() : null,
+            $row->getKind()->value,
         );
+    }
+
+    /**
+     * 2.47: the visibility the input asks for (an imported direct conversation is always private).
+     */
+    private static function visibilityOf(ChannelInput $input): ChatChannelVisibility
+    {
+        return $input->direct ? ChatChannelVisibility::Private : $input->visibility;
     }
 
     /**

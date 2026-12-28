@@ -69,6 +69,7 @@ final class ChatChannelRefsTest extends ChannelTestCase
             'archived'         => false,
             'unread'           => $this->get(ChatQueryInterface::class)->unreadCounts($bea, [$direct->getConversation()->getUuid()])[$direct->getConversation()->getUuid()],
             'mentioned'        => true,
+            'kind'             => 'channel',
         ], $byName['Direct']);
         // The conversation list's own count: the two messages and the channel's timeline lines.
         self::assertGreaterThanOrEqual(2, $byName['Direct']['unread']);
