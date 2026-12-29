@@ -3547,6 +3547,8 @@ components:
           properties:
             quick: { type: array, items: { type: string } }
             accepted: { type: array, items: { type: string } }
+            skinTones: { type: boolean, description: '2.50 (CK-REACTION-TONES) — reaction_skin_tones: an accepted emoji of `toneable` followed by exactly one Fitzpatrick modifier (U+1F3FB–U+1F3FF, the base without VS16) is accepted too.' }
+            toneable: { type: array, items: { type: string }, description: '2.50 — the accepted emoji that take a skin tone; empty when skinTones is false.' }
         preferences:
           type: object
           description: '2.26: present only with web_ui.sidebar.state_storage person — the person''s folded sidebar sections (key => folded) and the Recent / Unread choice, as the web sidebar stores them.'

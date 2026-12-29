@@ -358,6 +358,47 @@ describe('ChatSidebarView', () => {
     signal.abort();
   });
 
+  it('2.50: makes each section action a tab stop of its own and names private rows', () => {
+    const view = new ChatSidebarView(host([summary('a')], null, { i18n: { ...i18n, sidebar_private: 'private channel' } }));
+    view.setSections([channels({ actions: [{ key: 'link', label: 'Help', icon: null, url: '/help', dialogUrl: null, dialogSize: 'md' }] })]);
+    const root = draw(view);
+    const signal = new AbortController();
+    view.bindKeys(root, signal.signal);
+    const action = q<HTMLAnchorElement>(root, 'chat-sidebar-action-channels-link');
+    // A tab stop of its own (after its section's header), never the roving one.
+    expect(action.tabIndex).toBe(0);
+    expect(action.dataset.navKey).toBe('action/channels/link');
+    const roving = [...root.querySelectorAll<HTMLElement>('[data-nav-key]:not([data-nav-action])')].filter((element) => element.tabIndex === 0);
+    expect(roving.map((element) => element.dataset.navKey)).toEqual(['section/recent']);
+    // The arrows never land on it: End is the last row.
+    const header = q(root, 'chat-sidebar-section-channels').querySelector<HTMLElement>('[data-part="toggle"]') as HTMLElement;
+    header.focus();
+    header.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    expect((document.activeElement as HTMLElement).dataset.navKey).toBe('item/conversations/a');
+    // Keys on the action are its own; focusing it leaves the roving stop where it was.
+    action.focus();
+    action.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(action);
+    expect(q(root, 'chat-sidebar-item-conversations-a').tabIndex).toBe(0);
+    // A private row says so in its name; the other rows do not.
+    const secret = q(root, 'chat-sidebar-item-channels-secret');
+    expect(secret.querySelector('.nowo-chat-sr-only[data-part="private-label"]')?.textContent).toBe(', private channel');
+    expect(secret.textContent).toContain('secret, private channel');
+    expect(q(root, 'chat-sidebar-item-channels-general').querySelector('[data-part="private-label"]')).toBeNull();
+    signal.abort();
+  });
+
+  it('2.50: gives the focus to the header when a section folds under its focused action', () => {
+    const view = new ChatSidebarView(host([summary('a')]));
+    view.setSections([channels({ actions: [{ key: 'link', label: 'Help', icon: null, url: '/help', dialogUrl: null, dialogSize: 'md' }] })]);
+    const root = draw(view);
+    q<HTMLAnchorElement>(root, 'chat-sidebar-action-channels-link').focus();
+    (q(root, 'chat-sidebar-section-channels').querySelector('[data-part="toggle"]') as HTMLButtonElement).click();
+    expect(q(root, 'chat-sidebar-section-channels').classList.contains('is-collapsed')).toBe(true);
+    expect((document.activeElement as HTMLElement).dataset.navKey).toBe('section/channels');
+    expect((document.activeElement as HTMLElement).tabIndex).toBe(0);
+  });
+
   it('draws nothing again when the section left the page', () => {
     const view = new ChatSidebarView(host([summary('a')]));
     const [, conversations] = view.render();

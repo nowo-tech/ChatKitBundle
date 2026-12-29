@@ -1777,6 +1777,8 @@ export class ThreadView {
         this.closePopovers();
         opener.focus();
       },
+      // 2.50 (CK-REACTION-TONES): the same tone choice as the reaction picker.
+      { tones: this.host.config.menu?.skinTones === true },
     );
     this.emojiPanel = panel;
     composer.append(panel);
@@ -2728,6 +2730,8 @@ export class ThreadView {
         this.closePopovers();
         anchor.querySelector<HTMLElement>('summary')?.focus();
       },
+      // 2.50 (CK-REACTION-TONES): a tone for the emoji that take one (`reaction_skin_tones`; the server accepts it).
+      { tones: this.host.config.menu?.skinTones === true },
     );
     panel.classList.add('nowo-chat-emoji--reactions');
     this.reactionPanel = panel;

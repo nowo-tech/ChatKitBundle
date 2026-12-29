@@ -16,15 +16,19 @@ use Nowo\ChatKitBundle\Enum\ChatChannelChange;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
+use Nowo\ChatKitBundle\Import\ChatImporter;
 use Nowo\ChatKitBundle\Import\ChatImportException;
+use Nowo\ChatKitBundle\Import\ChatImportSweeper;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannelView;
 use Nowo\ChatKitBundle\Model\Import\ChatReplaceDecision;
+use Nowo\ChatKitBundle\Repository\ChatImportRepository;
 use Nowo\ChatKitBundle\Service\ChatDraft;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestReplacePolicy;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
+use ReflectionClass;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 
 use function array_filter;
@@ -164,6 +168,58 @@ final class ChatImporterReplaceTest extends ImportTestCase
         self::assertSame($natives, $this->bodies($target));
         self::assertFalse($this->row($target->getKey())->isImporting());
         self::assertNull($this->em->getRepository(ChatChannel::class)->findOneBy(['uuid' => $view->snapshotUuid]));
+    }
+
+    /**
+     * 2.50 (CK-IMPORT-SWEEP): a swept replace restores its snapshot like discardChannel(), in steps: with steps left the
+     * run stays running (`pending`) and the next sweep goes on until the history is back and the run is finished.
+     */
+    public function testASweptReplaceRestoresTheHistoryInSteps(): void
+    {
+        [$ana, $target] = $this->channelWithHistory();
+        foreach (['native three', 'native four', 'native five'] as $body) {
+            $this->get(ChatService::class)->send($ana, $target->getConversation(), $body);
+        }
+        $natives = $this->bodies($target);
+        $run     = $this->begin($ana);
+        $this->importer()->upsertChannel($run, $this->input($target));
+        $this->get(ChatImportChannelAdvanceInterface::class)->advanceChannel($run, self::KEY);
+        $this->importer()->importMessages($run, self::KEY, [self::text('i1', $ana, 'imported one', 1)]);
+        $this->em->clear();
+        $row = $this->get(ChatImportRepository::class)->findOneByUuid($run);
+        self::assertInstanceOf(DateTimeImmutable::class, $row?->getLastCallAt(), 'a call records its time');
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_import SET last_call_at = ? WHERE uuid = ?', ['2000-01-01 00:00:00', $run]);
+        $this->em->clear();
+
+        // One step per call (a budget already spent): the restore needs more than one sweep.
+        $importer = self::rebuilt($this->get(ChatImporter::class), ['stepBudgetMs' => 0]);
+        $sweeper  = new ChatImportSweeper($importer, $this->get(ChatImportRepository::class), null, 1);
+        $outcomes = [];
+        for ($i = 0; $i < 10 && ($outcomes === [] || $outcomes[count($outcomes) - 1] !== 'swept'); ++$i) {
+            $this->em->clear();
+            $outcomes[] = $sweeper->sweep()[0]['outcome'] ?? 'none';
+        }
+        self::assertSame('pending', $outcomes[0]);
+        self::assertSame('swept', $outcomes[count($outcomes) - 1]);
+        self::assertSame($natives, $this->bodies($target));
+        self::assertFalse($this->row($target->getKey())->isImporting());
+        // Bounded: a sweep that may look at no run leaves the next one alone.
+        self::assertSame([], $sweeper->sweep(false, 1, 0));
+    }
+
+    /**
+     * @param array<string, mixed> $replace
+     */
+    private static function rebuilt(ChatImporter $service, array $replace): ChatImporter
+    {
+        $class = new ReflectionClass($service);
+        $args  = [];
+        foreach ($class->getConstructor()?->getParameters() ?? [] as $parameter) {
+            $name        = $parameter->getName();
+            $args[$name] = $replace[$name] ?? $class->getProperty($name)->getValue($service);
+        }
+
+        return $class->newInstanceArgs($args);
     }
 
     public function testAnExpiredSnapshotIsPurgedUnlessTheHostHoldsIt(): void

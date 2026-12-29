@@ -216,6 +216,7 @@ final class TranslationCatalogueTest extends TestCase
             'chat.links_edit_named',
             'chat.links_title',
             'chat.seen_by',
+            'chat.sidebar_private',
             'chat.status_custom',
             'chat.status_custom_emoji',
             'chat.support_continue',

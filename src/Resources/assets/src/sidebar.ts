@@ -473,13 +473,16 @@ export class ChatSidebarView {
   }
 
   /**
-   * The focusable elements of the sidebar, in order: section headers, mode buttons, rows of unfolded sections, actions.
+   * The elements of the roving tab stop, in order: section headers, mode buttons, rows of unfolded sections. 2.50
+   * (CK-SIDEBAR-A11Y): the section actions are not among them: each is a tab stop of its own, right after its section
+   * (Tab from the header or a row reaches them); the arrows move between headers and rows only. They keep their
+   * `data-nav-key`, so the dock can give them the focus back after a dialog.
    *
    * @param list The list element.
    * @returns The elements.
    */
   private stops(list: HTMLElement): HTMLElement[] {
-    return [...list.querySelectorAll<HTMLElement>('[data-nav-key]')].filter((element) => element.closest('[hidden]') === null);
+    return [...list.querySelectorAll<HTMLElement>('[data-nav-key]:not([data-nav-action])')].filter((element) => element.closest('[hidden]') === null);
   }
 
   /**
@@ -569,7 +572,9 @@ export class ChatSidebarView {
   private rerender(element: HTMLElement): void {
     const list = element.parentElement;
     const hadFocus = element.contains(document.activeElement);
-    const key = (document.activeElement as HTMLElement | null)?.dataset?.navKey ?? this.focusKey;
+    const active = document.activeElement as HTMLElement | null;
+    // 2.50: an action is not the roving stop: the stop stays the one the sidebar had (setCollapsed() names its header).
+    const key = active?.hasAttribute('data-nav-action') === true ? this.focusKey : (active?.dataset?.navKey ?? this.focusKey);
     if (list === null) {
       return;
     }
@@ -577,7 +582,7 @@ export class ChatSidebarView {
     this.focusKey = key ?? null;
     this.restoreTabStop(list);
     if (hadFocus) {
-      list.querySelector<HTMLElement>('[tabindex="0"]')?.focus();
+      this.stops(list).find((stop) => stop.tabIndex === 0)?.focus();
     }
   }
 
@@ -692,6 +697,10 @@ export class ChatSidebarView {
     const row = this.itemElement(section, item.key, item.label, unread, muted, item.mentions, item.conversationUuid);
     row.dataset.row = 'host';
     part(row, 'icon').replaceChildren(this.iconOf(item.icon ?? 'channel', item.iconSvg));
+    if (item.icon === 'private') {
+      // 2.50 (CK-SIDEBAR-A11Y): the lock is aria-hidden; the row's name says it.
+      part(row, 'label').after(h('span', { class: 'nowo-chat-sr-only', 'data-part': 'private-label', text: `, ${t(this.host.config.i18n, 'sidebar_private')}` }));
+    }
     if (summary !== undefined) {
       // 1.26: a host row of a listed conversation shows its last message (and a direct peer's status) too.
       this.decorate(row, summary, false);
@@ -764,6 +773,9 @@ export class ChatSidebarView {
     link.href = href;
     link.setAttribute('data-testid', `chat-sidebar-action-${section}-${action.key}`);
     link.dataset.navKey = `action/${section}/${action.key}`;
+    // 2.50 (CK-SIDEBAR-A11Y): a tab stop of its own, after its section's header.
+    link.dataset.navAction = '';
+    link.tabIndex = 0;
     text(link, 'label', action.label);
     const icon = part(link, 'icon');
     if (action.icon === null && action.iconSvg === undefined) {
@@ -784,7 +796,7 @@ export class ChatSidebarView {
 
   /**
    * 2.26: a built-in action — a button that opens the bundle's own dialog (the server offered it to this viewer). The
-   * same tab stop as any action (after its section's header and rows); without the dock's handler it is left out.
+   * same tab stop as any action (2.50: its own, after its section's header); without the dock's handler it is left out.
    *
    * @param section Section key.
    * @param action The action.
@@ -797,7 +809,8 @@ export class ChatSidebarView {
     if (run === undefined || kind === 'new_group') {
       return null;
     }
-    const button = h('button', { type: 'button', class: 'nowo-chat-sidebar__action nowo-chat-sidebar__action--built-in', tabindex: '-1', 'data-built-in': kind, 'data-testid': `chat-sidebar-action-${section}-${action.key}`, 'aria-haspopup': kind === 'new_message' ? null : 'dialog' });
+    // 2.50 (CK-SIDEBAR-A11Y): a tab stop of its own, after its section's header (not in the roving stop).
+    const button = h('button', { type: 'button', class: 'nowo-chat-sidebar__action nowo-chat-sidebar__action--built-in', 'data-nav-action': '', 'data-built-in': kind, 'data-testid': `chat-sidebar-action-${section}-${action.key}`, 'aria-haspopup': kind === 'new_message' ? null : 'dialog' });
     button.dataset.navKey = `action/${section}/${action.key}`;
     button.append(h('span', { class: 'nowo-chat-sidebar__icon', 'data-part': 'icon', 'aria-hidden': 'true' }, this.iconOf(action.icon ?? 'plus', action.iconSvg)), h('span', { 'data-part': 'label', text: action.label }));
     button.addEventListener('click', () => run.call(this.host, kind, button));

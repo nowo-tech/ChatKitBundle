@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.50.0 (unreleased)](#to-2500-unreleased)
 - [To 2.49.0 (unreleased)](#to-2490-unreleased)
 - [To 2.48.0 (unreleased)](#to-2480-unreleased)
 - [To 2.47.0 (unreleased)](#to-2470-unreleased)
@@ -165,6 +166,66 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.50.0 (unreleased)
+
+This is a minor release from **2.49.x**. It has a **schema change**: one nullable column.
+
+### Schema
+
+`nowo_chat_import` gets `last_call_at` (`doctrine:schema:update`, or a migration of your own). There is no new index.
+The sweep reads the running runs by id, and those are few.
+
+```sql
+-- MySQL / MariaDB
+ALTER TABLE nowo_chat_import ADD last_call_at DATETIME DEFAULT NULL;
+
+-- PostgreSQL
+ALTER TABLE nowo_chat_import ADD last_call_at TIMESTAMP(0) WITHOUT TIME ZONE DEFAULT NULL;
+
+-- SQLite
+ALTER TABLE nowo_chat_import ADD COLUMN last_call_at DATETIME DEFAULT NULL;
+```
+
+Existing runs have `NULL` in this column, so their start time counts as their last activity. A run that started
+more than `import.abandon_after_hours` ago and still has no call becomes due for the sweep.
+
+### Configuration
+
+```yaml
+nowo_chat_kit:
+  profiles:
+    default:
+      # CK-REACTION-TONES: also accept an accepted emoji with one skin tone (default false).
+      reaction_skin_tones: true
+      import:
+        # CK-IMPORT-SWEEP: hours without a call after which nowo:chat:import:sweep finishes a running run (default 24).
+        abandon_after_hours: 24
+```
+
+- **`reaction_skin_tones`** is a profile key, next to `reactions`. `reactions` stays a plain list, so the option
+  cannot live under it. With the option on, a toned form of an accepted emoji whose base takes a modifier is also
+  accepted. It is stored exactly as sent, for example `👍🏽`, and the base without its VS16 is used (`✌🏽`). The dock
+  picker then offers the tones, and `message_menu.quick_reactions.emojis` may list toned emoji.
+- **The sweep.** Schedule `nowo:chat:import:sweep` hourly. `--dry-run` lists what it would do. The command exits
+  non-zero when a run could not be swept, and a later run goes on. Listen to `ChatImportFinishedEvent` with `swept`
+  for your audit log.
+
+### Import: author-only authors (spec 263 T013)
+
+Replace any per-call admission of disabled import accounts in your channel or access policies with
+`ChatImportAuthor::authorOnly($user, $run->scopeKey)` on the message. Beacon's `ImportedAuthorAdmission` is one such
+admission and can be removed. The mark lasts for that message in that call only.
+
+- Reactions, pins and mentions of that account still follow the scope rule, so they are dropped or kept as text.
+- The account's data follows `ChatPersonalData::export()` and `erase()`.
+
+### Client API
+
+`GET me` → `reactions` adds two fields. The change is additive.
+
+- `skinTones` (bool).
+- `toneable`, the accepted emoji that take a tone. The list is empty when the option is off.
 
 ## To 2.49.0 (unreleased)
 

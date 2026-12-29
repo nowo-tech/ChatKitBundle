@@ -472,6 +472,79 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- **Skin-tone reactions (CK-REACTION-TONES, Beacon D-20261218-15).** New option `reaction_skin_tones` (default
+  `false`). When it is on, a reaction is also accepted if it is an accepted emoji whose base has the Unicode
+  Emoji_Modifier_Base property, followed by exactly one Fitzpatrick modifier (U+1F3FB–U+1F3FF). The match is byte for
+  byte, without the base's VS16, as in Unicode's fully-qualified modifier sequences: `✌🏽`, not `✌️🏽`. Nothing else
+  is accepted: no free strings, no ZWJ sequences, no second modifier. `chat_reaction.emoji` stays exact. The same rule
+  (`ChatEmojiCatalog::isAccepted()`) applies to:
+  - the web `react` route;
+  - the client API reaction route;
+  - `ChatMessagingInterface::toggleReaction()`, which MCP tools call;
+  - the import (`ChatImportChunkWriter`);
+  - the `message_menu.quick_reactions.emojis` check.
+
+  The client API `me.reactions` adds `skinTones` and `toneable`, the accepted emoji that take a tone. The dock's emoji
+  picker offers a tone choice: six toggle buttons, one tab stop, remembered in `localStorage`. The picker's emoji are
+  stored as their base, and the tone is applied when they are shown. Strings `emoji_tone` and `emoji_tone_0` to
+  `emoji_tone_5` are added in 7 locales.
+- **Author-only import authors (Beacon spec 263 T013).** `ChatImportAuthor::authorOnly($user, $scopeKey)` marks, in
+  the import call, a host account that is neither in the run's scope nor reachable, for example a disabled account the
+  host created for the import. ChatKit writes it as that message's author only when `$scopeKey` is the run's scope,
+  compared byte for byte, and only for that call. Nothing is stored, kept between calls or reset, so the feature is
+  worker-safe. It is deny by default: without the mark the message is still skipped as `unknown_author`.
+  - The account is never a member, a mention, a reactor, a pinner or a participant. Its reactions are dropped
+    (`reactorsDropped`), its pins are dropped (`pinsDropped`) and its mentions stay text.
+  - The chunk counts `authorOnly`.
+  - Once the host lets the account in, its messages are its own as usual.
+  - Its content follows `ChatPersonalData::export()` and `erase()`. An erasure turns the messages into text-less,
+    author-less tombstones, as `eraseGuest()` does.
+- **Import sweep (CK-IMPORT-SWEEP, Beacon D-20261218-15).** New command `nowo:chat:import:sweep` (`--dry-run`,
+  `--batch`, `--max`) and service `ChatImportSweeper`. Schedule it hourly. They finish the running runs nobody will
+  finish:
+  - the actor no longer passes `ChatImportPolicyInterface::mayImport()` (`actor_forbidden`); or
+  - the lease is free or expired and there was no call for `import.abandon_after_hours` (new option, default 24)
+    (`abandoned`).
+
+  For each due run, the sweep discards every unsealed channel exactly as `discardChannel()` does: a new channel goes, a
+  delta keeps its earlier history, and a replace restores its snapshot in steps. It then finishes the run with
+  `counts.swept = 1` and dispatches `ChatImportFinishedEvent` with `swept: true`, `discarded` and `reason`. The policy
+  is never asked for the cleanup itself.
+  - The sweep takes the run's lease with the facade's statement, so a run whose lease a live call holds is skipped,
+    and facade calls are `run_busy` while the sweep runs.
+  - It reads the run again under the lease, so a call that ran in between keeps the run.
+  - Sealed channels are never touched.
+  - It is bounded and idempotent.
+- **Sidebar accessibility (CK-SIDEBAR-A11Y, Beacon spec 316 FR-016 / FR-017).**
+  - The section actions (*Explore channels*, *Create channel*, *New message*, and host links) are now tab stops right
+    after their section header. The list stays one roving tab stop for headers and rows, and the arrows no longer
+    land on the actions.
+  - A row with the `private` icon adds a screen-reader text, `sidebar_private` ("private channel", 7 locales), to its
+    accessible name.
+
+### Changed
+
+- `nowo_chat_import.last_call_at` (new nullable column) records when a facade call last took a run's lease. It is the
+  sweep's measure of activity. See UPGRADING "To 2.50.0" for the DDL.
+- `ChatImportRepository::claimLease()` takes an optional `$call` argument (default `true`), and `ChatImportFinishedEvent`
+  takes the optional arguments `swept`, `discarded` and `reason`. Both changes are additive.
+
+### Tests
+
+- The tone rule:
+  - each modifier;
+  - a modifier after a non-modifier base;
+  - two modifiers, a lone modifier, ZWJ and invalid UTF-8;
+  - VS16.
+- Tones on the web route, the client API and the messaging facade, with the option on and off.
+- The `emoji.ts` ↔ `ChatEmojiCatalog` parity test now also covers the toneable list and the modifiers.
+- Imports of toned reactions, author-only authors and the sweep are covered, including a live lease, a call racing the
+  sweep, a delta keeping its history, a second sweep, the event and a failing run. These are `ChatImporter*` tests, so
+  they run on the database matrix.
+- Vitest covers the tone picker and the sidebar.
+
 ## [2.49.0] - 2026-12-29
 
 ### Fixed

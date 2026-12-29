@@ -407,6 +407,8 @@ export interface MessageMenuSettings {
   items: Record<string, boolean>;
   quick: string[];
   picker: boolean;
+  /** 2.50 (CK-REACTION-TONES): the picker offers a skin tone (`reaction_skin_tones`). */
+  skinTones?: boolean;
   quoteMaxLength: number;
   saveDockEntry: boolean;
   /** 1.36: conversations one forward may go to. */

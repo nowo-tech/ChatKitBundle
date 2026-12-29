@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Repository;
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Entity\ChatImport;
 
@@ -62,15 +63,20 @@ class ChatImportRepository extends ServiceEntityRepository
      * @param string $token The call's token
      * @param DateTimeImmutable $now Now
      * @param DateTimeImmutable $until Until when
+     * @param bool $call 2.50: a facade call (records `last_call_at`); false for the sweep, which is no use of the run
      *
      * @return bool Whether the lease is this call's now
      */
-    public function claimLease(ChatImport $run, string $token, DateTimeImmutable $now, DateTimeImmutable $until): bool
+    public function claimLease(ChatImport $run, string $token, DateTimeImmutable $now, DateTimeImmutable $until, bool $call = true): bool
     {
         $metadata = $this->getClassMetadata();
+        $update   = $this->getEntityManager()->getConnection()->createQueryBuilder()
+            ->update($metadata->getTableName());
+        if ($call) {
+            $update->set($metadata->getColumnName('lastCallAt'), ':now');
+        }
 
-        return $this->getEntityManager()->getConnection()->createQueryBuilder()
-            ->update($metadata->getTableName())
+        return $update
             ->set($metadata->getColumnName('leaseOwner'), ':token')
             ->set($metadata->getColumnName('leaseUntil'), ':until')
             ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
@@ -80,6 +86,29 @@ class ChatImportRepository extends ServiceEntityRepository
             ->setParameter('now', $now, Types::DATETIME_IMMUTABLE)
             ->setParameter('id', $run->getId())
             ->executeStatement() === 1;
+    }
+
+    /**
+     * 2.50 (CK-IMPORT-SWEEP): one page of running runs after an id, by id (bounded; the sweep's candidates).
+     *
+     * @param int $afterId The last id of the previous page (0: the first page)
+     * @param int $limit The page size
+     *
+     * @return list<ChatImport>
+     */
+    public function runningAfter(int $afterId, int $limit): array
+    {
+        /** @var list<ChatImport> $runs */
+        $runs = $this->createQueryBuilder('r')
+            ->where('r.state = :running AND r.id > :after')
+            ->setParameter('running', ChatImport::RUNNING)
+            ->setParameter('after', $afterId)
+            ->orderBy('r.id', 'ASC')
+            ->setMaxResults($limit)
+            // Read from the rows, not a copy the manager holds (a lease taken or freed by statement meanwhile).
+            ->getQuery()->setHint(Query::HINT_REFRESH, true)->getResult();
+
+        return $runs;
     }
 
     /**

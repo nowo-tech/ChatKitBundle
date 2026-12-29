@@ -53,6 +53,7 @@ use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatThreadReadRepository;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitSettings;
+use Nowo\ChatKitBundle\Support\ChatEmojiCatalog;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -112,6 +113,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param ChatAttachmentCleanup|null $attachmentCleanup 2.7 (spec 259): a deleted message's files go with it; null: attachments off
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `max_pins` asked on every pin; null keeps $maxPins
      * @param ChatChannelRepository|null $channelRows 2.40 (spec 025): a channel deleted while a write waited takes nothing
+     * @param bool $skinTones 2.50 (CK-REACTION-TONES): `reaction_skin_tones` (an accepted emoji with one skin tone)
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -138,6 +140,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         private ?ChatAttachmentCleanup $attachmentCleanup = null,
         private ?ChatKitConfigProviderInterface $runtimeSettings = null,
         private ?ChatChannelRepository $channelRows = null,
+        private bool $skinTones = false,
     ) {
         // 1.30: the container passes the runner bound to TransactionRunnerInterface; direct construction gets the default.
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
@@ -648,7 +651,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function toggleReaction(ChatUserInterface $user, ChatMessage $message, string $emoji): array
     {
-        if (!in_array($emoji, $this->reactions, true)) {
+        if (!ChatEmojiCatalog::isAccepted($emoji, $this->reactions, $this->skinTones)) {
             throw new InvalidArgumentException('reaction');
         }
         if (!$this->reactionRepository->findOneFor($message, $user, $emoji) instanceof ChatReaction) {
@@ -697,7 +700,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function setReaction(ChatUserInterface $user, ChatMessage $message, string $emoji, bool $on, ?Closure $before = null, ?Closure $after = null): array
     {
-        if (!in_array($emoji, $this->reactions, true)) {
+        if (!ChatEmojiCatalog::isAccepted($emoji, $this->reactions, $this->skinTones)) {
             throw new InvalidArgumentException('reaction');
         }
         if ($on && !$this->reactionRepository->findOneFor($message, $user, $emoji) instanceof ChatReaction) {

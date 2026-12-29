@@ -1,0 +1,218 @@
+<?php
+
+declare(strict_types=1);
+
+namespace Nowo\ChatKitBundle\Tests\Integration\Import;
+
+use DateTimeImmutable;
+use Nowo\ChatKitBundle\Command\ChatImportSweepCommand;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatImport;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Event\ChatImportFinishedEvent;
+use Nowo\ChatKitBundle\Import\ChatImportException;
+use Nowo\ChatKitBundle\Import\ChatImportSweeper;
+use Nowo\ChatKitBundle\Repository\ChatImportRepository;
+use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
+use RuntimeException;
+use Symfony\Component\Console\Tester\CommandTester;
+use Symfony\Component\EventDispatcher\EventDispatcherInterface;
+
+use function array_column;
+use function array_map;
+use function assert;
+
+/**
+ * 2.50 (CK-IMPORT-SWEEP), on every database of the CI matrix: `nowo:chat:import:sweep` finishes the running runs whose
+ * actor lost the right or that had no call for `import.abandon_after_hours`, discarding their unsealed channels as
+ * discardChannel() does (a new channel goes, a delta keeps its earlier history), never a sealed one; a live lease is
+ * skipped and a facade call racing the sweep is refused, never mixed in; a second sweep does nothing; the event says
+ * `swept`.
+ */
+final class ChatImporterSweepTest extends ImportTestCase
+{
+    /** @var list<ChatImportFinishedEvent> */
+    private array $finished = [];
+
+    protected function importConfig(): array
+    {
+        return ['abandon_after_hours' => 2];
+    }
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $dispatcher = $this->kernel->getContainer()->get('event_dispatcher');
+        assert($dispatcher instanceof EventDispatcherInterface);
+        $dispatcher->addListener(ChatImportFinishedEvent::class, function (ChatImportFinishedEvent $event): void {
+            $this->finished[] = $event;
+        });
+    }
+
+    public function testAnAbandonedRunIsSweptAndASealedChannelIsKept(): void
+    {
+        $ana    = $this->user('Ana');
+        $run    = $this->begin($ana);
+        $sealed = $this->upsert($run, 'other_chat:T1:C1', 'kept');
+        $this->importer()->importMessages($run, $sealed->channelKey, [self::text('1', $ana, 'Kept', 1)]);
+        $this->importer()->sealChannel($run, $sealed->channelKey);
+        $open = $this->upsert($run, 'other_chat:T1:C2', 'dropped');
+        $this->importer()->importMessages($run, $open->channelKey, [self::text('2', $ana, 'Dropped', 2)]);
+
+        // Fresh: nothing is due.
+        self::assertSame([], $this->sweeper()->sweep());
+        $this->age($run);
+        // A dry run only reports.
+        self::assertSame([['run' => $run, 'scope' => self::SCOPE, 'source' => 'other_chat', 'reason' => ChatImportSweeper::ABANDONED, 'outcome' => 'due', 'discarded' => 0]], $this->sweeper()->sweep(true));
+        self::assertSame(ChatImport::RUNNING, $this->runRow($run)->getState());
+        // Bounded: a sweep that may look at no run leaves a due one for the next sweep.
+        self::assertSame([], $this->sweeper()->sweep(false, 1, 0));
+
+        $report = $this->sweeper()->sweep();
+        self::assertSame([['swept', 1]], [[$report[0]['outcome'], $report[0]['discarded']]]);
+        $row = $this->runRow($run);
+        self::assertSame(ChatImport::FINISHED, $row->getState());
+        self::assertSame(1, $row->getCounts()['swept'] ?? null);
+        self::assertSame(1, $row->getCounts()['messages'] ?? null, 'the sealed channel\'s totals');
+        self::assertContains('Kept', array_map(static fn (ChatMessage $m): string => $m->getBody(), $this->messagesOf($sealed->channelKey)));
+        self::assertNull($this->channelByName('dropped'), 'the new unsealed channel is gone');
+        self::assertCount(1, $this->finished);
+        self::assertTrue($this->finished[0]->swept);
+        self::assertSame([1, 1, ChatImportSweeper::ABANDONED], [$this->finished[0]->channels, $this->finished[0]->discarded, $this->finished[0]->reason]);
+
+        // A second sweep does nothing.
+        self::assertSame([], $this->sweeper()->sweep());
+        self::assertCount(1, $this->finished);
+        self::assertSame(ChatImportException::RUN_FINISHED, self::refusedReason(fn (): mixed => $this->importer()->sealChannel($run, $open->channelKey)));
+    }
+
+    public function testARunWhoseActorLostTheRightIsSweptAtOnceAndADeltaKeepsItsHistory(): void
+    {
+        $ana   = $this->user('Ana');
+        $first = $this->begin($ana);
+        $view  = $this->upsert($first);
+        $this->importer()->importMessages($first, $view->channelKey, [self::text('1', $ana, 'Earlier', 1)]);
+        $this->importer()->sealChannel($first, $view->channelKey);
+        $this->importer()->finish($first);
+        $delta = $this->begin($ana, 'job-2');
+        $this->upsert($delta);
+        $this->importer()->importMessages($delta, $view->channelKey, [self::text('2', $ana, 'Delta', 2)]);
+
+        $this->importPolicy()->allowed = false;
+        $report                        = $this->sweeper()->sweep();
+        self::assertSame([[ChatImportSweeper::ACTOR_FORBIDDEN, 'swept', 1]], [[$report[0]['reason'], $report[0]['outcome'], $report[0]['discarded']]]);
+        $bodies = array_map(static fn (ChatMessage $m): string => $m->getBody(), $this->messagesOf($view->channelKey));
+        self::assertContains('Earlier', $bodies);
+        self::assertNotContains('Delta', $bodies);
+        self::assertFalse($this->row($view->channelKey)->isImporting(), 'the delta channel is visible again');
+        $this->importPolicy()->allowed = true;
+        // The channel is free for a new run.
+        $next = $this->begin($ana, 'job-3');
+        self::assertSame($view->channelUuid, $this->upsert($next)->channelUuid);
+    }
+
+    public function testALiveLeaseIsSkippedAndARacingCallIsRefused(): void
+    {
+        $ana  = $this->user('Ana');
+        $run  = $this->begin($ana);
+        $view = $this->upsert($run);
+        $this->age($run);
+        $runs = $this->get(ChatImportRepository::class);
+        // A live call holds the lease: skipped, nothing touched.
+        self::assertTrue($runs->claimLease($this->runRow($run), 'live-worker', new DateTimeImmutable(), new DateTimeImmutable('+1 minute')));
+        self::assertSame([], $this->sweeper()->sweep(), 'a live lease is not due');
+        $this->importPolicy()->allowed = false;
+        self::assertSame(['skipped'], array_column($this->sweeper()->sweep(), 'outcome'), 'a forbidden actor with a live lease waits too');
+        $this->importPolicy()->allowed = true;
+        $runs->releaseLease($this->runRow($run), 'live-worker');
+        self::assertTrue($this->row($view->channelKey)->isImporting());
+
+        // A call that runs between the sweep's read and its lease keeps the run (read again under the lease).
+        $this->age($run);
+        $this->importPolicy()->hook = function () use ($run, $ana): void {
+            $policy       = $this->importPolicy();
+            $policy->hook = null;
+            $this->importer()->importMessages($run, $this->upsert($run)->channelKey, [self::text('9', $ana, 'Live', 9)]);
+        };
+        self::assertSame('skipped', $this->sweeper()->sweep()[0]['outcome']);
+        self::assertSame(ChatImport::RUNNING, $this->runRow($run)->getState());
+
+        // While the sweep holds the lease, a facade call is refused (here from the finished event, still under it).
+        $this->age($run);
+        $refused    = null;
+        $dispatcher = $this->kernel->getContainer()->get('event_dispatcher');
+        assert($dispatcher instanceof EventDispatcherInterface);
+        $dispatcher->addListener(ChatImportFinishedEvent::class, function () use ($run, $view, &$refused): void {
+            $refused = self::refusedReason(fn (): mixed => $this->importer()->sealChannel($run, $view->channelKey));
+        });
+        self::assertSame('swept', $this->sweeper()->sweep()[0]['outcome']);
+        self::assertContains($refused, [ChatImportException::RUN_BUSY, ChatImportException::RUN_FINISHED]);
+        self::assertNull($this->channelByName('general'));
+    }
+
+    public function testAFailingRunIsReportedAndTheCommandFails(): void
+    {
+        $ana = $this->user('Ana');
+        $run = $this->begin($ana);
+        $this->upsert($run);
+        $this->age($run);
+        $tester = new CommandTester($this->get(ChatImportSweepCommand::class));
+        self::assertSame(0, $tester->execute(['--dry-run' => true]));
+        self::assertStringContainsString('due ' . $run, $tester->getDisplay());
+        self::assertStringContainsString('1 due run(s).', $tester->getDisplay());
+
+        // The policy fails once the sweep holds the lease (its second question): the run is reported, the lease freed.
+        $calls                      = 0;
+        $this->importPolicy()->hook = static function () use (&$calls): void {
+            if (++$calls === 2) {
+                throw new RuntimeException('policy down');
+            }
+        };
+        $this->importPolicy()->allowed = false;
+        self::assertSame(1, $tester->execute([]));
+        self::assertStringContainsString('failed ' . $run, $tester->getDisplay());
+        $this->importPolicy()->hook    = null;
+        $this->importPolicy()->allowed = true;
+        self::assertSame(0, $tester->execute(['--batch' => '1', '--max' => '5']));
+        self::assertStringContainsString('swept ' . $run, $tester->getDisplay());
+        // Bounded: a sweep that may look at no run does nothing.
+        self::assertSame([], $this->sweeper()->sweep(false, 1, 0));
+    }
+
+    private function sweeper(): ChatImportSweeper
+    {
+        return $this->get(ChatImportSweeper::class);
+    }
+
+    /** No call for a long time (and no lease). */
+    private function age(string $run): void
+    {
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_import SET last_call_at = ?, started_at = ?, lease_until = NULL, lease_owner = NULL WHERE uuid = ?', ['2000-01-01 00:00:00', '2000-01-01 00:00:00', $run]);
+        $this->em->clear();
+    }
+
+    private function runRow(string $run): ChatImport
+    {
+        $this->em->clear();
+
+        return $this->get(ChatImportRepository::class)->findOneByUuid($run) ?? self::fail('run');
+    }
+
+    private function channelByName(string $name): ?ChatChannel
+    {
+        $this->em->clear();
+
+        return $this->em->getRepository(ChatChannel::class)->findOneBy(['name' => $name]);
+    }
+
+    private static function refusedReason(callable $call): ?string
+    {
+        try {
+            $call();
+        } catch (ChatImportException $refused) {
+            return $refused->reason;
+        }
+
+        return null;
+    }
+}
