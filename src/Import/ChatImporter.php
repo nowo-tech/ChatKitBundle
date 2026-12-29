@@ -591,7 +591,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         $until   = $now->modify('+' . $this->leaseSeconds . ' seconds');
         $claimed = $this->runs->claimLease($run, $token, $now, $until);
         try {
-            // Audit ZRW-M1: the row is read again; the copy held here may be older (a finished run is never claimed).
+            // 2.50: the run's row is read again under the lease.
             $this->entityManager->refresh($run);
             if ($run->isFinished()) {
                 throw new ChatImportException(ChatImportException::RUN_FINISHED);

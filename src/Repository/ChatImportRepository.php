@@ -83,7 +83,7 @@ class ChatImportRepository extends ServiceEntityRepository
             ->set($metadata->getColumnName('leaseUntil'), ':until')
             ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
             ->andWhere($metadata->getColumnName('leaseUntil') . ' IS NULL OR ' . $metadata->getColumnName('leaseUntil') . ' < :now OR ' . $metadata->getColumnName('leaseOwner') . ' = :token')
-            // Audit ZRW-M1: a finished run is never claimed again (a copy held by a long-lived process may be older).
+            // 2.50: only a running run is claimed.
             ->andWhere($metadata->getColumnName('state') . ' = :running')
             ->setParameter('running', ChatImport::RUNNING)
             ->setParameter('token', $token)

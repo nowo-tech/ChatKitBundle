@@ -187,9 +187,9 @@ final class ChatImporterSweepTest extends ImportTestCase
     }
 
     /**
-     * Audit ZRW-M1: this process still holds the copy of the run it read while it was running.
+     * 2.50: a facade call after a run was finished is refused.
      */
-    public function testACallWithAnOlderCopyOfAFinishedRunIsRefused(): void
+    public function testACallAfterTheRunWasFinishedIsRefused(): void
     {
         $run  = $this->begin($this->user('Ana'));
         $held = $this->runRow($run);
