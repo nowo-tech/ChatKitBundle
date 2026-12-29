@@ -3,15 +3,14 @@
 declare(strict_types=1);
 
 /*
- * One process of ChatImporterFinishedRunRaceTest (2.50, audit ZRW-M1), on the real database of
+ * One process of ChatImporterFinishedRunRaceTest (2.50), on the real database of
  * CHAT_KIT_RACE_DATABASE_URL. That has to be a throwaway database: `setup` drops everything in it. A database whose name
  * has no `test`, `race` or `throwaway` part is refused.
  *
  *     import_finished.php setup
  *     import_finished.php count <table>
- *     import_finished.php hold <run key> <external key>     begins the run, prints a line, waits for a line on stdin, then
- *                                                           upserts the key with the copy of the run it read before
- *     import_finished.php finish                            finishes every running run as the import sweep does
+ *     import_finished.php hold <run key> <external key>     as `import`, with a pause (a line on stdin) in between
+ *     import_finished.php finish                            finishes the running runs
  *     import_finished.php import <run key> <external key>   begins the run and upserts the key
  */
 

@@ -24,9 +24,8 @@ use const JSON_THROW_ON_ERROR;
 use const PHP_BINARY;
 
 /**
- * 2.50 (audit ZRW-M1): a facade call never writes into a run another process finished, whatever copy of the run its own
- * process holds: `run_finished`, nothing written, and the external key stays free for the next run. On a server database;
- * use a throwaway one (the setup drops everything in it):
+ * 2.50: a facade call after a run was finished is refused (`run_finished`). On a server database; use a throwaway one
+ * (the setup drops everything in it):
  *
  *     CHAT_KIT_RACE_DATABASE_URL='mysql://root:pass@db:3306/race?serverVersion=8.4.0&charset=utf8mb4' vendor/bin/phpunit --filter ChatImporterFinishedRunRaceTest
  */
@@ -39,7 +38,7 @@ final class ChatImporterFinishedRunRaceTest extends TestCase
         }
     }
 
-    public function testACallAfterAnotherProcessFinishedTheRunWritesNothing(): void
+    public function testACallAfterTheRunWasFinishedIsRefused(): void
     {
         self::assertSame('setup', $this->call(['setup']));
         $holder = $this->start(['hold', 'job-1', 'slack:T1:C1']);
@@ -49,7 +48,6 @@ final class ChatImporterFinishedRunRaceTest extends TestCase
         self::assertSame(ChatImportException::RUN_FINISHED, $this->finish($holder));
         self::assertSame('0', $this->call(['count', 'nowo_chat_import_channel']));
         self::assertSame('0', $this->call(['count', 'nowo_chat_channel']));
-        // The key is free for the next run.
         self::assertSame(ChatImportChannelView::TARGET_CREATED, $this->call(['import', 'job-2', 'slack:T1:C1']));
     }
 
