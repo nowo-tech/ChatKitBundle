@@ -334,20 +334,24 @@ class ChatChannelRepository extends ServiceEntityRepository
      * @param string $scopeKey The scope
      * @param int $afterId The last id already read (0 for the start)
      * @param int $limit At most this many
+     * @param bool|null $held 2.48: hidden ones only (true), visible ones only (false) or all (null)
      *
      * @return list<ChatChannel>
      */
-    public function findImportedDirect(string $scopeKey, int $afterId, int $limit): array
+    public function findImportedDirect(string $scopeKey, int $afterId, int $limit, ?bool $held = null): array
     {
-        $channels = $this->scoped($scopeKey)
+        $qb = $this->scoped($scopeKey)
             ->andWhere('ch.kind = :kind AND ch.shadowKind IS NULL AND ch.id > :after')
             ->andWhere('(ch.deletedAt IS NULL OR ch.purgeStartedAt IS NOT NULL)')
             ->setParameter('kind', ChatChannelKind::ImportedDirect)
             ->setParameter('after', $afterId)
             ->orderBy('ch.id', 'ASC')
-            ->setMaxResults($limit)
-            ->getQuery()
-            ->getResult();
+            ->setMaxResults($limit);
+        if ($held !== null) {
+            // 2.48: hidden ones only, or visible ones only.
+            $qb->andWhere($held ? 'ch.heldAt IS NOT NULL' : 'ch.heldAt IS NULL');
+        }
+        $channels = $qb->getQuery()->getResult();
 
         return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey));
     }

@@ -10,11 +10,12 @@ RUN apk add --no-cache \
     libpng-dev \
     libjpeg-turbo-dev \
     libwebp-dev \
+    libpq-dev \
     nodejs \
     npm \
     && docker-php-ext-configure intl \
     && docker-php-ext-configure gd --with-jpeg --with-webp \
-    && docker-php-ext-install -j$(nproc) zip intl pdo_mysql gd
+    && docker-php-ext-install -j$(nproc) zip intl pdo_mysql pdo_pgsql gd
 
 RUN apk add --no-cache $PHPIZE_DEPS \
     && pecl install pcov \

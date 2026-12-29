@@ -108,7 +108,7 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
     /**
      * {@inheritDoc}
      */
-    public function list(string $scopeKey, ?string $afterUuid = null, int $limit = 100): array
+    public function list(string $scopeKey, ?string $afterUuid = null, int $limit = 100, ?bool $held = null): array
     {
         $after = 0;
         if ($afterUuid !== null) {
@@ -116,7 +116,7 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
             $after = $row instanceof ChannelRow && $row->getScopeKey() === $scopeKey && $row->isImportedDirect() ? (int) $row->getId() : throw new ChatImportedDirectException(ChatImportedDirectException::NOT_FOUND);
         }
         $views = [];
-        foreach ($this->channels->findImportedDirect($scopeKey, $after, min(self::LIST_MAX, max(1, $limit))) as $row) {
+        foreach ($this->channels->findImportedDirect($scopeKey, $after, min(self::LIST_MAX, max(1, $limit)), $held) as $row) {
             if ($this->owned->owns($row->getKey())) {
                 $views[] = $this->view($row);
             }

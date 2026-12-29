@@ -46,12 +46,14 @@ interface ChatImportedDirectChannelsInterface
      * @param string $scopeKey The scope
      * @param string|null $afterUuid The last uuid of the previous page; null for the first
      * @param int $limit At most this many (1 to LIST_MAX)
+     * @param bool|null $held 2.48: true for the hidden ones only, false for the visible ones only, null for all (the
+     *                        cursor works the same with each)
      *
      * @throws ChatImportedDirectException `not_found` (an unknown cursor)
      *
      * @return list<ChatImportedDirectChannelView>
      */
-    public function list(string $scopeKey, ?string $afterUuid = null, int $limit = 100): array;
+    public function list(string $scopeKey, ?string $afterUuid = null, int $limit = 100, ?bool $held = null): array;
 
     /**
      * One imported direct conversation (hidden or being discarded too); null when there is none with this uuid.

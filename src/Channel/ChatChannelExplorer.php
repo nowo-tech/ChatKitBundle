@@ -333,7 +333,11 @@ final readonly class ChatChannelExplorer
     {
         $description = $row->getDescription();
 
-        return $needle === '' || str_contains($row->getNameKey(), $needle) || ($description !== null && str_contains(ChatChannelName::skeleton($description, false), $needle));
+        // 2.48: an imported direct conversation's name_key holds no name (DIRECT_NAME_KEY_PREFIX): its name is matched
+        // (it is only ever listed to its members).
+        $name = $row->isImportedDirect() ? ChatChannelName::skeleton($row->getName()) : $row->getNameKey();
+
+        return $needle === '' || str_contains($name, $needle) || ($description !== null && str_contains(ChatChannelName::skeleton($description, false), $needle));
     }
 
     /**

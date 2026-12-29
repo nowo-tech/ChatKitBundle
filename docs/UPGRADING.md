@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.48.0 (unreleased)](#to-2480-unreleased)
 - [To 2.47.0 (unreleased)](#to-2470-unreleased)
 - [To 2.46.0 (unreleased)](#to-2460-unreleased)
 - [To 2.45.0 (unreleased)](#to-2450-unreleased)
@@ -163,6 +164,32 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.48.0 (unreleased)
+
+From **2.47.x**. A minor release with no schema change.
+
+- **Import hidden:** `new ChatImportChannel(..., direct: true, held: true)` creates the imported direct conversation
+  hidden, in the same unit of work as its insert: nobody sees it at any moment and no realtime hint is sent. A `hidden`
+  `ChatChannelChangedEvent` (origin `system`, `details: {reason: null, members}`) follows the commit, as for
+  `ChatImportedDirectChannelsInterface::hide()`. `held` without `direct` is `invalid_body`. It counts only in the run
+  that creates the conversation: later runs ignore it, and a run into a conversation the host hides is still
+  `channel_held`. Show it with `unhide()`. The creating run itself is refused with `channel_sealed` (not
+  `channel_held`) when it upserts the conversation again after its own seal, as for any sealed channel, even once the
+  host hid it.
+- **Seal events:** `ChatImportedEvent` has a new trailing `bool $held` (default `false`), and the `imported`
+  `ChatChannelChangedEvent` carries `details.held` (`true` when the conversation was hidden from everyone at the seal);
+  `ChatImportedEvent::$counts` stays counts only.
+- **List filter:** `ChatImportedDirectChannelsInterface::list($scopeKey, $afterUuid, $limit, $held)` — `true` for
+  the hidden ones only, `false` for the visible ones only, `null` (default) for all; the cursor is unchanged.
+  Decorators and other implementations of `ChatImportedDirectChannelsInterface::list()` must add the
+  `?bool $held = null` parameter and forward it.
+- **Push:** a queued Web Push is dropped at delivery when its recipient may no longer read the conversation (hidden,
+  removed, out of scope). For ChatKit's own channels the delivery reads the channel and its members once, whatever
+  the number of recipients; a hidden or gone channel drops the whole delivery. The push dispatcher takes an optional
+  `ChatOwnedChannels $owned` (autowired).
+- **Explore:** members find their own imported direct conversations by name; nobody else ever does.
+- **Docker:** the bundle's PHP image installs `pdo_pgsql` (rebuild it: `make up`).
 
 ## To 2.47.0 (unreleased)
 
