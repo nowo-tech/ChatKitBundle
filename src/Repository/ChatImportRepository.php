@@ -65,7 +65,9 @@ class ChatImportRepository extends ServiceEntityRepository
      * @param DateTimeImmutable $until Until when
      * @param bool $call 2.50: a facade call (records `last_call_at`); false for the sweep, which is no use of the run
      *
-     * @return bool Whether the lease is this call's now
+     * @return bool Whether the lease is this call's now (false too for a finished run)
+     *
+     * @internal ChatKit's import facade and sweep only (2.50 added `$call`)
      */
     public function claimLease(ChatImport $run, string $token, DateTimeImmutable $now, DateTimeImmutable $until, bool $call = true): bool
     {
@@ -81,11 +83,52 @@ class ChatImportRepository extends ServiceEntityRepository
             ->set($metadata->getColumnName('leaseUntil'), ':until')
             ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
             ->andWhere($metadata->getColumnName('leaseUntil') . ' IS NULL OR ' . $metadata->getColumnName('leaseUntil') . ' < :now OR ' . $metadata->getColumnName('leaseOwner') . ' = :token')
+            // Audit ZRW-M1: a finished run is never claimed again (a copy held by a long-lived process may be older).
+            ->andWhere($metadata->getColumnName('state') . ' = :running')
+            ->setParameter('running', ChatImport::RUNNING)
             ->setParameter('token', $token)
             ->setParameter('until', $until, Types::DATETIME_IMMUTABLE)
             ->setParameter('now', $now, Types::DATETIME_IMMUTABLE)
             ->setParameter('id', $run->getId())
             ->executeStatement() === 1;
+    }
+
+    /**
+     * 2.50 (audit ZRW-L3): extends the lease this token still holds on a running run (the sweep, between channels).
+     *
+     * @param ChatImport $run The run
+     * @param string $token The holder's token
+     * @param DateTimeImmutable $until Until when
+     *
+     * @return bool Whether the token still holds the lease (false: it expired and was taken, or was freed)
+     *
+     * @internal ChatKit's import sweep only
+     */
+    public function renewLease(ChatImport $run, string $token, DateTimeImmutable $until): bool
+    {
+        $metadata   = $this->getClassMetadata();
+        $connection = $this->getEntityManager()->getConnection();
+        $held       = $metadata->getSingleIdentifierColumnName() . ' = :id AND ' . $metadata->getColumnName('leaseOwner') . ' = :token AND ' . $metadata->getColumnName('state') . ' = :running';
+        $connection->createQueryBuilder()
+            ->update($metadata->getTableName())
+            ->set($metadata->getColumnName('leaseUntil'), ':until')
+            ->where($held)
+            ->setParameter('until', $until, Types::DATETIME_IMMUTABLE)
+            ->setParameter('token', $token)
+            ->setParameter('running', ChatImport::RUNNING)
+            ->setParameter('id', $run->getId())
+            ->executeStatement();
+
+        // Asked, not counted: MySQL counts changed rows only (a renewal within the same second changes none).
+        return $connection->createQueryBuilder()
+            ->select('1')
+            ->from($metadata->getTableName())
+            ->where($held)
+            ->setParameter('token', $token)
+            ->setParameter('running', ChatImport::RUNNING)
+            ->setParameter('id', $run->getId())
+            ->executeQuery()
+            ->fetchOne() !== false;
     }
 
     /**

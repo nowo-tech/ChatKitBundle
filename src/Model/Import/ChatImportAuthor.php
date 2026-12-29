@@ -12,12 +12,12 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
  * 2.25 (spec 011): the author of an imported message: a mapped user, or a guest by its external id (upserted with
  * upsertGuests(), or inline with a display name).
  *
- * 2.50 (Beacon spec 263 T013): or an **author-only** user ({@see self::authorOnly()}): a host account that is neither in
- * the run's scope nor reachable (an account the host created disabled for the import) and that the host names, in this
- * call, as an author of imported content in one scope. ChatKit writes it as the author of that message only, and only
- * when the scope is the run's; nothing else changes: it is never a member, a mention, a reactor, a pinner, a reader, a
- * participant, notified, pushed or counted in presence, and the mark lives in this value only (nothing is stored, kept
- * between calls or reset). Once the host lets the account in, it is an ordinary author of its messages.
+ * 2.50 (Beacon spec 263 T013): or an **author-only** user ({@see self::authorOnly()}): a host account that is not
+ * reachable (an account the host created disabled for the import) and that the host names, in this call, as an author
+ * of imported content in one scope. A reachable person outside the run's scope is never admitted by the mark. ChatKit
+ * writes the account as the author of that message only, and only when the scope is the run's; nothing else changes: it
+ * is never a member, a mention, a reactor, a pinner, a reader, a participant, notified, pushed or counted in presence,
+ * and the mark lives in this value only (nothing is stored, kept between calls or reset). Once the host lets the account in, it is an ordinary author of its messages.
  */
 final readonly class ChatImportAuthor
 {

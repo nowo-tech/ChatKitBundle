@@ -109,6 +109,11 @@ describe('chat emoji picker', () => {
     expect(document.activeElement).toBe(tones[5]);
     tones[5]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
     expect(document.activeElement).toBe(tones[0]);
+    tones[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement).toBe(tones[5]);
+    tones[5]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(document.activeElement).toBe(tones[0]);
+    expect(tones.map((b) => b.tabIndex)).toEqual([0, -1, -1, -1, -1, -1]);
     tones[0]?.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true }));
     tones[3]?.click();
     expect(tones[3]?.getAttribute('aria-pressed')).toBe('true');

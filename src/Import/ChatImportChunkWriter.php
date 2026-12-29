@@ -347,7 +347,9 @@ final readonly class ChatImportChunkWriter
             }
             $author = $message->author->user;
             if ($author instanceof ChatUserInterface && !$this->inScope($people, $author, $scope)) {
-                if (!$message->author->isAuthorOnlyIn($scope)) {
+                // Audit ZRW-L5: the mark is for an account that is not reachable (a disabled one); a reachable person
+                // outside the scope stays out.
+                if (!$message->author->isAuthorOnlyIn($scope) || $this->owned->isReachable($author)) {
                     // Audit ZMP-L2: an author outside the run's scope (or unreachable) is never written into its channel.
                     $this->skip($skipped, $counts, $message->externalId, 'unknown_author', 'skippedInvalid');
 

@@ -491,12 +491,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   stored as their base, and the tone is applied when they are shown. Strings `emoji_tone` and `emoji_tone_0` to
   `emoji_tone_5` are added in 7 locales.
 - **Author-only import authors (Beacon spec 263 T013).** `ChatImportAuthor::authorOnly($user, $scopeKey)` marks, in
-  the import call, a host account that is neither in the run's scope nor reachable, for example a disabled account the
-  host created for the import. ChatKit writes it as that message's author only when `$scopeKey` is the run's scope,
+  the import call, a host account that is not reachable, for example a disabled account the host created for the
+  import. A reachable person outside the run's scope is still skipped (`unknown_author`), marked or not. ChatKit writes it as that message's author only when `$scopeKey` is the run's scope,
   compared byte for byte, and only for that call. Nothing is stored, kept between calls or reset, so the feature is
   worker-safe. It is deny by default: without the mark the message is still skipped as `unknown_author`.
   - The account is never a member, a mention, a reactor, a pinner or a participant. Its reactions are dropped
     (`reactorsDropped`), its pins are dropped (`pinsDropped`) and its mentions stay text.
+  - A live reply to one of its messages does not make it a follower of the thread.
   - The chunk counts `authorOnly`.
   - Once the host lets the account in, its messages are its own as usual.
   - Its content follows `ChatPersonalData::export()` and `erase()`. An erasure turns the messages into text-less,
@@ -516,7 +517,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     and facade calls are `run_busy` while the sweep runs.
   - It reads the run again under the lease, so a call that ran in between keeps the run.
   - Sealed channels are never touched.
-  - It is bounded and idempotent.
+  - It renews the lease before each channel and stops (`pending`) if a call took it; the next sweep goes on.
+  - It is bounded and idempotent. `--max` counts the due runs handled, not the runs passed over.
+  - A run whose policy question or cleanup fails is reported `failed`, and the others go on.
 - **Sidebar accessibility (CK-SIDEBAR-A11Y, Beacon spec 316 FR-016 / FR-017).**
   - The section actions (*Explore channels*, *Create channel*, *New message*, and host links) are now tab stops right
     after their section header. The list stays one roving tab stop for headers and rows, and the arrows no longer
@@ -529,7 +532,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `nowo_chat_import.last_call_at` (new nullable column) records when a facade call last took a run's lease. It is the
   sweep's measure of activity. See UPGRADING "To 2.50.0" for the DDL.
 - `ChatImportRepository::claimLease()` takes an optional `$call` argument (default `true`), and `ChatImportFinishedEvent`
-  takes the optional arguments `swept`, `discarded` and `reason`. Both changes are additive.
+  takes the optional arguments `swept`, `discarded` and `reason`. Both changes are additive. `claimLease()` is now
+  marked `@internal`.
+
+### Fixed
+
+- A facade call made after a run was finished could still claim it.
 
 ### Tests
 

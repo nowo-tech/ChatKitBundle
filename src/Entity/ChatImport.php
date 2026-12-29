@@ -201,7 +201,7 @@ class ChatImport
     }
 
     /**
-     * Until when the lease is held; null when free.
+     * 2.50 (CK-IMPORT-SWEEP): when a facade call last took the lease; null when none did since the column was added.
      */
     public function getLastCallAt(): ?DateTimeImmutable
     {
@@ -216,6 +216,9 @@ class ChatImport
         return $this->lastCallAt ?? $this->startedAt;
     }
 
+    /**
+     * Until when the lease is held; null when free.
+     */
     public function getLeaseUntil(): ?DateTimeImmutable
     {
         return $this->leaseUntil;

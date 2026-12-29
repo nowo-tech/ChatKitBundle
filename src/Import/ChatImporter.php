@@ -382,8 +382,9 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
      *
      * @throws ChatImportException A failing step (the lease is freed; a later sweep goes on)
      *
-     * @return array{state: string, discarded: int, pending: int} `swept`, `pending` (a restore has steps left; the next
-     *                                                            sweep goes on) or `skipped` (busy or no longer due)
+     * @return array{state: string, discarded: int, pending: int} `swept`, `pending` (a restore has steps left, or the
+     *                                                            lease was lost; the next sweep goes on) or `skipped`
+     *                                                            (busy or no longer due)
      *
      * @internal
      */
@@ -405,6 +406,11 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 $this->entityManager->refresh($runChannel);
                 if (!$runChannel->isImporting()) {
                     continue;
+                }
+                // Audit ZRW-L3: the lease is renewed before each channel; once lost (it expired and a call took it) the
+                // sweep stops here and a later one asks again.
+                if (!$this->runs->renewLease($run, $token, $this->clock->now()->modify('+' . $this->leaseSeconds . ' seconds'))) {
+                    return ['state' => 'pending', 'discarded' => $discarded, 'pending' => 1];
                 }
                 $conversation = $this->retrying(fn (): ?string => $this->write(fn (): ?string => $this->discardUnit($runChannel)));
                 if ($conversation !== null) {
@@ -429,7 +435,8 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                     $totals = $this->total($totals, $row);
                 }
             }
-            if ($pending > 0) {
+            // Finished only while the lease is still this sweep's (a channel may have taken longer than the lease).
+            if ($pending > 0 || !$this->runs->renewLease($run, $token, $this->clock->now()->modify('+' . $this->leaseSeconds . ' seconds'))) {
                 return ['state' => 'pending', 'discarded' => $discarded, 'pending' => $pending];
             }
             $totals['swept'] = 1;
@@ -579,13 +586,20 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         if ($run->isFinished()) {
             throw new ChatImportException(ChatImportException::RUN_FINISHED);
         }
-        $token = bin2hex(random_bytes(16));
-        $now   = $this->clock->now();
-        $until = $now->modify('+' . $this->leaseSeconds . ' seconds');
-        if (!$this->runs->claimLease($run, $token, $now, $until)) {
-            throw new ChatImportException(ChatImportException::RUN_BUSY, $this->leaseSeconds);
-        }
+        $token   = bin2hex(random_bytes(16));
+        $now     = $this->clock->now();
+        $until   = $now->modify('+' . $this->leaseSeconds . ' seconds');
+        $claimed = $this->runs->claimLease($run, $token, $now, $until);
         try {
+            // Audit ZRW-M1: the row is read again; the copy held here may be older (a finished run is never claimed).
+            $this->entityManager->refresh($run);
+            if ($run->isFinished()) {
+                throw new ChatImportException(ChatImportException::RUN_FINISHED);
+            }
+            if (!$claimed) {
+                throw new ChatImportException(ChatImportException::RUN_BUSY, $this->leaseSeconds);
+            }
+
             return $work($run);
         } finally {
             $this->runs->releaseLease($run, $token);

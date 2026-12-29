@@ -35,7 +35,7 @@ final class ChatImportSweepCommand extends Command
         $this
             ->addOption('dry-run', null, InputOption::VALUE_NONE, 'List the due runs; change nothing')
             ->addOption('batch', null, InputOption::VALUE_REQUIRED, 'Runs read per page', '100')
-            ->addOption('max', null, InputOption::VALUE_REQUIRED, 'Most runs looked at in one sweep', '1000');
+            ->addOption('max', null, InputOption::VALUE_REQUIRED, 'Most due runs handled in one sweep (runs not due are not counted)', '1000');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int

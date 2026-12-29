@@ -25,7 +25,7 @@ use function max;
  * channels are discarded as `discardChannel()` does, it is finished marked as swept, and ChatImportFinishedEvent says
  * so. A run whose lease a live call holds is skipped. Sealed channels are never touched.
  *
- * Bounded (pages of `$batch`, at most `$max` runs per sweep) and idempotent (a finished run is never a candidate); a dry
+ * Bounded (pages of `$batch`, at most `$max` due runs per sweep) and idempotent (a finished run is never a candidate); a dry
  * run only reports. Stateless (worker-safe): every sweep reads what it needs.
  */
 final readonly class ChatImportSweeper
@@ -57,38 +57,42 @@ final readonly class ChatImportSweeper
      *
      * @param bool $dryRun Only report what would be swept
      * @param int $batch Runs read per page
-     * @param int $max Most runs looked at in this sweep
+     * @param int $max Most due runs handled in this sweep (runs not due are passed over and not counted)
      *
      * @return list<array{run: string, scope: string, source: string, reason: string, outcome: string, discarded: int}> One
-     *                                                                                                                  line per due run; `outcome` is `swept`, `pending`, `skipped`, `failed` or (dry run) `due`
+     *                                                                                                                  line per due run; `outcome` is `swept`, `pending`, `skipped`, `failed` or (dry run) `due`; a run whose
+     *                                                                                                                  policy question failed is `failed` with the reason `unknown`
      */
     public function sweep(bool $dryRun = false, int $batch = 100, int $max = 1000): array
     {
         $batch  = max(1, $batch);
         $report = [];
         $after  = 0;
-        $seen   = 0;
+        $due    = 0;
         do {
             $page = $this->runs->runningAfter($after, $batch);
             foreach ($page as $run) {
                 $after = (int) $run->getId();
-                if (++$seen > $max) {
-                    break 2;
-                }
-                $reason = $this->reason($run, $this->clock->now());
-                if ($reason === null) {
-                    continue;
-                }
-                $line = ['run' => $run->getUuid(), 'scope' => $run->getScopeKey(), 'source' => $run->getSource(), 'reason' => $reason, 'outcome' => 'due', 'discarded' => 0];
-                if (!$dryRun) {
-                    try {
+                $line  = ['run' => $run->getUuid(), 'scope' => $run->getScopeKey(), 'source' => $run->getSource(), 'reason' => 'unknown', 'outcome' => 'due', 'discarded' => 0];
+                try {
+                    $reason = $this->reason($run, $this->clock->now());
+                    if ($reason === null) {
+                        continue;
+                    }
+                    // I1: `$max` bounds the due runs handled (the runs not due are passed over, never counted).
+                    if (++$due > $max) {
+                        break 2;
+                    }
+                    $line['reason'] = $reason;
+                    if (!$dryRun) {
                         $done              = $this->importer->sweepRun($run, $reason, fn (ChatImport $fresh): bool => $this->reason($fresh, $this->clock->now(), true) !== null);
                         $line['outcome']   = $done['state'];
                         $line['discarded'] = $done['discarded'];
-                    } catch (Throwable $failure) {
-                        $this->logger->warning('nowo_chat_kit: the import sweep could not finish run {run} ({reason}).', ['run' => $run->getUuid(), 'reason' => $failure instanceof ChatImportException ? $failure->reason : $failure::class]);
-                        $line['outcome'] = 'failed';
                     }
+                } catch (Throwable $failure) {
+                    // Audit ZRW-L4: one failing run (its policy question included) is reported; the others go on.
+                    $this->logger->warning('nowo_chat_kit: the import sweep could not finish run {run} ({reason}).', ['run' => $run->getUuid(), 'reason' => $failure instanceof ChatImportException ? $failure->reason : $failure::class]);
+                    $line['outcome'] = 'failed';
                 }
                 $report[] = $line;
             }

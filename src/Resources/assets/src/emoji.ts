@@ -97,7 +97,7 @@ function remember(emoji: string): void {
 }
 
 /**
- * 2.50: the tone choice: six toggle buttons (default and the five tones), one tab stop, arrows move inside it.
+ * 2.50: the tone choice: six toggle buttons (default and the five tones), one tab stop, arrows and Home / End move inside it.
  *
  * @param i18n Translated labels.
  * @param current The tone shown.
@@ -127,11 +127,11 @@ function tonePicker(i18n: Record<string, string>, current: string, onChange: (to
       onChange(tones[index] as string);
     });
     button.addEventListener('keydown', (event) => {
-      const step: Record<string, number> = { ArrowRight: 1, ArrowLeft: -1 };
-      if (event.key in step) {
+      const target: Record<string, number> = { ArrowRight: index + 1, ArrowLeft: index - 1, Home: 0, End: buttons.length - 1 };
+      if (event.key in target) {
         event.preventDefault();
         event.stopPropagation();
-        const next = buttons[(index + (step[event.key] as number) + buttons.length) % buttons.length] as HTMLButtonElement;
+        const next = buttons[((target[event.key] as number) + buttons.length) % buttons.length] as HTMLButtonElement;
         button.tabIndex = -1;
         next.tabIndex = 0;
         next.focus();

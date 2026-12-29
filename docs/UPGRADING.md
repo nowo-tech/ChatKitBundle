@@ -208,7 +208,7 @@ nowo_chat_kit:
   accepted. It is stored exactly as sent, for example `👍🏽`, and the base without its VS16 is used (`✌🏽`). The dock
   picker then offers the tones, and `message_menu.quick_reactions.emojis` may list toned emoji.
 - **The sweep.** Schedule `nowo:chat:import:sweep` hourly. `--dry-run` lists what it would do. The command exits
-  non-zero when a run could not be swept, and a later run goes on. Listen to `ChatImportFinishedEvent` with `swept`
+  non-zero when a run could not be swept, and a later run goes on. `--max` bounds the due runs handled. Listen to `ChatImportFinishedEvent` with `swept`
   for your audit log.
 
 ### Import: author-only authors (spec 263 T013)
@@ -217,8 +217,15 @@ Replace any per-call admission of disabled import accounts in your channel or ac
 `ChatImportAuthor::authorOnly($user, $run->scopeKey)` on the message. Beacon's `ImportedAuthorAdmission` is one such
 admission and can be removed. The mark lasts for that message in that call only.
 
+- The account must not be reachable (`ChatAccessPolicyInterface::isReachable()` answers `false`). A reachable person
+  outside the run's scope is skipped as before.
 - Reactions, pins and mentions of that account still follow the scope rule, so they are dropped or kept as text.
 - The account's data follows `ChatPersonalData::export()` and `erase()`.
+
+### Extending the import repository
+
+`ChatImportRepository::claimLease()` has a new optional last parameter, `bool $call = true`, and is now `@internal`.
+Only a subclass that overrides the method has to add the parameter.
 
 ### Client API
 

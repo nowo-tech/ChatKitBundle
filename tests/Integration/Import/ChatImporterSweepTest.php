@@ -65,7 +65,7 @@ final class ChatImporterSweepTest extends ImportTestCase
         // A dry run only reports.
         self::assertSame([['run' => $run, 'scope' => self::SCOPE, 'source' => 'other_chat', 'reason' => ChatImportSweeper::ABANDONED, 'outcome' => 'due', 'discarded' => 0]], $this->sweeper()->sweep(true));
         self::assertSame(ChatImport::RUNNING, $this->runRow($run)->getState());
-        // Bounded: a sweep that may look at no run leaves a due one for the next sweep.
+        // Bounded: a sweep that may handle no run leaves a due one for the next sweep.
         self::assertSame([], $this->sweeper()->sweep(false, 1, 0));
 
         $report = $this->sweeper()->sweep();
@@ -127,12 +127,19 @@ final class ChatImporterSweepTest extends ImportTestCase
         $runs->releaseLease($this->runRow($run), 'live-worker');
         self::assertTrue($this->row($view->channelKey)->isImporting());
 
-        // A call that runs between the sweep's read and its lease keeps the run (read again under the lease).
+        // A call of this process that runs after the sweep's read keeps the run: it is not due any more.
         $this->age($run);
         $this->importPolicy()->hook = function () use ($run, $ana): void {
             $policy       = $this->importPolicy();
             $policy->hook = null;
             $this->importer()->importMessages($run, $this->upsert($run)->channelKey, [self::text('9', $ana, 'Live', 9)]);
+        };
+        self::assertSame([], $this->sweeper()->sweep());
+        // So does another process's call between the sweep's read and its lease (read again under the lease).
+        $this->age($run);
+        $this->importPolicy()->hook = function () use ($run): void {
+            $this->importPolicy()->hook = null;
+            $this->em->getConnection()->executeStatement('UPDATE nowo_chat_import SET last_call_at = ? WHERE uuid = ?', [(new DateTimeImmutable())->format('Y-m-d H:i:s'), $run]);
         };
         self::assertSame('skipped', $this->sweeper()->sweep()[0]['outcome']);
         self::assertSame(ChatImport::RUNNING, $this->runRow($run)->getState());
@@ -175,8 +182,92 @@ final class ChatImporterSweepTest extends ImportTestCase
         $this->importPolicy()->allowed = true;
         self::assertSame(0, $tester->execute(['--batch' => '1', '--max' => '5']));
         self::assertStringContainsString('swept ' . $run, $tester->getDisplay());
-        // Bounded: a sweep that may look at no run does nothing.
+        // Bounded: a sweep that may handle no run does nothing.
         self::assertSame([], $this->sweeper()->sweep(false, 1, 0));
+    }
+
+    /**
+     * Audit ZRW-M1: this process still holds the copy of the run it read while it was running.
+     */
+    public function testACallWithAnOlderCopyOfAFinishedRunIsRefused(): void
+    {
+        $run  = $this->begin($this->user('Ana'));
+        $held = $this->runRow($run);
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_import SET state = ? WHERE uuid = ?', [ChatImport::FINISHED, $run]);
+        self::assertFalse($held->isFinished());
+        self::assertSame(ChatImportException::RUN_FINISHED, self::refusedReason(fn (): mixed => $this->upsert($run)));
+        self::assertNull($this->channelByName('general'));
+        $row = $this->runRow($run);
+        self::assertNull($row->getLeaseUntil());
+        self::assertFalse($this->get(ChatImportRepository::class)->claimLease($row, 'late', new DateTimeImmutable(), new DateTimeImmutable('+1 minute')));
+    }
+
+    /**
+     * Audit ZRW-L3: a call took the lease over while the sweep worked: the sweep stops, and a later one goes on.
+     */
+    public function testASweepThatLostItsLeaseStopsBeforeTheNextChannel(): void
+    {
+        $run    = $this->begin($this->user('Ana'));
+        $first  = $this->upsert($run);
+        $second = $this->upsert($run, 'other_chat:T1:C2', 'second');
+        $calls  = 0;
+
+        $this->importPolicy()->allowed = false;
+        $this->importPolicy()->hook    = function () use (&$calls, $run): void {
+            // The second question is asked under the sweep's lease.
+            if (++$calls === 2) {
+                $this->em->getConnection()->executeStatement('UPDATE nowo_chat_import SET lease_owner = ? WHERE uuid = ?', ['live-worker', $run]);
+            }
+        };
+        $report = $this->sweeper()->sweep();
+        self::assertSame([['pending', 0]], [[$report[0]['outcome'], $report[0]['discarded']]]);
+        self::assertTrue($this->row($first->channelKey)->isImporting());
+        self::assertTrue($this->row($second->channelKey)->isImporting());
+        self::assertSame(ChatImport::RUNNING, $this->runRow($run)->getState());
+        self::assertSame([], $this->finished);
+
+        // The live call ended: the next sweep renews its own lease from channel to channel and finishes the run.
+        $this->importPolicy()->hook = null;
+        $this->get(ChatImportRepository::class)->releaseLease($this->runRow($run), 'live-worker');
+        $report = $this->sweeper()->sweep();
+        self::assertSame([['swept', 2]], [[$report[0]['outcome'], $report[0]['discarded']]]);
+    }
+
+    /**
+     * Audit ZRW-L4: a policy that throws for one run (its first question) does not stop the others.
+     */
+    public function testAPolicyFailureOnOneRunDoesNotStopTheOthers(): void
+    {
+        $ana    = $this->user('Ana');
+        $broken = $this->begin($ana);
+        $next   = $this->begin($ana, 'job-2');
+        $calls  = 0;
+
+        $this->importPolicy()->allowed = false;
+        $this->importPolicy()->hook    = static function () use (&$calls): void {
+            if (++$calls === 1) {
+                throw new RuntimeException('policy down');
+            }
+        };
+        $report = $this->sweeper()->sweep();
+        self::assertSame([[$broken, 'unknown', 'failed'], [$next, ChatImportSweeper::ACTOR_FORBIDDEN, 'swept']], array_map(static fn (array $line): array => [$line['run'], $line['reason'], $line['outcome']], $report));
+    }
+
+    /**
+     * The bound counts the due runs: older runs that are not due never keep a due one from its sweep.
+     */
+    public function testTheBoundCountsDueRunsOnly(): void
+    {
+        $ana = $this->user('Ana');
+        $this->begin($ana);
+        $this->begin($ana, 'job-2');
+        $due  = $this->begin($ana, 'job-3');
+        $also = $this->begin($ana, 'job-4');
+        $this->age($due);
+        $this->age($also);
+        self::assertSame([$due], array_column($this->sweeper()->sweep(false, 1, 1), 'run'));
+        self::assertSame([$also], array_column($this->sweeper()->sweep(false, 1, 1), 'run'));
+        self::assertSame([], $this->sweeper()->sweep());
     }
 
     private function sweeper(): ChatImportSweeper

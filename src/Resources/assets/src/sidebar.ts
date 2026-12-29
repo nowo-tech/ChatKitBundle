@@ -5,9 +5,11 @@
  * conversation no host section shows), ordered by position.
  *
  * Every section is a disclosure (a button with aria-expanded over its rows) and its rows a listbox (role="option",
- * aria-selected = the conversation shown on the page). The whole sidebar is one tab stop: ↑ / ↓ move between section
- * headers, rows and actions, ← folds a section (or goes up to its header), → unfolds it (or goes into its rows),
- * Home / End go to the first / last, Enter or Space opens; Delete closes a conversation of the bundle's sections.
+ * aria-selected = the conversation shown on the page). Headers and rows are one tab stop: ↑ / ↓ move between section
+ * headers and rows, ← folds a section (or goes up to its header), → unfolds it (or goes into its rows),
+ * Home / End go to the first / last, Enter or Space opens; Delete closes a conversation of the bundle's sections. 2.50
+ * (CK-SIDEBAR-A11Y): each section action (Explore channels, Create channel, New message, host links) is a tab stop of
+ * its own, right after its section, outside the arrows.
  * Folded sections and the Recent / Unread choice are remembered per viewer in localStorage (when it can be used).
  *
  * Texts always go through textContent. Host icons: a dock icon name, or a server-rendered UX Icons SVG, re-parsed here
