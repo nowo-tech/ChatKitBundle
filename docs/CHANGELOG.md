@@ -519,7 +519,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - Sealed channels are never touched.
   - It renews the lease before each channel and stops (`pending`) if a call took it; the next sweep goes on.
   - It is bounded and idempotent. `--max` counts the due runs handled, not the runs passed over.
-  - A run whose policy question or cleanup fails is reported `failed`, and the others go on.
+  - A run whose policy question fails is reported `failed`, and the others go on. When a cleanup fails in storage, the
+    other runs of its page may be reported `failed` too; the next sweep retries them, and `--batch 1` keeps runs apart.
 - **Sidebar accessibility (CK-SIDEBAR-A11Y, Beacon spec 316 FR-016 / FR-017).**
   - The section actions (*Explore channels*, *Create channel*, *New message*, and host links) are now tab stops right
     after their section header. The list stays one roving tab stop for headers and rows, and the arrows no longer

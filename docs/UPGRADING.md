@@ -208,7 +208,8 @@ nowo_chat_kit:
   accepted. It is stored exactly as sent, for example `👍🏽`, and the base without its VS16 is used (`✌🏽`). The dock
   picker then offers the tones, and `message_menu.quick_reactions.emojis` may list toned emoji.
 - **The sweep.** Schedule `nowo:chat:import:sweep` hourly. `--dry-run` lists what it would do. The command exits
-  non-zero when a run could not be swept, and a later run goes on. `--max` bounds the due runs handled. Listen to `ChatImportFinishedEvent` with `swept`
+  non-zero when a run could not be swept, and a later run goes on. `--max` bounds the due runs handled, and
+  `--batch 1` keeps a run whose cleanup fails in storage from holding back the others. Listen to `ChatImportFinishedEvent` with `swept`
   for your audit log.
 
 ### Import: author-only authors (spec 263 T013)
