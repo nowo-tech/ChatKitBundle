@@ -21,8 +21,10 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\Entity(repositoryClass: ChatChannelRuleRepository::class)]
 #[ORM\Table(name: 'nowo_chat_channel_rule')]
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_rule_uuid', columns: ['uuid'])]
-#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_rule_user', columns: ['channel_id', 'user_id'])]
-#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_rule_group', columns: ['channel_id', 'group_type', 'group_id'])]
+// 2.49 (MySQL 9.7 SQL-layer foreign keys): no unique key starts with `channel_id` (its first index is the single-column
+// foreign-key index); `user_id` leads its unique key with a NOT NULL `channel_id` after it.
+#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_rule_user', columns: ['user_id', 'channel_id'])]
+#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_channel_rule_group', columns: ['group_type', 'group_id', 'channel_id'])]
 #[ORM\Index(name: 'idx_nowo_chat_channel_rule_member', columns: ['user_id'])]
 #[ORM\Index(name: 'idx_nowo_chat_channel_rule_group', columns: ['group_type', 'group_id'])]
 class ChatChannelRule

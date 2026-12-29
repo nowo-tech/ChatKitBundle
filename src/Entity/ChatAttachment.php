@@ -24,7 +24,10 @@ use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
 #[ORM\Entity(repositoryClass: ChatAttachmentRepository::class)]
 #[ORM\Table(name: 'nowo_chat_attachment')]
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_attachment_uuid', columns: ['uuid'])]
-#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_attachment_idem', columns: ['uploader_id', 'idempotency_key'])]
+// 2.49 (MySQL 9.7 SQL-layer foreign keys): no composite index with nullable later columns may be the first one led by
+// `uploader_id` (the unique key starts with the idempotency key; the single-column uploader index comes first).
+#[ORM\UniqueConstraint(name: 'uniq_nowo_chat_attachment_idem', columns: ['idempotency_key', 'uploader_id'])]
+#[ORM\Index(name: 'idx_nowo_chat_attachment_uploader', columns: ['uploader_id'])]
 #[ORM\Index(name: 'idx_nowo_chat_attachment_msg', columns: ['message_id', 'position'])]
 #[ORM\Index(name: 'idx_nowo_chat_attachment_pending', columns: ['state', 'lease_until'])]
 #[ORM\Index(name: 'idx_nowo_chat_attachment_drafts', columns: ['uploader_id', 'state', 'message_id'])]

@@ -4,6 +4,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
+- [To 2.49.0 (unreleased)](#to-2490-unreleased)
 - [To 2.48.0 (unreleased)](#to-2480-unreleased)
 - [To 2.47.0 (unreleased)](#to-2470-unreleased)
 - [To 2.46.0 (unreleased)](#to-2460-unreleased)
@@ -164,6 +165,167 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.1 (2026-10-16)](#111-2026-10-16)
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
+
+## To 2.49.0 (unreleased)
+
+From **2.48.x**. A minor release with a **schema change** (indexes only) that makes four foreign keys hold on
+MySQL 9.7.
+
+**Why.** MySQL 9.7 checks foreign keys in the SQL layer by default (`innodb_native_foreign_keys=OFF`). In that mode the
+server skips the check on the child row, and accepts an orphan, when the first index of the table led by the
+foreign-key column is a composite index and the written row has NULL in a later column of that index. MySQL orders a
+table's indexes as PRIMARY, the UNIQUE ones, then the plain ones in creation order. With the 2.48 schema these
+foreign keys were not checked on MySQL 9.7 (every other server, MySQL 8.4 included, always checked them):
+
+| Foreign key | First index led by the column (2.48) | NULL later column |
+|---|---|---|
+| `nowo_chat_message.conversation_id` | `idx_nowo_chat_message_unread` | `thread_root_id` (every top-level message) |
+| `nowo_chat_channel_rule.channel_id` | UNIQUE `uniq_nowo_chat_channel_rule_user` | `user_id` (group rules) |
+| `nowo_chat_attachment.uploader_id` | UNIQUE `uniq_nowo_chat_attachment_idem` | `idempotency_key` |
+| `nowo_chat_message_mention.user_id` | `idx_nowo_chat_mention_user` | `read_at` |
+
+The last two are foreign keys in `doctrine.user_reference: relation` mode only. 2.49 changes the mapping so that the
+first index led by each of them is a single-column index (or a UNIQUE one with NOT NULL later columns):
+
+- `nowo_chat_message`: new `idx_nowo_chat_message_conv (conversation_id)` before the composite ones (it replaces the
+  schema tool's `IDX_A40D82CC9AC0396` on the same column);
+- `nowo_chat_channel_rule`: `uniq_nowo_chat_channel_rule_user (user_id, channel_id)` and
+  `uniq_nowo_chat_channel_rule_group (group_type, group_id, channel_id)` (the columns reversed; the same uniqueness).
+  Rules by channel use `IDX_873A75A472F5A1AA (channel_id)`;
+- `nowo_chat_attachment`: `uniq_nowo_chat_attachment_idem (idempotency_key, uploader_id)` (reversed) and new
+  `idx_nowo_chat_attachment_uploader (uploader_id)` before `idx_nowo_chat_attachment_drafts` (it replaces
+  `IDX_A3D5E65616678C77`);
+- `nowo_chat_message_mention`: new `idx_nowo_chat_mention_member (user_id)` before `idx_nowo_chat_mention_user` (it
+  replaces `IDX_9DF33B9BA76ED395`).
+
+Every host applies the change, whatever its server: the schema diff of 2.49 is not empty on a 2.48 database.
+
+**Index order on MySQL / MariaDB.** `doctrine:schema:update` and `doctrine:migrations:diff` rename the indexes and
+rebuild the unique keys, but they cannot move an index: on MySQL the new single-column indexes would land after the
+composite ones and MySQL 9.7 would still skip the checks. On MySQL and MariaDB, run the statements below instead of the
+generated ones (they rebuild the composite indexes so that they come after the single-column ones). On PostgreSQL and
+SQLite the generated DDL is enough; the statements below do the same.
+
+**1. Orphan check** (MySQL 9.7 hosts could have orphans; run it everywhere, before the DDL; `app_user` stands for the
+application's user table). Every count must be 0:
+
+```sql
+-- doctrine.user_reference: relation
+SELECT 'nowo_chat_message.conversation_id' AS fk, COUNT(*) AS orphans FROM nowo_chat_message x
+  WHERE NOT EXISTS (SELECT 1 FROM nowo_chat_conversation p WHERE p.id = x.conversation_id)
+UNION ALL SELECT 'nowo_chat_channel_rule.channel_id', COUNT(*) FROM nowo_chat_channel_rule x
+  WHERE NOT EXISTS (SELECT 1 FROM nowo_chat_channel p WHERE p.id = x.channel_id)
+UNION ALL SELECT 'nowo_chat_attachment.uploader_id', COUNT(*) FROM nowo_chat_attachment x
+  WHERE x.uploader_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM app_user p WHERE p.id = x.uploader_id)
+UNION ALL SELECT 'nowo_chat_message_mention.user_id', COUNT(*) FROM nowo_chat_message_mention x
+  WHERE NOT EXISTS (SELECT 1 FROM app_user p WHERE p.id = x.user_id);
+
+-- doctrine.user_reference: id or string (the user columns have no foreign key)
+SELECT 'nowo_chat_message.conversation_id' AS fk, COUNT(*) AS orphans FROM nowo_chat_message x
+  WHERE NOT EXISTS (SELECT 1 FROM nowo_chat_conversation p WHERE p.id = x.conversation_id)
+UNION ALL SELECT 'nowo_chat_channel_rule.channel_id', COUNT(*) FROM nowo_chat_channel_rule x
+  WHERE NOT EXISTS (SELECT 1 FROM nowo_chat_channel p WHERE p.id = x.channel_id);
+```
+
+An orphan is a row whose parent was never there (an insert with a wrong id) or a row a host wrote by hand. Remove
+them as the foreign keys' `ON DELETE` would have done (all platforms):
+
+```sql
+-- doctrine.user_reference: relation
+DELETE FROM nowo_chat_message WHERE NOT EXISTS (SELECT 1 FROM nowo_chat_conversation p WHERE p.id = nowo_chat_message.conversation_id);
+DELETE FROM nowo_chat_channel_rule WHERE NOT EXISTS (SELECT 1 FROM nowo_chat_channel p WHERE p.id = nowo_chat_channel_rule.channel_id);
+UPDATE nowo_chat_attachment SET uploader_id = NULL WHERE uploader_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM app_user p WHERE p.id = nowo_chat_attachment.uploader_id);
+DELETE FROM nowo_chat_message_mention WHERE NOT EXISTS (SELECT 1 FROM app_user p WHERE p.id = nowo_chat_message_mention.user_id);
+
+-- doctrine.user_reference: id or string: the first two statements only
+```
+
+**2. Schema** (`doctrine.user_reference: relation`; the id / string variant follows each block). With a
+`doctrine.table_name_prefix`, the `idx_` / `uniq_` names change like every other ChatKit name, and the `IDX_` names
+are the schema tool's names for the prefixed table: read them from your schema (`SHOW INDEX FROM ...`, `\d ...`). For
+`table_name_prefix: chat_` they are `IDX_FAB3FC169AC0396` (`chat_message`), `IDX_BEAE9C1D16678C77`
+(`chat_attachment`) and `IDX_119AF996A76ED395` (`chat_message_mention`).
+
+```sql
+-- MySQL / MariaDB (online; if the server refuses LOCK=NONE, as MariaDB can on a table that ever had the search
+-- FULLTEXT index, use LOCK=SHARED)
+ALTER TABLE nowo_chat_message RENAME INDEX IDX_A40D82CC9AC0396 TO idx_nowo_chat_message_conv,
+  DROP INDEX idx_nowo_chat_message_unread, DROP INDEX idx_nowo_chat_message_timeline, DROP INDEX idx_nowo_chat_message_broadcast,
+  ADD INDEX idx_nowo_chat_message_unread (conversation_id, thread_root_id, id, author_id, deleted_at, history),
+  ADD INDEX idx_nowo_chat_message_timeline (conversation_id, thread_root_id, sort_key, id),
+  ADD INDEX idx_nowo_chat_message_broadcast (conversation_id, thread_broadcast, sort_key, id), ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE nowo_chat_attachment RENAME INDEX IDX_A3D5E65616678C77 TO idx_nowo_chat_attachment_uploader,
+  DROP INDEX idx_nowo_chat_attachment_drafts, DROP INDEX uniq_nowo_chat_attachment_idem,
+  ADD INDEX idx_nowo_chat_attachment_drafts (uploader_id, state, message_id),
+  ADD UNIQUE INDEX uniq_nowo_chat_attachment_idem (idempotency_key, uploader_id), ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE nowo_chat_channel_rule DROP INDEX uniq_nowo_chat_channel_rule_user, DROP INDEX uniq_nowo_chat_channel_rule_group,
+  ADD UNIQUE INDEX uniq_nowo_chat_channel_rule_user (user_id, channel_id),
+  ADD UNIQUE INDEX uniq_nowo_chat_channel_rule_group (group_type, group_id, channel_id), ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE nowo_chat_message_mention RENAME INDEX IDX_9DF33B9BA76ED395 TO idx_nowo_chat_mention_member,
+  DROP INDEX idx_nowo_chat_mention_user,
+  ADD INDEX idx_nowo_chat_mention_user (user_id, read_at, created_at), ALGORITHM=INPLACE, LOCK=NONE;
+
+-- MySQL / MariaDB, doctrine.user_reference: id or string (the nowo_chat_message statement above, then)
+ALTER TABLE nowo_chat_attachment DROP INDEX uniq_nowo_chat_attachment_idem,
+  ADD UNIQUE INDEX uniq_nowo_chat_attachment_idem (idempotency_key, uploader_id),
+  ADD INDEX idx_nowo_chat_attachment_uploader (uploader_id), ALGORITHM=INPLACE, LOCK=NONE;
+-- (the nowo_chat_channel_rule statement above)
+ALTER TABLE nowo_chat_message_mention ADD INDEX idx_nowo_chat_mention_member (user_id), ALGORITHM=INPLACE, LOCK=NONE;
+```
+
+Check the result on MySQL 9.7 with `SHOW CREATE TABLE`: in each of the four tables the single-column index (or the
+reversed UNIQUE key) is listed before every composite index led by the same column.
+
+```sql
+-- PostgreSQL (outside a transaction: CONCURRENTLY)
+ALTER INDEX IDX_A40D82CC9AC0396 RENAME TO idx_nowo_chat_message_conv;
+ALTER INDEX IDX_A3D5E65616678C77 RENAME TO idx_nowo_chat_attachment_uploader;
+ALTER INDEX IDX_9DF33B9BA76ED395 RENAME TO idx_nowo_chat_mention_member;
+CREATE UNIQUE INDEX CONCURRENTLY uniq_nowo_chat_attachment_idem_2 ON nowo_chat_attachment (idempotency_key, uploader_id);
+DROP INDEX CONCURRENTLY uniq_nowo_chat_attachment_idem;
+ALTER INDEX uniq_nowo_chat_attachment_idem_2 RENAME TO uniq_nowo_chat_attachment_idem;
+CREATE UNIQUE INDEX CONCURRENTLY uniq_nowo_chat_channel_rule_user_2 ON nowo_chat_channel_rule (user_id, channel_id);
+DROP INDEX CONCURRENTLY uniq_nowo_chat_channel_rule_user;
+ALTER INDEX uniq_nowo_chat_channel_rule_user_2 RENAME TO uniq_nowo_chat_channel_rule_user;
+CREATE UNIQUE INDEX CONCURRENTLY uniq_nowo_chat_channel_rule_group_2 ON nowo_chat_channel_rule (group_type, group_id, channel_id);
+DROP INDEX CONCURRENTLY uniq_nowo_chat_channel_rule_group;
+ALTER INDEX uniq_nowo_chat_channel_rule_group_2 RENAME TO uniq_nowo_chat_channel_rule_group;
+
+-- PostgreSQL, doctrine.user_reference: id or string: the same, with these two statements instead of the
+-- IDX_A3D5E65616678C77 and IDX_9DF33B9BA76ED395 renames
+CREATE INDEX CONCURRENTLY idx_nowo_chat_attachment_uploader ON nowo_chat_attachment (uploader_id);
+CREATE INDEX CONCURRENTLY idx_nowo_chat_mention_member ON nowo_chat_message_mention (user_id);
+```
+
+```sql
+-- SQLite
+DROP INDEX IDX_A40D82CC9AC0396;
+CREATE INDEX idx_nowo_chat_message_conv ON nowo_chat_message (conversation_id);
+DROP INDEX IDX_A3D5E65616678C77;
+CREATE INDEX idx_nowo_chat_attachment_uploader ON nowo_chat_attachment (uploader_id);
+DROP INDEX IDX_9DF33B9BA76ED395;
+CREATE INDEX idx_nowo_chat_mention_member ON nowo_chat_message_mention (user_id);
+DROP INDEX uniq_nowo_chat_attachment_idem;
+CREATE UNIQUE INDEX uniq_nowo_chat_attachment_idem ON nowo_chat_attachment (idempotency_key, uploader_id);
+DROP INDEX uniq_nowo_chat_channel_rule_user;
+CREATE UNIQUE INDEX uniq_nowo_chat_channel_rule_user ON nowo_chat_channel_rule (user_id, channel_id);
+DROP INDEX uniq_nowo_chat_channel_rule_group;
+CREATE UNIQUE INDEX uniq_nowo_chat_channel_rule_group ON nowo_chat_channel_rule (group_type, group_id, channel_id);
+
+-- SQLite, doctrine.user_reference: id or string: the same without DROP INDEX IDX_A3D5E65616678C77 and
+-- DROP INDEX IDX_9DF33B9BA76ED395
+```
+
+**Cost on big tables:** on MySQL / MariaDB the three composite indexes of `nowo_chat_message` are rebuilt online (about
+the size they have now; minutes to hours on tens of millions of messages, with brief metadata locks), plus the small
+attachment, rule and mention indexes. The renames are metadata only. Plan a quiet window. The new single-column
+indexes replace the schema tool's ones on the same column, so the index count only grows in `id` / `string` mode
+(two small indexes).
+
+**Queries.** The lookups keep an index: rules by channel (`IDX_873A75A472F5A1AA`), by channel and user or by channel
+and group (the reversed unique keys, equality on every column), by user (`idx_nowo_chat_channel_rule_member`); an
+attachment by uploader and idempotency key (the reversed unique key); drafts (`idx_nowo_chat_attachment_drafts`);
+unread mentions (`idx_nowo_chat_mention_user`); the timeline, unread and broadcast reads (unchanged composites).
 
 ## To 2.48.0 (unreleased)
 

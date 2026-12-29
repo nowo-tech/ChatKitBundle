@@ -12,6 +12,7 @@ use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Tests\Database\Support\LoadDatabaseTestCase;
+use Nowo\ChatKitBundle\Tests\Integration\Doctrine\ChatForeignKeyEnforcementTest;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestDirectory;
 use Nowo\ChatKitBundle\Tests\Support\Ddd\RefChatUser;
 use Nowo\ChatKitBundle\Tests\Support\Ddd\RefDirectory;
@@ -95,6 +96,9 @@ final class SchemaForeignKeysDatabaseTest extends LoadDatabaseTestCase
         'ALTER TABLE nowo_chat_thread_read ADD CONSTRAINT FK_C2874913F639B458 FOREIGN KEY (root_message_id) REFERENCES nowo_chat_message (id) ON DELETE CASCADE',
         'ALTER TABLE nowo_chat_conversation_link ADD CONSTRAINT FK_C437798C9AC0396 FOREIGN KEY (conversation_id) REFERENCES nowo_chat_conversation (id) ON DELETE CASCADE',
     ];
+
+    /** 2.49: indexes of the recovery that the "To 2.49.0" statements rename (old name => current name). */
+    private const array RENAMED_IN_2_49 = ['IDX_A40D82CC9AC0396' => 'idx_nowo_chat_message_conv'];
 
     private RefDirectory $directory;
 
@@ -230,15 +234,22 @@ final class SchemaForeignKeysDatabaseTest extends LoadDatabaseTestCase
                 $connection->executeStatement(sprintf('ALTER TABLE %s DROP FOREIGN KEY %s', $key[1], $key[2]));
             }
         }
+        $renamed = false;
         foreach ($recovery as $statement) {
             if (preg_match('/^CREATE INDEX (\w+) ON (\w+) /', $statement, $index) === 1) {
-                $connection->executeStatement(sprintf('DROP INDEX %s ON %s', $index[1], $index[2]));
+                // 2.49: the index has the name of the "To 2.49.0" statement (UPGRADING.md) in the current schema.
+                $renamed = $renamed || isset(self::RENAMED_IN_2_49[$index[1]]);
+                $connection->executeStatement(sprintf('DROP INDEX %s ON %s', self::RENAMED_IN_2_49[$index[1]] ?? $index[1], $index[2]));
             }
         }
         self::assertNotSame($expected, $this->serverForeignKeys());
 
         foreach ($recovery as $statement) {
             $connection->executeStatement(str_replace('app_user', 'test_user', $statement));
+        }
+        if ($renamed) {
+            // Then the "To 2.49.0" nowo_chat_message statement (the same in every user reference mode).
+            $connection->executeStatement(ChatForeignKeyEnforcementTest::UPGRADE_MYSQL_REFERENCES[0]);
         }
 
         self::assertSame($expected, $this->serverForeignKeys());
