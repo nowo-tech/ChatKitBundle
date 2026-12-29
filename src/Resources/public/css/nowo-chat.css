@@ -1669,6 +1669,49 @@
   outline: none;
 }
 
+/* 2.50 (CK-REACTION-TONES): the skin-tone choice (toggle buttons; the pressed one is the person's tone). */
+.nowo-chat-emoji__tones {
+  display: flex;
+  gap: 2px;
+  padding: 2px 0 4px;
+}
+.nowo-chat-emoji__tone {
+  display: grid;
+  min-inline-size: 28px;
+  min-block-size: 28px;
+  place-items: center;
+  border: 1px solid transparent;
+  border-radius: var(--nowo-chat-radius-control);
+  background: none;
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+.nowo-chat-emoji__tone[aria-pressed='true'] {
+  border-color: var(--nowo-chat-accent);
+  background: var(--nowo-chat-surface-muted);
+}
+.nowo-chat-emoji__tone:focus-visible {
+  outline: 2px solid var(--nowo-chat-accent);
+  outline-offset: 1px;
+}
+@media (hover: hover) {
+  .nowo-chat-emoji__tone:hover {
+    background: var(--nowo-chat-surface-muted);
+  }
+}
+@media (forced-colors: active) {
+  .nowo-chat-emoji__tone[aria-pressed='true'] {
+    border-color: Highlight;
+  }
+}
+@media (pointer: coarse) {
+  .nowo-chat-emoji__tone {
+    min-inline-size: 44px;
+    min-block-size: 44px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .nowo-chat-buzz-line.is-new,
   .nowo-chat-emoji,

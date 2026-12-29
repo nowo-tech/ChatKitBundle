@@ -168,6 +168,7 @@ nowo_chat_kit:
 | `profiles.<name>.cache_pool` | string | `cache.app` | PSR-6 pool for presence and recipient lists. Share it between workers / replicas. |
 | `profiles.<name>.presence_cache_pool` | string \| null | `null` | 2.11: PSR-6 pool service id of the desktop heartbeats (null: `cache_pool`). Share it between workers, Messenger consumers and replicas (Redis). The build fails when it is not a service or not a PSR-6 pool. |
 | `profiles.<name>.reactions` | list | `👍 ❤️ 😂 😮 😢 🎉` | Emojis offered as reactions (anything else is refused). |
+| `profiles.<name>.reaction_skin_tones` | bool | `false` | 2.50 (CK-REACTION-TONES): also accept an accepted emoji whose base takes a skin tone, followed by exactly one Fitzpatrick modifier (the base without VS16). It applies to the web, client API, MCP and import reactions, and the dock picker offers the tones. |
 | `profiles.<name>.icon_set` | `ux_icon` \| `svg_inline` | `ux_icon` | Dock icons from Symfony UX Icons, or the built-in SVG only. |
 | `profiles.<name>.icons` | map | Tabler set | UX Icons name per dock icon (`chat`, `compose`, `chevronUp`, `chevronDown`, `tuck`, `close`, `send`, `back`, `arrowDown`, `search`, `hash`, `lifebuoy`, `retry`, `buzz`, `smile`, `check`, `edit`, `trash`, `link`, `external`; 1.24: `bell`, `bellOff` = `tabler:bell` / `tabler:bell-off`, the mute button; 1.25: `lock`, `plus` = `tabler:lock` / `tabler:plus`, private channels and add actions of the sidebar). Any other key adds a name the sidebar rows and actions may use as `icon` (2.46: also the `icon` of a `ChatHostLink` in *Channel settings*). |
 | `profiles.<name>.presence_ttl` | int ≥ 30 | `90` | Seconds a heartbeat keeps someone online. |
@@ -182,6 +183,7 @@ nowo_chat_kit:
 | `profiles.<name>.import.replace_policy` | service id | `null` | 2.45 (env-only): `Nowo\ChatKitBundle\Contract\ChatHistoryReplacePolicyInterface`; without it every `replace` import is refused `replace_forbidden`. It also tells `nowo:chat:purge` which history snapshots are held. |
 | `profiles.<name>.import.merge_batch` | int 1–5000 | `500` | 2.45 (env-only): top-level messages (with their replies) one merge, clear or restore step moves. |
 | `profiles.<name>.import.step_budget_ms` | int 100–1800000 | `20000` | 2.45 (env-only): how long one `sealChannel()` / `advanceChannel()` call runs steps; capped at half of `import.lease_seconds`. |
+| `profiles.<name>.import.abandon_after_hours` | int 1–8760 | `24` | 2.50 (CK-IMPORT-SWEEP): `nowo:chat:import:sweep` finishes a running run with no call for this many hours, and discards its unsealed channels. |
 | `profiles.<name>.max_pins` | int ≥ 1 | `20` | Pinned messages per conversation (1.10). |
 | `profiles.<name>.auto_away_minutes` | int ≥ 0 | `10` | Minutes without keyboard or pointer input (in every tab) before an available user shows as away. `0`: never. |
 | `profiles.<name>.dock.overlay` | `hide` \| `inert` \| `none` | `hide` | 1.17: what the floating dock does while the page shows a modal overlay (`nowo:overlay-open` / `-close` events, `html[data-nowo-overlay]`): `hide` = invisible and inert, `inert` = painted but inert, `none` = 1.16 behaviour. Page mode is never affected ([USAGE](USAGE.md#stacking-with-drawers-and-modals)). |
@@ -464,6 +466,7 @@ default profile.
 | `web_ui.templates.page` | string | `"@NowoChatKitBundle/page.html.twig"` | no | yes | `profiles.*.web_ui.templates.page` | wiring or display switch, read when the container is built |
 | `cache_pool` | string | `"cache.app"` | no | yes | `profiles.*.cache_pool` | mapping, storage or service wiring |
 | `reactions` | list | `["👍", "❤️", "😂", "😮", "😢", "🎉"]` | no | yes | `profiles.*.reactions` | wiring or display switch, read when the container is built |
+| `reaction_skin_tones` | bool | `false` | no | yes | `profiles.*.reaction_skin_tones` | 2.50: the reaction rule and the dock picker, read when the container is built |
 | `icon_set` | enum | `"ux_icon"` | no | yes | `profiles.*.icon_set` | wiring or display switch, read when the container is built |
 | `icons` | map | (see below) | no | yes | `profiles.*.icons` | wiring or display switch, read when the container is built |
 | `dock.overlay` | enum | `"hide"` | no | yes | `profiles.*.dock.overlay` | wiring or display switch, read when the container is built |
@@ -542,6 +545,7 @@ default profile.
 | `import.replace_policy` | string | `null` | no | yes | `profiles.*.import.replace_policy` | 2.45: replace port |
 | `import.merge_batch` | int | `500` | no | yes | `profiles.*.import.merge_batch` | 2.45: merge / replace steps |
 | `import.step_budget_ms` | int | `20000` | no | yes | `profiles.*.import.step_budget_ms` | 2.45: merge / replace steps |
+| `import.abandon_after_hours` | int | `24` | no | yes | `profiles.*.import.abandon_after_hours` | 2.50: the import sweep |
 | `search_kit.channels.enabled` | bool | `true` | no | yes | `profiles.*.search_kit.channels.enabled` | wiring or display switch, read when the container is built |
 | `search_kit.channels.priority` | int | `35` | no | yes | `profiles.*.search_kit.channels.priority` | wiring or display switch, read when the container is built |
 | `search_kit.channels.max_candidates` | int | `100` | no | yes | `profiles.*.search_kit.channels.max_candidates` | wiring or display switch, read when the container is built |

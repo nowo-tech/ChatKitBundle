@@ -473,7 +473,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
     /**
      * 1.35: the message menu for the client and the template (defaults when the extension is built without it).
      *
-     * @return array{order: list<string>, items: array<string, bool>, quick: list<string>, picker: bool, quoteMaxLength: int, saveDockEntry: bool, forwardMaxTargets: int, editHistory: bool, threadBroadcast: bool}
+     * @return array{order: list<string>, items: array<string, bool>, quick: list<string>, picker: bool, skinTones: bool, quoteMaxLength: int, saveDockEntry: bool, forwardMaxTargets: int, editHistory: bool, threadBroadcast: bool}
      */
     private function menuConfig(): array
     {
@@ -501,8 +501,10 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
                 'edit'        => true,
                 'delete'      => true,
             ],
-            'quick'          => $quick,
-            'picker'         => ($menu['quick_reactions']['picker'] ?? true) === true,
+            'quick'  => $quick,
+            'picker' => ($menu['quick_reactions']['picker'] ?? true) === true,
+            // 2.50 (CK-REACTION-TONES): the picker offers a skin tone for the emoji that take one.
+            'skinTones'      => ($menu['quick_reactions']['skin_tones'] ?? false) === true,
             'quoteMaxLength' => $runtime?->limit(ChatKitSettings::QUOTE_MAX_LENGTH) ?? (int) ($menu['quote']['max_length'] ?? 1000),
             'saveDockEntry'  => ($menu['save']['enabled'] ?? false) === true && ($menu['save']['dock_entry'] ?? true) === true,
             // 1.36

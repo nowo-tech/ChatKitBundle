@@ -61,6 +61,7 @@ use Nowo\ChatKitBundle\Event\ChatMessageSentEvent;
 use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
 use Nowo\ChatKitBundle\Import\ChatImporter;
 use Nowo\ChatKitBundle\Import\ChatImportHistory;
+use Nowo\ChatKitBundle\Import\ChatImportSweeper;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\ChatUserReferenceInterface;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
@@ -333,10 +334,13 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         // 1.35: the message menu; the quick reactions must be ones the server accepts.
         $accepted = ChatEmojiCatalog::accepted($profile['reactions'], $profile['message_menu']['quick_reactions']['picker']);
         foreach ($profile['message_menu']['quick_reactions']['emojis'] as $emoji) {
-            if (!in_array($emoji, $accepted, true)) {
+            if (!ChatEmojiCatalog::isAccepted($emoji, $accepted, $profile['reaction_skin_tones'])) {
                 throw new InvalidConfigurationException(sprintf('nowo_chat_kit: message_menu.quick_reactions.emojis has "%s", which is neither in "reactions" nor (with quick_reactions.picker) in the picker catalog.', $emoji));
             }
         }
+        // 2.50 (CK-REACTION-TONES): the skin-tone rule, and the dock picker's tone choice through the menu settings.
+        $container->setParameter(Configuration::ALIAS . '.reaction_skin_tones', $profile['reaction_skin_tones']);
+        $profile['message_menu']['quick_reactions']['skin_tones'] = $profile['reaction_skin_tones'];
         $container->setParameter(Configuration::ALIAS . '.message_menu', $profile['message_menu']);
         foreach ($profile['message_menu'] as $key => $value) {
             $container->setParameter(Configuration::ALIAS . '.message_menu.' . $key, $value);
@@ -772,7 +776,7 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
     /**
      * 2.25 (spec 011): the import facade. Off, every call throws `import_disabled`; on, the host's policy is wired in.
      *
-     * @param array{enabled: bool, policy: string|null, chunk_size: int, chunk_bytes: int, max_guests: int, lease_seconds: int, replace_policy: string|null, merge_batch: int, step_budget_ms: int} $import The processed `import` options
+     * @param array{enabled: bool, policy: string|null, chunk_size: int, chunk_bytes: int, max_guests: int, lease_seconds: int, replace_policy: string|null, merge_batch: int, step_budget_ms: int, abandon_after_hours: int} $import The processed `import` options
      */
     private function registerImport(ContainerBuilder $container, array $import): void
     {
@@ -790,6 +794,10 @@ final class NowoChatKitExtension extends Extension implements PrependExtensionIn
         $container->getDefinition(ChatImportHistory::class)
             ->setArgument('$replacePolicy', $import['replace_policy'] === null ? null : new Reference($import['replace_policy']))
             ->setArgument('$mergeBatch', $import['merge_batch']);
+        // 2.50 (CK-IMPORT-SWEEP): the sweep asks the same policy (never for the cleanup itself).
+        $container->getDefinition(ChatImportSweeper::class)
+            ->setArgument('$policy', $import['policy'] === null ? null : new Reference($import['policy']))
+            ->setArgument('$abandonAfterHours', $import['abandon_after_hours']);
         $container->getDefinition(ChatImportChunkWriter::class)
             ->setArgument('$chunkSize', $import['chunk_size'])
             ->setArgument('$chunkBytes', $import['chunk_bytes']);

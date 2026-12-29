@@ -14,6 +14,7 @@ use InvalidArgumentException;
 use LogicException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\AutoReply\ChatAutoReplier;
+use Nowo\ChatKitBundle\Contract\ChatAccessPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceWithOriginInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
@@ -53,6 +54,7 @@ use Nowo\ChatKitBundle\Repository\ChatReactionRepository;
 use Nowo\ChatKitBundle\Repository\ChatThreadReadRepository;
 use Nowo\ChatKitBundle\Settings\ChatKitConfigProviderInterface;
 use Nowo\ChatKitBundle\Settings\ChatKitSettings;
+use Nowo\ChatKitBundle\Support\ChatEmojiCatalog;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -112,6 +114,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param ChatAttachmentCleanup|null $attachmentCleanup 2.7 (spec 259): a deleted message's files go with it; null: attachments off
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `max_pins` asked on every pin; null keeps $maxPins
      * @param ChatChannelRepository|null $channelRows 2.40 (spec 025): a channel deleted while a write waited takes nothing
+     * @param bool $skinTones 2.50 (CK-REACTION-TONES): `reaction_skin_tones` (an accepted emoji with one skin tone)
+     * @param ChatAccessPolicyInterface|null $access 2.50 (audit ZRW-L2): an imported root's author follows only when reachable or a participant
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -138,6 +142,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         private ?ChatAttachmentCleanup $attachmentCleanup = null,
         private ?ChatKitConfigProviderInterface $runtimeSettings = null,
         private ?ChatChannelRepository $channelRows = null,
+        private bool $skinTones = false,
+        private ?ChatAccessPolicyInterface $access = null,
     ) {
         // 1.30: the container passes the runner bound to TransactionRunnerInterface; direct construction gets the default.
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
@@ -648,7 +654,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function toggleReaction(ChatUserInterface $user, ChatMessage $message, string $emoji): array
     {
-        if (!in_array($emoji, $this->reactions, true)) {
+        if (!ChatEmojiCatalog::isAccepted($emoji, $this->reactions, $this->skinTones)) {
             throw new InvalidArgumentException('reaction');
         }
         if (!$this->reactionRepository->findOneFor($message, $user, $emoji) instanceof ChatReaction) {
@@ -697,7 +703,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function setReaction(ChatUserInterface $user, ChatMessage $message, string $emoji, bool $on, ?Closure $before = null, ?Closure $after = null): array
     {
-        if (!in_array($emoji, $this->reactions, true)) {
+        if (!ChatEmojiCatalog::isAccepted($emoji, $this->reactions, $this->skinTones)) {
             throw new InvalidArgumentException('reaction');
         }
         if ($on && !$this->reactionRepository->findOneFor($message, $user, $emoji) instanceof ChatReaction) {
@@ -1060,7 +1066,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
                 $this->messageRepository?->countReply($root, 1, $now);
                 $this->entityManager->refresh($root);
                 $rootAuthor = $root->getAuthor();
-                if ($this->threadReads instanceof ChatThreadReadRepository && $rootAuthor instanceof ChatUserInterface && !$rootAuthor instanceof UnresolvedChatUser && !$root->isHistory()) {
+                if ($this->threadReads instanceof ChatThreadReadRepository && $rootAuthor instanceof ChatUserInterface && $this->followsAsRootAuthor($root, $rootAuthor)) {
                     $this->threadReads->claim($root, $rootAuthor, $now);
                 }
             } else {
@@ -1335,7 +1341,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         $followers  = array_values(array_filter($mentioned, static fn (ChatUserInterface $user): bool => isset($named[$user->getChatPublicId()])));
         $rootAuthor = $root->getAuthor();
         // 2.45 (Q-MG-21): the author of an imported root exists only in the imported thread: never made a follower.
-        if ($rootAuthor instanceof ChatUserInterface && !$rootAuthor instanceof UnresolvedChatUser && !$root->isHistory()) {
+        if ($rootAuthor instanceof ChatUserInterface && $this->followsAsRootAuthor($root, $rootAuthor)) {
             $followers[] = $rootAuthor;
         }
         if ($this->threadReads instanceof ChatThreadReadRepository) {
@@ -1346,6 +1352,20 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
                 }
             }
         }
+    }
+
+    /**
+     * Whether a thread root's author follows the thread when someone replies: a resolved user, not on a history row
+     * (2.45, Q-MG-21). 2.50 (audit ZRW-L2): on an imported root only a reachable author or one who takes part in the
+     * conversation; the author-only account of an import never gets a follower row.
+     */
+    private function followsAsRootAuthor(ChatMessage $root, ChatUserInterface $author): bool
+    {
+        if ($author instanceof UnresolvedChatUser || $root->isHistory()) {
+            return false;
+        }
+
+        return !$root->isImported() || $this->access?->isReachable($author) !== false || $this->participants->findOneFor($root->getConversation(), $author) instanceof ChatParticipant;
     }
 
     /**

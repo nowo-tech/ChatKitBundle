@@ -34,6 +34,7 @@ use Nowo\ChatKitBundle\Repository\ChatImportRefRepository;
 use Nowo\ChatKitBundle\Service\ChatMarkdownRenderer;
 use Nowo\ChatKitBundle\Service\ChatMentions;
 use Nowo\ChatKitBundle\Service\ChatReferences;
+use Nowo\ChatKitBundle\Support\ChatEmojiCatalog;
 use Nowo\ChatKitBundle\Support\ChatRetention;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
@@ -46,7 +47,6 @@ use function array_merge;
 use function array_slice;
 use function array_values;
 use function count;
-use function in_array;
 use function ksort;
 use function preg_match;
 use function preg_replace;
@@ -98,6 +98,7 @@ final readonly class ChatImportChunkWriter
      * @param int $chunkBytes `import.chunk_bytes`
      * @param ClockInterface $clock The clock
      * @param LoggerInterface $logger Retention corrections
+     * @param bool $skinTones 2.50 (CK-REACTION-TONES): `reaction_skin_tones`, the same rule as `react`
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -116,6 +117,7 @@ final readonly class ChatImportChunkWriter
         private int $chunkBytes = 2097152,
         private ClockInterface $clock = new Clock(),
         private LoggerInterface $logger = new NullLogger(),
+        private bool $skinTones = false,
     ) {
     }
 
@@ -345,10 +347,17 @@ final readonly class ChatImportChunkWriter
             }
             $author = $message->author->user;
             if ($author instanceof ChatUserInterface && !$this->inScope($people, $author, $scope)) {
-                // Audit ZMP-L2: an author outside the run's scope (or unreachable) is never written into its channel.
-                $this->skip($skipped, $counts, $message->externalId, 'unknown_author', 'skippedInvalid');
+                // Audit ZRW-L5: the mark is for an account that is not reachable (a disabled one); a reachable person
+                // outside the scope stays out.
+                if (!$message->author->isAuthorOnlyIn($scope) || $this->owned->isReachable($author)) {
+                    // Audit ZMP-L2: an author outside the run's scope (or unreachable) is never written into its channel.
+                    $this->skip($skipped, $counts, $message->externalId, 'unknown_author', 'skippedInvalid');
 
-                continue;
+                    continue;
+                }
+                // 2.50 (T013): the host admitted this account, in this call, as an author only in the run's scope: it
+                // authors this message and nothing else (its reactions, pins and mentions still follow the scope rule).
+                $this->add($counts, 'authorOnly');
             }
             if ($existing instanceof ChatMessage) {
                 // Q-I-7: the parent arrived: the placeholder is filled in place (its id, thread and replies stay).
@@ -565,7 +574,7 @@ final readonly class ChatImportChunkWriter
         $pending = [];
         foreach ($message->reactions as $reaction) {
             $this->add($counts, 'reactorsDropped', $reaction->unmappedCount);
-            if (!in_array($reaction->emoji, $this->reactions, true) || (!isset($emoji[$reaction->emoji]) && count($emoji) >= self::MAX_EMOJI)) {
+            if (!ChatEmojiCatalog::isAccepted($reaction->emoji, $this->reactions, $this->skinTones) || (!isset($emoji[$reaction->emoji]) && count($emoji) >= self::MAX_EMOJI)) {
                 $this->add($counts, 'reactionsDropped');
 
                 continue;

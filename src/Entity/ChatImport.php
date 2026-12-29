@@ -56,6 +56,10 @@ class ChatImport
     #[ORM\Column(name: 'lease_until', nullable: true)]
     private ?DateTimeImmutable $leaseUntil = null;
 
+    /** 2.50 (CK-IMPORT-SWEEP): when a facade call last took the lease (null: none since the column was added). */
+    #[ORM\Column(name: 'last_call_at', nullable: true)]
+    private ?DateTimeImmutable $lastCallAt = null;
+
     /** @var array<string, int>|null Totals of the run, written by finish() */
     #[ORM\Column(type: 'json', nullable: true)]
     private ?array $counts = null;
@@ -194,6 +198,22 @@ class ChatImport
     public function getLeaseOwner(): ?string
     {
         return $this->leaseOwner;
+    }
+
+    /**
+     * 2.50 (CK-IMPORT-SWEEP): when a facade call last took the lease; null when none did since the column was added.
+     */
+    public function getLastCallAt(): ?DateTimeImmutable
+    {
+        return $this->lastCallAt;
+    }
+
+    /**
+     * 2.50: when the run was last used (its last call, else its start).
+     */
+    public function getLastActivityAt(): DateTimeImmutable
+    {
+        return $this->lastCallAt ?? $this->startedAt;
     }
 
     /**

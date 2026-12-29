@@ -70,6 +70,7 @@ use Nowo\ChatKitBundle\Service\ChatReferences;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
 use Nowo\ChatKitBundle\Sidebar\ChatSidebar;
+use Nowo\ChatKitBundle\Support\ChatEmojiCatalog;
 use Nowo\ChatKitBundle\Unfurl\ChatLinkUnfurls;
 use Nowo\ChatKitBundle\WebUrl\ChatWebUrls;
 use Psr\Clock\ClockInterface;
@@ -310,6 +311,7 @@ final readonly class ChatClientApiController
         private bool $linkPreviewsEnabled = false,
         private bool $support = false,
         private bool $supportAgents = false,
+        private bool $skinTones = false,
     ) {
     }
 
@@ -503,7 +505,7 @@ final readonly class ChatClientApiController
                 'extensions'    => $this->attachmentTypes?->extensions() ?? [],
             ]] : []),
             // 2.5: the reactions a client may set: the quick row and every accepted emoji.
-            'reactions' => ['quick' => $this->quickReactions, 'accepted' => $this->acceptedReactions],
+            'reactions' => ['quick' => $this->quickReactions, 'accepted' => $this->acceptedReactions, 'skinTones' => $this->skinTones, 'toneable' => $this->skinTones ? array_values(array_filter($this->acceptedReactions, ChatEmojiCatalog::isModifierBase(...))) : []],
         ] + ($this->sidebar?->storesStateForPerson() === true ? [
             // 2.26 (CK-SLACK-SIDEBAR): the person's folded sidebar sections and Recent / Unread choice (state_storage: person).
             'preferences' => ['sidebar' => $this->settings->forUser($user)->getSidebarState()],
@@ -1245,7 +1247,7 @@ final readonly class ChatClientApiController
         $this->deny(!$this->voter->decide(ChatVoter::SEND, $conversation, $user), 'read_only', Response::HTTP_FORBIDDEN);
         $this->deny(!$this->voter->decide(ChatVoter::REACT, $message, $user), 'not_reactable', Response::HTTP_UNPROCESSABLE_ENTITY);
         // Audit ZCG-L1: before the request hash (JSON): a non-UTF-8 path segment or an emoji the server does not accept.
-        $this->deny(!mb_check_encoding($emoji, 'UTF-8') || !in_array($emoji, $this->acceptedReactions, true), 'invalid_reaction', Response::HTTP_UNPROCESSABLE_ENTITY);
+        $this->deny(!mb_check_encoding($emoji, 'UTF-8') || !ChatEmojiCatalog::isAccepted($emoji, $this->acceptedReactions, $this->skinTones), 'invalid_reaction', Response::HTTP_UNPROCESSABLE_ENTITY);
         [, $replayed] = $this->writing(static fn (): array => $idempotency->run(
             $user,
             self::scopedKey($call, $conversation, $key),

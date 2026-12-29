@@ -88,6 +88,7 @@ use Nowo\ChatKitBundle\Import\ChatGuestAuthors;
 use Nowo\ChatKitBundle\Import\ChatImportChunkWriter;
 use Nowo\ChatKitBundle\Import\ChatImporter;
 use Nowo\ChatKitBundle\Import\ChatImportHistory;
+use Nowo\ChatKitBundle\Import\ChatImportSweeper;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Link\ChatLinkUrls;
 use Nowo\ChatKitBundle\LinkPreview\NullLinkPreviewProvider;
@@ -225,6 +226,8 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$realtimeEvents', param('nowo_chat_kit.realtime_events'))
         // 2.5: what `me` lists as reactions (the accepted ones; the configured ones are the quick row).
         ->arg('$acceptedReactions', param('nowo_chat_kit.accepted_reactions'))
+        // 2.50 (CK-REACTION-TONES): `me.reactions.skinTones` / `toneable` and the reaction route's rule.
+        ->arg('$skinTones', param('nowo_chat_kit.reaction_skin_tones'))
         ->arg('$quickReactions', param('nowo_chat_kit.reactions'))
         // 2.14: `me.features.links`, the same value the links route uses.
         ->arg('$linksTab', param('nowo_chat_kit.client_api.links_tab'))
@@ -514,6 +517,7 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$createOnList', param('nowo_chat_kit.channels.create_on_list'));
     $services->get(ChatService::class)
         ->arg('$reactions', param('nowo_chat_kit.accepted_reactions'))
+        ->arg('$skinTones', param('nowo_chat_kit.reaction_skin_tones'))
         ->arg('$maxPins', param('nowo_chat_kit.max_pins'));
     // 1.19: links (pinned links, link cards, the Links panel).
     $services->get(ChatLinkUrls::class)
@@ -587,8 +591,11 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$logger', service('logger')->nullOnInvalid());
     $services->get(ChatImporter::class)
         ->arg('$maxPins', param('nowo_chat_kit.max_pins'));
+    $services->get(ChatImportSweeper::class)
+        ->arg('$logger', service('logger')->nullOnInvalid());
     $services->get(ChatImportChunkWriter::class)
         ->arg('$reactions', param('nowo_chat_kit.accepted_reactions'))
+        ->arg('$skinTones', param('nowo_chat_kit.reaction_skin_tones'))
         ->arg('$retentionDays', param('nowo_chat_kit.retention_days'))
         ->arg('$retention', service(RetentionPolicyProviderInterface::class))
         ->arg('$logger', service('logger')->nullOnInvalid());
