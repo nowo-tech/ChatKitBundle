@@ -477,15 +477,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   `nowo_chat_message_mention.user_id`. The first index led by each column is now a single-column index, or a unique
   key with NOT NULL later columns: the rule and attachment unique keys have their columns reversed, and
   `idx_nowo_chat_message_conv`, `idx_nowo_chat_attachment_uploader` and `idx_nowo_chat_mention_member` replace the
-  schema tool's indexes on those columns. Schema change: see UPGRADING.md "To 2.49.0" (orphan check, and the
-  MySQL / MariaDB statements that also put the indexes in the right order).
+  schema tool's indexes on those columns. Schema change: see UPGRADING.md "To 2.49.0" (orphan check, the
+  MySQL / MariaDB statements that also put the indexes in the right order, in `id` / `string` mode too so that a later
+  switch back to `relation` keeps the checks, and a query that shows the first index of each foreign key).
 
 ### Tests
 
 - Every foreign key of every bundle table refuses an orphan on insert and on update, with the row's nullable columns
   NULL, in the three `doctrine.user_reference` modes, on SQLite and in the CI database matrix (MySQL 8.4 and 9.7,
   MariaDB 11.4 and 11.8, PostgreSQL 17); the schema diff is empty right after `createSchema()`; the UPGRADING.md
-  statements bring a 2.48 schema to 2.49 on every platform.
+  statements bring a 2.48 schema to 2.49 on every platform, and the UPGRADING.md check query finds the unchecked
+  foreign keys before and none after; on MySQL and MariaDB, a schema upgraded in `id` mode then switched back to
+  `relation` with the Doctrine diff checks every foreign key.
+- The message search plan test reads `EXPLAIN FORMAT=TRADITIONAL` on MySQL (9.7 answers EXPLAIN in TREE format);
+  the database suite runs on MySQL 9.7 in CI too.
 - The first index led by every foreign-key column, in MySQL's index order, is never a composite with nullable later
   columns.
 

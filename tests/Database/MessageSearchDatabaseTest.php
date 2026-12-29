@@ -48,7 +48,7 @@ use function str_starts_with;
 use const PHP_URL_PATH;
 
 /**
- * 1.37 (spec 002): message search on real servers (MySQL 8.4, MariaDB 11.4, PostgreSQL 16; job "Load readiness",
+ * 1.37 (spec 002): message search on real servers (MySQL 8.4 and 9.7, MariaDB 11.4, PostgreSQL 16; job "Load readiness",
  * `CHAT_KIT_RACE_DATABASE_URL`): the index (mapped FULLTEXT on MySQL / MariaDB, `CONCURRENTLY` GIN on PostgreSQL) is
  * built, used by the planner and never dropped by a schema diff; the engines match prefixes, every word, short words and
  * punctuation through LIKE, never pass an operator through; the permission filter holds; and a build blocked by another
@@ -134,7 +134,9 @@ final class MessageSearchDatabaseTest extends TestCase
         // The planner uses it for a full-text match.
         $table = $index->table();
         if ($this->mysql()) {
-            $plan = $this->connection()->fetchAllAssociative("EXPLAIN SELECT id FROM {$table} WHERE MATCH (search_text) AGAINST ('+invoice*' IN BOOLEAN MODE)");
+            // MySQL 9.7 answers a plain EXPLAIN in TREE format (explain_format); MariaDB has no FORMAT=TRADITIONAL.
+            $mariadb = str_contains((string) $this->connection()->fetchOne('SELECT VERSION()'), 'MariaDB');
+            $plan    = $this->connection()->fetchAllAssociative(($mariadb ? 'EXPLAIN' : 'EXPLAIN FORMAT=TRADITIONAL') . " SELECT id FROM {$table} WHERE MATCH (search_text) AGAINST ('+invoice*' IN BOOLEAN MODE)");
             self::assertSame($index->name(), $plan[0]['key'] ?? null);
         } else {
             $this->connection()->executeStatement('SET enable_seqscan = off');

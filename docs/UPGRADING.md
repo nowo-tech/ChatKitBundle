@@ -265,16 +265,18 @@ ALTER TABLE nowo_chat_message_mention RENAME INDEX IDX_9DF33B9BA76ED395 TO idx_n
   DROP INDEX idx_nowo_chat_mention_user,
   ADD INDEX idx_nowo_chat_mention_user (user_id, read_at, created_at), ALGORITHM=INPLACE, LOCK=NONE;
 
--- MySQL / MariaDB, doctrine.user_reference: id or string (the nowo_chat_message statement above, then)
-ALTER TABLE nowo_chat_attachment DROP INDEX uniq_nowo_chat_attachment_idem,
+-- MySQL / MariaDB, doctrine.user_reference: id or string (the nowo_chat_message statement above, then). The user
+-- columns have no foreign key in this mode, but the composites led by them are rebuilt after the new single-column
+-- index too: a later switch back to relation (its Doctrine diff adds the foreign keys) is then checked on MySQL 9.7.
+ALTER TABLE nowo_chat_attachment DROP INDEX uniq_nowo_chat_attachment_idem, DROP INDEX idx_nowo_chat_attachment_drafts,
   ADD UNIQUE INDEX uniq_nowo_chat_attachment_idem (idempotency_key, uploader_id),
-  ADD INDEX idx_nowo_chat_attachment_uploader (uploader_id), ALGORITHM=INPLACE, LOCK=NONE;
+  ADD INDEX idx_nowo_chat_attachment_uploader (uploader_id),
+  ADD INDEX idx_nowo_chat_attachment_drafts (uploader_id, state, message_id), ALGORITHM=INPLACE, LOCK=NONE;
 -- (the nowo_chat_channel_rule statement above)
-ALTER TABLE nowo_chat_message_mention ADD INDEX idx_nowo_chat_mention_member (user_id), ALGORITHM=INPLACE, LOCK=NONE;
+ALTER TABLE nowo_chat_message_mention DROP INDEX idx_nowo_chat_mention_user,
+  ADD INDEX idx_nowo_chat_mention_member (user_id),
+  ADD INDEX idx_nowo_chat_mention_user (user_id, read_at, created_at), ALGORITHM=INPLACE, LOCK=NONE;
 ```
-
-Check the result on MySQL 9.7 with `SHOW CREATE TABLE`: in each of the four tables the single-column index (or the
-reversed UNIQUE key) is listed before every composite index led by the same column.
 
 ```sql
 -- PostgreSQL (outside a transaction: CONCURRENTLY)
@@ -315,6 +317,40 @@ CREATE UNIQUE INDEX uniq_nowo_chat_channel_rule_group ON nowo_chat_channel_rule 
 -- SQLite, doctrine.user_reference: id or string: the same without DROP INDEX IDX_A3D5E65616678C77 and
 -- DROP INDEX IDX_9DF33B9BA76ED395
 ```
+
+**3. Check the result** (MySQL 8.0 and later; the InnoDB tables of `information_schema` need the `PROCESS`
+privilege; with a `doctrine.table_name_prefix`, change `nowo\_chat\_%`). For each foreign key of the chat tables it
+gives the first index led by the column in MySQL's index order, the one MySQL 9.7 uses for the check.
+`information_schema.STATISTICS` has no index position, so the order is the one in which `INNODB_INDEXES` lists the
+table's indexes (the data dictionary order, which `SHOW INDEX FROM ...` shows too: compare with it if in doubt). Every
+row must say `checked`; `NOT CHECKED` means that index is a composite one with a nullable later column, and MySQL 9.7
+skips that check. Before the DDL (on MySQL 8.4 too, before moving to 9.7) it lists the foreign keys of the table above.
+
+```sql
+WITH ordered AS (
+  SELECT TABLE_ID, NAME, ROW_NUMBER() OVER () AS position FROM information_schema.INNODB_INDEXES
+), idx AS (
+  SELECT s.TABLE_NAME, s.INDEX_NAME, MAX(IF(s.SEQ_IN_INDEX = 1, s.COLUMN_NAME, NULL)) AS lead_column,
+    COUNT(*) AS columns, SUM(s.SEQ_IN_INDEX > 1 AND s.NULLABLE = 'YES') AS nullable_later
+  FROM information_schema.STATISTICS s
+  WHERE s.TABLE_SCHEMA = DATABASE() AND s.INDEX_TYPE <> 'FULLTEXT'
+  GROUP BY s.TABLE_NAME, s.INDEX_NAME
+), ranked AS (
+  SELECT k.TABLE_NAME, k.COLUMN_NAME, idx.INDEX_NAME, idx.columns, idx.nullable_later,
+    ROW_NUMBER() OVER (PARTITION BY k.TABLE_NAME, k.COLUMN_NAME ORDER BY o.position) AS n
+  FROM information_schema.KEY_COLUMN_USAGE k
+  JOIN idx ON idx.TABLE_NAME = k.TABLE_NAME AND idx.lead_column = k.COLUMN_NAME
+  JOIN information_schema.INNODB_TABLES it ON it.NAME = CONCAT(DATABASE(), '/', k.TABLE_NAME)
+  JOIN ordered o ON o.TABLE_ID = it.TABLE_ID AND o.NAME = idx.INDEX_NAME
+  WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL AND k.TABLE_NAME LIKE 'nowo\_chat\_%'
+)
+SELECT TABLE_NAME AS table_name, COLUMN_NAME AS fk_column, INDEX_NAME AS first_index, columns,
+  IF(nullable_later = 0, 'checked', 'NOT CHECKED') AS on_mysql_97
+FROM ranked WHERE n = 1 ORDER BY table_name, fk_column;
+```
+
+On a live MySQL 9.7 server the checks stay skipped until each `ALTER TABLE` ends: run the orphan check of step 1
+again after the DDL, and the clean-up if a count is not 0.
 
 **Cost on big tables:** on MySQL / MariaDB the three composite indexes of `nowo_chat_message` are rebuilt online (about
 the size they have now; minutes to hours on tens of millions of messages, with brief metadata locks), plus the small
@@ -3816,7 +3852,8 @@ the user id as text, and users come from your `ChatDirectoryInterface`. Steps:
    (`authorRef`, `userRef`, …) in this mode, or the bundle's repositories.
 
 Back to `relation`: the reverse migration (integer columns, foreign keys) only works if every stored id still exists
-in your user table; erase or delete the orphaned rows first.
+in your user table; erase or delete the orphaned rows first. On MySQL 9.7, run the check query of
+[To 2.49.0](#to-2490-unreleased) (step 3) after the migration: every foreign key it adds must say `checked`.
 
 ## To 1.23.0
 
