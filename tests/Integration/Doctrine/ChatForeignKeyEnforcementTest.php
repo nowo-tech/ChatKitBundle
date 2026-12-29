@@ -37,6 +37,7 @@ use function preg_match;
 use function preg_replace;
 use function sort;
 use function sprintf;
+use function str_contains;
 use function str_ends_with;
 use function str_replace;
 use function str_starts_with;
@@ -100,6 +101,32 @@ final class ChatForeignKeyEnforcementTest extends TestCase
         'DELETE FROM nowo_chat_channel_rule WHERE NOT EXISTS (SELECT 1 FROM nowo_chat_channel p WHERE p.id = nowo_chat_channel_rule.channel_id)',
     ];
 
+    /**
+     * UPGRADING.md "To 2.49.0": the first index led by each foreign-key column of the chat tables, in the server's
+     * order (the order in which INNODB_INDEXES lists a table's indexes, the data dictionary's, as SHOW INDEX does).
+     * MySQL 8.0+ only.
+     */
+    public const string VERIFY_MYSQL = 'WITH ordered AS ('
+        . ' SELECT TABLE_ID, NAME, ROW_NUMBER() OVER () AS position FROM information_schema.INNODB_INDEXES'
+        . ' ), idx AS ('
+        . ' SELECT s.TABLE_NAME, s.INDEX_NAME, MAX(IF(s.SEQ_IN_INDEX = 1, s.COLUMN_NAME, NULL)) AS lead_column,'
+        . ' COUNT(*) AS columns, SUM(s.SEQ_IN_INDEX > 1 AND s.NULLABLE = \'YES\') AS nullable_later'
+        . ' FROM information_schema.STATISTICS s'
+        . ' WHERE s.TABLE_SCHEMA = DATABASE() AND s.INDEX_TYPE <> \'FULLTEXT\''
+        . ' GROUP BY s.TABLE_NAME, s.INDEX_NAME'
+        . ' ), ranked AS ('
+        . ' SELECT k.TABLE_NAME, k.COLUMN_NAME, idx.INDEX_NAME, idx.columns, idx.nullable_later,'
+        . ' ROW_NUMBER() OVER (PARTITION BY k.TABLE_NAME, k.COLUMN_NAME ORDER BY o.position) AS n'
+        . ' FROM information_schema.KEY_COLUMN_USAGE k'
+        . ' JOIN idx ON idx.TABLE_NAME = k.TABLE_NAME AND idx.lead_column = k.COLUMN_NAME'
+        . ' JOIN information_schema.INNODB_TABLES it ON it.NAME = CONCAT(DATABASE(), \'/\', k.TABLE_NAME)'
+        . ' JOIN ordered o ON o.TABLE_ID = it.TABLE_ID AND o.NAME = idx.INDEX_NAME'
+        . ' WHERE k.TABLE_SCHEMA = DATABASE() AND k.REFERENCED_TABLE_NAME IS NOT NULL AND k.TABLE_NAME LIKE \'nowo\_chat\_%\''
+        . ' )'
+        . ' SELECT TABLE_NAME AS table_name, COLUMN_NAME AS fk_column, INDEX_NAME AS first_index, columns,'
+        . ' IF(nullable_later = 0, \'checked\', \'NOT CHECKED\') AS on_mysql_97'
+        . ' FROM ranked WHERE n = 1 ORDER BY table_name, fk_column';
+
     /** UPGRADING.md "To 2.49.0", MySQL / MariaDB, `doctrine.user_reference: relation`. */
     public const array UPGRADE_MYSQL = [
         'ALTER TABLE nowo_chat_message RENAME INDEX IDX_A40D82CC9AC0396 TO idx_nowo_chat_message_conv, DROP INDEX idx_nowo_chat_message_unread, DROP INDEX idx_nowo_chat_message_timeline, DROP INDEX idx_nowo_chat_message_broadcast, ADD INDEX idx_nowo_chat_message_unread (conversation_id, thread_root_id, id, author_id, deleted_at, history), ADD INDEX idx_nowo_chat_message_timeline (conversation_id, thread_root_id, sort_key, id), ADD INDEX idx_nowo_chat_message_broadcast (conversation_id, thread_broadcast, sort_key, id), ALGORITHM=INPLACE, LOCK=NONE',
@@ -108,12 +135,15 @@ final class ChatForeignKeyEnforcementTest extends TestCase
         'ALTER TABLE nowo_chat_message_mention RENAME INDEX IDX_9DF33B9BA76ED395 TO idx_nowo_chat_mention_member, DROP INDEX idx_nowo_chat_mention_user, ADD INDEX idx_nowo_chat_mention_user (user_id, read_at, created_at), ALGORITHM=INPLACE, LOCK=NONE',
     ];
 
-    /** MySQL / MariaDB, `doctrine.user_reference: id` or `string`. */
+    /**
+     * MySQL / MariaDB, `doctrine.user_reference: id` or `string`: the composites led by a user column are rebuilt after
+     * its new single-column index too, so that a later switch back to `relation` gets checked foreign keys on MySQL 9.7.
+     */
     public const array UPGRADE_MYSQL_REFERENCES = [
         'ALTER TABLE nowo_chat_message RENAME INDEX IDX_A40D82CC9AC0396 TO idx_nowo_chat_message_conv, DROP INDEX idx_nowo_chat_message_unread, DROP INDEX idx_nowo_chat_message_timeline, DROP INDEX idx_nowo_chat_message_broadcast, ADD INDEX idx_nowo_chat_message_unread (conversation_id, thread_root_id, id, author_id, deleted_at, history), ADD INDEX idx_nowo_chat_message_timeline (conversation_id, thread_root_id, sort_key, id), ADD INDEX idx_nowo_chat_message_broadcast (conversation_id, thread_broadcast, sort_key, id), ALGORITHM=INPLACE, LOCK=NONE',
-        'ALTER TABLE nowo_chat_attachment DROP INDEX uniq_nowo_chat_attachment_idem, ADD UNIQUE INDEX uniq_nowo_chat_attachment_idem (idempotency_key, uploader_id), ADD INDEX idx_nowo_chat_attachment_uploader (uploader_id), ALGORITHM=INPLACE, LOCK=NONE',
+        'ALTER TABLE nowo_chat_attachment DROP INDEX uniq_nowo_chat_attachment_idem, DROP INDEX idx_nowo_chat_attachment_drafts, ADD UNIQUE INDEX uniq_nowo_chat_attachment_idem (idempotency_key, uploader_id), ADD INDEX idx_nowo_chat_attachment_uploader (uploader_id), ADD INDEX idx_nowo_chat_attachment_drafts (uploader_id, state, message_id), ALGORITHM=INPLACE, LOCK=NONE',
         'ALTER TABLE nowo_chat_channel_rule DROP INDEX uniq_nowo_chat_channel_rule_user, DROP INDEX uniq_nowo_chat_channel_rule_group, ADD UNIQUE INDEX uniq_nowo_chat_channel_rule_user (user_id, channel_id), ADD UNIQUE INDEX uniq_nowo_chat_channel_rule_group (group_type, group_id, channel_id), ALGORITHM=INPLACE, LOCK=NONE',
-        'ALTER TABLE nowo_chat_message_mention ADD INDEX idx_nowo_chat_mention_member (user_id), ALGORITHM=INPLACE, LOCK=NONE',
+        'ALTER TABLE nowo_chat_message_mention DROP INDEX idx_nowo_chat_mention_user, ADD INDEX idx_nowo_chat_mention_member (user_id), ADD INDEX idx_nowo_chat_mention_user (user_id, read_at, created_at), ALGORITHM=INPLACE, LOCK=NONE',
     ];
 
     /** PostgreSQL, `doctrine.user_reference: relation` (outside a transaction: CONCURRENTLY). */
@@ -280,6 +310,8 @@ final class ChatForeignKeyEnforcementTest extends TestCase
             self::assertSame([], $accepted);
         }
 
+        self::assertSame(self::mysqlServer($connection) ? $expected : [], self::notChecked($connection), 'the verification query finds them');
+
         $check   = str_replace('app_user', 'test_user', $relation ? self::ORPHAN_CHECK : self::ORPHAN_CHECK_REFERENCES);
         $orphans = 0;
         foreach ($connection->fetchAllAssociative($check) as $row) {
@@ -297,7 +329,49 @@ final class ChatForeignKeyEnforcementTest extends TestCase
             $connection->executeStatement($statement);
         }
         self::assertSame([], $tool->getUpdateSchemaSql($metadata), 'the UPGRADING.md statements give the 2.49 schema');
+        self::assertSame([], self::notChecked($connection));
         self::assertSame([], $this->orphansAccepted($checked));
+    }
+
+    /**
+     * A 2.48 schema in `id` mode, brought to 2.49 by the UPGRADING.md "To 2.49.0" id / string statements, then switched
+     * back to `relation` with the generated Doctrine diff (UPGRADING.md "Back to `relation`"): the foreign keys the
+     * diff adds are checked, MySQL 9.7 included (the first index led by each user column is the single-column one).
+     * PostgreSQL and SQLite check foreign keys whatever the index order, and the generated diff needs a hand-written
+     * `USING` cast on PostgreSQL: the switch runs on MySQL and MariaDB.
+     */
+    public function testSwitchingBackToRelationAfterTheUpgradeKeepsTheChecks(): void
+    {
+        $this->boot(ChatUserReferences::ID);
+        $connection = $this->connection();
+        $platform   = $connection->getDatabasePlatform();
+        $checked    = [];
+        if (!$platform instanceof AbstractMySQLPlatform) {
+            self::assertSame([], $this->orphansAccepted($checked));
+
+            return;
+        }
+        foreach ([...self::downgrade($platform, false), ...self::upgrade($platform, false)] as $statement) {
+            $connection->executeStatement($statement);
+        }
+        $tool = new SchemaTool($this->em);
+        self::assertSame([], $tool->getUpdateSchemaSql($this->em->getMetadataFactory()->getAllMetadata()), 'the id / string statements give the 2.49 schema');
+
+        $this->boot(ChatUserReferences::RELATION, false);
+        $tool     = new SchemaTool($this->em);
+        $metadata = $this->em->getMetadataFactory()->getAllMetadata();
+        $diff     = $tool->getUpdateSchemaSql($metadata);
+        self::assertNotSame([], $diff, 'the switch to relation has a diff');
+        foreach ($diff as $statement) {
+            $this->connection()->executeStatement($statement);
+        }
+        self::assertSame([], $tool->getUpdateSchemaSql($metadata), 'the diff gives the relation schema');
+        self::assertSame([], self::notChecked($this->connection()));
+
+        self::assertSame([], $this->orphansAccepted($checked), 'orphans accepted after the switch on ' . $platform::class);
+        foreach (['nowo_chat_attachment.uploader_id', 'nowo_chat_message_mention.user_id'] as $key) {
+            self::assertContains($key, $checked);
+        }
     }
 
     /**
@@ -310,7 +384,7 @@ final class ChatForeignKeyEnforcementTest extends TestCase
         self::assertNotFalse($start);
         $end     = strpos($guide, "\n## To ", $start + 1);
         $section = (string) preg_replace('/\s+/', ' ', substr($guide, $start, $end === false ? null : $end - $start));
-        $all     = [...self::ORPHAN_CLEANUP, ...self::ORPHAN_CLEANUP_REFERENCES, self::ORPHAN_CHECK, self::ORPHAN_CHECK_REFERENCES];
+        $all     = [...self::ORPHAN_CLEANUP, ...self::ORPHAN_CLEANUP_REFERENCES, self::ORPHAN_CHECK, self::ORPHAN_CHECK_REFERENCES, self::VERIFY_MYSQL];
         foreach ([true, false] as $relation) {
             foreach ([self::MYSQL, self::POSTGRESQL, self::SQLITE] as $platform) {
                 $all = [...$all, ...self::statements($platform, $relation)];
@@ -377,6 +451,34 @@ final class ChatForeignKeyEnforcementTest extends TestCase
         return $row !== false && in_array((string) ($row['Value'] ?? $row['VALUE'] ?? ''), ['0', 'OFF'], true);
     }
 
+    /** MySQL itself (not MariaDB, whose information_schema has no INNODB_TABLES and which checks foreign keys in InnoDB). */
+    private static function mysqlServer(Connection $connection): bool
+    {
+        return $connection->getDatabasePlatform() instanceof AbstractMySQLPlatform
+            && !str_contains((string) $connection->fetchOne('SELECT VERSION()'), 'MariaDB');
+    }
+
+    /**
+     * The foreign keys (`table.column`) the UPGRADING.md verification query reports as not checked on MySQL 9.7 (none
+     * off MySQL).
+     *
+     * @return list<string>
+     */
+    private static function notChecked(Connection $connection): array
+    {
+        if (!self::mysqlServer($connection)) {
+            return [];
+        }
+        $keys = [];
+        foreach ($connection->fetchAllAssociative(self::VERIFY_MYSQL) as $row) {
+            if ($row['on_mysql_97'] === 'NOT CHECKED') {
+                $keys[] = $row['table_name'] . '.' . $row['fk_column'];
+            }
+        }
+
+        return $keys;
+    }
+
     private static function family(AbstractPlatform $platform): string
     {
         return match (true) {
@@ -440,17 +542,26 @@ final class ChatForeignKeyEnforcementTest extends TestCase
         return $statements;
     }
 
-    private function boot(string $mode): void
+    /**
+     * Boots the kernel of a mode; `$fresh`: on a new schema (otherwise the schema of the database stays as it is).
+     */
+    private function boot(string $mode, bool $fresh = true): void
     {
+        if (isset($this->kernel)) {
+            $this->kernel->shutdown();
+        }
+        $this->tables = [];
         $this->kernel = new TestKernel(['profiles' => ['default' => ($mode === ChatUserReferences::STRING ? ['user_class' => null] : []) + ['doctrine' => ['user_reference' => $mode]]]]);
         $this->kernel->boot();
         $em = $this->kernel->getContainer()->get(TestKernel::ENTITY_MANAGER_ALIAS);
         assert($em instanceof EntityManagerInterface);
         $this->em = $em;
-        $tool     = new SchemaTool($em);
-        $tool->dropDatabase();
-        $tool->createSchema($em->getMetadataFactory()->getAllMetadata());
-        self::assertSame([], $tool->getUpdateSchemaSql($em->getMetadataFactory()->getAllMetadata()), 'no drift right after createSchema()');
+        if ($fresh) {
+            $tool = new SchemaTool($em);
+            $tool->dropDatabase();
+            $tool->createSchema($em->getMetadataFactory()->getAllMetadata());
+            self::assertSame([], $tool->getUpdateSchemaSql($em->getMetadataFactory()->getAllMetadata()), 'no drift right after createSchema()');
+        }
         if ($this->connection()->getDatabasePlatform() instanceof SQLitePlatform) {
             $this->connection()->executeStatement('PRAGMA foreign_keys = ON');
         }
