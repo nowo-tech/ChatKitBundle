@@ -469,6 +469,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- On MySQL 9.7 (foreign keys checked in the SQL layer, `innodb_native_foreign_keys=OFF`), four foreign keys could
+  accept a row whose parent does not exist: `nowo_chat_message.conversation_id`, `nowo_chat_channel_rule.channel_id`
+  and, in `doctrine.user_reference: relation` mode, `nowo_chat_attachment.uploader_id` and
+  `nowo_chat_message_mention.user_id`. The first index led by each column is now a single-column index, or a unique
+  key with NOT NULL later columns: the rule and attachment unique keys have their columns reversed, and
+  `idx_nowo_chat_message_conv`, `idx_nowo_chat_attachment_uploader` and `idx_nowo_chat_mention_member` replace the
+  schema tool's indexes on those columns. Schema change: see UPGRADING.md "To 2.49.0" (orphan check, and the
+  MySQL / MariaDB statements that also put the indexes in the right order).
+
+### Tests
+
+- Every foreign key of every bundle table refuses an orphan on insert and on update, with the row's nullable columns
+  NULL, in the three `doctrine.user_reference` modes, on SQLite and in the CI database matrix (MySQL 8.4 and 9.7,
+  MariaDB 11.4 and 11.8, PostgreSQL 17); the schema diff is empty right after `createSchema()`; the UPGRADING.md
+  statements bring a 2.48 schema to 2.49 on every platform.
+- The first index led by every foreign-key column, in MySQL's index order, is never a composite with nullable later
+  columns.
+
 ## [2.48.0] - 2026-12-29
 
 ### Added
