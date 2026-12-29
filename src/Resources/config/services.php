@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Card\ChatCardUpdates;
 use Nowo\ChatKitBundle\Channel\ChatChannelRowMap;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Channel\ChatChannelSettingsLinks;
+use Nowo\ChatKitBundle\Channel\ChatImportedDirectChannels;
 use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiGuard;
@@ -51,6 +52,7 @@ use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatGuestAuthorsInterface;
 use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
+use Nowo\ChatKitBundle\Contract\ChatImportedDirectChannelsInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Contract\ChatLinkPreviewProviderInterface;
 use Nowo\ChatKitBundle\Contract\ChatMentionInboxInterface;
@@ -176,7 +178,7 @@ return static function (ContainerConfigurator $container): void {
             // 2.25 (spec 011): a refusal and the pure format rules of the import, never services.
             '../../Import/{ChatImportException,ChatImportRules}.php',
             // 2.19 (spec 010): a refusal, a static helper, and the resolver the extension registers only with channels on.
-            '../../Channel/{ChatChannelActionException,ChatChannelInput,ChatChannelName,ChatChannelResolver}.php',
+            '../../Channel/{ChatChannelActionException,ChatChannelInput,ChatChannelName,ChatChannelResolver,ChatImportedDirectException}.php',
             '../../Realtime/ChatTopics.php',
             // 1.27: the port gates and value copies are built by Ports (ChatKitPortsPass), never autowired.
             '../../Port',
@@ -407,6 +409,8 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(ChatChannelsInterface::class, ChatChannels::class)->public();
     // 2.45 (Q-MG-20): history snapshots on their own interface, the same facade.
     $services->alias(ChatChannelHistoryInterface::class, ChatChannels::class)->public();
+    // 2.47: the host's hide / unhide / discard / mark of imported direct conversations (no member actor).
+    $services->alias(ChatImportedDirectChannelsInterface::class, ChatImportedDirectChannels::class)->public();
     // 2.11: notification previews (the host replaces the maximum's alias) and the desktop heartbeats.
     $services->alias(ChatNotificationPreviewsInterface::class, ChatNotificationPreviews::class)->public();
     $services->alias(ChatNotificationPreviewPolicyInterface::class, NoChatPreviewMaximum::class);

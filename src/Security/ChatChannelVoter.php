@@ -32,6 +32,9 @@ use function in_array;
  *
  * 2.40 (spec 025): a channel in the trash grants nothing but RESTORE.
  *
+ * 2.47: an imported direct conversation (ChatChannel::isImportedDirect()) grants SEE and LEAVE to its members only and
+ * nothing else to anyone (no moderator sees it, nobody joins, manages, archives, deletes or restores it).
+ *
  * @extends Voter<string, ChatChannel|ChatChannelScope>
  */
 final class ChatChannelVoter extends Voter
@@ -95,7 +98,14 @@ final class ChatChannelVoter extends Voter
             return false;
         }
         $membership = $this->channels->membershipOf($user, $subject);
-        $manages    = static fn (ChatOwnedChannels $channels): bool => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $channels->isModerator($user, $subject);
+        if ($subject->isImportedDirect()) {
+            return match ($attribute) {
+                self::SEE   => $membership instanceof ChatChannelRule,
+                self::LEAVE => $membership instanceof ChatChannelRule && $membership->isPerson(),
+                default     => false,
+            };
+        }
+        $manages = static fn (ChatOwnedChannels $channels): bool => ($membership instanceof ChatChannelRule && $membership->isPerson() && $membership->isAdmin()) || $channels->isModerator($user, $subject);
         // 2.40 (spec 025, Q-025-14): delete and restore a private channel only as one of its members (the import target
         // rule); a moderator outside it may still archive or manage it.
         $removes = static fn (ChatOwnedChannels $channels): bool => (!$subject->isPrivate() || $membership instanceof ChatChannelRule) && $manages($channels);

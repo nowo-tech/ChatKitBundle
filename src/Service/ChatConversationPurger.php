@@ -5,9 +5,11 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Service;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatImportRef;
@@ -42,6 +44,11 @@ use function array_values;
  * links, the messages (thread replies before their roots) and the conversation. Forwards of its messages in other
  * conversations keep their neutral "Forwarded" marker (the pointers become null). 2.7: the conversation's
  * attachments are marked deleted in the same unit and their StorageKit objects removed after the commit.
+ *
+ * 2.47: never the conversation of a ChatKit-owned channel (a `nowo_chat_channel` row holds it): the answer is false and
+ * nothing is deleted. Such a channel goes through its trash (ChatChannelsInterface::deleteChannel() and the purge) or,
+ * for an imported direct conversation, ChatImportedDirectChannelsInterface::discard(), which remove the channel row,
+ * its members and its import mappings with it.
  *
  * Idempotent under concurrency (REQ-RUNTIME-003): a second call for the same conversation waits on the row lock and
  * then finds it gone (false), never an error. Stateless (FrankenPHP worker mode).
@@ -125,12 +132,31 @@ final readonly class ChatConversationPurger
     }
 
     /**
-     * @return list<int>|null The deleted message ids; null when the row was gone once locked
+     * 2.47: whether a ChatKit-owned channel row holds the conversation.
+     */
+    private function heldByChannel(int $conversationId): bool
+    {
+        $metadata = $this->entityManager->getClassMetadata(ChatChannel::class);
+
+        return $this->entityManager->getConnection()->createQueryBuilder()
+            ->select('1')->from($metadata->getTableName())
+            ->where($metadata->getSingleAssociationJoinColumnName('conversation') . ' = :c')
+            ->setParameter('c', $conversationId, ParameterType::INTEGER)
+            ->setMaxResults(1)
+            ->executeQuery()->fetchOne() !== false;
+    }
+
+    /**
+     * @return list<int>|null The deleted message ids; null when the row was gone once locked, or (2.47) when a channel row holds it
      */
     private function deleteRows(ChatConversation $conversation, int $id): ?array
     {
         // The row lock first: a concurrent purge (or a writer of the conversation) queues here, and finds it gone after.
         if (!$this->conversations->lockActivity($conversation) instanceof DateTimeImmutable) {
+            return null;
+        }
+        if ($this->heldByChannel($id)) {
+            // 2.47: a ChatKit-owned channel's conversation (read under the lock): refused, nothing deleted.
             return null;
         }
         // 2.7 (spec 259): its files (drafts included) are deleted in this unit; their objects go after the commit.

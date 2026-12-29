@@ -27,6 +27,8 @@ use const DATE_ATOM;
 #[ORM\Entity(repositoryClass: ChatMessageRepository::class)]
 #[ORM\Table(name: 'nowo_chat_message')]
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_message_uuid', columns: ['uuid'])]
+// 2.49 (MySQL 9.7 SQL-layer foreign keys): the single-column `conversation_id` index comes before the composite ones.
+#[ORM\Index(name: 'idx_nowo_chat_message_conv', columns: ['conversation_id'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_unread', columns: ['conversation_id', 'thread_root_id', 'id', 'author_id', 'deleted_at', 'history'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_timeline', columns: ['conversation_id', 'thread_root_id', 'sort_key', 'id'])]
 #[ORM\Index(name: 'idx_nowo_chat_message_created', columns: ['created_at'])]

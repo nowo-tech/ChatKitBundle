@@ -18,6 +18,10 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
  * it is (name, description, visibility, admins, archive state); its members are added only with `addMembers`, always as
  * `member`. Without a target a name clash is refused (`channel_conflict`) unless `allowSuffix` asks for a new, suffixed
  * channel, and a public channel is never created next to a private one of the same name.
+ *
+ * 2.47: `direct` brings in a direct or group conversation (ChatChannelKind::ImportedDirect): always private, every
+ * member a plain `member`, locked (nobody adds members to it, makes it public, joins or manages it). Never with a
+ * target (`invalid_body`); an existing channel of another kind under the same key is `kind_changed`.
  */
 final readonly class ChatImportChannel
 {
@@ -39,8 +43,14 @@ final readonly class ChatImportChannel
      *                                         `channel_has_native_messages`), `merge` (placed among them by time, the
      *                                         channel stays live) or `replace` (its history goes into a trashed snapshot);
      *                                         ignored on a channel the import creates
+     * @param bool $direct 2.47: a direct or group conversation of the source (an imported direct conversation:
+     *                     private and locked; `$visibility` is ignored)
+     * @param bool $held 2.48: with `direct` only — the run that creates the conversation creates it hidden (as
+     *                   ChatImportedDirectChannelsInterface::hide(), in the same unit as the insert: nobody ever sees it
+     *                   until the host shows it); ignored on later runs
      *
-     * @throws ChatImportException `invalid_external_id`
+     * @throws ChatImportException `invalid_external_id`; 2.47: `invalid_body` (`direct` with a target; 2.48: `held`
+     *                             without `direct`)
      */
     public function __construct(
         public string $externalKey,
@@ -55,9 +65,14 @@ final readonly class ChatImportChannel
         public bool $addMembers = false,
         public bool $allowSuffix = false,
         public ChatImportNativeMode $nativeMode = ChatImportNativeMode::Refuse,
+        public bool $direct = false,
+        public bool $held = false,
     ) {
         if (!ChatImportRules::isExternalId($externalKey)) {
             throw new ChatImportException(ChatImportException::INVALID_EXTERNAL_ID);
+        }
+        if (($direct && $targetChannelUuid !== null) || ($held && !$direct)) {
+            throw new ChatImportException(ChatImportException::INVALID_BODY);
         }
     }
 }

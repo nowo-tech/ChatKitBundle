@@ -1323,7 +1323,15 @@ nowo_chat_kit:
   `(type, id)`). A member is whoever passes a person or group rule **now**, is in the channel's scope and is reachable.
 - **Public / private:** a public channel is visible to everyone in its scope (2.21: they find and join it in *Explore*);
   a private one only to its members. Moderators (`isModerator()`) may manage and archive any channel of their scope but
-  never read a private one they are not a member of, and are never named in system lines.
+  never read a private one they are not a member of, and are never named in system lines. 2.47: on a private channel
+  they are not a member of, they may not add members (themselves included) or make it public (403
+  `manage_forbidden`); rename, archive and removing members stay allowed.
+- **Imported direct conversations (2.47):** a channel imported with `ChatImportChannel(direct: true)` has the kind
+  `imported_direct`: private, plain members, locked — a member may only leave (every other change is 409
+  `imported_direct_locked`); anyone else, moderators included, gets the 404 of an unknown channel. The host hides,
+  shows again or discards it through `ChatImportedDirectChannelsInterface` (see UPGRADING 2.47.0). 2.48: pass
+  `held: true` too to create it hidden (nobody ever sees it until `unhide()`), filter `list()` by `held`, and members
+  find their own imported direct conversations by name in *Explore channels*.
 - **Rules:** names are normalised (2–60 characters, a letter or number, no control or bidi characters, no mixed
   scripts) and look-alikes of a taken name are refused (409 `name_taken`); the last admin cannot leave or step down
   while others remain (409 `last_admin`); someone who is a member through a group is told to close the channel

@@ -18,6 +18,8 @@ use Nowo\ChatKitBundle\Repository\ChatMessageMentionRepository;
 #[ORM\Entity(repositoryClass: ChatMessageMentionRepository::class)]
 #[ORM\Table(name: 'nowo_chat_message_mention')]
 #[ORM\UniqueConstraint(name: 'uniq_nowo_chat_mention', columns: ['message_id', 'user_id'])]
+// 2.49 (MySQL 9.7 SQL-layer foreign keys): the single-column `user_id` index comes before the composite one.
+#[ORM\Index(name: 'idx_nowo_chat_mention_member', columns: ['user_id'])]
 #[ORM\Index(name: 'idx_nowo_chat_mention_user', columns: ['user_id', 'read_at', 'created_at'])]
 class ChatMessageMention
 {

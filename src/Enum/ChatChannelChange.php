@@ -31,4 +31,11 @@ enum ChatChannelChange: string
 
     /** 2.45 (FR-MG-207): a history snapshot was moved back into its channel. */
     case HistoryRestored = 'history_restored';
+    /**
+     * 2.47: an imported direct conversation hidden from everyone, shown again, or discarded for good by the host
+     * (ChatImportedDirectChannelsInterface; origin `system`, details: counts and the host's reason only).
+     */
+    case Hidden    = 'hidden';
+    case Unhidden  = 'unhidden';
+    case Discarded = 'discarded';
 }

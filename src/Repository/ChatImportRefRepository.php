@@ -201,6 +201,39 @@ class ChatImportRefRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.47: inside a discard's unit of work, turns the channel mappings of an imported direct conversation (`channel`,
+     * or `trash_channel` when it was in the trash) into `channel_gone` tombstones (an UPDATE only: no insert).
+     *
+     * @param int $channelId The channel row id
+     *
+     * @return int Rows turned into tombstones
+     */
+    public function tombstone(int $channelId): int
+    {
+        return (int) $this->createQueryBuilder('r')->update()
+            ->set('r.kind', ':gone')->set('r.containerId', '0')
+            ->where('r.kind IN (:kinds) AND r.targetId = :channel')
+            ->setParameter('gone', ChatImportRef::CHANNEL_GONE)
+            ->setParameter('kinds', [ChatImportRef::CHANNEL, ChatImportRef::TRASHED_CHANNEL], ArrayParameterType::STRING)
+            ->setParameter('channel', $channelId)
+            ->getQuery()
+            ->execute();
+    }
+
+    /**
+     * 2.47: whether a source key belongs to an imported direct conversation the host discarded.
+     *
+     * @param string $scopeKey The run's scope
+     * @param string $externalKey The source's channel key
+     */
+    public function isGone(string $scopeKey, string $externalKey): bool
+    {
+        $ref = $this->findOneBy(['scopeKey' => $scopeKey, 'kind' => ChatImportRef::CHANNEL_GONE, 'containerId' => 0, 'externalId' => $externalKey]);
+
+        return $ref instanceof ChatImportRef && $ref->getExternalId() === $externalKey && $ref->getScopeKey() === $scopeKey;
+    }
+
+    /**
      * 2.40 (spec 025, D4): parks the channel mappings of a channel put in the trash, inside the delete's unit of work:
      * its `channel` rows become `trash_channel` rows of the channel (the key is free for a new import), its
      * `channel_was` rows `trash_was` rows.

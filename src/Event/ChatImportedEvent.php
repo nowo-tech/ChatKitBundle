@@ -19,6 +19,8 @@ final readonly class ChatImportedEvent
      * @param string|null $actorRef The reference of who began the run; null for a console job
      * @param array<string, int> $counts The channel's counts in the run
      * @param string $nativeMode 2.45: `refuse`, `merge` or `replace`
+     * @param bool $held 2.48: whether the conversation is hidden from everyone (an imported direct conversation created
+     *                   `held`, or hidden by the host)
      */
     public function __construct(
         public string $runUuid,
@@ -29,6 +31,7 @@ final readonly class ChatImportedEvent
         public ?string $actorRef,
         public array $counts,
         public string $nativeMode = 'refuse',
+        public bool $held = false,
     ) {
     }
 }

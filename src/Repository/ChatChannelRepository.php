@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatChannelRule;
+use Nowo\ChatKitBundle\Enum\ChatChannelKind;
 use Nowo\ChatKitBundle\Enum\ChatChannelRuleKind;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\ChatChannelKey;
@@ -182,6 +183,8 @@ class ChatChannelRepository extends ServiceEntityRepository
             // 2.25 (spec 011): a channel an import is writing is nobody's yet. 2.40 (spec 025): nor one in the trash.
             ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')
             ->andWhere('ch.deletedAt IS NULL')
+            // 2.47: nor one the host hid.
+            ->andWhere('ch.heldAt IS NULL')
             ->setParameter('importing', ChatChannel::IMPORTING)
             ->setParameter('scopes', $scopes)
             ->orderBy('ch.id', 'ASC');
@@ -192,13 +195,14 @@ class ChatChannelRepository extends ServiceEntityRepository
         $n = 0;
         foreach ($groups as $scope => $refs) {
             foreach ($refs as $ref) {
-                $or[] = sprintf('(ch.scopeKey = :gs%1$d AND r.kind = :gk AND r.groupType = :gt%1$d AND r.groupId = :gi%1$d)', $n);
+                // 2.47: a group rule grants nothing on an imported direct conversation.
+                $or[] = sprintf('(ch.scopeKey = :gs%1$d AND ch.kind <> :direct AND r.kind = :gk AND r.groupType = :gt%1$d AND r.groupId = :gi%1$d)', $n);
                 $qb->setParameter('gs' . $n, (string) $scope)->setParameter('gt' . $n, $ref->type)->setParameter('gi' . $n, $ref->id);
                 ++$n;
             }
         }
         if ($n > 0) {
-            $qb->setParameter('gk', ChatChannelRuleKind::Group);
+            $qb->setParameter('gk', ChatChannelRuleKind::Group)->setParameter('direct', ChatChannelKind::ImportedDirect);
         }
         $sub->andWhere('(' . implode(' OR ', $or) . ')');
         $qb->andWhere($qb->expr()->exists($sub->getDQL()));
@@ -220,7 +224,7 @@ class ChatChannelRepository extends ServiceEntityRepository
     {
         /** @var list<ChatChannel> $channels */
         // 2.45: hidden channels (a staging channel, a history snapshot, a channel being imported) before the limit.
-        $channels = $this->scoped($scopeKey)->andWhere('ch.deletedAt IS NULL AND ch.shadowKind IS NULL')
+        $channels = $this->scoped($scopeKey)->andWhere('ch.deletedAt IS NULL AND ch.shadowKind IS NULL AND ch.heldAt IS NULL')
             ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')->setParameter('importing', ChatChannel::IMPORTING)
             ->setMaxResults($limit)->getQuery()->getResult();
 
@@ -248,6 +252,7 @@ class ChatChannelRepository extends ServiceEntityRepository
             ->andWhere('ch.visibility = :public')
             ->andWhere('ch.archivedAt IS NULL')
             ->andWhere('ch.deletedAt IS NULL')
+            ->andWhere('ch.heldAt IS NULL')
             ->andWhere('(ch.importState IS NULL OR ch.importState <> :importing)')
             ->setParameter('importing', ChatChannel::IMPORTING)
             ->setParameter('scopes', $scopes)
@@ -323,6 +328,53 @@ class ChatChannelRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.47: the imported direct conversations of a scope (hidden ones and ones being discarded too; never a shadow row),
+     * by id, after `$afterId`.
+     *
+     * @param string $scopeKey The scope
+     * @param int $afterId The last id already read (0 for the start)
+     * @param int $limit At most this many
+     * @param bool|null $held 2.48: hidden ones only (true), visible ones only (false) or all (null)
+     *
+     * @return list<ChatChannel>
+     */
+    public function findImportedDirect(string $scopeKey, int $afterId, int $limit, ?bool $held = null): array
+    {
+        $qb = $this->scoped($scopeKey)
+            ->andWhere('ch.kind = :kind AND ch.shadowKind IS NULL AND ch.id > :after')
+            ->andWhere('(ch.deletedAt IS NULL OR ch.purgeStartedAt IS NOT NULL)')
+            ->setParameter('kind', ChatChannelKind::ImportedDirect)
+            ->setParameter('after', $afterId)
+            ->orderBy('ch.id', 'ASC')
+            ->setMaxResults($limit);
+        if ($held !== null) {
+            // 2.48: hidden ones only, or visible ones only.
+            $qb->andWhere($held ? 'ch.heldAt IS NOT NULL' : 'ch.heldAt IS NULL');
+        }
+        $channels = $qb->getQuery()->getResult();
+
+        return array_values(array_filter($channels, static fn (ChatChannel $channel): bool => $channel->getScopeKey() === $scopeKey));
+    }
+
+    /**
+     * 2.47: the ids of the shadow rows of a channel (its merge staging channel, its history snapshots), ascending.
+     *
+     * @param int $channelId The channel's id
+     *
+     * @return list<int>
+     */
+    public function shadowIdsOf(int $channelId): array
+    {
+        return array_values(array_map(intval(...), $this->createQueryBuilder('ch')
+            ->select('ch.id')
+            ->where('ch.shadowOfId = :id')
+            ->setParameter('id', $channelId)
+            ->orderBy('ch.id', 'ASC')
+            ->getQuery()
+            ->getSingleColumnResult()));
+    }
+
+    /**
      * 2.40 (spec 025): the channel rows of these conversations, by conversation id. Read it before a write's unit of
      * work, never inside it: which row belongs to which conversation never changes, and a plain read as the first read
      * of a unit would fix the MySQL / MariaDB snapshot before the unit's row locks (its later plain reads would miss
@@ -365,7 +417,9 @@ class ChatChannelRepository extends ServiceEntityRepository
      *
      * @param array<int, int> $rowIds Channel row id by conversation id
      *
-     * @return list<int> The conversations whose channel is in the trash
+     * 2.47: a conversation the host hides (ChatChannel::isHeld()) counts as in the trash: nothing is written into it.
+     *
+     * @return list<int> The conversations whose channel is in the trash (or hidden, 2.47)
      */
     public function lockSharedTrashed(array $rowIds): array
     {
@@ -376,7 +430,7 @@ class ChatChannelRepository extends ServiceEntityRepository
         $trashed = [];
         foreach ($rowIds as $conversationId => $rowId) {
             $deleted = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
-                ->select('CASE WHEN ' . $metadata->getColumnName('deletedAt') . ' IS NULL THEN 0 ELSE 1 END')
+                ->select('CASE WHEN ' . $metadata->getColumnName('deletedAt') . ' IS NULL AND ' . $metadata->getColumnName('heldAt') . ' IS NULL THEN 0 ELSE 1 END')
                 ->from($metadata->getTableName())
                 ->where($idColumn . ' = :id')
                 ->setParameter('id', $rowId, ParameterType::INTEGER), true);
@@ -458,14 +512,14 @@ class ChatChannelRepository extends ServiceEntityRepository
      *
      * @param ChatChannel $channel The channel
      *
-     * @return bool True when the row is gone, archived or (2.40) in the trash
+     * @return bool True when the row is gone, archived, (2.40) in the trash or (2.47) hidden by the host
      */
     public function lockSharedArchived(ChatChannel $channel): bool
     {
         $metadata   = $this->getClassMetadata();
         $connection = $this->getEntityManager()->getConnection();
         $archived   = ChatKitRowLock::fetchOne($connection, $connection->createQueryBuilder()
-            ->select('CASE WHEN ' . $metadata->getColumnName('archivedAt') . ' IS NULL AND ' . $metadata->getColumnName('deletedAt') . ' IS NULL THEN 0 ELSE 1 END')
+            ->select('CASE WHEN ' . $metadata->getColumnName('archivedAt') . ' IS NULL AND ' . $metadata->getColumnName('deletedAt') . ' IS NULL AND ' . $metadata->getColumnName('heldAt') . ' IS NULL THEN 0 ELSE 1 END')
             ->from($metadata->getTableName())
             ->where($metadata->getSingleIdentifierColumnName() . ' = :id')
             ->setParameter('id', (int) $channel->getId(), ParameterType::INTEGER), true);

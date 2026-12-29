@@ -213,7 +213,11 @@ final readonly class ChatChannelManager
      */
     public function update(ChatUserInterface $actor, ChannelRow $channel, ?string $name, string|false|null $description, ?ChatChannelVisibility $visibility, ?int $expectedVersion, ChatChannelOrigin $origin): ChannelRow
     {
+        $this->assertNotLocked($actor, $channel, $origin);
         $this->assertCan(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
+        if ($visibility === ChatChannelVisibility::Public) {
+            $this->assertMayOpen($actor, $channel, $origin);
+        }
         $name        = $name === null ? null : $this->name($name);
         $description = $description === false ? false : $this->description($description);
         if ($name !== null && ChatChannelName::skeleton($name) !== $channel->getNameKey()) {
@@ -224,7 +228,10 @@ final readonly class ChatChannelManager
         }
         try {
             [$capacity, $changes] = $this->write(function () use ($actor, &$channel, $name, $description, $visibility, $expectedVersion, $origin): array {
-                $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
+                $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
+                if ($visibility === ChatChannelVisibility::Public) {
+                    $this->assertMayOpen($actor, $channel, $origin); // Read again under the lock (a leave committed meanwhile).
+                }
                 if ($channel->isArchived()) {
                     // Audit ZKF-I4: an archived channel is read only, its settings too (unarchive first).
                     throw new ChatChannelActionException('archived', 409);
@@ -283,9 +290,10 @@ final readonly class ChatChannelManager
      */
     public function archive(ChatUserInterface $actor, ChannelRow $channel, bool $archived, ChatChannelOrigin $origin): ChannelRow
     {
+        $this->assertNotLocked($actor, $channel, $origin);
         $this->assertCan(ChatChannelVoter::ARCHIVE, $actor, $channel, $origin);
-        [$capacity, $changes] = $this->write(function () use ($actor, &$channel, $archived): array {
-            $capacity = $this->lockFor(ChatChannelVoter::ARCHIVE, $actor, $channel);
+        [$capacity, $changes] = $this->write(function () use ($actor, &$channel, $archived, $origin): array {
+            $capacity = $this->lockFor(ChatChannelVoter::ARCHIVE, $actor, $channel, $origin);
             if ($channel->isArchived() === $archived) {
                 return [$capacity, []];
             }
@@ -334,7 +342,10 @@ final readonly class ChatChannelManager
             if (!$rule instanceof ChatChannelRule) {
                 throw ChatChannelActionException::forbidden();
             }
-            $this->assertNotLastAdmin($channel, $rule);
+            if (!$channel->isImportedDirect()) {
+                // 2.47: an imported direct conversation has no admin duty (nobody manages it): anyone may leave.
+                $this->assertNotLastAdmin($channel, $rule);
+            }
             $this->entityManager->remove($rule);
             $this->line($channel, $actor, ChatChannelCapacity::Member, 'left', [], $this->clock->now());
 
@@ -363,6 +374,7 @@ final readonly class ChatChannelManager
      */
     public function join(ChatUserInterface $actor, ChannelRow $channel, ChatChannelOrigin $origin, ?string $idempotencyKey = null, ?string $requestHash = null): array
     {
+        $this->assertNotLocked($actor, $channel, $origin);
         if (!$this->voter->decide(ChatChannelVoter::SEE, $channel, $actor)) {
             throw ChatChannelActionException::notFound();
         }
@@ -376,9 +388,10 @@ final readonly class ChatChannelManager
             throw ChatChannelActionException::notFound();
         }
         $before = $this->owned->members($channel);
-        $rule   = $this->write(function () use ($actor, &$channel, $idempotencyKey, $requestHash): ?ChatChannelRule {
+        $rule   = $this->write(function () use ($actor, &$channel, $origin, $idempotencyKey, $requestHash): ?ChatChannelRule {
             $this->lock($channel);
             $this->memo->reset();
+            $this->assertNotLocked($actor, $channel, $origin);
             $now = $this->clock->now();
             if ($idempotencyKey !== null && !$this->keys->claim($actor, $idempotencyKey, (string) $requestHash, $now)) {
                 return null; // The same key committed first: a replay, nothing is written.
@@ -405,6 +418,42 @@ final readonly class ChatChannelManager
         $this->after($channel, $actor, ChatChannelCapacity::Member, $origin, [[ChatChannelChange::Joined, $this->ruleDetails($rule)]], $before);
 
         return [$channel, false];
+    }
+
+    /**
+     * 2.47: an imported direct conversation is locked: `404 not_found` for whoever cannot see it (no probing), else
+     * `409 imported_direct_locked` (audited with ChatChannelDeniedEvent). Asked before every change and again under the
+     * channel lock.
+     *
+     * @throws ChatChannelActionException
+     */
+    private function assertNotLocked(ChatUserInterface $actor, ChannelRow $channel, ChatChannelOrigin $origin): void
+    {
+        if (!$channel->isImportedDirect()) {
+            return;
+        }
+        if (!$this->voter->decide(ChatChannelVoter::SEE, $channel, $actor)) {
+            throw ChatChannelActionException::notFound();
+        }
+        $this->denied(ChatChannelActionException::IMPORTED_DIRECT_LOCKED, $actor, $channel->getUuid(), $channel->getScopeKey(), $origin);
+
+        throw ChatChannelActionException::importedDirectLocked();
+    }
+
+    /**
+     * 2.47: who is not a member of a private channel (a moderator of its scope) may not add members to it nor make it
+     * public (`403 manage_forbidden`, audited): a moderator never reads a private channel they are not a member of.
+     *
+     * @throws ChatChannelActionException
+     */
+    private function assertMayOpen(ChatUserInterface $actor, ChannelRow $channel, ChatChannelOrigin $origin): void
+    {
+        if (!$channel->isPrivate() || $this->owned->isMember($actor, $channel)) {
+            return;
+        }
+        $this->denied('manage_forbidden', $actor, $channel->getUuid(), $channel->getScopeKey(), $origin);
+
+        throw ChatChannelActionException::forbidden();
     }
 
     /**
@@ -456,7 +505,9 @@ final readonly class ChatChannelManager
      */
     public function addRules(ChatUserInterface $actor, ChannelRow $channel, array $people, array $groups, ChatChannelOrigin $origin, ?string $idempotencyKey = null, ?string $requestHash = null): array
     {
+        $this->assertNotLocked($actor, $channel, $origin);
         $this->assertCan(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
+        $this->assertMayOpen($actor, $channel, $origin);
         if (count($people) + count($groups) > $this->maxRulesPerRequest) {
             throw new ChatChannelActionException('too_many_rules', 422, ['max' => $this->maxRulesPerRequest]);
         }
@@ -468,8 +519,9 @@ final readonly class ChatChannelManager
             return ['added' => [], 'unchanged' => $this->existingRules($channel, $persons, $refs), 'replayed' => true];
         }
         $before                                    = $this->owned->members($channel);
-        [$capacity, $added, $unchanged, $replayed] = $this->write(function () use ($actor, &$channel, $persons, $refs, $idempotencyKey, $requestHash): array {
-            $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
+        [$capacity, $added, $unchanged, $replayed] = $this->write(function () use ($actor, &$channel, $persons, $refs, $origin, $idempotencyKey, $requestHash): array {
+            $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
+            $this->assertMayOpen($actor, $channel, $origin);
             if ($channel->isArchived()) {
                 throw new ChatChannelActionException('archived', 409);
             }
@@ -529,10 +581,11 @@ final readonly class ChatChannelManager
 
             return;
         }
+        $this->assertNotLocked($actor, $channel, $origin);
         $this->assertCan(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
         $before                     = $this->owned->members($channel);
-        [$capacity, $rule, $detail] = $this->write(function () use ($actor, &$channel, $ruleId): array {
-            $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
+        [$capacity, $rule, $detail] = $this->write(function () use ($actor, &$channel, $ruleId, $origin): array {
+            $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
             $rule     = $this->rules->findOneInChannel($channel, $ruleId) ?? throw new ChatChannelActionException('not_found', 404);
             if ($capacity !== ChatChannelCapacity::Moderator) {
                 $this->assertNotLastAdmin($channel, $rule);
@@ -561,9 +614,10 @@ final readonly class ChatChannelManager
      */
     public function setRole(ChatUserInterface $actor, ChannelRow $channel, string $ruleId, ChatChannelRole $role, ChatChannelOrigin $origin): ChatChannelRule
     {
+        $this->assertNotLocked($actor, $channel, $origin);
         $this->assertCan(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
-        [$capacity, $rule, $changed] = $this->write(function () use ($actor, &$channel, $ruleId, $role): array {
-            $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel);
+        [$capacity, $rule, $changed] = $this->write(function () use ($actor, &$channel, $ruleId, $role, $origin): array {
+            $capacity = $this->lockFor(ChatChannelVoter::MANAGE, $actor, $channel, $origin);
             $rule     = $this->rules->findOneInChannel($channel, $ruleId) ?? throw new ChatChannelActionException('not_found', 404);
             if (!$rule->isPerson()) {
                 throw new ChatChannelActionException('not_a_person', 422);
@@ -714,7 +768,7 @@ final readonly class ChatChannelManager
      *
      * @throws ChatChannelActionException 403 when the actor lost the right meanwhile
      */
-    private function lockFor(string $attribute, ChatUserInterface $actor, ChannelRow &$channel): ChatChannelCapacity
+    private function lockFor(string $attribute, ChatUserInterface $actor, ChannelRow &$channel, ChatChannelOrigin $origin): ChatChannelCapacity
     {
         $this->lock($channel);
         $this->memo->reset();
@@ -722,6 +776,8 @@ final readonly class ChatChannelManager
         // manager and the request's row map may still hold the older rules).
         $this->rowMap?->reset();
         $this->rules->freshRulesOf($channel);
+        // 2.47: marked as an imported direct conversation while this request waited (read again under the lock).
+        $this->assertNotLocked($actor, $channel, $origin);
         if (!$this->voter->decide($attribute, $channel, $actor)) {
             throw ChatChannelActionException::forbidden();
         }

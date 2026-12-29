@@ -8,6 +8,7 @@ use DateTimeImmutable;
 use Doctrine\ORM\Mapping as ORM;
 use Nowo\ChatKitBundle\Channel\ChatChannelName;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Enum\ChatChannelKind;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
@@ -29,6 +30,7 @@ use Symfony\Component\Uid\Uuid;
 #[ORM\Index(name: 'idx_nowo_chat_channel_explore', columns: ['scope_key', 'visibility', 'archived_at'])]
 #[ORM\Index(name: 'idx_nowo_chat_channel_deleted', columns: ['deleted_at'])]
 #[ORM\Index(name: 'idx_nowo_chat_channel_shadow', columns: ['shadow_of_id'])]
+#[ORM\Index(name: 'idx_nowo_chat_channel_kind', columns: ['scope_key', 'kind'])]
 class ChatChannel
 {
     /** 2.25 (spec 011): `import_state` of a channel an import is writing. */
@@ -42,6 +44,12 @@ class ChatChannel
      * (ChatChannelName::skeleton() trims it), so a trashed channel never holds a name.
      */
     public const string TRASHED_NAME_KEY_PREFIX = '-deleted-';
+
+    /**
+     * 2.47: the prefix of `name_key` of an imported direct conversation (followed by its uuid): its name never holds a
+     * name people choose, so a name clash never tells that it exists.
+     */
+    public const string DIRECT_NAME_KEY_PREFIX = '-direct-';
 
     /** 2.45 (FR-MG-101): the prefix of `name_key` of a `merge` staging channel (never a name). */
     public const string SHADOW_NAME_KEY_PREFIX = '-shadow-';
@@ -127,6 +135,17 @@ class ChatChannel
     /** 2.45: `staging` (a `merge`) or `history` (a `replace` snapshot); null for every real channel. */
     #[ORM\Column(name: 'shadow_kind', length: 8, nullable: true)]
     private ?string $shadowKind = null;
+
+    /** 2.47: `channel`, or `imported_direct` (an imported direct or group conversation: locked, ChatChannelKind). */
+    #[ORM\Column(length: 16, enumType: ChatChannelKind::class, options: ['default' => 'channel'])]
+    private ChatChannelKind $kind = ChatChannelKind::Channel;
+
+    /**
+     * 2.47: hidden by the host since (ChatImportedDirectChannelsInterface::hide()): the channel exists for nobody, its
+     * members included, until unhide(); null when not hidden.
+     */
+    #[ORM\Column(name: 'held_at', nullable: true)]
+    private ?DateTimeImmutable $heldAt = null;
 
     /** Bumped by every settings change (`expectedVersion` of the edits). */
     #[ORM\Column(options: ['default' => 1])]
@@ -464,11 +483,75 @@ class ChatChannel
     }
 
     /**
-     * 2.40 (spec 025): whether the channel exists for nobody now: an import is writing it, or it is in the trash.
+     * 2.40 (spec 025): whether the channel exists for nobody now: an import is writing it, or it is in the trash; 2.47:
+     * or the host hid it (isHeld()).
      */
     public function isHidden(): bool
     {
-        return $this->isImporting() || $this->isDeleted();
+        return $this->isImporting() || $this->isDeleted() || $this->isHeld();
+    }
+
+    /**
+     * 2.47: what the channel is (ChatChannelKind).
+     */
+    public function getKind(): ChatChannelKind
+    {
+        return $this->kind;
+    }
+
+    /**
+     * 2.47: whether it is an imported direct or group conversation (locked: ChatChannelKind::ImportedDirect).
+     */
+    public function isImportedDirect(): bool
+    {
+        return $this->kind === ChatChannelKind::ImportedDirect;
+    }
+
+    /**
+     * 2.47: marks the channel as an imported direct or group conversation, and makes it private (never undone).
+     *
+     * @param DateTimeImmutable $now When
+     */
+    public function markImportedDirect(DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->kind = ChatChannelKind::ImportedDirect;
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->visibility = ChatChannelVisibility::Private;
+        if (!$this->isDeleted()) {
+            // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+            $this->nameKey = self::DIRECT_NAME_KEY_PREFIX . $this->uuid;
+        }
+        $this->changed($now);
+    }
+
+    /**
+     * 2.47: hidden by the host since; null when not hidden.
+     */
+    public function getHeldAt(): ?DateTimeImmutable
+    {
+        return $this->heldAt;
+    }
+
+    /**
+     * 2.47: whether the host hid the channel (from everyone, its members included).
+     */
+    public function isHeld(): bool
+    {
+        return $this->heldAt instanceof DateTimeImmutable;
+    }
+
+    /**
+     * 2.47: hides the channel from everyone (`$now`), or shows it again (null).
+     *
+     * @param DateTimeImmutable|null $at Hidden since; null to show it again
+     * @param DateTimeImmutable $now When
+     */
+    public function hold(?DateTimeImmutable $at, DateTimeImmutable $now): void
+    {
+        // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
+        $this->heldAt = $at;
+        $this->changed($now);
     }
 
     /**
@@ -510,7 +593,7 @@ class ChatChannel
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
         $this->name = $name;
         // @igor-ignore - Doctrine entity state (one row), not a shared worker service.
-        $this->nameKey = ChatChannelName::skeleton($name);
+        $this->nameKey = $this->isImportedDirect() ? self::DIRECT_NAME_KEY_PREFIX . $this->uuid : ChatChannelName::skeleton($name);
         $this->changed($now);
     }
 

@@ -119,17 +119,17 @@ final class SchemaNamesTest extends TestCase
     private const array DEFAULT_NAMES = [
         'nowo_chat_attachment' => [
             'indexes' => [
-                'IDX_A3D5E65616678C77'             => 'uploader_id',
-                'IDX_A3D5E656537A1329'             => 'message_id',
-                'IDX_A3D5E6569AC0396'              => 'conversation_id',
-                'idx_nowo_chat_attachment_conv'    => 'conversation_id,state,id',
-                'idx_nowo_chat_attachment_created' => 'created_at',
-                'idx_nowo_chat_attachment_drafts'  => 'uploader_id,state,message_id',
-                'idx_nowo_chat_attachment_msg'     => 'message_id,position',
-                'idx_nowo_chat_attachment_pending' => 'state,lease_until',
+                'IDX_A3D5E656537A1329'              => 'message_id',
+                'IDX_A3D5E6569AC0396'               => 'conversation_id',
+                'idx_nowo_chat_attachment_conv'     => 'conversation_id,state,id',
+                'idx_nowo_chat_attachment_created'  => 'created_at',
+                'idx_nowo_chat_attachment_drafts'   => 'uploader_id,state,message_id',
+                'idx_nowo_chat_attachment_msg'      => 'message_id,position',
+                'idx_nowo_chat_attachment_pending'  => 'state,lease_until',
+                'idx_nowo_chat_attachment_uploader' => 'uploader_id',
             ],
             'unique' => [
-                'uniq_nowo_chat_attachment_idem' => 'uploader_id,idempotency_key',
+                'uniq_nowo_chat_attachment_idem' => 'idempotency_key,uploader_id',
                 'uniq_nowo_chat_attachment_uuid' => 'uuid',
             ],
             'fk' => [
@@ -144,6 +144,7 @@ final class SchemaNamesTest extends TestCase
                 'IDX_B0493CF4B03A8386'          => 'created_by_id',
                 'idx_nowo_chat_channel_deleted' => 'deleted_at',
                 'idx_nowo_chat_channel_explore' => 'scope_key,visibility,archived_at',
+                'idx_nowo_chat_channel_kind'    => 'scope_key,kind',
                 'idx_nowo_chat_channel_shadow'  => 'shadow_of_id',
             ],
             'unique' => [
@@ -165,8 +166,8 @@ final class SchemaNamesTest extends TestCase
                 'idx_nowo_chat_channel_rule_member' => 'user_id',
             ],
             'unique' => [
-                'uniq_nowo_chat_channel_rule_group' => 'channel_id,group_type,group_id',
-                'uniq_nowo_chat_channel_rule_user'  => 'channel_id,user_id',
+                'uniq_nowo_chat_channel_rule_group' => 'group_type,group_id,channel_id',
+                'uniq_nowo_chat_channel_rule_user'  => 'user_id,channel_id',
                 'uniq_nowo_chat_channel_rule_uuid'  => 'uuid',
             ],
             'fk' => [
@@ -272,12 +273,12 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'IDX_A40D82CC4645CC3E'            => 'forwarded_from_message_id',
                 'IDX_A40D82CC59662AC1'            => 'pinned_by_id',
-                'IDX_A40D82CC9AC0396'             => 'conversation_id',
                 'IDX_A40D82CCBDD9A572'            => 'forwarded_from_conversation_id',
                 'IDX_A40D82CCC76F1F52'            => 'deleted_by_id',
                 'IDX_A40D82CCC8BC80CF'            => 'thread_root_id',
                 'IDX_A40D82CCF675F31B'            => 'author_id',
                 'idx_nowo_chat_message_broadcast' => 'conversation_id,thread_broadcast,sort_key,id',
+                'idx_nowo_chat_message_conv'      => 'conversation_id',
                 'idx_nowo_chat_message_created'   => 'created_at',
                 'idx_nowo_chat_message_guest'     => 'guest_author_id',
                 'idx_nowo_chat_message_timeline'  => 'conversation_id,thread_root_id,sort_key,id',
@@ -309,9 +310,9 @@ final class SchemaNamesTest extends TestCase
         ],
         'nowo_chat_message_mention' => [
             'indexes' => [
-                'IDX_9DF33B9B537A1329'       => 'message_id',
-                'IDX_9DF33B9BA76ED395'       => 'user_id',
-                'idx_nowo_chat_mention_user' => 'user_id,read_at,created_at',
+                'IDX_9DF33B9B537A1329'         => 'message_id',
+                'idx_nowo_chat_mention_member' => 'user_id',
+                'idx_nowo_chat_mention_user'   => 'user_id,read_at,created_at',
             ],
             'unique' => [
                 'uniq_nowo_chat_mention' => 'message_id,user_id',
@@ -441,17 +442,17 @@ final class SchemaNamesTest extends TestCase
     private const array CHAT_NAMES = [
         'chat_attachment' => [
             'indexes' => [
-                'IDX_BEAE9C1D16678C77'        => 'uploader_id',
-                'IDX_BEAE9C1D537A1329'        => 'message_id',
-                'IDX_BEAE9C1D9AC0396'         => 'conversation_id',
-                'idx_chat_attachment_conv'    => 'conversation_id,state,id',
-                'idx_chat_attachment_created' => 'created_at',
-                'idx_chat_attachment_drafts'  => 'uploader_id,state,message_id',
-                'idx_chat_attachment_msg'     => 'message_id,position',
-                'idx_chat_attachment_pending' => 'state,lease_until',
+                'IDX_BEAE9C1D537A1329'         => 'message_id',
+                'IDX_BEAE9C1D9AC0396'          => 'conversation_id',
+                'idx_chat_attachment_conv'     => 'conversation_id,state,id',
+                'idx_chat_attachment_created'  => 'created_at',
+                'idx_chat_attachment_drafts'   => 'uploader_id,state,message_id',
+                'idx_chat_attachment_msg'      => 'message_id,position',
+                'idx_chat_attachment_pending'  => 'state,lease_until',
+                'idx_chat_attachment_uploader' => 'uploader_id',
             ],
             'unique' => [
-                'uniq_chat_attachment_idem' => 'uploader_id,idempotency_key',
+                'uniq_chat_attachment_idem' => 'idempotency_key,uploader_id',
                 'uniq_chat_attachment_uuid' => 'uuid',
             ],
             'fk' => [
@@ -466,6 +467,7 @@ final class SchemaNamesTest extends TestCase
                 'IDX_EEF7422EB03A8386'     => 'created_by_id',
                 'idx_chat_channel_deleted' => 'deleted_at',
                 'idx_chat_channel_explore' => 'scope_key,visibility,archived_at',
+                'idx_chat_channel_kind'    => 'scope_key,kind',
                 'idx_chat_channel_shadow'  => 'shadow_of_id',
             ],
             'unique' => [
@@ -487,8 +489,8 @@ final class SchemaNamesTest extends TestCase
                 'idx_chat_channel_rule_member' => 'user_id',
             ],
             'unique' => [
-                'uniq_chat_channel_rule_group' => 'channel_id,group_type,group_id',
-                'uniq_chat_channel_rule_user'  => 'channel_id,user_id',
+                'uniq_chat_channel_rule_group' => 'group_type,group_id,channel_id',
+                'uniq_chat_channel_rule_user'  => 'user_id,channel_id',
                 'uniq_chat_channel_rule_uuid'  => 'uuid',
             ],
             'fk' => [
@@ -594,12 +596,12 @@ final class SchemaNamesTest extends TestCase
             'indexes' => [
                 'IDX_FAB3FC164645CC3E'       => 'forwarded_from_message_id',
                 'IDX_FAB3FC1659662AC1'       => 'pinned_by_id',
-                'IDX_FAB3FC169AC0396'        => 'conversation_id',
                 'IDX_FAB3FC16BDD9A572'       => 'forwarded_from_conversation_id',
                 'IDX_FAB3FC16C76F1F52'       => 'deleted_by_id',
                 'IDX_FAB3FC16C8BC80CF'       => 'thread_root_id',
                 'IDX_FAB3FC16F675F31B'       => 'author_id',
                 'idx_chat_message_broadcast' => 'conversation_id,thread_broadcast,sort_key,id',
+                'idx_chat_message_conv'      => 'conversation_id',
                 'idx_chat_message_created'   => 'created_at',
                 'idx_chat_message_guest'     => 'guest_author_id',
                 'idx_chat_message_timeline'  => 'conversation_id,thread_root_id,sort_key,id',
@@ -631,9 +633,9 @@ final class SchemaNamesTest extends TestCase
         ],
         'chat_message_mention' => [
             'indexes' => [
-                'IDX_119AF996537A1329'  => 'message_id',
-                'IDX_119AF996A76ED395'  => 'user_id',
-                'idx_chat_mention_user' => 'user_id,read_at,created_at',
+                'IDX_119AF996537A1329'    => 'message_id',
+                'idx_chat_mention_member' => 'user_id',
+                'idx_chat_mention_user'   => 'user_id,read_at,created_at',
             ],
             'unique' => [
                 'uniq_chat_mention' => 'message_id,user_id',
