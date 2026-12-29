@@ -601,7 +601,7 @@ jobs:
 
   # 1.30 (Beacon spec 239): two-session lock wait and deadlock tests for ticket numbers and new messages on real
   # servers (tests/Database). None may be skipped. 1.37: also message search (MessageSearchDatabaseTest: the full-text
-  # index on MySQL 8.4 / MariaDB 11.4 / PostgreSQL 16, the engines, the permission filter, a blocked index build).
+  # index on MySQL 8.4 and 9.7 / MariaDB 11.4 / PostgreSQL 16, the engines, the permission filter, a blocked index build).
   load:
     name: Load readiness (${{ matrix.name }})
     runs-on: ubuntu-latest
@@ -619,6 +619,8 @@ jobs:
           - { name: 'PostgreSQL 16, DBAL 3', url: 'postgresql://postgres:ci-not-secret@127.0.0.1:5432/race?serverVersion=16&charset=utf8', generation: 'identity', dbal: '^3.8.2' }
           # 1.35 (audit TK I2): MariaDB too, as docs/CONCURRENCY.md says.
           - { name: 'MariaDB 11.4', url: 'mysql://root:ci-not-secret@127.0.0.1:3307/race?serverVersion=11.4.0-MariaDB&charset=utf8mb4', generation: '', dbal: '' }
+          # 2.49: MySQL 9.7 (foreign keys checked in the SQL layer; EXPLAIN in TREE format by default).
+          - { name: 'MySQL 9.7', url: 'mysql://root:ci-not-secret@127.0.0.1:3309/race?serverVersion=9.7.0&charset=utf8mb4', generation: '', dbal: '' }
     services:
       mysql:
         image: ${{ needs.changes.outputs.mode != 'light' && 'mysql:8.4' || '' }}
@@ -637,6 +639,15 @@ jobs:
         ports: ['3307:3306']
         options: >-
           --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+      mysql97:
+        image: ${{ needs.changes.outputs.mode != 'light' && 'mysql:9.7' || '' }}
+        env:
+          MYSQL_ROOT_PASSWORD: ci-not-secret
+          MYSQL_DATABASE: race
+        ports: ['3309:3306']
+        options: >-
+          --health-cmd "mysqladmin ping -h127.0.0.1 -uroot -pci-not-secret --silent"
           --health-interval 5s --health-timeout 5s --health-retries 30
       postgres:
         image: ${{ needs.changes.outputs.mode != 'light' && 'postgres:16-alpine' || '' }}
