@@ -14,6 +14,8 @@ use Nowo\ChatKitBundle\Repository\ChatAttachmentRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageHeldRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRevisionRepository;
 
+use function array_flip;
+use function array_intersect_key;
 use function array_keys;
 use function array_reverse;
 use function array_slice;
@@ -112,18 +114,23 @@ final readonly class ChatHeldMessages
     /**
      * Before the restore of a history snapshot drops the rows whose message was imported again: what is kept of them goes
      * to the row that stays, and under a hold so do their files, their link previews, their previous texts and a text that differs.
-     * Each with the author the dropped row had: the row that stays may have another one.
+     * Each with the author the dropped row had: the row that stays may have another one. Without a hold service a dropped
+     * row with something kept counts as held.
      *
      * @param array<int, int> $pairs dropped message id => the message that stays
      * @param int $conversationId The conversation of the messages that stay
      */
     public function beforeDrop(array $pairs, int $conversationId, DateTimeImmutable $now): void
     {
-        foreach ($this->kept->among(array_keys($pairs)) as $dropped) {
+        $traced = $this->kept->among(array_keys($pairs));
+        foreach ($traced as $dropped) {
             $this->kept->move($dropped, $pairs[$dropped]);
             $this->files->moveHeld($dropped, $pairs[$dropped], $conversationId, [ChatAttachmentState::Held->value]);
         }
         if (!$this->holds->active()) {
+            $pairs = array_intersect_key($pairs, array_flip($traced));
+        }
+        if ($pairs === []) {
             return;
         }
         /** @var array<int, array{body: string, author: string}> $rows */
@@ -135,7 +142,7 @@ final readonly class ChatHeldMessages
         $answers = [];
         foreach ($pairs as $dropped => $stays) {
             $source = $rows[$dropped] ?? null;
-            if ($source === null || !($answers[$source['author']] ??= $this->holds->keepsDeleted($conversationId, $source['author']) !== false)) {
+            if ($source === null || !($answers[$source['author']] ??= !$this->holds->active() || $this->holds->keepsDeleted($conversationId, $source['author']) !== false)) {
                 continue;
             }
             $message = $this->entityManager->find(ChatMessage::class, $stays);

@@ -57,6 +57,15 @@ final class ChatConversationPurgeTest extends DatabaseTestCase
     /** @var list<ChatConversationDeletedEvent> */
     private array $deleted = [];
 
+    /**
+     * 2.51: with a hold service that holds nothing. Without one the kept text would keep the conversation (see
+     * ChatHoldWithoutServiceTest).
+     */
+    protected function purgeHolds(): bool
+    {
+        return true;
+    }
+
     protected function setUp(): void
     {
         parent::setUp();

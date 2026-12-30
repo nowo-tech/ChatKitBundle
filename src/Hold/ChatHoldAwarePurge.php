@@ -93,12 +93,13 @@ final readonly class ChatHoldAwarePurge
     }
 
     /**
-     * Whether there is anything to do here: a hold service, or hidden conversations a service that was removed left.
-     * Without a service messages(), links() and readMarks() only look at what is hidden, and delete it.
+     * Whether anything a hold kept is still stored. Without a service the purge then deletes nothing, unless the host says
+     * that its holds ended (`--without-holds`): release(), messages(), links() and readMarks() delete what was kept, and
+     * leave the rest to the purge without holds.
      */
-    public function runs(): bool
+    public function traces(): bool
     {
-        return $this->active() || $this->shelf->any();
+        return $this->holds->traces();
     }
 
     /**

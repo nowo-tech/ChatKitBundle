@@ -50,7 +50,6 @@ final class ChatHoldEdgesTest extends HoldTestCase
         self::assertSame([], $holds->authors(['1']));
         self::assertFalse($holds->keepsDeleted(1, '1'));
         self::assertSame([], $holds->authorsOf(1));
-        self::assertFalse($holds->keepsWhole(1, ['1']));
         $kept = $this->get(ChatMessageHeldRepository::class);
         self::assertSame([[], [], 0], [$kept->among([]), $kept->authorsIn([]), $kept->deleteFor([])]);
         self::assertSame([], $this->get(ChatConversationRepository::class)->lockIds([]));

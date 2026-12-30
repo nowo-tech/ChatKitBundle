@@ -39,7 +39,8 @@ use function substr;
 
 /**
  * 2.51 (spec 028): asks the host's {@see ChatPurgeHoldInterface} and gives a safe answer. Without a host service nothing
- * is held and no query runs ({@see self::active()}).
+ * is held ({@see self::active()}), but what a hold kept before is not deleted whole either ({@see self::traces()}): a
+ * service that is missing by mistake counts as one that fails.
  *
  * Fail closed: a question that throws, or whose answer is not a list of strings (integer ids are accepted), keeps
  * everything it was about and logs one warning with ids only. Each question runs in a savepoint, so a failed query of
@@ -81,6 +82,14 @@ final readonly class ChatPurgeHolds
     public function active(): bool
     {
         return $this->host instanceof ChatPurgeHoldInterface;
+    }
+
+    /**
+     * Whether anything a hold kept is still stored (three existence reads; the host is not asked).
+     */
+    public function traces(): bool
+    {
+        return $this->kept->traces();
     }
 
     /**
@@ -225,7 +234,8 @@ final readonly class ChatPurgeHolds
 
     /**
      * Whether a conversation that would be deleted whole (channel trash, deleteConversation(), purgeChannel()) stays: the
-     * host keeps it, or keeps one of its authors, or something kept of its deleted and edited messages.
+     * host keeps it, or keeps one of its authors, or something kept of its deleted and edited messages. Without a host
+     * service it stays while anything a hold kept of it is stored.
      *
      * @param int $conversationId Row id (its row locked by the caller)
      * @param list<string> $authorKeys {@see self::authorsOf()}
@@ -233,7 +243,12 @@ final readonly class ChatPurgeHolds
     public function keepsWhole(int $conversationId, array $authorKeys): bool
     {
         if (!$this->active()) {
-            return false;
+            if (!$this->traces() || !$this->kept->tracesIn($this->wholeOf($conversationId))) {
+                return false;
+            }
+            $this->logger?->error('ChatKit: no hold service is configured, but a hold kept something of this conversation; it is not deleted.', ['conversations' => array_values($this->uuidsOf([$conversationId]))]);
+
+            return true;
         }
         if ($this->conversations([$conversationId]) !== []) {
             return true;

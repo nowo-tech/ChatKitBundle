@@ -169,14 +169,6 @@ final readonly class ChatHeldShelf
     }
 
     /**
-     * Whether there is any hidden conversation.
-     */
-    public function any(): bool
-    {
-        return $this->entityManager->createQuery(self::DQL)->setParameter('shelves', self::LIKE)->setMaxResults(1)->getSingleColumnResult() !== [];
-    }
-
-    /**
      * The next hidden conversations with nothing in them any more, by id.
      *
      * @param int $after The last id already read

@@ -428,15 +428,19 @@ final readonly class ChatChannelTrash
     /**
      * Purges the channels in the trash for `channels.trash_days` (oldest first), in bounded units of work.
      *
-     * @param int $maxChannels The most channels examined in this run
-     * @param int $maxBatches The most units of work in this run (one per chunk of messages, one per channel at the end)
-     *
      * 2.51 (spec 028): with a hold service, a channel the host holds (itself, one of its authors, or something kept of its
      * messages) stays whole and hidden; it uses up neither the channels nor the batches of the run (`kept` counts them).
      *
-     * @return array{channels: int, messages: int, kept?: int} `kept` only with a hold service
+     * Without one, a channel stays the same way while anything a hold kept of it is stored.
+     *
+     * @param int $maxChannels The most channels examined in this run
+     * @param int $maxBatches The most units of work in this run (one per chunk of messages, one per channel at the end)
+     * @param bool $withoutHolds 2.51: without a hold service, do not look for what a hold kept (`nowo:chat:purge` looked
+     *                           already, or the host said that its holds ended)
+     *
+     * @return array{channels: int, messages: int, kept?: int} `kept` with a hold service, or when a channel stayed
      */
-    public function purge(int $maxChannels = 100, int $maxBatches = 100): array
+    public function purge(int $maxChannels = 100, int $maxBatches = 100, bool $withoutHolds = false): array
     {
         $cutoff   = $this->clock->now()->modify(sprintf('-%d days', $this->owned->trashDays()));
         $channels = 0;
@@ -444,12 +448,13 @@ final readonly class ChatChannelTrash
         $batches  = 0;
         $kept     = 0;
         $active   = $this->holds?->active() === true;
-        foreach ($active ? $this->trashedChannelsAfter($cutoff) : $this->channels->idsTrashedBefore($cutoff, max(1, $maxChannels)) as $id) {
-            if ($active && $channels >= max(1, $maxChannels)) {
+        $ask      = $active || !$withoutHolds;
+        foreach ($ask ? $this->trashedChannelsAfter($cutoff) : $this->channels->idsTrashedBefore($cutoff, max(1, $maxChannels)) as $id) {
+            if ($ask && $channels >= max(1, $maxChannels)) {
                 break;
             }
             $ids     = [];
-            $authors = $this->authorsOf($id);
+            $authors = $ask ? $this->authorsOf($id) : null;
             while ($batches < $maxBatches) {
                 $unit = $this->purgeUnit($id, $cutoff, $authors);
                 if ($unit === false) {
@@ -475,7 +480,7 @@ final readonly class ChatChannelTrash
             }
         }
 
-        return ['channels' => $channels, 'messages' => $messages] + ($active ? ['kept' => $kept] : []);
+        return ['channels' => $channels, 'messages' => $messages] + ($active || $kept > 0 ? ['kept' => $kept] : []);
     }
 
     /**
@@ -513,7 +518,8 @@ final readonly class ChatChannelTrash
     }
 
     /**
-     * 2.51 (spec 028), under the channel's lock, before anything of the channel changes: whether the host holds it.
+     * 2.51 (spec 028), under the channel's lock, before anything of the channel changes: whether the host holds it (or,
+     * without a hold service, whether something a hold kept of it is stored).
      *
      * @param list<string>|null $authors {@see self::authorsOf()}; null: read now, under the lock (a channel people still write in)
      *
@@ -521,7 +527,7 @@ final readonly class ChatChannelTrash
      */
     public function isHeld(ChannelRow $channel, ?array $authors = null): bool
     {
-        if ($this->holds?->active() !== true) {
+        if (!$this->holds instanceof ChatPurgeHolds) {
             return false;
         }
         $conversation = $channel->getConversation();
@@ -584,11 +590,11 @@ final readonly class ChatChannelTrash
      * One unit of work of the purge: the channel row locked (then its conversation), a chunk of its messages deleted;
      * with none left, the channel and everything that hangs on it.
      *
-     * @param list<string> $authors {@see self::authorsOf()}
+     * @param list<string>|null $authors {@see self::authorsOf()}; null: do not ask
      *
      * @return array{messageIds: list<int>, done: array{uuid: string, conversationId: int, conversationUuid: string, key: string, scope: string}|null}|false|null Null when there is nothing to purge (gone, restored, or not past the cutoff); false (2.51) when a hold keeps it
      */
-    private function purgeUnit(int $id, DateTimeImmutable $cutoff, array $authors): array|false|null
+    private function purgeUnit(int $id, DateTimeImmutable $cutoff, ?array $authors): array|false|null
     {
         /** @var array{messageIds: list<int>, done: array{uuid: string, conversationId: int, conversationUuid: string, key: string, scope: string}|null}|false|null $unit */
         $unit = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($id, $cutoff, $authors): array|false|null {
@@ -610,7 +616,7 @@ final readonly class ChatChannelTrash
                 // past its purge time).
                 return null;
             }
-            if ($this->isHeld($channel, $authors)) {
+            if ($authors !== null && $this->isHeld($channel, $authors)) {
                 // 2.51 (spec 028): before startPurge(), so a kept channel is never half purged.
                 return false;
             }

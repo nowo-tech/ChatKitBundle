@@ -7,16 +7,19 @@ namespace Nowo\ChatKitBundle\Repository;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\Connection;
+use Doctrine\DBAL\Exception\TableNotFoundException;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatAttachment;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
 use Nowo\ChatKitBundle\Hold\ChatHeldShelf;
+use Nowo\ChatKitBundle\Model\ChatChannelKey;
 
 use function array_filter;
 use function array_map;
@@ -116,6 +119,72 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
             [$after, ChatAttachmentState::Held->value, $after],
             [ParameterType::INTEGER, ParameterType::STRING, ParameterType::INTEGER],
         )));
+    }
+
+    /**
+     * Whether anything a hold kept is still stored: a hidden conversation, a kept text or a `held` file. Three existence
+     * reads, each by an index and none in an empty table: `uniq_nowo_chat_conversation_channel`, the primary key of the
+     * kept texts and `idx_nowo_chat_attachment_pending`.
+     */
+    public function traces(): bool
+    {
+        return $this->hiddenConversation()
+            || $this->exists('SELECT h.id FROM ' . $this->getClassMetadata()->getTableName() . ' h ORDER BY h.id')
+            || $this->exists('SELECT a.id FROM ' . $this->tableOf(ChatAttachment::class) . ' a WHERE a.state = ? AND a.message_id IS NOT NULL', [ChatAttachmentState::Held->value]);
+    }
+
+    /**
+     * traces() of these conversations only.
+     *
+     * @param list<int> $conversationIds
+     */
+    public function tracesIn(array $conversationIds): bool
+    {
+        foreach ($this->connection()->fetchFirstColumn('SELECT c.channel_key FROM ' . $this->tableOf(ChatConversation::class) . ' c WHERE c.id IN (?)', [$conversationIds], [ArrayParameterType::INTEGER]) as $key) {
+            if (ChatChannelKey::isShelf((string) $key)) {
+                return true;
+            }
+        }
+
+        return $this->exists('SELECT h.id FROM ' . $this->getClassMetadata()->getTableName() . ' h INNER JOIN ' . $this->tableOf(ChatMessage::class) . ' m ON m.id = h.message_id WHERE m.conversation_id IN (?)', [$conversationIds], [ArrayParameterType::INTEGER])
+            || $this->exists('SELECT a.id FROM ' . $this->tableOf(ChatAttachment::class) . ' a WHERE a.conversation_id IN (?) AND a.state = ? AND a.message_id IS NOT NULL', [$conversationIds, ChatAttachmentState::Held->value], [ArrayParameterType::INTEGER, ParameterType::STRING]);
+    }
+
+    /**
+     * Whether there is a hidden conversation. LIKE cannot use the index on every platform and collation, so the read is
+     * bounded by a range first (the uuid after the prefix has only digits and a to f); PHP compares the key exactly.
+     */
+    private function hiddenConversation(): bool
+    {
+        $connection = $this->connection();
+        $rows       = $connection->iterateColumn(
+            'SELECT c.channel_key FROM ' . $this->tableOf(ChatConversation::class) . ' c WHERE c.channel_key >= ? AND c.channel_key < ? AND c.channel_key LIKE ?',
+            [ChatChannelKey::SHELF, ChatChannelKey::SHELF . 'g', ChatHeldShelf::LIKE],
+        );
+        foreach ($rows as $key) {
+            if (ChatChannelKey::isShelf((string) $key)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the query finds a row. A table that is not migrated yet has none (in a savepoint: a failed statement never
+     * aborts the caller's unit).
+     *
+     * @param list<mixed> $parameters
+     * @param list<mixed> $types
+     */
+    private function exists(string $sql, array $parameters = [], array $types = []): bool
+    {
+        $connection = $this->connection();
+        try {
+            return ChatKitSavepoint::write($this->getEntityManager(), static fn (): mixed => $connection->fetchOne($connection->getDatabasePlatform()->modifyLimitQuery($sql, 1), $parameters, $types)) !== false;
+        } catch (TableNotFoundException) {
+            return false;
+        }
     }
 
     /**

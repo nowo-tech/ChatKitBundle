@@ -141,7 +141,7 @@ final readonly class ChatConversationPurger
         $key  = $conversation->getChannelKey();
 
         // 2.51 (spec 028): asked under the row lock, about everybody who wrote in it until then.
-        $holds = $ask && $this->holds?->active() === true ? $this->holds : null;
+        $holds = $ask ? $this->holds : null;
         $held  = false;
 
         /** @var list<int>|null $messageIds */

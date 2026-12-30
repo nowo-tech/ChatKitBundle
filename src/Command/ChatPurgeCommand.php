@@ -42,6 +42,10 @@ use const DATE_ATOM;
  * changed within that window, in bounded batches. 2.40 (spec 025): first, the channels in the trash for
  * `channels.trash_days`, with their messages and files (ChatChannelTrash::purge(), bounded by `--max-batches`).
  * Schedule it daily.
+ *
+ * 2.51 (spec 028): with a hold service of the host, what it names stays. Without one, while anything a hold kept is still
+ * stored, the run deletes nothing and fails: the service may be missing by mistake. `--without-holds` says that the holds
+ * ended.
  */
 #[AsCommand(name: 'nowo:chat:purge', description: 'Delete chat messages older than the retention window')]
 final class ChatPurgeCommand extends Command
@@ -83,6 +87,7 @@ final class ChatPurgeCommand extends Command
     protected function configure(): void
     {
         $this->addOption('max-batches', null, InputOption::VALUE_REQUIRED, 'Stop after this many batches (one run stays bounded)', '100');
+        $this->addOption('without-holds', null, InputOption::VALUE_NONE, 'Your legal holds have ended and no hold service is configured: delete what they kept, too');
     }
 
     protected function execute(InputInterface $input, OutputInterface $output): int
@@ -94,14 +99,29 @@ final class ChatPurgeCommand extends Command
         $texts     = ['released' => 0, 'kept' => 0];
         $trashed   = ['channels' => 0, 'messages' => 0];
         $max       = max(1, (int) $input->getOption('max-batches'));
+        $active    = $this->holds?->active() === true;
+        $ended     = (bool) $input->getOption('without-holds');
+        if ($ended && $active) {
+            $this->logger->error('Chat purge aborted: --without-holds was given, but a hold service is configured.');
+            (new SymfonyStyle($input, $output))->error('Nothing was deleted: --without-holds is only for an application without a hold service, and one is configured. Run the command without the option, or remove the service first.');
+
+            return Command::INVALID;
+        }
         try {
-            if ($this->holds?->active() === true) {
+            if (!$active && !$ended && $this->holds?->traces() === true) {
+                // Fail closed, before the trash: a hold service that is missing counts as one that fails.
+                $this->logger->error('Chat purge aborted: no hold service is configured, but data that a hold kept is still stored. Nothing was deleted.', ['holds' => false]);
+                (new SymfonyStyle($input, $output))->error(['Nothing was deleted: data that a legal hold kept is still stored, but no hold service is configured.', 'If the service is missing by mistake, alias ChatPurgeHoldInterface to it again. If your holds have ended, run this command once with --without-holds: it also deletes what they kept.']);
+
+                return Command::FAILURE;
+            }
+            if ($this->holds instanceof ChatHoldAwarePurge && ($active || $ended)) {
                 // 2.51 (spec 028): first what a hold that ended still kept (it has no window of its own).
                 $texts = $this->holds->release($this->clock->now(), $max);
             }
             // 2.40 (spec 025): then the trash (its own window, `channels.trash_days`; not the retention window), so an
             // invalid retention setting never keeps a deleted channel past its purge time.
-            $trashed = $this->trash?->purge($max, $max) ?? $trashed;
+            $trashed = $this->trash?->purge($max, $max, true) ?? $trashed;
             $days    = (new ChatRetention($this->retentionDays, $this->retention, $this->logger))->days();
             $now     = $this->clock->now();
             $cutoff  = $now->modify(sprintf('-%d days', $days));
@@ -111,10 +131,10 @@ final class ChatPurgeCommand extends Command
 
                 return Command::FAILURE;
             }
-            $this->logger->info('Chat purge started.', ['retention_days' => $days, 'cutoff' => $cutoff->format(DATE_ATOM), 'max_batches' => $max, 'holds' => $this->holds?->active() === true]);
-            if ($this->holds?->runs() === true) {
-                // 2.51 (spec 028): the host has a hold service: it is asked in every unit of work. Or it had one: what is
-                // still hidden goes, whatever its age.
+            $this->logger->info('Chat purge started.', ['retention_days' => $days, 'cutoff' => $cutoff->format(DATE_ATOM), 'max_batches' => $max, 'holds' => $active] + ($ended ? ['without_holds' => true] : []));
+            if ($this->holds instanceof ChatHoldAwarePurge && ($active || $ended)) {
+                // 2.51 (spec 028): the host has a hold service: it is asked in every unit of work. Or its holds ended:
+                // what is still hidden goes, whatever its age.
                 $done      = $this->holds->messages($cutoff, $now, $max * self::BATCH);
                 $deleted   = $done['deleted'];
                 $kept      = $done['kept'];
@@ -122,7 +142,7 @@ final class ChatPurgeCommand extends Command
                 $readMarks = $this->holds->readMarks($cutoff, $now, $max * ChatReadMarkRepository::PURGE_BATCH)['deleted'];
                 $this->holds->tidy();
             }
-            if ($this->holds?->active() !== true) {
+            if (!$active) {
                 foreach ($this->purgeMessages($cutoff, $now, $max) as $count) {
                     $deleted += $count;
                 }
@@ -151,6 +171,11 @@ final class ChatPurgeCommand extends Command
         $this->logger->info('Chat purge finished.', ['deleted' => $deleted, 'links' => $links, 'read_marks' => $readMarks, 'idempotency_keys' => $keys, 'retention_days' => $days, 'trashed_channels' => $trashed['channels'], 'trashed_messages' => $trashed['messages'], 'kept' => $kept, 'kept_channels' => $trashed['kept'] ?? 0, 'kept_texts' => $texts['kept'], 'released' => $texts['released']]);
         (new SymfonyStyle($input, $output))->success(sprintf('Deleted %d chat message(s) and %d pinned link(s) older than %d days.', $deleted, $links, $days) . ($trashed['channels'] > 0 ? sprintf(' Deleted %d channel(s) from the trash.', $trashed['channels']) : '')
             . sprintf(' Kept: %d.', $kept + $texts['kept'] + ($trashed['kept'] ?? 0)));
+
+        if ($ended && $this->holds?->traces() === true) {
+            // `--max-batches` ended the run, or files were kept and `attachments` is off now.
+            (new SymfonyStyle($input, $output))->warning('Something a hold kept is still stored. Run the command with --without-holds again, with attachments enabled if files were kept.');
+        }
 
         return Command::SUCCESS;
     }
