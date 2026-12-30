@@ -4,16 +4,21 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Integration\Import;
 
+use Closure;
 use DateTimeImmutable;
 use Nowo\ChatKitBundle\Command\ChatImportSweepCommand;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Event\ChatImportFinishedEvent;
+use Nowo\ChatKitBundle\Import\ChatImporter;
 use Nowo\ChatKitBundle\Import\ChatImportException;
 use Nowo\ChatKitBundle\Import\ChatImportSweeper;
+use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
 use Nowo\ChatKitBundle\Repository\ChatImportRepository;
 use Nowo\ChatKitBundle\Tests\Support\ImportTestCase;
+use Nowo\TransactionContract\TransactionRunnerInterface;
+use ReflectionClass;
 use RuntimeException;
 use Symfony\Component\Console\Tester\CommandTester;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
@@ -254,6 +259,75 @@ final class ChatImporterSweepTest extends ImportTestCase
     }
 
     /**
+     * Audit ZRW-v-L1: a run that detached the others (a storage failure replaces ChatKit's manager) does not fail them.
+     */
+    public function testARunThatDetachedTheOthersDoesNotFailThem(): void
+    {
+        $ana    = $this->user('Ana');
+        $broken = $this->begin($ana);
+        $next   = $this->begin($ana, 'job-2');
+        $calls  = 0;
+
+        $this->importPolicy()->allowed = false;
+        $this->importPolicy()->hook    = function () use (&$calls): void {
+            if (++$calls === 1) {
+                $this->em->clear();
+
+                throw new RuntimeException('policy down');
+            }
+        };
+        $report = $this->sweeper()->sweep();
+        self::assertSame([[$broken, 'failed'], [$next, 'swept']], array_map(static fn (array $line): array => [$line['run'], $line['outcome']], $report));
+    }
+
+    /**
+     * Audit ZRW-v-L1: a host policy that clears ChatKit's manager does not break a facade call.
+     */
+    public function testAPolicyThatDetachesTheRunDoesNotBreakACall(): void
+    {
+        $run                        = $this->begin($this->user('Ana'));
+        $this->importPolicy()->hook = fn () => $this->em->clear();
+        self::assertNotSame('', $this->upsert($run)->channelKey);
+        $this->importPolicy()->hook = null;
+        self::assertFalse($this->runRow($run)->isFinished());
+    }
+
+    /**
+     * Audit ZRW-v-L2: a call that outlived its lease writes nothing into a run that another call took or finished before
+     * its unit of work.
+     */
+    public function testACallThatOutlivedItsLeaseWritesNothing(): void
+    {
+        $run   = $this->begin($this->user('Ana'));
+        $table = 'UPDATE nowo_chat_import SET ';
+        foreach ([
+            [$table . "lease_owner = 'live-worker'", ChatImportException::RUN_BUSY],
+            [$table . "lease_owner = NULL, lease_until = NULL, state = 'finished'", ChatImportException::RUN_FINISHED],
+        ] as [$sql, $reason]) {
+            foreach (['upsert', 'finish'] as $call) {
+                $this->em->getConnection()->executeStatement($table . "lease_owner = NULL, lease_until = NULL, state = 'running'");
+                $this->em->clear();
+                $importer = $this->importerWithUnits(fn () => $this->em->getConnection()->executeStatement($sql . ' WHERE lease_owner IS NOT NULL'));
+                self::assertSame($reason, self::refusedReason(static fn (): mixed => $call === 'upsert'
+                    ? $importer->upsertChannel($run, new ChatImportChannel('other_chat:T1:C1', 'general', allowSuffix: true))
+                    : $importer->finish($run)), $call . ' ' . $reason);
+            }
+        }
+        foreach (['nowo_chat_channel', 'nowo_chat_import_channel', 'nowo_chat_conversation'] as $empty) {
+            self::assertSame(0, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM ' . $empty), $empty);
+        }
+        // The sweep's own finish: another call took the lease between the renewal and the unit.
+        $this->em->getConnection()->executeStatement($table . "lease_owner = NULL, lease_until = NULL, state = 'running'");
+        $this->em->clear();
+        $this->importPolicy()->allowed = false;
+        $importer                      = $this->importerWithUnits(fn () => $this->em->getConnection()->executeStatement($table . "lease_owner = 'live-worker' WHERE lease_owner IS NOT NULL"));
+        $report                        = (new ChatImportSweeper($importer, $this->get(ChatImportRepository::class), $this->importPolicy()))->sweep();
+        self::assertSame([[$run, 'pending']], array_map(static fn (array $line): array => [$line['run'], $line['outcome']], $report));
+        self::assertSame(ChatImport::RUNNING, $this->runRow($run)->getState());
+        self::assertSame([], $this->finished);
+    }
+
+    /**
      * The bound counts the due runs: older runs that are not due never keep a due one from its sweep.
      */
     public function testTheBoundCountsDueRunsOnly(): void
@@ -268,6 +342,33 @@ final class ChatImporterSweepTest extends ImportTestCase
         self::assertSame([$due], array_column($this->sweeper()->sweep(false, 1, 1), 'run'));
         self::assertSame([$also], array_column($this->sweeper()->sweep(false, 1, 1), 'run'));
         self::assertSame([], $this->sweeper()->sweep());
+    }
+
+    /**
+     * The importer with a runner that runs `$before` (another process, committed) before each of its units.
+     */
+    private function importerWithUnits(Closure $before): ChatImporter
+    {
+        $service = $this->get(ChatImporter::class);
+        $class   = new ReflectionClass($service);
+        $args    = [];
+        foreach ($class->getConstructor()?->getParameters() ?? [] as $parameter) {
+            $args[$parameter->getName()] = $class->getProperty($parameter->getName())->getValue($service);
+        }
+        $args['transactions'] = new class($args['transactions'], $before) implements TransactionRunnerInterface {
+            public function __construct(private readonly TransactionRunnerInterface $inner, private readonly Closure $before)
+            {
+            }
+
+            public function run(callable $operation): mixed
+            {
+                ($this->before)();
+
+                return $this->inner->run($operation);
+            }
+        };
+
+        return $class->newInstanceArgs($args);
     }
 
     private function sweeper(): ChatImportSweeper

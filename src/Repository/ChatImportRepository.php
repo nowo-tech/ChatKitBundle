@@ -6,9 +6,11 @@ namespace Nowo\ChatKitBundle\Repository;
 
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\Query\QueryBuilder;
 use Doctrine\DBAL\Types\Types;
 use Doctrine\ORM\Query;
 use Doctrine\Persistence\ManagerRegistry;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
 use Nowo\ChatKitBundle\Entity\ChatImport;
 
 /**
@@ -172,5 +174,26 @@ class ChatImportRepository extends ServiceEntityRepository
             ->setParameter('token', $token)
             ->setParameter('id', $run->getId())
             ->executeStatement();
+    }
+
+    /**
+     * 2.51 (audit ZRW-v-L2), inside a unit of work: locks the run's row and tells whether it still runs under this lease.
+     * A lease past its time that nobody took is still this call's.
+     *
+     * @param ChatImport $run The run
+     * @param string $token The lease's token
+     *
+     * @return string|null Null when it does; the run's state when another call took the lease or the run ended
+     */
+    public function lockLeased(ChatImport $run, string $token): ?string
+    {
+        $metadata   = $this->getClassMetadata();
+        $connection = $this->getEntityManager()->getConnection();
+        $read       = static fn (string $column): QueryBuilder => $connection->createQueryBuilder()->select($metadata->getColumnName($column))->from($metadata->getTableName())
+            ->where($metadata->getSingleIdentifierColumnName() . ' = :id')->setParameter('id', $run->getId());
+        $owner = ChatKitRowLock::fetchOne($connection, $read('leaseOwner'));
+        $state = (string) ChatKitRowLock::fetchOne($connection, $read('state'));
+
+        return $owner === $token && $state === ChatImport::RUNNING ? null : $state;
     }
 }
