@@ -1,0 +1,153 @@
+# Feature specification: legal hold hooks (Unreleased)
+
+**Package**: `nowo-tech/chat-kit-bundle`
+**Status**: Built on `feat/legal-hold`, unreleased.
+**Request**: a host application has to preserve some conversations, or everything some people wrote, while ChatKit goes on
+purging and people go on deleting their messages. **Builds on**: 1.36 edit history, 2.7 attachments
+([spec 006](../006-attachments/spec.md)), 2.40 trash ([spec 025](../025-channel-delete/spec.md)), 2.45 history snapshots,
+2.47 imported direct conversations. **Tasks**: [`tasks.md`](tasks.md)
+
+## Table of contents
+
+- [Summary](#summary)
+- [Design decisions](#design-decisions)
+- [What deletes, and what the hold does there](#what-deletes-and-what-the-hold-does-there)
+- [What reads, and why it shows nothing](#what-reads-and-why-it-shows-nothing)
+- [Contract](#contract)
+- [Data model and migration](#data-model-and-migration)
+- [User scenarios](#user-scenarios)
+- [Functional requirements](#functional-requirements)
+- [Concurrency](#concurrency)
+- [Worker mode](#worker-mode)
+- [Out of scope](#out-of-scope)
+- [Tests plan](#tests-plan)
+
+## Summary
+
+One optional port, `ChatPurgeHoldInterface`, tells ChatKit what the host keeps. ChatKit asks it inside every unit of work
+that would delete. A purge leaves held rows alone. A message that a person deletes is a tombstone for everybody, and its
+text, previous texts and files are put aside for the host. When the hold ends, the next `nowo:chat:purge` run clears them.
+Without the port nothing changes.
+
+## Design decisions
+
+| Id | Decision | Reason |
+| --- | --- | --- |
+| D1 | Kept texts live in their own table, `nowo_chat_message_held`, not next to `body` or as a flag on the message | The tombstone row is as empty as without a hold, so a reader has to be written on purpose to show a kept text. A flag would have to be checked by every query, present and future |
+| D2 | Kept files keep their row with a new state, `held` | Every reader requires `clean`; the sweeps look for `deleted`, `blocked` and rows without a message. The bytes stay referenced in the storage |
+| D3 | Blocked files are not kept | They are malware by the host's own scanner; their bytes go as always |
+| D4 | The host asks for "keep" once per unit; the hook-aware purge is a second code path | The path without a hook keeps its 2.50 statements |
+| D5 | Cursors with a total order instead of "first N expired" | A kept row is passed over once per run and never hides the next |
+| D6 | The trash asks before `startPurge()` | A held channel is never half purged by a run that starts under the hold |
+| D7 | `deleteConversation()` and `purgeChannel()` also refuse for a held author or a kept text | The safest reading of "held": the deletion would destroy content the host named |
+| D8 | A kept text counts as held for the retention | Otherwise the message row would go and take the text with it |
+| D9 | The discard of a held imported direct conversation answers `discarding` and changes nothing | No new state a client has to learn; the host already calls again |
+| D10 | The discard of an unsealed import does not ask | Nobody ever saw that content in ChatKit, and the source still has it |
+| D11 | The host gets the kept previous texts and files too (`ChatHeldContentInterface`) | An export with only the last text would lose what the hold is for. A separate interface keeps the messaging facade small |
+| D12 | An erasure deletes the kept content of the person | The host decides before it calls (it may refuse while a hold lasts); ChatKit must not hide personal data it was told to erase |
+
+## What deletes, and what the hold does there
+
+| Place | Under a hold |
+| --- | --- |
+| `ChatPurgeCommand` → `ChatMessageRepository::purgeOlderThan()` (retention) | `ChatHoldAwarePurge::messages()` instead: held rows stay whole |
+| `ChatConversationLinkRepository::purgeOlderThan()`, `ChatReadMarkRepository` (retention) | `ChatHoldAwarePurge::links()` / `readMarks()`: those of a held conversation stay |
+| `ChatChannelTrash::purge()` and `purgeStarted()` | The channel stays, hidden; a purge under way stops |
+| `ChatConversationPurger` (`deleteConversation()`, `purgeChannel()`) | `false`, one log line |
+| `ChatImportedDirectChannels::discard()` | `discarding`, nothing changed |
+| `ChatService::deleteWith()` (web, client API, facade, moderators, agent tools) | Tombstone; text, previous texts and files put aside |
+| `ChatService::editWith()` | The replaced text is put aside when the edit history is off or drops it |
+| `ChatAttachments::remove()` on a sent message | The file is `held` |
+| `ChatImportHistory::restore()` (duplicates of a newer import) | Previous texts, a differing text and files move to the row that stays |
+| `ChatImportHistory` (merge and replace) | Messages move to the snapshot; nothing is deleted. The snapshot follows the hold of its channel |
+| `ChatImporter` discard, `ChatImportSweeper` | Not asked (D10) |
+| `ChatPersonalData::erase()`, `eraseGuest()`, `eraseFormerAccount()` | Not asked; kept content goes too (D12) |
+| `ChatPersonalData::eraseMentions()` | Kept texts are scrubbed of the mention as well |
+| `nowo:chat:attachments:sweep`, StorageKit clean-up | `held` files are neither stale, nor deleted, nor orphans |
+| `ChatConversationPurger::purgeDiscarded()` | Internal, after a discarded import (D10) |
+| `ChatService::replaceBotCard()` | Not kept: the host replaces its own content |
+
+## What reads, and why it shows nothing
+
+| Reader | Why |
+| --- | --- |
+| Timelines, threads, list previews, notifications, digests, Web Push, realtime (`ChatPresenter`, `ChatMessageRepository`) | They read `body` and `body_html` of a tombstone: empty |
+| Message search, the search backfill, the SearchKit provider | `search_text` is empty and deleted messages are left out |
+| Links panel, unfurls | The link and unfurl rows are deleted with the message, held or not |
+| Forwards | A deleted message is not forwardable; earlier copies are messages of their own |
+| Edit history (web and client API) | It reads `nowo_chat_message_revision`, emptied by the delete |
+| Files tab, downloads, previews, the client API | They require the state `clean`; `visible()` answers 404 for `held` as for `deleted` |
+| Support tickets, the agent inbox, exports of a conversation, agent tools | They go through the readers above |
+| Personal data export | It lists neither kept texts nor `held` files (the host decides what to tell the person) |
+| Counters and sizes (trash, imported direct conversations) | `held` files are not counted |
+| Templates | They receive the presenter's output |
+
+## Contract
+
+- `ChatPurgeHoldInterface::heldConversations(list<array{conversation, scope, channel}>): list<string>`
+- `ChatPurgeHoldInterface::heldAuthors(list<string>): list<string>`
+- `ChatPurgeHoldInterface::keepsDeletedBody(string $conversationUuid, string $authorKey): bool`
+- `ChatMessagingInterface::heldBody(string $messageUuid): ?string`
+- `ChatHeldContentInterface::previousTexts(string $messageUuid)` and `files(string $messageUuid)`
+
+The reads are for host code only.
+
+## Data model and migration
+
+`nowo_chat_message_held`: `message_id` (`ON DELETE CASCADE`), `kind` (`body` or `previous`), `body`, `edited_at`,
+`author_key` (compared byte for byte), `held_at`; indexes on `(message_id, id)` and `(author_key)`. A new, empty table: no
+existing table is altered or rewritten. DDL in [UPGRADING](../../docs/UPGRADING.md#schema-kept-texts).
+
+## User scenarios
+
+1. A conversation is held. Its messages pass the retention window and stay, with their reactions and files.
+2. A person is held. Their messages stay in every conversation; other people's messages there are purged.
+3. A person under a hold deletes a message. They and everybody else see "message deleted", as always. The host reads the
+   text with `heldBody()`.
+4. A held channel is in the trash for longer than `channels.trash_days`. It stays there, hidden.
+5. The hold ends. The next purge run deletes what it had passed over and clears the kept texts and files.
+
+## Functional requirements
+
+- **FR-001** The port is optional. Without it nothing is held, and the retention purge, a delete and an edit run the
+  statements of 2.50.
+- **FR-002** The retention purge keeps the messages of held conversations and authors with everything that hangs on them,
+  the root of a kept reply, and the pinned links and read times of held conversations. Kept rows use up no batch and hide
+  no row behind them.
+- **FR-003** A channel in the trash stays whole and hidden while its conversation, one of its authors or a kept text is
+  held. Authors are asked in pages of distinct keys. A hold that arrives after the purge began stops it.
+- **FR-004** `deleteConversation()`, `purgeChannel()` and the discard of an imported direct conversation delete nothing
+  under a hold.
+- **FR-005** A message deleted under a hold is the usual tombstone; its text and previous texts are kept apart.
+- **FR-006** An edit under a hold keeps the replaced text when the edit history does not.
+- **FR-007** Files of a message deleted under a hold, and files removed from one, are `held`: stored, never served, never
+  swept.
+- **FR-008** The host reads kept content through PHP only.
+- **FR-009** The purge clears what is kept once its hold ends, in batches.
+- **FR-010** A question that fails keeps what it was about, logs one warning with ids only, and the run goes on.
+- **FR-011** An erasure deletes the person's kept content.
+- **FR-012** Nothing a chat user can observe differs under a hold. The command output and the log count what was kept.
+
+## Concurrency
+
+Lock order: channel row, conversation row, attachments by id. The questions are asked after the locks. A hold committed
+before a unit starts is honoured by it; one committed while it runs applies from the next unit on. See
+[CONCURRENCY](../../docs/CONCURRENCY.md).
+
+## Worker mode
+
+Every class is readonly. No answer of the host is kept, neither between units nor between requests.
+
+## Out of scope
+
+- A screen, route or command to place or list holds: the host's.
+- Encryption of the kept texts (they are stored as the messages were).
+- Holds on settings, reactions a person takes back, or typing and presence.
+
+## Tests plan
+
+- `tests/Integration/Hold/ChatHoldPurgeTest.php`: FR-001 to FR-004, FR-010 and the counts.
+- `tests/Integration/Hold/ChatHeldMessagesTest.php`, `ChatHeldRevisionsTest.php`: FR-005 to FR-009, FR-011, FR-012.
+- `tests/Integration/Hold/ChatHoldImportTest.php`: imported direct conversations, snapshots, restores, discarded imports, guests.
+- `tests/Integration/Hold/ChatHoldProcessRaceTest.php` (server databases only): two purges, purge and delete, a hold
+  placed between two units.

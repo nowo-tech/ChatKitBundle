@@ -210,6 +210,19 @@ NULL` and the `(conversation_id, thread_broadcast, id)` index) merged in PHP or 
 `ConcurrentWritersTest::testBroadcastRepliesOfTwoPeopleInOneThread` and
 `testBroadcastRepliesOfDifferentPeopleInDifferentConversations` race two workers on MySQL, MariaDB and PostgreSQL.
 
+2.51 legal hold (spec 028): with a host hold service, each unit of the retention purge locks its conversations first (by
+id), reads the messages again under the locks, asks the host once and then deletes. The trash asks under the channel's
+and the conversation's locks, before `startPurge()`; `deleteConversation()` under the conversation's lock; a delete, an
+edit and the removal of a file under the locks they already took. Two purge runs share the work, and none deletes what
+the host names: the second reads the rows again under the lock. A purge and a delete of the same message serialise on the
+conversation: the tombstone with its kept text, or the purged message, never a text lost in between. A hold committed
+before a unit starts is honoured; one committed while the unit runs applies from the next unit on (at most one page of
+500 messages, or one chunk of the trash). A failed question keeps its batch.
+
+2.51 import: the unit of `upsertChannel()` and `finish()` locks the run's row last and reads its state and lease owner
+there. A call whose lease was taken over, or whose run was finished meanwhile, rolls back with `run_busy` or
+`run_finished`.
+
 2.4 client API: its only write is the read mark (`POST <prefix>/chat/v1/conversations/{uuid}/read`). It goes through
 `ChatService::markRead()`, the same unit as the web UI. The participant row is locked (`PESSIMISTIC_WRITE`) and the
 cursor only moves forward, so two devices never lose an update or move it back. A lock conflict answers `409` with
@@ -304,6 +317,10 @@ ignored.
   mutes and unmutes through the client API (the caller's row only, idempotent). `tests/Database/ClientApiMuteLockTest`
   holds the conversation lock from a second session: the client API mute answers `409 CONFLICT_001` and writes nothing
   (audit ZEY-I3).
+
+- 2.51: `tests/Integration/Hold/ChatHoldProcessRaceTest` (two processes on the database matrix): two purges at once never
+  delete a kept row, a purge racing a delete loses no kept text, and a hold placed between two units stops the rest.
+  `ChatImporterSweepTest` covers a call that outlived its lease.
 
 - 2.7: `tests/Database/AttachmentRacesTest` (two sessions, MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a
   verdict after the file was removed is discarded, a second worker never scans a file twice, a late verdict after a

@@ -8,6 +8,7 @@
   - [How the profile is selected](#how-the-profile-is-selected)
 - [Reference](#reference)
 - [Retention from the application (1.31)](#retention-from-the-application-131)
+- [Legal hold (2.51)](#legal-hold-251)
 - [Retention from a runtime setting (1.32)](#retention-from-a-runtime-setting-132)
 - [Runtime settings (2.14)](#runtime-settings-214)
   - [Settings table](#settings-table)
@@ -256,6 +257,11 @@ or null. `nowo:chat:purge` asks it on every run, never caches the answer, and fa
 The minimum of 30 stays: a smaller value is raised to 30 with a warning in the log. A value of 0 or less stops the purge
 (2.14; before 2.14 it was ignored and `retention_days` applied). Since 1.31 the maximum is 36500 days: a larger value, from the provider or from
 `retention_days`, is lowered to 36500 with a warning. The provider is global: it applies to every profile.
+
+## Legal hold (2.51)
+
+There is no option for it: alias `Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface` to a service of yours and
+`nowo:chat:purge`, the channel trash and the deletes keep what it names. See [USAGE](USAGE.md#legal-hold).
 
 ## Retention from a runtime setting (1.32)
 
