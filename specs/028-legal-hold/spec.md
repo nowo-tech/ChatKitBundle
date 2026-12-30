@@ -57,7 +57,9 @@ Without the port nothing changes.
 | D22 | The host's reads are in `ChatHeldContentInterface` only | Hosts implement `ChatMessagingInterface`; it does not grow in 2.x |
 | D23 | A hidden conversation is one whose key is the exact prefix and a uuid; the whole prefix is refused, in any case, for new channels only | A host may have a channel `Chat-Kit.Held:ops`: it keeps working and is never purged as hidden, also where LIKE or an old column ignores case |
 | D24 | Erasures rewrite hidden texts but name them in no event and no result; one that cannot be scanned is a warning without its id | A host refreshes its own index by those ids and would show the message again |
-| D25 | Without a hold service, a run still deletes what is hidden | Removing the service ends the holds; the retention may have been raised meanwhile |
+| D25 | A missing hold service counts as a failing one while a trace of a hold is stored (a hidden conversation, a kept text, a `held` file): `nowo:chat:purge` deletes nothing and exits with 1, whole deletions of a conversation with a trace are refused | A service can go missing by mistake, and what a hold kept cannot be brought back. A hold that kept nothing yet leaves no trace: the log says `"holds": false` |
+| D26 | `nowo:chat:purge --without-holds` ends the holds: what they kept is deleted, whatever the retention is by then. Refused while there is a service | The host has to be able to give the feature up, and only the host knows |
+| D27 | Without a service a person's delete or edit keeps nothing, also in a conversation with a trace; what was kept before stays. An erasure never asked (D12) | It would need a read per edit on every host, and only the host knows whom a hold covers |
 
 ## What deletes, and what the hold does there
 
@@ -205,5 +207,7 @@ Every class is readonly. No answer of the host is kept, neither between units no
 - `tests/Integration/Hold/ChatHoldReadersTest.php`: FR-012 and FR-017, every reader, deleted against held.
 - `tests/Integration/Hold/ChatHeldShelfTest.php`: FR-017, FR-018, the host's reads, whole deletions and erasures.
 - `tests/Integration/Hold/ChatHoldRulesTest.php`: D18, D19, D21, D22 and the checks made again under the locks.
+- `tests/Integration/Hold/ChatHoldWithoutServiceTest.php`: D25 to D27, every kind of trace alone, and the indexes of the
+  existence reads.
 - `tests/Integration/Hold/ChatHoldProcessRaceTest.php` (server databases only): two purges, purge and delete, a hold
   placed between two units, an erasure against a delete, an edit and a purge, two restores.

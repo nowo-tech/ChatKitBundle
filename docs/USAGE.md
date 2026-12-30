@@ -116,6 +116,7 @@
 - [Legal hold](#legal-hold)
   - [What a hold keeps](#what-a-hold-keeps)
   - [When ChatKit refuses](#when-chatkit-refuses)
+  - [Ending your holds](#ending-your-holds)
   - [Reading what is kept](#reading-what-is-kept)
   - [Answering a personal data request](#answering-a-personal-data-request)
   - [Rules for your implementation](#rules-for-your-implementation)
@@ -4006,7 +4007,8 @@ A refusal lasts as long as the hold. **Do not retry in a loop**: call again once
 - `deleteConversation()` and `purgeChannel()` answer a `bool`, which cannot carry a reason. `false` also means "not found"
   and "a channel ChatKit owns". Ask your own hold service, or read the log line *a conversation was kept by a hold*.
 - Moving a channel to the trash is never refused. `ChatChannelTrash::purge()` counts the held ones in `kept`.
-- A hold service that fails counts as a hold here too.
+- A hold service that fails counts as a hold here too. So does one that is missing, for a conversation or channel of which
+  a hold kept something: see [Ending your holds](#ending-your-holds).
 
 ```php
 $result = $imported->discard($channelUuid);
@@ -4014,6 +4016,30 @@ if ($result->reason === ChatRefusalReason::Held) {
     return; // not before the hold ends
 }
 ```
+
+### Ending your holds
+
+While your service is there, end a hold in it: the next `nowo:chat:purge` run deletes what it kept. That is all you need,
+and you can leave the service in place.
+
+A service can also be missing by mistake: registered in one environment only, excluded from the container, or lost in a
+rollback. ChatKit cannot tell that from the end of your holds, so **a missing service counts as one that fails while
+anything a hold kept is stored** (a hidden conversation, a kept text or a held file):
+
+- `nowo:chat:purge` deletes nothing at all, the channel trash and expired files included. It logs the error *Chat purge
+  aborted: no hold service is configured…*, says what to do and exits with 1.
+- `deleteConversation()`, `purgeChannel()`, `discard()` and `ChatChannelTrash::purge()` refuse a conversation or channel of
+  which something was kept, as when the service fails, and log an error. The others go as always.
+
+To give up the feature, remove the service and run **once**:
+
+```bash
+php bin/console nowo:chat:purge --without-holds
+```
+
+It says that your holds have ended. The run then also deletes the kept texts and files and everything that is hidden,
+whatever your retention is by then. If `--max-batches` ends it early it says so: run it again the same way. Do not put the
+option in your schedule. With a service configured it is refused: nothing is deleted and the exit code is 2.
 
 ### Reading what is kept
 
@@ -4073,6 +4099,9 @@ decided it.
   text that cannot be scanned for mentions is reported by a warning in the log, without its id.
 - **Erasing the owner of a support ticket deletes the whole ticket**, with the messages and kept texts of everybody who
   wrote in it, held or not.
+- **Events of a real deletion name every message.** When a conversation or channel is deleted for good after its hold ended,
+  `ChatConversationDeletedEvent` lists the ids of the messages that were hidden too, and `purged` counts them, so that you
+  can clean your index.
 
 ### Limits
 
@@ -4086,10 +4115,10 @@ decided it.
 - A card holds a type and an id. ChatKit keeps those, not what your provider rendered. A preview's image is the URL your
   fetcher gave.
 - A bot card counts for nobody and belongs to no author: hold its conversation.
-- Removing your service ends every hold. Hidden messages, links and read times stay hidden, and the next
-  `nowo:chat:purge` run deletes them, whatever the retention is by then. The kept text of a message that a person deleted or
-  edited stays stored until the message itself is purged or erased: to clear it sooner, end the holds and run
-  `nowo:chat:purge` before you remove the service.
+- **A hold that has kept nothing yet leaves no trace.** If your service goes missing then, ChatKit cannot know that there
+  was a hold: `nowo:chat:purge` runs as without one and deletes the expired messages. Set an alert on `"holds": false` in the
+  *Chat purge started.* log line.
+- Without your service a message that a person deletes or edits is not kept, whatever was kept before.
 
 ## JSON API
 

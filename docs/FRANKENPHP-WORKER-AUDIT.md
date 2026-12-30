@@ -352,7 +352,7 @@ resetter, thirty rounds: the picker of one context or person never shows another
 
 | Service | State | Verdict |
 | --- | --- | --- |
-| `ChatPurgeHolds` | readonly; every question reaches the host, no answer is kept | Safe |
+| `ChatPurgeHolds` | readonly; every question reaches the host, no answer is kept; whether a hold left something is read again every time | Safe |
 | `ChatHoldAwarePurge` | readonly; cursors, pages and counts are locals of one run | Safe |
 | `ChatHeldMessages`, `ChatHeldPreviews`, `ChatHeldContent`, `ChatHeldShelf` | readonly; nothing kept | Safe |
 | `PurgeHoldPass` | build time only | Safe |

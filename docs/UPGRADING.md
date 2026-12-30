@@ -5,6 +5,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 ## Table of contents
 
 - [Unreleased](#unreleased)
+  - [Before you upgrade: a reserved channel key](#before-you-upgrade-a-reserved-channel-key)
   - [Schema: kept texts](#schema-kept-texts)
   - [Turning the hold on](#turning-the-hold-on)
   - [What changes without a hold service](#what-changes-without-a-hold-service)
@@ -186,6 +187,20 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 From **2.50.x**. A minor release with a **schema change**: one new, empty table. No existing table changes.
 
+### Before you upgrade: a reserved channel key
+
+ChatKit now uses conversations of its own whose `channel_key` is `chat-kit.held:` and a uuid. If your application has a
+channel with exactly such a key, **ChatKit takes it for one of its own and `nowo:chat:purge` could delete its messages**,
+recent ones included; without a hold service it refuses to run while the channel is there. Look for one before the new code runs, and give it another key:
+
+```sql
+SELECT id, channel_key FROM nowo_chat_conversation WHERE LOWER(channel_key) LIKE 'chat-kit.held:%';
+```
+
+The table has another name if you set a table prefix. A channel with the prefix and anything else after it, like
+`chat-kit.held:ops`, keeps working; only new ones are refused
+([below](#what-changes-without-a-hold-service)).
+
 ### Schema: kept texts
 
 `nowo_chat_message_held` holds the texts, cards and link previews a legal hold keeps. Run `doctrine:schema:update`, or a
@@ -250,7 +265,11 @@ Alias `Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface` to your service. Ther
 fails** when a service implements the interface and nothing is aliased to it, or when the alias points at a missing or a
 wrong service, so that a hold is never off in silence. See
 [Legal hold](USAGE.md#legal-hold) for the port, the reads and the limits. Check that `nowo:chat:purge` logs
-`"holds": true` in *Chat purge started.*
+`"holds": true` in *Chat purge started.*, and set an alert on `"holds": false` there.
+
+If you remove the service later, `nowo:chat:purge` deletes nothing and exits with 1 while anything a hold kept is stored.
+Run it once with `--without-holds` to say that your holds have ended. See
+[Ending your holds](USAGE.md#ending-your-holds).
 
 ### What changes without a hold service
 
@@ -261,11 +280,12 @@ wrong service, so that a hold is never off in silence. See
 - Deleting a conversation, purging a channel and erasing a person also look in the new, empty table, and for a hidden
   conversation (one indexed read each).
 - A new application channel cannot take a key that starts with `chat-kit.held:`, in any case (`Chat-Kit.Held:` too).
-  Opening one throws a `LogicException` that names the prefix, and `channels.key_prefix` refuses it. **A channel you have with
-  such a key keeps working**, and no purge takes it for a hidden conversation. The one exception is a key made of the
-  prefix and a uuid, the form ChatKit uses: give such a channel another key before you upgrade.
-  `SELECT id, channel_key FROM nowo_chat_conversation WHERE LOWER(channel_key) LIKE 'chat-kit.held:%'` finds them.
-- Each `nowo:chat:purge` run looks once for hidden conversations, in case a hold service was removed.
+  Opening one answers `not_found` (`ChatNotFoundException`, a `LogicException`), the conversation lists leave it out, and
+  `channels.key_prefix` refuses it. **A channel you have with such a key keeps working**, and no purge takes it for a hidden
+  conversation, unless a uuid follows the prefix ([above](#before-you-upgrade-a-reserved-channel-key)).
+- Each `nowo:chat:purge` run first looks whether a hold kept anything, in case its service is missing: three existence
+  reads by an index. `deleteConversation()`, `purgeChannel()` and the discard of an imported direct conversation make the
+  same three. A missing `nowo_chat_message_held` table counts as empty there.
 
 ### Imported direct conversations: why a discard stopped
 

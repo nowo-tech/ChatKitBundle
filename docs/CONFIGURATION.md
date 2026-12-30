@@ -262,7 +262,8 @@ The minimum of 30 stays: a smaller value is raised to 30 with a warning in the l
 
 There is no option for it: alias `Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface` to a service of yours and
 `nowo:chat:purge`, the channel trash and the deletes keep what it names. A service that implements it without that alias fails the
-container build. See [USAGE](USAGE.md#legal-hold).
+container build. If the service goes missing later, `nowo:chat:purge` refuses to run until you alias it again or say
+`--without-holds`. See [USAGE](USAGE.md#legal-hold).
 
 ## Retention from a runtime setting (1.32)
 

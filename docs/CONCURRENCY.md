@@ -236,6 +236,13 @@ a long list the optimizer may read the whole table or index, and a locking read 
 by a plain read and deleted by primary key, and only when there are any: on MySQL and MariaDB a delete that finds nothing
 locks the gap where it looked, and makes the inserts of other units wait.
 
+Without a hold service `nowo:chat:purge` looks once, before its first unit and without a lock, for anything a hold kept, and
+refuses if there is any. `deleteConversation()`, `purgeChannel()`, the discard of an imported direct conversation and
+`ChatChannelTrash::purge()` look under the locks of the conversation. A run that finds nothing goes on as without the
+feature: what another container with the service hides after that look had expired, and the run would have deleted it a
+moment earlier. Two runs with `--without-holds` share the work as two runs with a service do, and an ordinary run beside
+them refuses or finds nothing left.
+
 Two purge runs never make two hidden conversations for the same one: both lock the conversation first, and its key is
 unique.
 

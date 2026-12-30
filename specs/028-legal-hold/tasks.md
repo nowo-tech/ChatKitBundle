@@ -17,3 +17,5 @@
 - [x] T014 Two-session tests of erasures, edits, purges and restores (CI database matrix)
 - [x] T015 Reserved key prefix, events without hidden messages, hidden messages first in a channel purge, a removed
   service (D23 to D25)
+- [x] T016 A missing service is not the end of the holds: the purge refuses, `--without-holds`, refused whole deletions,
+  `not_found` for reserved keys (D25 to D27)

@@ -175,7 +175,9 @@ dependencies current. Security fixes are released as patch versions of the suppo
   permission and audit log. Kept texts are stored in clear in `nowo_chat_message_held`, and kept files in your attachment
   storage, so limit who reads both. ChatKit logs ids and counts only. `ChatPersonalData::export()` never says that something
   is kept; `countsForAuthor()` and `countsForGuest()` say it to you only, so do not merge them into the export by habit.
-  A hold service that is not wired to the port fails the container build instead of holding nothing.
+  A hold service that is not wired to the port fails the container build instead of holding nothing. One that is missing
+  altogether stops `nowo:chat:purge` while anything a hold kept is stored; before that nothing tells ChatKit that there was a
+  hold, so set an alert on `"holds": false` in its log. Never schedule `--without-holds`: it deletes what was kept.
 
 - **2.25 import facade.** `ChatImportInterface` is host code only (no route, no MCP tool) and asks your
   `ChatImportPolicyInterface::mayImport()` on every call: answer from current data (never cache). The import trusts the
