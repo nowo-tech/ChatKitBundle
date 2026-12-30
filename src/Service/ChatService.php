@@ -223,6 +223,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param ChatChannel $channel The application channel
      *
      * @throws ChatChannelDeniedException When a listener refuses to create it; nothing is written
+     * @throws ChatNotFoundException 2.51: when a channel without a conversation has a reserved key (ChatChannelKey::isReserved())
      * @throws LogicException When the channel key breaks the ChatChannelKey format rule; nothing is written
      *
      * @return ChatConversation The channel conversation
@@ -252,6 +253,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param string $origin The opening event's origin (ChatChannelOpeningEvent::ORIGIN_*; the lists pass `list`)
      *
      * @throws ChatChannelDeniedException When a listener refuses to create it; nothing is written
+     * @throws ChatNotFoundException 2.51: when a channel without a conversation has a reserved key (ChatChannelKey::isReserved())
      * @throws LogicException When the channel key breaks the ChatChannelKey format rule; nothing is written
      * @throws UniqueConstraintViolationException When another creation won and its row cannot be read here (a caller's own transaction on a repeatable read)
      * @throws TransientStorageFailure When the storage failed transiently (the connection is repaired; retry later)
@@ -263,6 +265,10 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         $conversation = $this->conversations->findChannel($channel->key);
         if ($conversation instanceof ChatConversation) {
             return $conversation;
+        }
+        if (ChatChannelKey::isReserved($channel->key)) {
+            // 2.51 (spec 028): nobody can create one, so it is as unknown as any other key.
+            throw new ChatNotFoundException('channel', $channel->key);
         }
         ChatChannelKey::assertValid($channel->key);
 

@@ -104,6 +104,18 @@ final class ChatReferencesApiTest extends DatabaseTestCase
         self::assertSame(404, $this->client->getResponse()->getStatusCode());
     }
 
+    /**
+     * 2.51: a key with ChatKit's own prefix that no conversation has is as unknown as any other.
+     */
+    public function testAReservedChannelKeyIsNotFound(): void
+    {
+        $this->get(TestChannelProvider::class)->others = ['chat-kit.held:ops'];
+        $config                                        = $this->login($this->user('Ana'));
+        $this->client->request(Request::METHOD_POST, '/chat/api/channel', server: ['HTTP_X_CSRF_TOKEN' => $config['csrf'], 'CONTENT_TYPE' => 'application/json'], content: '{"channelKey": "chat-kit.held:ops"}');
+        self::assertSame(404, $this->client->getResponse()->getStatusCode());
+        self::assertStringContainsString('not_found', (string) $this->client->getResponse()->getContent());
+    }
+
     public function testDirectConversationOffersAndKeepsWhatBothMayOpen(): void
     {
         $ana    = $this->user('Ana');

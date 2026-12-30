@@ -65,7 +65,7 @@ final class TestChannelProvider implements ChatChannelPort, ChatChannelWritePoli
 
     public function canUse(ChatUserInterface $user, ChatChannel $channel): bool
     {
-        return ($channel->key === self::KEY || $channel->key === self::ARCHIVE_KEY) && !str_starts_with($user->getChatDisplayName(), 'Stranger');
+        return ($channel->key === self::KEY || $channel->key === self::ARCHIVE_KEY || in_array($channel->key, $this->others, true)) && !str_starts_with($user->getChatDisplayName(), 'Stranger');
     }
 
     public function members(ChatChannel $channel): array
