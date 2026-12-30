@@ -354,7 +354,7 @@ resetter, thirty rounds: the picker of one context or person never shows another
 | --- | --- | --- |
 | `ChatPurgeHolds` | readonly; every question reaches the host, no answer is kept | Safe |
 | `ChatHoldAwarePurge` | readonly; cursors, pages and counts are locals of one run | Safe |
-| `ChatHeldMessages`, `ChatHeldPreviews`, `ChatHeldContent` | readonly; nothing kept | Safe |
+| `ChatHeldMessages`, `ChatHeldPreviews`, `ChatHeldContent`, `ChatHeldShelf` | readonly; nothing kept | Safe |
 | `PurgeHoldPass` | build time only | Safe |
 | `ChatChannelTrash`, `ChatConversationPurger` (`$holds`) | the authors of a channel are a local of one run; the question is asked again in every unit | Safe |
 

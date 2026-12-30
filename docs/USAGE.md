@@ -736,7 +736,7 @@ these public methods, which run in one transaction on ChatKit's runner and flush
 | Task | Method |
 | --- | --- |
 | Delete a conversation for good (e.g. purge deleted rooms after N days) | `ChatMessagingInterface::deleteConversation(string $conversationUuid): bool` |
-| Read the text a legal hold keeps of a deleted message (2.51, host code only) | `ChatMessagingInterface::heldBody(string $messageUuid): ?string`, see [Legal hold](#legal-hold) |
+| Read the text a legal hold keeps of a deleted message (2.51, host code only) | `ChatHeldContentInterface::heldBody(string $messageUuid): ?string`, see [Legal hold](#legal-hold) |
 | The same, by application channel key | `ChatMessagingInterface::purgeChannel(string $channelKey): bool` |
 | List / count a user's mentions | `ChatMentionInboxInterface::mentions(...)`, `countMentions(...)` |
 | List, count and check access by ids (2.2) | `ChatQueryInterface`, `ChatAccessInterface`, `ChatSupportInboxInterface` ([Host query ports](#host-query-ports)) |
@@ -3980,14 +3980,21 @@ services:
 | The host replaces a bot card (`ChatBotCardsInterface::update()`) | The card tokens it had stay stored | Asked with the author key `''`: a card has no author |
 | A link preview (unfurl) is dropped: *Remove preview*, an edit that removes its link, or a delete | It stays stored | The same, for the author of the message |
 
-- A root stays with its text while one of its replies is kept.
+- **An expired message that is kept is hidden from everybody.** From the first purge run that passes it over, the
+  conversation answers like one whose expired messages were deleted: pages and cursors, threads and reply counts, pins,
+  links, files, search, mentions, saved messages, unread counts, link previews, the client API, realtime and exports. A
+  permalink says "not found", and a forward loses its source as when the source is deleted. Only
+  [your code](#reading-what-is-kept) reads it.
+- A hidden message never comes back, also when you raise the retention later. When its hold ends, the next run deletes it.
+- What other people hung on it for themselves (saved, followed thread) goes, as when the message is deleted. An expired
+  thread root takes its whole thread with it: a held reply keeps the root's text, and the replies nobody holds are deleted.
 - A message with something kept is not deleted by the retention until that is cleared.
 - A purge of a channel that began before the hold stops: nothing more of it is deleted while the hold lasts. What was
   deleted before is gone, and the channel can no longer be restored.
 - When `keepsDeletedBody()` answers `false` for something kept, the next `nowo:chat:purge` run deletes it, up to
   `--max-batches` units per run.
-- The command prints ` Kept: N.`: expired messages, channels in the trash and messages with a kept text or file. The log
-  has them apart (`kept`, `kept_channels`, `kept_texts`, `released`).
+- The command prints ` Kept: N.`: expired messages, channels in the trash and messages with a kept text or file, each
+  message once. The log has them apart (`kept`, `kept_channels`, `kept_texts`, `released`).
 
 ### When ChatKit refuses
 
@@ -4013,12 +4020,18 @@ if ($result->reason === ChatRefusalReason::Held) {
 For your own legal export, from host code only. These methods check no permission; ChatKit has no route, client API field
 or agent tool for them.
 
-- `ChatMessagingInterface::heldBody($messageUuid): ?string` — the text of a deleted message.
+- `ChatHeldContentInterface::expiredMessages($conversationUuid, $limit = 100, $after = null)` — the hidden messages of a
+  conversation in the order they were stored: `uuid`, `kind`, `author`, `guest`, `text`, `sentAt`, `editedAt`,
+  `deletedAt`, `threadRoot` and `reactions`. For the next page pass the last `uuid` as `$after`.
+- `ChatHeldContentInterface::expiredLinks($conversationUuid)` — its expired pinned links.
+- `ChatHeldContentInterface::heldBody($messageUuid): ?string` — the text of a deleted message.
 - `ChatHeldContentInterface::previousTexts($messageUuid)` — `text` and `editedAt`, oldest first.
 - `ChatHeldContentInterface::files($messageUuid)` — `uuid`, `name`, `mediaType`, `sizeBytes`, `sha256` and `storageKey`, the
   key of the bytes in your storage.
 - `ChatHeldContentInterface::linkPreviews($messageUuid)` — `url`, `title`, `description`, `siteName`, `image` and
   `removedAt`.
+
+Messages that are not expired and not deleted are where they always are: read them with `ChatQueryInterface`.
 
 For a bot card message `previousTexts()` gives the card tokens it had (`#[…](alert:42)`). What the card said is in your
 own card provider: preserve it there.
@@ -4028,7 +4041,7 @@ own card provider: preserve it there.
 `ChatPersonalData::export()` never says that something is kept, so you can hand it over as it is. Ask apart, for yourself:
 
 - `ChatHeldContentInterface::countsForAuthor($authorKey): ChatHeldCounts` — `messages` and `files` of that person that are
-  stored but hidden. `$authorKey` is `ChatUserReferences::key($user)`.
+  stored but hidden, the expired ones included. `$authorKey` is `ChatUserReferences::key($user)`.
 - `ChatHeldContentInterface::countsForGuest($guestUuid): ?ChatHeldCounts` — the same for an imported guest; `null` when
   there is none.
 
@@ -4040,25 +4053,36 @@ decided it.
 
 - **Answer from current data.** ChatKit asks in every unit of work and keeps no answer, also in worker mode.
 - **Only read.** The question is asked inside ChatKit's unit of work, in a savepoint when it is on the same connection.
+- **Answer fast.** Up to 500 messages and their conversations are locked while ChatKit waits for you, and ChatKit sets no
+  time limit. A slow answer makes people wait who write there. Give your own reads a timeout.
 - **Exceptions keep everything.** The batch, or the text a person is deleting, stays, one warning is logged with ids
-  only, and the run goes on. An answer that is not a list of strings counts as an exception.
+  only, and the run goes on. An answer that is not a list of strings counts as an exception. A deadlock, a lock wait
+  timeout or a lost connection reported by DBAL is not an answer: the unit of work ends with that exception and nothing is
+  deleted. If your service reads another server, catch its connection errors and throw an exception of your own.
 - **Alias one service.** The container does not build when a service implements the interface and nothing is aliased to
   it, or when the alias points at a missing or a wrong service. An implementation you do not use must not be a service:
   exclude its class. The *Chat purge started.* log line says `holds`.
 - **When a hold takes effect.** A hold committed before a unit of work starts is honoured by it. One committed while the
   unit runs applies from the next unit on (at most 500 messages later).
 - **An erasure does not ask you.** `ChatPersonalData::erase()` and `eraseGuest()` also delete the person's kept texts and
-  files. Decide before you call them.
+  files, hidden messages included. Decide before you call them.
+- **Erasing the owner of a support ticket deletes the whole ticket**, with the messages and kept texts of everybody who
+  wrote in it, held or not.
 
 ### Limits
 
 - Content deleted before the hold started cannot be brought back.
+- A person erased before the hold was created is no longer the author of their messages. Only a hold on the conversation
+  protects what is left of them.
+- The same goes for an account whose row you delete: the foreign key empties the author of its messages, so a hold on the
+  person no longer protects them from the retention. Keep the account row while the hold lasts, or hold the conversations.
+- A preview that a worker stores at the moment its message is deleted may not be kept.
 - Files the scanner blocked are not kept: their bytes go as always.
 - A card holds a type and an id. ChatKit keeps those, not what your provider rendered. A preview's image is the URL your
   fetcher gave.
 - A bot card counts for nobody and belongs to no author: hold its conversation.
 - Removing your service while something is kept leaves it stored until the message itself is purged or erased. End the
-  holds and run `nowo:chat:purge` first.
+  holds and run `nowo:chat:purge` first. Hidden messages stay hidden, and the next run deletes them.
 
 ## JSON API
 

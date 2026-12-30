@@ -47,7 +47,7 @@ whom).
 | Messenger messages `DeliverChatPushMessage`, `SendChatDigestMessage` (ids only) | Push / Digest dispatchers | Async workers |
 | Configuration (`nowo_chat_kit`), Flex recipe | DI extension | Deployer |
 | CLI `nowo:chat:purge` | `ChatPurgeCommand` | Operator |
-| 2.51 kept content (`heldBody()`, `ChatHeldContentInterface`) | PHP only: no route, client API or agent tool; no access check | Host code |
+| 2.51 kept content (`ChatHeldContentInterface`) | PHP only: no route, client API or agent tool; no access check | Host code |
 | 1.37 message search: `q`, `conversation`, `from`, `after`, `before`, `link`, `cursor` (≤ 200 characters of text, rate limited) | `ChatSearchController` (`/chat/search`, `/chat/api/search`), `ChatMessageSearchProvider` (SearchKit) | Signed-in users; rows filtered in SQL to what each may read, re-checked per row; forbidden and unknown values answer the same; plain-text excerpts (escaped on the page, text in JSON and the palette) |
 | CLI `nowo:chat:search-index` (DDL) | `ChatSearchIndexCommand` | Operator |
 | Browser storage (`nowo-chat*` keys), BroadcastChannel | TypeScript dock | Same browser, same origin |
@@ -169,8 +169,9 @@ dependencies current. Security fixes are released as patch versions of the suppo
 
 - **2.51 legal hold.** `ChatPurgeHoldInterface` decides what ChatKit's purges and deletes keep. ChatKit never shows a
   user that a hold exists: a held delete gives the same tombstone, events, counters and error codes as any other. Your own
-  screens and answers must not tell either. `ChatMessagingInterface::heldBody()` and `ChatHeldContentInterface` return
-  content its author deleted, without any access check: call them only from your legal export, behind your own
+  screens and answers must not tell either, nor may your own SQL: expired messages that are kept sit in conversations
+  whose `channel_key` starts with `chat-kit.held:`. `ChatHeldContentInterface` returns content its author deleted or
+  that expired, without any access check: call it only from your legal export, behind your own
   permission and audit log. Kept texts are stored in clear in `nowo_chat_message_held`, and kept files in your attachment
   storage, so limit who reads both. ChatKit logs ids and counts only. `ChatPersonalData::export()` never says that something
   is kept; `countsForAuthor()` and `countsForGuest()` say it to you only, so do not merge them into the export by habit.

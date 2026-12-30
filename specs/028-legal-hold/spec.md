@@ -48,13 +48,20 @@ Without the port nothing changes.
 | D13 | A replaced bot card and a dropped link preview are kept like a replaced text | A card may quote what people wrote, and ChatKit cannot tell. The card is a token (type and id), so its rendered text stays the host's to preserve |
 | D14 | What is kept of a person is told by a method of its own (`countsForAuthor()`), never inside the export | A host may forward the whole export. It counts stored rows and does not ask the hook, so a failing hook gives no false zero |
 | D15 | A hold service that is not wired to the port fails the build, one implementation alone included | The port is optional, so the hold would be off in silence |
+| D16 | The purge moves the expired rows it keeps to a hidden conversation (`chat-kit.held:<uuid>`, one per conversation, made on first need, deleted once empty) | Every reader reads by conversation, so parity with a purged conversation needs no condition in some forty queries, present and future, and no index. It does not depend on the retention: raising it brings nothing back. A cutoff condition would need the current retention in every query, would reveal rows when it is raised and hide rows no purge has seen; a mark would have to be in every query and index. Without a hold service it costs one indexed read in a whole deletion |
+| D17 | A held reply keeps its expired root, and the replies nobody holds go | An expired root takes its thread with it, held or not |
+| D18 | A file the scanner did not clear is deleted with its message under a hold too | Otherwise the uploader's export would tell the hold (see D3) |
+| D19 | A kept text keeps the author of the row it comes from | A restore may give the message another author; holds, counts and erasures go by the person who wrote the text |
+| D20 | A channel stays in the trash while one of its history snapshots has a held author or a kept text | Without the channel the host could not recognise the snapshot |
+| D21 | A deadlock, a lock wait timeout or a lost connection during a question ends the unit | The server may have rolled back and dropped the locks: a "keep" would be written without them |
+| D22 | The host's reads are in `ChatHeldContentInterface` only | Hosts implement `ChatMessagingInterface`; it does not grow in 2.x |
 
 ## What deletes, and what the hold does there
 
 | Place | Under a hold |
 | --- | --- |
-| `ChatPurgeCommand` → `ChatMessageRepository::purgeOlderThan()` (retention) | `ChatHoldAwarePurge::messages()` instead: held rows stay whole |
-| `ChatConversationLinkRepository::purgeOlderThan()`, `ChatReadMarkRepository` (retention) | `ChatHoldAwarePurge::links()` / `readMarks()`: those of a held conversation stay |
+| `ChatPurgeCommand` → `ChatMessageRepository::purgeOlderThan()` (retention) | `ChatHoldAwarePurge::messages()` instead: held rows are hidden (D16) |
+| `ChatConversationLinkRepository::purgeOlderThan()`, `ChatReadMarkRepository` (retention) | `ChatHoldAwarePurge::links()` / `readMarks()`: those of a held conversation are hidden |
 | `ChatChannelTrash::purge()` and `purgeStarted()` | The channel stays, hidden; a purge under way stops |
 | `ChatConversationPurger` (`deleteConversation()`, `purgeChannel()`) | `false`, one log line |
 | `ChatImportedDirectChannels::discard()` | `discarding` with the reason `Held`, nothing (more) deleted |
@@ -62,7 +69,7 @@ Without the port nothing changes.
 | `ChatService::editWith()` | The replaced text is put aside when the edit history is off or drops it |
 | `ChatAttachments::remove()` on a sent message | The file is `held` |
 | `ChatImportHistory::restore()` (duplicates of a newer import) | Previous texts, a differing text, link previews and files move to the row that stays |
-| `ChatImportHistory` (merge and replace) | Messages move to the snapshot; nothing is deleted. The snapshot follows the hold of its channel |
+| `ChatImportHistory` (merge and replace) | Messages move to the snapshot; nothing is deleted. The snapshot follows the hold of its channel, and a held snapshot keeps the channel (D20) |
 | `ChatImporter` discard, `ChatImportSweeper` | Not asked (D10) |
 | `ChatPersonalData::erase()`, `eraseGuest()`, `eraseFormerAccount()` | Not asked; kept content goes too (D12) |
 | `ChatPersonalData::eraseMentions()` | Kept texts are scrubbed of the mention as well |
@@ -74,6 +81,24 @@ Without the port nothing changes.
 | Card actions | ChatKit stores none: they come from the host's card provider on every read |
 
 ## What reads, and why it shows nothing
+
+Expired messages that are kept (D16) are in no conversation a reader can reach:
+
+| Reader | Why |
+| --- | --- |
+| Timeline: pages, cursors, "load older", first and last message; broadcast replies | By conversation id |
+| Conversation list, its last message and unread counts; sidebar; digests; notification previews | By conversation id; a hidden conversation is in no list and `findOneByUuid()` / `findByUuids()` never give one |
+| Threads and their reply counts | A root is hidden with its thread; the count of a root that stays covers its own conversation only |
+| Pins, links, pinned links, Files tab, link previews | By conversation id; the files are `held` |
+| Search (web, client API, SearchKit) | The candidates are the reader's conversations, and nobody may view a hidden one |
+| Mentions (inbox, badge, mark as read), saved messages, followed threads | A hidden conversation is of no kind a person reads; saved and thread rows are deleted |
+| Message info, read times, edit history, permalinks, link resolution, quotes, forwards, reactions, edits and deletes | `findOneByUuid()` and `findOneInConversation()` do not find it: the answer is "not found", as for a deleted row; forwards lose the pointer |
+| Realtime and push | Nothing is sent when a message is hidden (nor when the retention deletes one) |
+| Personal data export (person and guest) | Hidden messages, pins, links, forwards, previous texts and read times are left out |
+| Import: replies to a hidden root, a second export | The row counts as gone: a placeholder root, a duplicate |
+| Host query ports, sizes and counts | By conversation id or channel key; the key of a hidden conversation is not a valid channel key |
+
+Texts and files a person removed under a hold:
 
 | Reader | Why |
 | --- | --- |
@@ -93,7 +118,9 @@ Without the port nothing changes.
 - `ChatPurgeHoldInterface::heldConversations(list<array{conversation, scope, channel}>): list<string>`
 - `ChatPurgeHoldInterface::heldAuthors(list<string>): list<string>`
 - `ChatPurgeHoldInterface::keepsDeletedBody(string $conversationUuid, string $authorKey): bool`
-- `ChatMessagingInterface::heldBody(string $messageUuid): ?string`
+- `ChatHeldContentInterface::expiredMessages(string $conversationUuid, int $limit = 100, ?string $after = null): array`
+- `ChatHeldContentInterface::expiredLinks(string $conversationUuid): array`
+- `ChatHeldContentInterface::heldBody(string $messageUuid): ?string`
 - `ChatHeldContentInterface::previousTexts(string $messageUuid)`, `files(string $messageUuid)` and
   `linkPreviews(string $messageUuid)`
 - `ChatHeldContentInterface::countsForAuthor(string $authorKey): ChatHeldCounts` and
@@ -107,12 +134,14 @@ The reads are for host code only.
 `nowo_chat_message_held`: `message_id` (`ON DELETE CASCADE`), `kind` (`body`, `previous`, or
 `preview` with a JSON object), `body`, `edited_at`,
 `author_key` (compared byte for byte), `held_at`; indexes on `(message_id, id)` and `(author_key)`. A new, empty table: no
-existing table is altered or rewritten. DDL in [UPGRADING](../../docs/UPGRADING.md#schema-kept-texts).
+existing table is altered or rewritten. A hidden conversation is a row of `nowo_chat_conversation` with the kind of a
+channel, no channel row and the key `chat-kit.held:<uuid>`. DDL in [UPGRADING](../../docs/UPGRADING.md#schema-kept-texts).
 
 ## User scenarios
 
-1. A conversation is held. Its messages pass the retention window and stay, with their reactions and files.
-2. A person is held. Their messages stay in every conversation; other people's messages there are purged.
+1. A conversation is held. Its messages pass the retention window: they disappear for everybody, and the host still reads
+   them with their reactions and files.
+2. A person is held. Their expired messages are kept, hidden, in every conversation; other people's messages there are purged.
 3. A person under a hold deletes a message. They and everybody else see "message deleted", as always. The host reads the
    text with `heldBody()`.
 4. A held channel is in the trash for longer than `channels.trash_days`. It stays there, hidden.
@@ -143,10 +172,12 @@ existing table is altered or rewritten. DDL in [UPGRADING](../../docs/UPGRADING.
 - **FR-014** A discard that a hold stops says so (`reason`), and no other answer has a reason.
 - **FR-015** The host can ask how much is kept of a person; the export does not tell.
 - **FR-016** The container does not build with a hold service that is not wired to the port.
+- **FR-017** Expired rows that are kept are hidden from every reader, for good; the host reads them in pages.
+- **FR-018** A unit of work that locks conversations and messages locks them in that order, each by id.
 
 ## Concurrency
 
-Lock order: channel row, conversation row, attachments by id. The questions are asked after the locks. A hold committed
+Lock order: channel row, conversation rows by id, message rows by id, attachments by id, an import's run. The questions are asked after the locks. A hold committed
 before a unit starts is honoured by it; one committed while it runs applies from the next unit on. See
 [CONCURRENCY](../../docs/CONCURRENCY.md).
 
@@ -168,5 +199,8 @@ Every class is readonly. No answer of the host is kept, neither between units no
 - `tests/Unit/DependencyInjection/PurgeHoldPassTest.php`: FR-016.
 - `tests/Integration/Hold/ChatHoldImportTest.php`: FR-014, imported direct conversations, snapshots,
   restores, discarded imports, guests.
+- `tests/Integration/Hold/ChatHoldReadersTest.php`: FR-012 and FR-017, every reader, deleted against held.
+- `tests/Integration/Hold/ChatHeldShelfTest.php`: FR-017, FR-018, the host's reads, whole deletions and erasures.
+- `tests/Integration/Hold/ChatHoldRulesTest.php`: D18, D19, D21, D22 and the checks made again under the locks.
 - `tests/Integration/Hold/ChatHoldProcessRaceTest.php` (server databases only): two purges, purge and delete, a hold
-  placed between two units.
+  placed between two units, an erasure against a delete, an edit and a purge, two restores.

@@ -188,12 +188,19 @@ From **2.50.x**. A minor release with a **schema change**: one new, empty table.
 
 ### Schema: kept texts
 
-`nowo_chat_message_held` holds the texts, cards and link previews a legal hold keeps. Run `doctrine:schema:update`, or a migration of your own. It
-is a plain `CREATE TABLE`: the message table is not rebuilt and no row is rewritten, so its size does not matter. The
-foreign key needs a short metadata lock on `nowo_chat_message` (PostgreSQL: `SHARE ROW EXCLUSIVE`), which waits for the
-transactions open on it: set a `lock_wait_timeout` (PostgreSQL: `lock_timeout`) and retry on a busy database. **Create
-the table before the new code runs**: deleting a conversation, the channel trash and an erasure touch it, with or without
-a hold service.
+`nowo_chat_message_held` holds the texts, cards and link previews a legal hold keeps. Run `doctrine:schema:update`, or a
+migration of your own. It is a plain `CREATE TABLE`: the message table is not rebuilt and no row is rewritten, so its
+size does not matter. The foreign key needs a short metadata lock on `nowo_chat_message` (PostgreSQL: `SHARE ROW
+EXCLUSIVE`), which waits for the transactions open on it: set a `lock_wait_timeout` (PostgreSQL: `lock_timeout`) and
+retry on a busy database. **Create the table before the new code runs.** Without it these operations fail, with or without a hold service:
+
+- `deleteConversation()` and `purgeChannel()`, and the channel trash (`nowo:chat:purge` with a channel to delete);
+- `ChatPersonalData::erase()`, `eraseGuest()`, `eraseFormerAccount()` and `eraseMentions()`;
+- the import: discarding a channel, merge, replace, the restore of a history snapshot and `nowo:chat:import:sweep`;
+- the discard of an imported direct conversation.
+
+Sending, editing and deleting a message, the personal data export and the retention purge work without it as long as no
+hold service is aliased.
 
 ```sql
 -- MySQL 8.4 / 9.7 and MariaDB (give message_id the exact type of nowo_chat_message.id)
@@ -228,9 +235,12 @@ CREATE INDEX idx_nowo_chat_message_held_by ON nowo_chat_message_held (author_key
 ```
 
 Doctrine generates its own foreign-key name (and an index on `message_id` of its own); prefer the statements
-`doctrine:schema:update --dump-sql` prints for your mapping. The PostgreSQL statement above works with both id
-strategies: the sequence of its identity column has the name Doctrine asks with `SEQUENCE` ids
-(`nowo_chat_message_held_id_seq`), and ids given by Doctrine are accepted. The table prefix options apply to it (`message_held`).
+`doctrine:schema:update --dump-sql` prints for your mapping. The table prefix options apply to it (`message_held`).
+
+**PostgreSQL with `SEQUENCE` ids** (Doctrine asks a sequence before each insert): the sequence
+`nowo_chat_message_held_id_seq` has to exist, or keeping a text fails. The statement above creates it, because the
+sequence of an identity column has that name, and it accepts the ids Doctrine gives. If you write the column as a plain
+`id INT NOT NULL`, add `CREATE SEQUENCE nowo_chat_message_held_id_seq INCREMENT BY 1 MINVALUE 1 START 1;`.
 
 The attachment table keeps its columns. `state` has one more value, `held` (it fits the column).
 
@@ -245,9 +255,12 @@ wrong service, so that a hold is never off in silence. See
 ### What changes without a hold service
 
 - `nowo:chat:purge` prints ` Kept: 0.` after its result. Its *Chat purge finished.* log line gains `kept`,
-  `kept_channels`, `kept_texts` and `released`, all 0. The retention purge, a delete and an edit run the statements of
-  2.50.
-- Deleting a conversation, purging a channel and erasing a person also delete from the new, empty table.
+  `kept_channels`, `kept_texts` and `released`, all 0. The retention purge runs the statements of 2.50.
+- An edit, a delete, the removal of a sent file and the update of a bot card lock the message row right after the
+  conversation's, and read it again there. An erasure locks the conversations and the messages it changes first.
+- Deleting a conversation, purging a channel and erasing a person also look in the new, empty table, and for a hidden
+  conversation (one indexed read each).
+- An application channel key may not start with `chat-kit.held:`.
 
 ### Imported direct conversations: why a discard stopped
 
@@ -257,8 +270,10 @@ is done, stop when there is a reason.
 
 ### If you implement or build ChatKit classes yourself
 
-- `ChatMessagingInterface` gains `heldBody(string $messageUuid): ?string`. A class of yours that implements or decorates
-  the interface has to add it.
+- The interfaces you may implement do not change. What the host reads of a hold is in the new `ChatHeldContentInterface`,
+  which only ChatKit implements.
+- **Queries of your own over ChatKit's tables** see the expired messages a hold keeps: they are in conversations whose
+  `channel_key` starts with `chat-kit.held:`. Leave those out.
 - `ChatService`, `ChatLinkUnfurls`, `ChatConversationPurger`, `ChatChannelTrash`, `ChatAttachments`, `ChatImportHistory` and
   `ChatPurgeCommand` take new optional last constructor arguments. Autowired services need no change. **Built by hand
   without them, these classes ignore the hold.**

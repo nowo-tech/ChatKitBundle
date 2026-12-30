@@ -488,6 +488,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `nowo:chat:purge` keeps the expired messages of a held conversation or author, with their reactions, mentions,
     links, previous texts and files, the root of a thread with a kept reply, and the pinned links and read times of a
     held conversation. Kept rows do not use up the batches of a run and never hide the rows behind them.
+  - Those expired rows are hidden from everybody: the conversation answers like one whose expired messages were deleted,
+    in every page, count, search, export, client API answer and realtime event. They go when the hold ends.
   - A channel in the trash stays whole and hidden while its conversation or one of its authors is held.
     `ChatMessagingInterface::deleteConversation()` and `purgeChannel()` answer `false`, log one line and delete nothing.
     The discard of a held imported direct conversation answers `discarding` and changes nothing. The result has a new
@@ -498,8 +500,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     text when `message_menu.edit_history` is off or drops it.
   - The card of a bot card message that is replaced under a hold stays stored like a replaced text. So do the link previews
     dropped with their message, by *Remove preview* or by an edit.
-  - Host-only reads: `ChatMessagingInterface::heldBody()` and the new `ChatHeldContentInterface` (`previousTexts()`,
-    `files()`, `linkPreviews()`). There is no route, client API field or agent tool.
+  - Host-only reads: the new `ChatHeldContentInterface` (`expiredMessages()`, `expiredLinks()`, `heldBody()`,
+    `previousTexts()`, `files()`, `linkPreviews()`). There is no route, client API field or agent tool.
   - `ChatHeldContentInterface::countsForAuthor()` and `countsForGuest()` tell the host how many messages and files of a
     person are kept. The personal data export says nothing about them.
   - The container build fails when a service implements the port and nothing is aliased to it, or when the alias points at
@@ -511,8 +513,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - The command prints ` Kept: N.` and logs `kept`, `kept_channels`, `kept_texts` and `released`.
   - Schema: one new table, `nowo_chat_message_held` (see [UPGRADING](UPGRADING.md#unreleased)).
 
+### Changed
+
+- An edit, a delete, a bot card update and the removal of a sent file lock the message row right after the conversation's
+  and read it again. An erasure locks the rows it changes first, in the same order as the purge (see
+  [CONCURRENCY](CONCURRENCY.md)).
+- Locks by a list of ids go by the primary key, in id order and in pages.
+
 ### Fixed
 
+- **Import: a reply to a thread root the retention deleted.** A later export of the same channel failed on the source id of
+  the deleted root. The reply gets a placeholder root now.
 - **Import sweep: one failing run no longer fails the others.** After a storage failure in one run, the other runs of
   the page were detached from ChatKit's entity manager and reported `failed`. They are now read again (audit ZRW-v-L1). The
   same holds for a facade call whose host policy cleared the manager.
@@ -524,7 +535,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Tests
 
 - `tests/Integration/Hold`: every rule of the hold on SQLite and, in CI, on the database matrix, with a two-process
-  race test (two purges, a purge against a delete, a hold placed between two units).
+  race test (purges, deletes, edits, erasures and restores against each other).
+- `ChatHoldReadersTest` plays one story twice, with the expired messages deleted and held, and compares every reader.
+- CI: the database job runs its tests in two parallel parts per database and prints which tests ran, slowest first.
 
 ## [2.50.0] - 2026-12-30
 

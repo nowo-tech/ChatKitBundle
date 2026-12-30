@@ -222,6 +222,23 @@ conversation's lock it already took. With a hold service, dropping link previews
 after an edit) is one unit under that lock: keep, then drop; without one it is the single statement of 2.50. A preview a
 worker stores while its message is being deleted is dropped with it and may not be kept.
 
+2.51 lock order, for every unit of work that locks more than one kind of row: **the channel, the conversations by id, the
+messages by id, then what hangs on them (files by id), and an import's run last.** An edit, a delete, a bot card update
+and the removal of a sent file lock the message (a delete: its thread root too) right after the conversation and read it
+again under that lock, with and without a hold service. The purge locks its page's conversations, with the one each
+belongs to and its hidden one, and then the messages with their replies. `ChatPersonalData::erase()` reads the ids it is
+going to change before its unit and then takes the same locks: the person's tickets and the ones assigned to them or
+resolved by them, then every message they wrote, pinned, deleted or are mentioned in. The host's questions are asked while
+these locks are held, without a time limit of ChatKit's.
+
+Locks by id (`ChatKitRowLock::ids()`) go in pages of 500, in id order, and name the primary key on MySQL and MariaDB: with
+a long list the optimizer may read the whole table, and a locking read locks every row it reads. Kept texts are looked up
+by a plain read and deleted by primary key, and only when there are any: on MySQL and MariaDB a delete that finds nothing
+locks the gap where it looked, and makes the inserts of other units wait.
+
+Two purge runs never make two hidden conversations for the same one: both lock the conversation first, and its key is
+unique.
+
 2.51 import: the unit of `upsertChannel()` and `finish()` locks the run's row last and reads its state and lease owner
 there. A call whose lease was taken over, or whose run was finished meanwhile, rolls back with `run_busy` or
 `run_finished`.
@@ -322,7 +339,9 @@ ignored.
   (audit ZEY-I3).
 
 - 2.51: `tests/Integration/Hold/ChatHoldProcessRaceTest` (two processes on the database matrix): two purges at once never
-  delete a kept row, a purge racing a delete loses no kept text, and a hold placed between two units stops the rest.
+  delete a kept row, a purge racing a delete loses no kept text, and a hold placed between two units stops the rest. An
+  erasure racing a delete or an edit leaves no text, an erasure racing a purge ends in no deadlock (the person's own
+  ticket included), and two restores at once keep a text once.
   `ChatImporterSweepTest` covers a call that outlived its lease.
 
 - 2.7: `tests/Database/AttachmentRacesTest` (two sessions, MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a
