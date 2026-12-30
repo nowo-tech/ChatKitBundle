@@ -260,9 +260,13 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function channelConversation(ChatUserInterface $actor, ChatChannel $channel, string $origin = ChatChannelOpeningEvent::ORIGIN_OPEN): ChatConversation
     {
+        $conversation = $this->conversations->findChannel($channel->key);
+        if ($conversation instanceof ChatConversation) {
+            return $conversation;
+        }
         ChatChannelKey::assertValid($channel->key);
 
-        return $this->conversations->findChannel($channel->key) ?? $this->createChannel($actor, $channel, $origin);
+        return $this->createChannel($actor, $channel, $origin);
     }
 
     /**

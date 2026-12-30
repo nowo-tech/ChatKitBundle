@@ -46,11 +46,15 @@ use function array_values;
  */
 final readonly class ChatHeldShelf
 {
-    /** DQL: the hidden conversations (parameter `shelves`). */
-    public const string DQL = 'SELECT shelf.id FROM ' . ChatConversation::class . ' shelf WHERE shelf.channelKey LIKE :shelves';
+    /**
+     * DQL: the hidden conversations (parameter `shelves`). LIKE ignores case on SQLite, so the prefix is compared too; a
+     * column with a folding legacy collation may still match more, which who deletes checks again in PHP
+     * (ChatConversationRepository::shelvesAmong()).
+     */
+    public const string DQL = 'SELECT shelf.id FROM ' . ChatConversation::class . ' shelf WHERE shelf.channelKey LIKE :shelves AND SUBSTRING(shelf.channelKey, 1, 14) = \'' . ChatChannelKey::SHELF . '\'';
 
-    /** The `shelves` parameter. */
-    public const string LIKE = ChatChannelKey::SHELF . '%';
+    /** The `shelves` parameter: the prefix and the form of a uuid (a channel key `chat-kit.held:ops` of a host is no match). */
+    public const string LIKE = ChatChannelKey::SHELF . '________-____-____-____-____________';
 
     private const int CHUNK = 500;
 
@@ -165,6 +169,14 @@ final readonly class ChatHeldShelf
     }
 
     /**
+     * Whether there is any hidden conversation.
+     */
+    public function any(): bool
+    {
+        return $this->entityManager->createQuery(self::DQL)->setParameter('shelves', self::LIKE)->setMaxResults(1)->getSingleColumnResult() !== [];
+    }
+
+    /**
      * The next hidden conversations with nothing in them any more, by id.
      *
      * @param int $after The last id already read
@@ -175,7 +187,7 @@ final readonly class ChatHeldShelf
     public function emptyAfter(int $after, ?array $among = null): array
     {
         $qb = $this->entityManager->createQueryBuilder()->select('c.id')->from(ChatConversation::class, 'c')
-            ->where('c.channelKey LIKE :shelves AND c.id > :after')
+            ->where('c.id IN (' . self::DQL . ') AND c.id > :after')
             ->andWhere('NOT EXISTS (SELECT 1 FROM ' . ChatMessage::class . ' m WHERE m.conversation = c)')
             ->andWhere('NOT EXISTS (SELECT 1 FROM ' . ChatConversationLink::class . ' l WHERE l.conversation = c)')
             ->andWhere('NOT EXISTS (SELECT 1 FROM ' . ChatReadMark::class . ' r INNER JOIN r.participant p WHERE p.conversation = c)')
@@ -194,7 +206,7 @@ final readonly class ChatHeldShelf
      */
     public function drop(array $shelves): void
     {
-        $empty = $shelves === [] ? [] : $this->emptyAfter(0, $shelves);
+        $empty = $shelves === [] ? [] : $this->conversations->shelvesAmong($this->emptyAfter(0, $shelves));
         if ($empty === []) {
             return;
         }

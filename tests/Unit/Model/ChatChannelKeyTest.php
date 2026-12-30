@@ -56,6 +56,26 @@ final class ChatChannelKeyTest extends TestCase
         yield 'invalid utf-8' => ["project:\xC3"];
     }
 
+    /**
+     * 2.51: no new channel takes ChatKit's prefix, in any case; one a host has already stays usable, but for the exact form
+     * of a hidden conversation's key.
+     */
+    public function testThePrefixOfHiddenConversationsIsReserved(): void
+    {
+        $uuid = '0190a7c2-5b1e-7c3d-9f00-1a2b3c4d5e6f';
+        foreach (['chat-kit.held:ops' => [true, false], 'Chat-Kit.Held:ops' => [true, false], 'chat-kit.held:' => [true, false], 'chat-kit.held:' . $uuid => [false, true], 'CHAT-KIT.held:' . $uuid => [false, false]] as $key => [$valid, $shelf]) {
+            self::assertSame([true, $valid, $shelf], [ChatChannelKey::isReserved($key), ChatChannelKey::isValid($key), ChatChannelKey::isShelf($key)], $key);
+            try {
+                ChatConversation::channel($key);
+                self::fail('accepted ' . $key);
+            } catch (LogicException $refused) {
+                self::assertStringContainsString('"chat-kit.held:", in any case', $refused->getMessage());
+            }
+        }
+        self::assertFalse(ChatChannelKey::isReserved('chat-kit-held:ops'));
+        self::assertTrue(ChatConversation::shelf($uuid)->isShelf());
+    }
+
     #[DataProvider('validKeys')]
     public function testAcceptsExactKeys(string $key): void
     {

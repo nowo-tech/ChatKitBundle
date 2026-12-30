@@ -37,7 +37,7 @@ use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
-use function str_starts_with;
+use function strlen;
 
 use const ARRAY_FILTER_USE_BOTH;
 
@@ -93,6 +93,15 @@ final readonly class ChatHoldAwarePurge
     }
 
     /**
+     * Whether there is anything to do here: a hold service, or hidden conversations a service that was removed left.
+     * Without a service messages(), links() and readMarks() only look at what is hidden, and delete it.
+     */
+    public function runs(): bool
+    {
+        return $this->active() || $this->shelf->any();
+    }
+
+    /**
      * Clears the kept texts and files whose hold ended, but for those of hidden messages (messages() decides them).
      *
      * @param int $maxBatches The most units of work that clear something
@@ -136,7 +145,7 @@ final readonly class ChatHoldAwarePurge
     {
         $deleted = 0;
         $kept    = 0;
-        foreach ([$this->hidden(...), $this->expired(...)] as $hidden => $next) {
+        foreach ($this->active() ? [$this->hidden(...), $this->expired(...)] : [$this->hidden(...)] as $hidden => $next) {
             $after = null;
             while ($deleted < $max) {
                 $page = $next($cutoff, $after);
@@ -262,8 +271,9 @@ final readonly class ChatHoldAwarePurge
     {
         $locked = $this->conversations->lockIds($places);
         $this->messages->lockIds([...$candidates, ...$replyIds]);
-        $expired = $this->read($candidates);
-        $replies = $this->read($candidates, true);
+        // A folding legacy column may name a conversation of the host among the hidden ones: its messages are left alone.
+        $expired = array_filter($this->read($candidates), static fn (array $row): bool => !$hidden || $row['hidden']);
+        $replies = $this->read(array_keys($expired), true);
         $all     = $expired + $replies;
         if ($all === []) {
             return ['deleted' => 0, 'kept' => 0, 'files' => false];
@@ -365,7 +375,8 @@ final readonly class ChatHoldAwarePurge
             ->select('m.id', 'm.' . $metadata->getSingleAssociationJoinColumnName('conversation') . ' AS conversation', $at . ' AS at')
             ->from($metadata->getTableName(), 'm')
             ->where($at . ' < :cutoff')->setParameter('cutoff', $cutoff, Types::DATETIME_IMMUTABLE)
-            ->andWhere('m.' . $metadata->getSingleAssociationJoinColumnName('conversation') . ' NOT IN (SELECT shelf.id FROM ' . $this->entityManager->getClassMetadata(ChatConversation::class)->getTableName() . ' shelf WHERE shelf.channel_key LIKE :shelves)')
+            ->andWhere('m.' . $metadata->getSingleAssociationJoinColumnName('conversation') . ' NOT IN (SELECT shelf.id FROM ' . $this->entityManager->getClassMetadata(ChatConversation::class)->getTableName() . ' shelf WHERE shelf.channel_key LIKE :shelves AND ' . $connection->getDatabasePlatform()->getSubstringExpression('shelf.channel_key', '1', (string) strlen(ChatChannelKey::SHELF)) . ' = :prefix)')
+            ->setParameter('prefix', ChatChannelKey::SHELF)
             ->setParameter('shelves', ChatHeldShelf::LIKE)
             ->orderBy($at, 'ASC')->addOrderBy('m.id', 'ASC')->setMaxResults(self::PAGE);
         if ($after !== null) {
@@ -393,7 +404,7 @@ final readonly class ChatHoldAwarePurge
                 'conversation' => (int) $row['conversation'],
                 'root'         => $row['root'] === null ? null : (int) $row['root'],
                 'author'       => (string) $row['author'],
-                'hidden'       => str_starts_with((string) $row['place'], ChatChannelKey::SHELF),
+                'hidden'       => ChatChannelKey::isShelf((string) $row['place']),
             ];
         }
 
@@ -441,7 +452,8 @@ final readonly class ChatHoldAwarePurge
     {
         $deleted = 0;
         $kept    = 0;
-        foreach ([[$expired, ' NOT IN (', ['cutoff' => $cutoff]], ['x.id > 0', ' IN (', []]] as [$condition, $in, $parameters]) {
+        $hidden  = ['x.id > 0', ' IN (', []];
+        foreach ($this->active() ? [[$expired, ' NOT IN (', ['cutoff' => $cutoff]], $hidden] : [$hidden] as [$condition, $in, $parameters]) {
             $after = 0;
             while ($deleted < $max) {
                 $qb = $this->entityManager->createQueryBuilder()->select('x.id', $conversation . ' AS conversation')->from($class, 'x')
@@ -475,7 +487,11 @@ final readonly class ChatHoldAwarePurge
                         $still->setParameter($name, $value);
                     }
                     $rows = array_intersect_key($page, array_flip(array_map(intval(...), $still->getQuery()->getSingleColumnResult())));
-                    if ($parameters !== []) {
+                    if ($parameters === []) {
+                        // Only of conversations that really are hidden (see messagesUnit()).
+                        $shelves = $this->conversations->shelvesAmong(array_values(array_unique($rows)));
+                        $rows    = array_filter($rows, static fn (int $place): bool => in_array($place, $shelves, true));
+                    } else {
                         $hide(array_filter($rows, static fn (int $place): bool => in_array($place, $held, true)));
                     }
                     $ids = array_keys(array_filter($rows, static fn (int $place): bool => !in_array($place, $held, true)));

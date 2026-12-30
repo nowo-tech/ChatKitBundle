@@ -365,7 +365,7 @@ class ChatMessageMentionRepository extends ServiceEntityRepository
         $rows = $this->createQueryBuilder('mm')
             ->select('mm.id AS id', $this->refs->identity('mm', 'user') . ' AS ref', 'mm.readAt AS readAt')
             // 2.51 (spec 028): the mention of a hidden message is gone.
-            ->where('mm.id IN (:ids) AND NOT EXISTS (SELECT 1 FROM ' . ChatMessage::class . ' hm INNER JOIN hm.conversation hc WHERE hm = mm.message AND hc.channelKey LIKE :shelves)')
+            ->where('mm.id IN (:ids) AND NOT EXISTS (SELECT 1 FROM ' . ChatMessage::class . ' hm WHERE hm = mm.message AND IDENTITY(hm.conversation) IN (' . ChatHeldShelf::DQL . '))')
             ->setParameter('shelves', ChatHeldShelf::LIKE)
             ->andWhere($this->refs->identity('mm', 'user') . ' = :user')
             ->setParameter('ids', $ids)

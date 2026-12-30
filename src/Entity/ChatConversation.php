@@ -306,7 +306,7 @@ class ChatConversation
      */
     public function isShelf(): bool
     {
-        return str_starts_with((string) $this->channelKey, ChatChannelKey::SHELF);
+        return ChatChannelKey::isShelf((string) $this->channelKey);
     }
 
     /**

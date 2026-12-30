@@ -112,20 +112,22 @@ final class ChatPurgeCommand extends Command
                 return Command::FAILURE;
             }
             $this->logger->info('Chat purge started.', ['retention_days' => $days, 'cutoff' => $cutoff->format(DATE_ATOM), 'max_batches' => $max, 'holds' => $this->holds?->active() === true]);
-            if ($this->holds?->active() === true) {
-                // 2.51 (spec 028): the host has a hold service: it is asked in every unit of work.
+            if ($this->holds?->runs() === true) {
+                // 2.51 (spec 028): the host has a hold service: it is asked in every unit of work. Or it had one: what is
+                // still hidden goes, whatever its age.
                 $done      = $this->holds->messages($cutoff, $now, $max * self::BATCH);
                 $deleted   = $done['deleted'];
                 $kept      = $done['kept'];
                 $links     = $this->holds->links($cutoff, $now, $max * self::BATCH)['deleted'];
                 $readMarks = $this->holds->readMarks($cutoff, $now, $max * ChatReadMarkRepository::PURGE_BATCH)['deleted'];
                 $this->holds->tidy();
-            } else {
+            }
+            if ($this->holds?->active() !== true) {
                 foreach ($this->purgeMessages($cutoff, $now, $max) as $count) {
                     $deleted += $count;
                 }
-                $links     = $this->purgeLinks($cutoff, $max);
-                $readMarks = $this->purgeReadMarks($cutoff, $max);
+                $links += $this->purgeLinks($cutoff, $max);
+                $readMarks += $this->purgeReadMarks($cutoff, $max);
             }
             // 1.36: idempotency keys live a day, whatever the retention window.
             $keys = $this->idempotencyKeys?->purgeOlderThan($now->modify(sprintf('-%d hours', ChatIdempotency::TTL_HOURS))) ?? 0;

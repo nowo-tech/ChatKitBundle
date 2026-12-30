@@ -34,7 +34,6 @@ use function count;
 use function in_array;
 use function is_int;
 use function is_string;
-use function str_starts_with;
 use function strlen;
 use function substr;
 
@@ -209,7 +208,7 @@ final readonly class ChatPurgeHolds
         $channels   = $this->entityManager->getClassMetadata(ChatChannel::class);
         $of         = $channels->getSingleAssociationJoinColumnName('conversation');
         $uuid       = $connection->fetchOne('SELECT uuid FROM ' . $this->conversationTable() . ' WHERE id = ?', [$conversationId], [ParameterType::INTEGER]);
-        $hidden     = $connection->fetchFirstColumn('SELECT id FROM ' . $this->conversationTable() . ' WHERE channel_key = ?', [ChatChannelKey::SHELF . $uuid]);
+        $hidden     = array_keys(array_filter($connection->fetchAllKeyValue('SELECT id, channel_key FROM ' . $this->conversationTable() . ' WHERE channel_key = ?', [ChatChannelKey::SHELF . $uuid]), static fn (mixed $key): bool => ChatChannelKey::isShelf((string) $key)));
         $snapshots  = $connection->fetchFirstColumn(
             'SELECT s.' . $of . ' FROM ' . $channels->getTableName() . ' s INNER JOIN ' . $channels->getTableName() . ' t ON t.id = s.' . $channels->getColumnName('shadowOfId') . ' WHERE t.' . $of . ' = ?',
             [$conversationId],
@@ -291,7 +290,7 @@ final readonly class ChatPurgeHolds
         foreach ($read('id', array_values(array_unique($conversationIds))) as $row) {
             $id             = (int) $row['id'];
             $described[$id] = $view($row);
-            if (str_starts_with((string) $row['place'], ChatChannelKey::SHELF)) {
+            if (ChatChannelKey::isShelf((string) $row['place'])) {
                 // A hidden conversation: described as the one it belongs to, below.
                 $hidden[$id]    = substr((string) $row['place'], strlen(ChatChannelKey::SHELF));
                 $described[$id] = ['conversation' => $hidden[$id], 'scope' => '', 'channel' => null];

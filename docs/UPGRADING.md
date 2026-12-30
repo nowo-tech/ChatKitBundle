@@ -260,7 +260,12 @@ wrong service, so that a hold is never off in silence. See
   conversation's, and read it again there. An erasure locks the conversations and the messages it changes first.
 - Deleting a conversation, purging a channel and erasing a person also look in the new, empty table, and for a hidden
   conversation (one indexed read each).
-- An application channel key may not start with `chat-kit.held:`.
+- A new application channel cannot take a key that starts with `chat-kit.held:`, in any case (`Chat-Kit.Held:` too).
+  Opening one throws a `LogicException` that names the prefix, and `channels.key_prefix` refuses it. **A channel you have with
+  such a key keeps working**, and no purge takes it for a hidden conversation. The one exception is a key made of the
+  prefix and a uuid, the form ChatKit uses: give such a channel another key before you upgrade.
+  `SELECT id, channel_key FROM nowo_chat_conversation WHERE LOWER(channel_key) LIKE 'chat-kit.held:%'` finds them.
+- Each `nowo:chat:purge` run looks once for hidden conversations, in case a hold service was removed.
 
 ### Imported direct conversations: why a discard stopped
 
@@ -273,7 +278,7 @@ is done, stop when there is a reason.
 - The interfaces you may implement do not change. What the host reads of a hold is in the new `ChatHeldContentInterface`,
   which only ChatKit implements.
 - **Queries of your own over ChatKit's tables** see the expired messages a hold keeps: they are in conversations whose
-  `channel_key` starts with `chat-kit.held:`. Leave those out.
+  `channel_key` is `chat-kit.held:` and a uuid. Leave those out.
 - `ChatService`, `ChatLinkUnfurls`, `ChatConversationPurger`, `ChatChannelTrash`, `ChatAttachments`, `ChatImportHistory` and
   `ChatPurgeCommand` take new optional last constructor arguments. Autowired services need no change. **Built by hand
   without them, these classes ignore the hold.**

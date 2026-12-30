@@ -621,8 +621,8 @@ final readonly class ChatChannelTrash
             $conversationId = (int) $conversation->getId();
             $this->conversations->lockActivity($conversation);
             $hidden = $this->conversations->shelfOf($conversation);
-            // 2.51 (spec 028): then what a hold that ended kept of it.
-            $ids = $this->chunk($conversationId) ?: ($hidden === null ? [] : $this->chunk($hidden));
+            // 2.51 (spec 028): first what a hold that ended kept of it: a hidden reply goes before a root that is not hidden.
+            $ids = ($hidden === null ? [] : $this->chunk($hidden)) ?: $this->chunk($conversationId);
             if ($ids !== []) {
                 $this->entityManager->getRepository(ChatMessage::class)->lockIds($ids);
                 $this->deleteMessages($ids);

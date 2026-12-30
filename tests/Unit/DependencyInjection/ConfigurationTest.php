@@ -211,6 +211,13 @@ final class ConfigurationTest extends TestCase
         $this->process([['profiles' => ['default' => ['realtime_events' => 'bodies']]]]);
     }
 
+    public function testTheChannelPrefixIsNotTheOneOfHiddenConversations(): void
+    {
+        $this->expectException(InvalidConfigurationException::class);
+        $this->expectExceptionMessage('hidden conversations');
+        $this->process([['profiles' => ['default' => ['channels' => ['key_prefix' => 'chat-kit.held:']]]]]);
+    }
+
     public function testOriginLabelsAreSlugsToTranslationKeys(): void
     {
         $profile = $this->process([['profiles' => ['default' => ['defer_side_effects_to_commit' => true, 'origins' => ['labels' => ['mcp' => 'app.chat.via_assistant', 'import-2' => 'chat.origin.agent']]]]]])['profiles']['default'];

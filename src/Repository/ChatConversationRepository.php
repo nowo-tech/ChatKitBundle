@@ -114,7 +114,30 @@ class ChatConversationRepository extends ServiceEntityRepository
         foreach ($uuids === [] ? [] : $this->createQueryBuilder('c')->select('c.id', 'c.channelKey AS place')->where('c.channelKey IN (:keys)')
             ->setParameter('keys', array_map(static fn (string $uuid): string => ChatChannelKey::SHELF . $uuid, $uuids))
             ->getQuery()->getArrayResult() as $row) {
-            $shelves[substr((string) $row['place'], strlen(ChatChannelKey::SHELF))] = (int) $row['id'];
+            if (ChatChannelKey::isShelf((string) $row['place'])) {
+                $shelves[substr((string) $row['place'], strlen(ChatChannelKey::SHELF))] = (int) $row['id'];
+            }
+        }
+
+        return $shelves;
+    }
+
+    /**
+     * 2.51 (spec 028): which of these conversations are hidden ones, by their exact key (a folding legacy column may
+     * match more).
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return list<int>
+     */
+    public function shelvesAmong(array $ids): array
+    {
+        $shelves = [];
+        foreach ($ids === [] ? [] : $this->createQueryBuilder('c')->select('c.id', 'c.channelKey AS place')->where('c.id IN (:ids)')->setParameter('ids', $ids)
+            ->getQuery()->getArrayResult() as $row) {
+            if (ChatChannelKey::isShelf((string) $row['place'])) {
+                $shelves[] = (int) $row['id'];
+            }
         }
 
         return $shelves;

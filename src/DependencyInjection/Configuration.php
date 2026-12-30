@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Doctrine\TablePrefixListener;
 use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Model\ChatCardText;
+use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatMessageOrigin;
 use Nowo\ChatKitBundle\Model\ChatSidebarAction;
 use Nowo\ChatKitBundle\Search\ChatMessageSearch;
@@ -1330,6 +1331,10 @@ final class Configuration implements ConfigurationInterface
                     ->validate()
                         ->ifTrue(static fn (mixed $prefix): bool => !is_string($prefix) || preg_match('/^[a-z0-9_.-]{1,32}:$/D', $prefix) !== 1)
                         ->thenInvalid('channels.key_prefix takes 1 to 32 characters of [a-z0-9_.-] followed by ":", got %s.')
+                    ->end()
+                    ->validate()
+                        ->ifTrue(static fn (mixed $prefix): bool => $prefix === ChatChannelKey::SHELF)
+                        ->thenInvalid('channels.key_prefix %s is the prefix ChatKit uses for its hidden conversations: choose another one.')
                     ->end()
                 ->end()
                 ->scalarNode('policy')
