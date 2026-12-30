@@ -90,9 +90,10 @@ final class ChatKitRowLock
      * of work that locks several rows of a table).
      *
      * MySQL and MariaDB are told to go by the primary key: for a long list the optimizer may read the whole table
-     * instead, and a locking read locks every row it reads, so writers of unrelated rows would wait.
+     * instead, and a locking read locks every row it reads, so writers of unrelated rows would wait. `uuid` is read for the
+     * same reason: with the id alone the primary key covers the query, and MySQL may walk all of it.
      *
-     * @param string $table The table
+     * @param string $table The table (with the columns `id` and `uuid`)
      * @param list<int> $ids Row ids
      *
      * @return list<int> The ids whose row exists (and is now locked)
@@ -104,7 +105,7 @@ final class ChatKitRowLock
         $hint   = $connection->getDatabasePlatform() instanceof AbstractMySQLPlatform ? ' FORCE INDEX (PRIMARY)' : '';
         $locked = [];
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
-            foreach (self::fetchFirstColumn($connection, $connection->createQueryBuilder()->select('id')->from($table . $hint)
+            foreach (self::fetchFirstColumn($connection, $connection->createQueryBuilder()->select('id', 'uuid')->from($table . $hint)
                 ->where('id IN (:ids)')->orderBy('id', 'ASC')->setParameter('ids', $chunk, ArrayParameterType::INTEGER)) as $id) {
                 $locked[] = (int) $id;
             }

@@ -172,7 +172,7 @@ final class ChatHoldRulesTest extends HoldTestCase
             foreach (['edit' => static fn () => $chat->edit($message, 'edited'), 'delete' => static fn () => $chat->delete($ana, $message)] as $name => $act) {
                 $counter->clear();
                 $act();
-                $lock  = array_key_first(array_filter($counter->queries(), static fn (string $sql): bool => str_starts_with($sql, 'SELECT id FROM nowo_chat_message') && str_contains($sql, 'ORDER BY id')));
+                $lock  = array_key_first(array_filter($counter->queries(), static fn (string $sql): bool => str_starts_with($sql, 'SELECT id, uuid FROM nowo_chat_message') && str_contains($sql, 'ORDER BY id')));
                 $write = array_key_first(array_filter($counter->queries(), static fn (string $sql): bool => preg_match('/^(INSERT INTO|UPDATE|DELETE FROM) nowo_chat_message/', $sql) === 1));
                 self::assertNotNull($lock, $name);
                 self::assertNotNull($write, $name);

@@ -37,7 +37,6 @@ use function array_filter;
 use function array_map;
 use function array_reverse;
 use function array_values;
-use function implode;
 use function json_encode;
 use function range;
 use function str_contains;
@@ -122,6 +121,23 @@ final class ChatHeldShelfTest extends HoldTestCase
         $this->hold()->conversations = [];
         $this->purge();
         self::assertSame([0, 0, 1, 2], [$this->rowsOf('nowo_chat_conversation_link'), $this->rowsOf('nowo_chat_read_mark'), $this->rowsOf('nowo_chat_conversation'), $this->rowsOf('nowo_chat_participant')], 'the hidden conversation goes once it is empty');
+    }
+
+    /**
+     * A forward of a message that is hidden loses its source, as when the source is deleted.
+     */
+    public function testAForwardLosesItsHiddenSource(): void
+    {
+        [$ana, $luis]   = [$this->user('Ana'), $this->user('Luis')];
+        $chat           = $this->direct($ana, $luis);
+        [$source, $row] = [$this->say($ana, $chat, 'source'), $this->say($ana, $this->direct($ana, $this->user('Eve')), 'copy')];
+        $this->expire($source);
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_message SET forwarded_from_message_id = ? WHERE id = ?', [$source->getId(), $row->getId()]);
+        self::assertNotNull($this->message($row->getUuid())?->getForwardedFrom());
+        $this->hold()->conversations = [$chat->getUuid()];
+        $this->purge();
+        self::assertTrue($this->isHidden($source->getUuid()));
+        self::assertNull($this->sent($row->getUuid())->getForwardedFrom());
     }
 
     /**
@@ -334,9 +350,10 @@ final class ChatHeldShelfTest extends HoldTestCase
         $mysql = $connection->getDatabasePlatform() instanceof AbstractMySQLPlatform;
         self::assertSame($mysql, str_contains($locks[0], 'FORCE INDEX (PRIMARY)'));
         if ($mysql) {
-            // Most of a small table: without the hint the optimizer reads all of it.
-            $plan = $connection->fetchAssociative('EXPLAIN SELECT id FROM nowo_chat_message FORCE INDEX (PRIMARY) WHERE id IN (' . implode(',', $ids) . ') ORDER BY id') ?: [];
-            self::assertSame(['range', 'PRIMARY'], [$plan['type'] ?? null, $plan['key'] ?? null]);
+            // More ids than rows: without the hint the optimizer reads all of the table.
+            $few  = $connection->fetchAssociative('EXPLAIN FORMAT=TRADITIONAL ' . $locks[0], [$ids[0], $ids[1], $ids[5], 0]) ?: [];
+            $many = $connection->fetchAssociative('EXPLAIN FORMAT=TRADITIONAL ' . $locks[1], [...$ids, ...range(1_000_000, 1_000_479)]) ?: [];
+            self::assertSame([['range', 'PRIMARY'], ['range', 'PRIMARY']], [[$few['type'] ?? null, $few['key'] ?? null], [$many['type'] ?? null, $many['key'] ?? null]]);
         }
     }
 

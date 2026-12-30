@@ -232,7 +232,7 @@ resolved by them, then every message they wrote, pinned, deleted or are mentione
 these locks are held, without a time limit of ChatKit's.
 
 Locks by id (`ChatKitRowLock::ids()`) go in pages of 500, in id order, and name the primary key on MySQL and MariaDB: with
-a long list the optimizer may read the whole table, and a locking read locks every row it reads. Kept texts are looked up
+a long list the optimizer may read the whole table or index, and a locking read locks every row it reads. Kept texts are looked up
 by a plain read and deleted by primary key, and only when there are any: on MySQL and MariaDB a delete that finds nothing
 locks the gap where it looked, and makes the inserts of other units wait.
 
