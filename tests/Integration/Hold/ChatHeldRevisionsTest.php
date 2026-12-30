@@ -39,6 +39,6 @@ final class ChatHeldRevisionsTest extends HoldTestCase
         $messaging->delete($ana, $chat->getUuid(), $message->getUuid());
         self::assertSame(0, $this->rowsOf('nowo_chat_message_revision'));
         self::assertSame(['one', 'two', 'three'], array_column($kept->previousTexts($message->getUuid()), 'text'));
-        self::assertSame('four', $messaging->heldBody($message->getUuid()));
+        self::assertSame('four', $this->heldBody($message->getUuid()));
     }
 }

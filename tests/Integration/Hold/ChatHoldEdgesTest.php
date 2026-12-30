@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Hold\ChatHeldMessages;
+use Nowo\ChatKitBundle\Hold\ChatHeldShelf;
 use Nowo\ChatKitBundle\Hold\ChatHoldAwarePurge;
 use Nowo\ChatKitBundle\Hold\ChatPurgeHolds;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -51,7 +52,7 @@ final class ChatHoldEdgesTest extends HoldTestCase
         self::assertSame([], $holds->authorsOf(1));
         self::assertFalse($holds->keepsWhole(1, ['1']));
         $kept = $this->get(ChatMessageHeldRepository::class);
-        self::assertSame([[], [], 0], [$kept->among([]), $kept->authorsOf([]), $kept->deleteFor([])]);
+        self::assertSame([[], [], 0], [$kept->among([]), $kept->authorsIn([]), $kept->deleteFor([])]);
         self::assertSame([], $this->get(ChatConversationRepository::class)->lockIds([]));
     }
 
@@ -118,7 +119,7 @@ final class ChatHoldEdgesTest extends HoldTestCase
                 return $this->inner->run($operation);
             }
         };
-        $purge = new ChatHoldAwarePurge($this->em, $runner, $this->get(ChatPurgeHolds::class), $this->get(ChatConversationRepository::class), $this->get(ChatMessageRepository::class), $this->get(ChatMessageHeldRepository::class));
+        $purge = new ChatHoldAwarePurge($this->em, $runner, $this->get(ChatPurgeHolds::class), $this->get(ChatConversationRepository::class), $this->get(ChatMessageRepository::class), $this->get(ChatMessageHeldRepository::class), $this->get(ChatHeldShelf::class));
         self::assertSame(['deleted' => 0, 'kept' => 0], $purge->messages(new DateTimeImmutable(), new DateTimeImmutable(), 10));
         self::assertSame(0, $this->hold()->count('heldConversations'));
     }

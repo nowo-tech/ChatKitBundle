@@ -62,7 +62,7 @@ final class ChatHoldCardsTest extends HoldTestCase
         self::assertSame(['#[…](alert:a3)', 4], [$view->body, $view->cardRevision]);
         self::assertSame(['#[…](alert:a1)', '#[…](alert:a2)'], array_column($kept->previousTexts($uuid), 'text'), 'the same card again replaces nothing');
         self::assertSame(['keepsDeletedBody', [$chat->getUuid(), '']], $this->hold()->asked[0], 'a bot has no author');
-        self::assertNull($this->get(ChatMessagingInterface::class)->heldBody($uuid));
+        self::assertNull($this->heldBody($uuid));
 
         self::assertStringContainsString('Kept: 1.', $this->purge());
         self::assertCount(2, $kept->previousTexts($uuid));
@@ -70,6 +70,19 @@ final class ChatHoldCardsTest extends HoldTestCase
         $this->purge();
         self::assertSame([], $kept->previousTexts($uuid));
         self::assertSame('#[…](alert:a3)', $this->message($uuid)?->getBody());
+    }
+
+    /**
+     * A card that goes back and forth between the same states is kept once per state, so its rows are bounded by them.
+     */
+    public function testACardThatGoesBackAndForthIsKeptOncePerState(): void
+    {
+        [$chat, $cards, $kept, $uuid] = $this->card();
+        $this->hold()->conversations  = [$chat->getUuid()];
+        foreach (['a2', 'a1', 'a2', 'a1', 'a2'] as $id) {
+            $cards->update($chat->getUuid(), $uuid, 'alert', $id);
+        }
+        self::assertSame(['#[…](alert:a1)', '#[…](alert:a2)'], array_column($kept->previousTexts($uuid), 'text'));
     }
 
     public function testAReplacedCardIsNotKeptWithoutAHold(): void

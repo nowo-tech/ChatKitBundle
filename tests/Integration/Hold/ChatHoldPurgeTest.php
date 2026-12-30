@@ -61,7 +61,9 @@ final class ChatHoldPurgeTest extends HoldTestCase
         self::assertInstanceOf(ChatMessage::class, $this->message($kept->getUuid()));
         self::assertNull($this->message($gone->getUuid()));
         self::assertSame($before, array_map($this->rowsOf(...), $tables));
-        self::assertSame('clean', $this->fileState($file));
+        // The bytes stay stored, and nobody is served the file any more.
+        self::assertSame('held', $this->fileState($file));
+        self::assertTrue($this->isHidden($kept->getUuid()));
 
         // No answer is kept: the next run asks again, and deletes what is not held any more.
         $this->hold()->conversations = [];
@@ -228,7 +230,7 @@ final class ChatHoldPurgeTest extends HoldTestCase
         $this->hold()->failing = 'heldConversations';
         self::assertFalse($messaging->purgeChannel(TestChannelProvider::KEY));
         self::assertInstanceOf(ChatMessage::class, $this->message($sent->uuid));
-        self::assertSame('evidence', $messaging->heldBody($sent->uuid));
+        self::assertSame('evidence', $this->heldBody($sent->uuid));
         self::assertSame([], $events->events);
         self::assertSame(5, preg_match_all('/a conversation was kept by a hold; nothing was deleted\. ' . $channel->uuid . '/', $this->log()));
 

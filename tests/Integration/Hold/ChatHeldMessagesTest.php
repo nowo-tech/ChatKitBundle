@@ -48,7 +48,7 @@ final class ChatHeldMessagesTest extends HoldTestCase
         $message      = $this->say($ana, $chat, self::SECRET . ' https://example.test/' . self::SECRET);
         $uuid         = $message->getUuid();
         $messaging    = $this->get(ChatMessagingInterface::class);
-        self::assertNull($messaging->heldBody($uuid), 'a live message has nothing kept');
+        self::assertNull($this->heldBody($uuid), 'a live message has nothing kept');
 
         $this->hold()->deleted = true;
         $messaging->delete($ana, $chat->getUuid(), $uuid);
@@ -58,9 +58,9 @@ final class ChatHeldMessagesTest extends HoldTestCase
         self::assertSame(['', ''], [$row->getBody(), $row->getBodyHtml()]);
         // No reader can show it: no other table of the database has the text any more.
         self::assertSame(['nowo_chat_message_held'], $this->tablesWith(self::SECRET));
-        self::assertSame(self::SECRET . ' https://example.test/' . self::SECRET, $messaging->heldBody($uuid));
-        self::assertNull($messaging->heldBody(strtoupper($uuid)), 'exact uuid only');
-        self::assertNull($messaging->heldBody('unknown'));
+        self::assertSame(self::SECRET . ' https://example.test/' . self::SECRET, $this->heldBody($uuid));
+        self::assertNull($this->heldBody(strtoupper($uuid)), 'exact uuid only');
+        self::assertNull($this->heldBody('unknown'));
         foreach ([$ana, $luis] as $viewer) {
             self::assertSame([], $this->get(ChatMessageSearch::class)->search($viewer, $this->get(ChatMessageSearch::class)->query(self::SECRET))->hits);
             self::assertStringNotContainsString(self::SECRET, json_encode($this->get(ChatPersonalData::class)->export($viewer), JSON_THROW_ON_ERROR));
@@ -136,7 +136,7 @@ final class ChatHeldMessagesTest extends HoldTestCase
         $this->hold()->conversations = [];
         self::assertStringContainsString('Kept: 0.', $this->purge());
         self::assertSame('deleted', $this->fileState($file));
-        self::assertNull($this->get(ChatMessagingInterface::class)->heldBody($message->uuid));
+        self::assertNull($this->heldBody($message->uuid));
         self::assertSame(0, $this->rowsOf('nowo_chat_message_held'));
         $this->get(ChatAttachmentObjects::class)->remove(null);
         self::assertSame([], $this->get(InMemoryStorage::class)->objects);
@@ -155,7 +155,7 @@ final class ChatHeldMessagesTest extends HoldTestCase
         $this->hold()->deleted = true;
         $attachments->remove($ana, $first);
         self::assertSame(['held', 'clean'], [$this->fileState($first), $this->fileState($second)]);
-        self::assertNull($this->get(ChatMessagingInterface::class)->heldBody($message->uuid), 'the message itself is live');
+        self::assertNull($this->heldBody($message->uuid), 'the message itself is live');
 
         // While something of it is kept, the retention leaves the message alone; afterwards only the removed file goes.
         $this->hold()->deleted = false;
@@ -179,17 +179,17 @@ final class ChatHeldMessagesTest extends HoldTestCase
         self::assertSame(['nowo_chat_message_held'], $this->tablesWith(self::SECRET));
         self::assertSame(['first ' . self::SECRET, 'second'], array_column($kept->previousTexts($message->getUuid()), 'text'));
         self::assertInstanceOf(DateTimeImmutable::class, $kept->previousTexts($message->getUuid())[0]['editedAt']);
-        self::assertNull($messaging->heldBody($message->getUuid()), 'the text itself is live');
+        self::assertNull($this->heldBody($message->getUuid()), 'the text itself is live');
 
         $messaging->delete($ana, $chat->getUuid(), $message->getUuid());
-        self::assertSame('third', $messaging->heldBody($message->getUuid()));
+        self::assertSame('third', $this->heldBody($message->getUuid()));
         self::assertCount(2, $kept->previousTexts($message->getUuid()));
 
         self::assertStringContainsString('Kept: 1.', $this->purge());
         $this->hold()->authors = [];
         $this->purge();
         self::assertSame([], $this->tablesWith(self::SECRET));
-        self::assertNull($messaging->heldBody($message->getUuid()));
+        self::assertNull($this->heldBody($message->getUuid()));
     }
 
     public function testWithoutAHoldNothingIsKept(): void
@@ -202,7 +202,7 @@ final class ChatHeldMessagesTest extends HoldTestCase
         $messaging->delete($ana, $chat->getUuid(), $message->getUuid());
 
         self::assertSame([], $this->tablesWith(self::SECRET));
-        self::assertNull($messaging->heldBody($message->getUuid()));
+        self::assertNull($this->heldBody($message->getUuid()));
         self::assertSame(2, $this->hold()->count('keepsDeletedBody'), 'asked each time, no answer is kept');
     }
 
@@ -219,12 +219,12 @@ final class ChatHeldMessagesTest extends HoldTestCase
         $this->get(ChatMessagingInterface::class)->delete($ana, $chat->getUuid(), $message->getUuid());
 
         self::assertTrue(($this->message($message->getUuid()) ?? self::fail('row'))->isDeleted());
-        self::assertSame(self::SECRET, $this->get(ChatMessagingInterface::class)->heldBody($message->getUuid()));
+        self::assertSame(self::SECRET, $this->heldBody($message->getUuid()));
         self::assertStringContainsString('warning ChatKit: the hold service failed', $this->log());
         self::assertStringNotContainsString(self::SECRET, $this->log());
         // While it fails, a purge run keeps the text; the run itself succeeds.
         self::assertStringContainsString('Kept: 1.', $this->purge());
-        self::assertSame(self::SECRET, $this->get(ChatMessagingInterface::class)->heldBody($message->getUuid()));
+        self::assertSame(self::SECRET, $this->heldBody($message->getUuid()));
     }
 
     /**
@@ -249,7 +249,7 @@ final class ChatHeldMessagesTest extends HoldTestCase
         $chatService->delete($author, $row);
         $chatService->delete($author, $row);
         self::assertSame(1, $this->rowsOf('nowo_chat_message_held'));
-        self::assertSame('mine', $this->get(ChatMessagingInterface::class)->heldBody($message->getUuid()));
+        self::assertSame('mine', $this->heldBody($message->getUuid()));
     }
 
     /**
@@ -289,16 +289,16 @@ final class ChatHeldMessagesTest extends HoldTestCase
         $this->hold()->conversations = [$chat->getUuid()];
         $messaging->delete($ana, $chat->getUuid(), $gone->uuid);
         $messaging->delete($luis, $chat->getUuid(), $named->getUuid());
-        self::assertCount(2, array_filter([$messaging->heldBody($gone->uuid), $messaging->heldBody($named->getUuid())]));
+        self::assertCount(2, array_filter([$this->heldBody($gone->uuid), $this->heldBody($named->getUuid())]));
 
         $this->get(ChatPersonalData::class)->erase($ana);
 
-        self::assertNull($messaging->heldBody($gone->uuid));
+        self::assertNull($this->heldBody($gone->uuid));
         self::assertSame('deleted', $this->fileState($file));
         self::assertSame([], $this->tablesWith(self::SECRET));
         self::assertSame(1, $this->rowsOf('nowo_chat_message_held'), 'the other person\'s kept text stays');
-        self::assertStringNotContainsString($ana->getChatPublicId(), (string) $messaging->heldBody($named->getUuid()));
-        self::assertStringNotContainsString('Ana', (string) $messaging->heldBody($named->getUuid()));
+        self::assertStringNotContainsString($ana->getChatPublicId(), (string) $this->heldBody($named->getUuid()));
+        self::assertStringNotContainsString('Ana', (string) $this->heldBody($named->getUuid()));
         self::assertGreaterThan(0, count($this->hold()->asked));
     }
 }

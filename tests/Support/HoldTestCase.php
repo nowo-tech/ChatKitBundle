@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Tests\Support;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentScan;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
+use Nowo\ChatKitBundle\Contract\ChatHeldContentInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
@@ -110,14 +111,38 @@ abstract class HoldTestCase extends ChannelTestCase
         return (string) preg_replace('/\s+/', ' ', $tester->getDisplay());
     }
 
-    protected function attach(TestUser $user, ChatConversation $conversation, string $bytes): string
+    protected function attach(TestUser $user, ChatConversation $conversation, string $bytes, string $name = 'f.txt'): string
     {
         $path = (string) tempnam(sys_get_temp_dir(), 'chat-hold-');
         file_put_contents($path, $bytes);
-        $uuid = $this->get(ChatAttachments::class)->upload($user, $conversation->getUuid(), $path, 'f.txt')->uuid;
+        $uuid = $this->get(ChatAttachments::class)->upload($user, $conversation->getUuid(), $path, $name)->uuid;
         $this->get(ChatAttachmentScan::class)->scan((int) $this->em->getConnection()->fetchOne('SELECT id FROM nowo_chat_attachment WHERE uuid = ?', [$uuid]));
 
         return $uuid;
+    }
+
+    protected function sent(string $uuid): ChatMessage
+    {
+        return $this->message($uuid) ?? self::fail('no message ' . $uuid);
+    }
+
+    /**
+     * What the host reads of the text of a deleted message.
+     */
+    protected function heldBody(string $uuid): ?string
+    {
+        return $this->get(ChatHeldContentInterface::class)->heldBody($uuid);
+    }
+
+    /**
+     * Whether the message is hidden: kept, and in no conversation of the application.
+     */
+    protected function isHidden(string $uuid): bool
+    {
+        $message = $this->message($uuid);
+
+        return $message instanceof ChatMessage && $message->getConversation()->isShelf()
+            && $this->em->getRepository(ChatMessage::class)->findOneByUuid($uuid) === null;
     }
 
     protected function fileState(string $uuid): string
