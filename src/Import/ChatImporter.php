@@ -357,7 +357,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             $runChannel   = $this->importing($run, $channelKey);
             $conversation = $this->retrying(fn (): ?string => $this->write(fn (): ?string => $this->discardUnit($runChannel)));
             if ($conversation !== null) {
-                $this->purger->purgeConversation($conversation);
+                $this->purger->purgeDiscarded($conversation);
             }
             $this->rowMap->reset();
             if ($runChannel->getPhase() === ChatImportChannel::RESTORING) {
@@ -414,7 +414,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 }
                 $conversation = $this->retrying(fn (): ?string => $this->write(fn (): ?string => $this->discardUnit($runChannel)));
                 if ($conversation !== null) {
-                    $this->purger->purgeConversation($conversation);
+                    $this->purger->purgeDiscarded($conversation);
                 }
                 $this->rowMap->reset();
                 if ($runChannel->getPhase() === ChatImportChannel::RESTORING) {

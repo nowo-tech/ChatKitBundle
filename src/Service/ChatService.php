@@ -37,6 +37,7 @@ use Nowo\ChatKitBundle\Event\ChatSupportStatusChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatThreadReplyEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketReopenedEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketStatusChangedEvent;
+use Nowo\ChatKitBundle\Hold\ChatHeldMessages;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatBotIdentity;
 use Nowo\ChatKitBundle\Model\ChatChannel;
@@ -116,6 +117,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param ChatChannelRepository|null $channelRows 2.40 (spec 025): a channel deleted while a write waited takes nothing
      * @param bool $skinTones 2.50 (CK-REACTION-TONES): `reaction_skin_tones` (an accepted emoji with one skin tone)
      * @param ChatAccessPolicyInterface|null $access 2.50 (audit ZRW-L2): an imported root's author follows only when reachable or a participant
+     * @param ChatHeldMessages|null $held 2.51 (spec 028): keeps, hidden, what a person deletes or edits under a hold; null: nothing is held
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -144,6 +146,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         private ?ChatChannelRepository $channelRows = null,
         private bool $skinTones = false,
         private ?ChatAccessPolicyInterface $access = null,
+        private ?ChatHeldMessages $held = null,
     ) {
         // 1.30: the container passes the runner bound to TransactionRunnerInterface; direct construction gets the default.
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
@@ -496,6 +499,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $this->entityManager->refresh($message);
             $result = [$message, [], null, false];
             if ($body !== $message->getBody() && !$message->isDeleted()) {
+                // 2.51 (spec 028): under a hold no previous text is lost (hidden: only the host reads it).
+                $this->held?->beforeEdit($message, $history instanceof ChatMessageRevisionRepository ? $this->menuOptions?->maxRevisions() ?? 20 : null, $now);
                 $revision = $history?->record($message, $message->getBody(), $now, $this->menuOptions?->maxRevisions() ?? 20);
                 $message->edit($body, $html, $now, $origin);
                 $message->mentionAll($group);
@@ -567,6 +572,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // 2.38.1: the deletion time is read under the lock, after every reply this unit waited for: a reply that
             // committed first is never newer than its root's deletion (the time read before the wait could be older).
             $now = $this->clock->now();
+            // 2.51 (spec 028): under a hold the texts are put aside first; everything below stays the same for every reader.
+            $kept = $this->held?->beforeDelete($message, $now) === true;
             $message->delete($by, $now);
             $message->pin(null, null);
             foreach ($this->reactionRepository->findBy(['message' => $message]) as $reaction) {
@@ -578,8 +585,11 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // 1.36: a deleted message keeps no text (its previous ones go too), and a deleted reply leaves the count.
             $this->revisions?->deleteFor([(int) $message->getId()]);
             // 2.7 (spec 259): its files are deleted in the same unit (their objects go after the commit).
-            $files = $this->attachmentCleanup?->forMessages([(int) $message->getId()], $now) === true;
-            $root  = $message->getThreadRoot();
+            $files = !$kept && $this->attachmentCleanup?->forMessages([(int) $message->getId()], $now) === true;
+            if ($kept) {
+                $this->attachmentCleanup?->hold((int) $message->getId());
+            }
+            $root = $message->getThreadRoot();
             if ($root instanceof ChatMessage) {
                 $this->entityManager->flush();
                 $this->messageRepository?->countReply($root, -1, null);

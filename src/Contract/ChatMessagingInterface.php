@@ -299,14 +299,26 @@ interface ChatMessagingInterface
      * deleting at the same moment) returns false and throws nothing. ChatConversationDeletedEvent (ids only) follows the
      * commit. 2.47: the conversation of a channel ChatKit owns is never deleted here (false): its channel goes through
      * the trash (ChatChannelsInterface::deleteChannel(), `nowo:chat:purge`) or, for an imported direct conversation,
-     * ChatImportedDirectChannelsInterface::discard().
+     * ChatImportedDirectChannelsInterface::discard(). 2.51: nor a conversation a hold keeps (ChatPurgeHoldInterface):
+     * false, logged, nothing deleted; call it again once the hold ended.
      *
      * @param string $conversationUuid Public uuid of the conversation (compared byte for byte)
      *
-     * @return bool True when this call deleted it; false when no conversation has exactly this uuid, or when it belongs
-     *              to a channel ChatKit owns (2.47)
+     * @return bool True when this call deleted it; false when no conversation has exactly this uuid, when it belongs
+     *              to a channel ChatKit owns (2.47) or when a hold keeps it (2.51)
      */
     public function deleteConversation(string $conversationUuid): bool;
+
+    /**
+     * 2.51 (spec 028): the text of a deleted message that a hold keeps (ChatPurgeHoldInterface), for the host's own legal
+     * export. Host code only: no access check, and nothing else in ChatKit shows it. Its previous texts and its files are
+     * in ChatHeldContentInterface.
+     *
+     * @param string $messageUuid Public uuid of the message (compared byte for byte)
+     *
+     * @return string|null The text (Markdown; '' for a message with files only); null when nothing is kept
+     */
+    public function heldBody(string $messageUuid): ?string;
 
     /**
      * 2.0: deleteConversation() for the conversation of an application channel, by its channel key (house rule LQ: the

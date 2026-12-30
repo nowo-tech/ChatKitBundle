@@ -10,6 +10,8 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
+use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
@@ -455,6 +457,21 @@ class ChatMessageRepository extends ServiceEntityRepository
         if ($beforeDelete instanceof Closure) {
             $beforeDelete(array_values(array_map(intval(...), $ids)));
         }
+
+        return $this->deleteRows(array_values(array_map(intval(...), $ids)));
+    }
+
+    /**
+     * 2.51: deletes these messages with the rows that hang on them (the statements of the retention purge).
+     *
+     * @param list<int> $ids Message ids; the replies of a root among them (or deleted before)
+     *
+     * @return int The number of messages deleted
+     *
+     * @internal
+     */
+    public function deleteRows(array $ids): int
+    {
         ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->getEntityManager()->createQueryBuilder()
             ->delete(ChatMessageRevision::class, 'rv')
             ->where('IDENTITY(rv.message) IN (:ids)')
@@ -610,6 +627,29 @@ class ChatMessageRepository extends ServiceEntityRepository
                 ->getQuery()
                 ->execute());
         }
+    }
+
+    /**
+     * 2.51: sets the reply count and the last reply of these roots from the replies they still have.
+     *
+     * @param list<int> $rootIds Root ids
+     *
+     * @internal
+     */
+    public function recountReplies(array $rootIds): void
+    {
+        foreach ($rootIds as $id) {
+            /** @var array{n: int|string, latest: string|null} $left */
+            $left = $this->createQueryBuilder('m')->select('COUNT(m.id) AS n', 'MAX(m.createdAt) AS latest')
+                ->where('IDENTITY(m.threadRoot) = :id AND m.deletedAt IS NULL')->setParameter('id', $id)
+                ->getQuery()->getSingleResult(AbstractQuery::HYDRATE_ARRAY);
+            ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->createQueryBuilder('m')->update()
+                ->set('m.threadReplyCount', ':n')->set('m.threadLastReplyAt', ':latest')->where('m.id = :id')
+                ->setParameter('n', (int) $left['n'])
+                ->setParameter('latest', $left['latest'] === null ? null : new DateTimeImmutable($left['latest']), Types::DATETIME_IMMUTABLE)
+                ->setParameter('id', $id)->getQuery()->execute());
+        }
+        ChatKitManagedRows::refresh($this->getEntityManager(), ChatMessage::class, $rootIds);
     }
 
     /**

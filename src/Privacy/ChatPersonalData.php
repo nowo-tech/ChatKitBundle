@@ -24,6 +24,7 @@ use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatIdempotencyKey;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
@@ -457,15 +458,31 @@ final readonly class ChatPersonalData
                     $qb()->delete($class, 'x')->where('IDENTITY(x.message) IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
                 }
             }
+            // 2.51 (spec 028): and what a hold kept of any of their messages, the ones deleted before included.
+            $this->eraseHeld(array_values(array_map(intval(...), $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.guestAuthor = :g')
+                ->setParameter('g', $guest)->getQuery()->getSingleColumnResult())), $now);
             $guest->erase($now);
 
             return $ids;
         });
-        ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessageLink::class, ChatMessageUnfurl::class, ChatMessageRevision::class]);
+        ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessageLink::class, ChatMessageUnfurl::class, ChatMessageRevision::class, ChatMessageHeld::class]);
         ChatKitManagedRows::refreshManaged($this->entityManager, ChatMessage::class);
         $this->events?->dispatch(new ChatGuestErasedEvent($guestUuid, $ids));
 
         return true;
+    }
+
+    /**
+     * 2.51 (spec 028), inside an erasure's unit of work: the texts and the files a hold kept of these messages.
+     *
+     * @param list<int> $messageIds
+     */
+    private function eraseHeld(array $messageIds, DateTimeImmutable $now): void
+    {
+        foreach (array_chunk($messageIds, self::EXPORT_BATCH) as $ids) {
+            $this->entityManager->createQueryBuilder()->delete(ChatMessageHeld::class, 'h')->where('IDENTITY(h.message) IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
+            $this->attachments?->releaseHeld($ids, $now);
+        }
     }
 
     /**
@@ -569,6 +586,10 @@ final readonly class ChatPersonalData
                     ->where('IDENTITY(f.forwardedFrom) IN (:ids)')->setParameter('none', null)
                     ->setParameter('ids', $authored)->getQuery()->execute();
             }
+            // 2.51 (spec 028): what a hold kept of their messages goes too (the host decides before it calls), the texts of
+            // messages whose author column was emptied before included.
+            $this->eraseHeld($authored, $this->clock->now());
+            $qb()->delete(ChatMessageHeld::class, 'h')->where('h.authorKey = :key')->setParameter('key', (string) ChatUserReferences::key($user))->getQuery()->execute();
             // 1.35: the user's read times go before their participant rows (no cascade is relied on).
             $participantIds = $this->exactIds(ChatParticipant::class, 'user', $user);
             if ($participantIds !== []) {
@@ -592,6 +613,7 @@ final readonly class ChatPersonalData
                     $qb()->delete(ChatSavedMessage::class, 'sv')->where('IDENTITY(sv.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     // 1.36: their previous texts and thread rows; forwards of them elsewhere show the neutral "Forwarded".
                     $qb()->delete(ChatMessageRevision::class, 'v')->where('IDENTITY(v.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
+                    $qb()->delete(ChatMessageHeld::class, 'h')->where('IDENTITY(h.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     $qb()->delete(ChatThreadRead::class, 'tr')->where('IDENTITY(tr.root) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     $qb()->update(ChatMessage::class, 'f')->set('f.forwardedFrom', ':none')->set('f.forwardedFromConversation', ':none')
                         ->where('IDENTITY(f.forwardedFrom) IN (:ids)')->setParameter('none', null)->setParameter('ids', $messageIds)->getQuery()->execute();
@@ -612,7 +634,7 @@ final readonly class ChatPersonalData
         });
         // 2.0: the bulk statements bypassed ChatKit's manager: no deleted row stays managed, no updated one stale.
         ChatKitManagedRows::forgetGone($this->entityManager, ChatKitManagedRows::ALL);
-        foreach ([ChatMessage::class, ChatConversation::class, ChatMessageRevision::class] as $class) {
+        foreach ([ChatMessage::class, ChatConversation::class, ChatMessageRevision::class, ChatMessageHeld::class] as $class) {
             ChatKitManagedRows::refreshManaged($this->entityManager, $class);
         }
 
@@ -803,8 +825,9 @@ final readonly class ChatPersonalData
         // 1.30: one unit of work through the transaction runner.
         $erasure = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, fn (): ChatMentionErasure => $this->scrubMentions($user, $label));
         // 2.0: the mention rows and previous texts the bulk statements deleted or rewrote.
-        ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessageMention::class, ChatMessageRevision::class]);
+        ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessageMention::class, ChatMessageRevision::class, ChatMessageHeld::class]);
         ChatKitManagedRows::refreshManaged($this->entityManager, ChatMessageRevision::class);
+        ChatKitManagedRows::refreshManaged($this->entityManager, ChatMessageHeld::class);
         $this->dispatchErased($erasure);
         $this->publishRewritten($erasure->messageIds);
 
@@ -873,7 +896,9 @@ final readonly class ChatPersonalData
         } while (count($ids) === self::ERASE_BATCH);
 
         // 1.36 (audit UB-3): the previous texts of edited messages (edit history) lose the token too, in the same unit.
-        $this->scrubRevisions($publicId, $token, $replace);
+        $this->scrubRevisions(ChatMessageRevision::class, $publicId, $token, $replace);
+        // 2.51 (spec 028): so do the texts a hold keeps.
+        $this->scrubRevisions(ChatMessageHeld::class, $publicId, $token, $replace);
 
         $skipped = array_keys(array_filter($rows, static fn (bool $rewritten): bool => !$rewritten));
         $delete  = $this->entityManager->createQueryBuilder()->delete(ChatMessageMention::class, 'n')
@@ -891,11 +916,12 @@ final readonly class ChatPersonalData
      * the same rewrite as the messages, by id pages of {@see self::ERASE_BATCH}. A previous text that cannot be scanned
      * (invalid UTF-8) is deleted rather than kept with the id: it is history, not the message.
      *
+     * @param class-string $class ChatMessageRevision or (2.51) ChatMessageHeld
      * @param string $publicId The erased user's public id
      * @param string $token The token pattern of that user
      * @param string $replace The replacement (the label, escaped for preg_replace)
      */
-    private function scrubRevisions(string $publicId, string $token, string $replace): void
+    private function scrubRevisions(string $class, string $publicId, string $token, string $replace): void
     {
         if (preg_match('/^[A-Za-z0-9_-]{1,64}$/', $publicId) !== 1) {
             return;
@@ -903,7 +929,7 @@ final readonly class ChatPersonalData
         $after = 0;
         do {
             /** @var list<array{id: int|string, body: string}> $rows */
-            $rows = $this->entityManager->createQueryBuilder()->select('r.id', 'r.body')->from(ChatMessageRevision::class, 'r')
+            $rows = $this->entityManager->createQueryBuilder()->select('r.id', 'r.body')->from($class, 'r')
                 ->where('r.body LIKE :needle ESCAPE \'!\' AND r.id > :after')
                 ->setParameter('needle', '%](' . strtr($publicId, ['!' => '!!', '_' => '!_', '%' => '!%']) . ')%')
                 ->setParameter('after', $after)
@@ -913,7 +939,7 @@ final readonly class ChatPersonalData
                 $scrubbed = preg_replace($token, $replace, $row['body']);
                 $scrubbed = $scrubbed === null ? null : $this->flattenNewMentions($row['body'], $scrubbed, $publicId);
                 $qb       = $this->entityManager->createQueryBuilder();
-                ($scrubbed === null ? $qb->delete(ChatMessageRevision::class, 'r') : $qb->update(ChatMessageRevision::class, 'r')->set('r.body', ':body')->setParameter('body', $scrubbed))
+                ($scrubbed === null ? $qb->delete($class, 'r') : $qb->update($class, 'r')->set('r.body', ':body')->setParameter('body', $scrubbed))
                     ->where('r.id = :id')->setParameter('id', (int) $row['id'])->getQuery()->execute();
                 $after = (int) $row['id'];
             }

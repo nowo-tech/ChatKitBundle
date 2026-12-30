@@ -4,9 +4,11 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Command;
 
+use DateTimeImmutable;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\Channel\ChatChannelTrash;
 use Nowo\ChatKitBundle\Contract\RetentionPolicyProviderInterface;
+use Nowo\ChatKitBundle\Hold\ChatHoldAwarePurge;
 use Nowo\ChatKitBundle\Repository\ChatConversationLinkRepository;
 use Nowo\ChatKitBundle\Repository\ChatIdempotencyKeyRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
@@ -60,6 +62,7 @@ final class ChatPurgeCommand extends Command
      * @param ChatIdempotencyKeyRepository|null $idempotencyKeys 1.36: `Idempotency-Key`s older than a day go too
      * @param ChatAttachmentCleanup|null $attachments 2.7 (spec 259): the files of purged messages go too
      * @param ChatChannelTrash|null $trash 2.40 (spec 025): channels in the trash for `channels.trash_days` go for good
+     * @param ChatHoldAwarePurge|null $holds 2.51 (spec 028): the purge when the host has a hold service (ChatPurgeHoldInterface)
      */
     public function __construct(
         private readonly ChatMessageRepository $messages,
@@ -72,6 +75,7 @@ final class ChatPurgeCommand extends Command
         private readonly ?ChatIdempotencyKeyRepository $idempotencyKeys = null,
         private readonly ?ChatAttachmentCleanup $attachments = null,
         private readonly ?ChatChannelTrash $trash = null,
+        private readonly ?ChatHoldAwarePurge $holds = null,
     ) {
         parent::__construct();
     }
@@ -86,10 +90,16 @@ final class ChatPurgeCommand extends Command
         $deleted   = 0;
         $links     = 0;
         $readMarks = 0;
+        $kept      = 0;
+        $texts     = ['released' => 0, 'kept' => 0];
         $trashed   = ['channels' => 0, 'messages' => 0];
         $max       = max(1, (int) $input->getOption('max-batches'));
         try {
-            // 2.40 (spec 025): first the trash (its own window, `channels.trash_days`; not the retention window), so an
+            if ($this->holds?->active() === true) {
+                // 2.51 (spec 028): first what a hold that ended still kept (it has no window of its own).
+                $texts = $this->holds->release($this->clock->now(), $max);
+            }
+            // 2.40 (spec 025): then the trash (its own window, `channels.trash_days`; not the retention window), so an
             // invalid retention setting never keeps a deleted channel past its purge time.
             $trashed = $this->trash?->purge($max, $max) ?? $trashed;
             $days    = (new ChatRetention($this->retentionDays, $this->retention, $this->logger))->days();
@@ -101,36 +111,20 @@ final class ChatPurgeCommand extends Command
 
                 return Command::FAILURE;
             }
-            $this->logger->info('Chat purge started.', ['retention_days' => $days, 'cutoff' => $cutoff->format(DATE_ATOM), 'max_batches' => $max]);
-            for ($batch = 0; $batch < $max; ++$batch) {
-                $files = false;
-                $mark  = $this->attachments instanceof ChatAttachmentCleanup ? function (array $ids) use ($now, &$files): void {
-                    $files = $this->attachments?->forMessages(array_values(array_filter($ids, is_int(...))), $now) === true || $files;
-                } : null;
-                $count = $this->messages->purgeOlderThan($cutoff, self::BATCH, $mark);
-                if ($files) {
-                    $this->attachments?->afterCommit();
+            $this->logger->info('Chat purge started.', ['retention_days' => $days, 'cutoff' => $cutoff->format(DATE_ATOM), 'max_batches' => $max, 'holds' => $this->holds?->active() === true]);
+            if ($this->holds?->active() === true) {
+                // 2.51 (spec 028): the host has a hold service: it is asked in every unit of work.
+                $done      = $this->holds->messages($cutoff, $now, $max * self::BATCH);
+                $deleted   = $done['deleted'];
+                $kept      = $done['kept'];
+                $links     = $this->holds->links($cutoff, $max * self::BATCH)['deleted'];
+                $readMarks = $this->holds->readMarks($cutoff, $max * ChatReadMarkRepository::PURGE_BATCH)['deleted'];
+            } else {
+                foreach ($this->purgeMessages($cutoff, $now, $max) as $count) {
+                    $deleted += $count;
                 }
-                $deleted += $count;
-                if ($count < self::BATCH) {
-                    break;
-                }
-            }
-            for ($batch = 0; $this->links instanceof ChatConversationLinkRepository && $batch < $max; ++$batch) {
-                $count = $this->links->purgeOlderThan($cutoff, self::BATCH);
-                $links += $count;
-                if ($count < self::BATCH) {
-                    break;
-                }
-            }
-            // 1.35: read times (personal data) older than the window, in small units.
-            for ($batch = 0; $this->readMarks instanceof ChatReadMarkRepository && $batch < $max; ++$batch) {
-                $ids = $this->readMarks->idsBefore($cutoff);
-                $this->readMarks->deleteIds($ids);
-                $readMarks += count($ids);
-                if (count($ids) < ChatReadMarkRepository::PURGE_BATCH) {
-                    break;
-                }
+                $links     = $this->purgeLinks($cutoff, $max);
+                $readMarks = $this->purgeReadMarks($cutoff, $max);
             }
             // 1.36: idempotency keys live a day, whatever the retention window.
             $keys = $this->idempotencyKeys?->purgeOlderThan($now->modify(sprintf('-%d hours', ChatIdempotency::TTL_HOURS))) ?? 0;
@@ -151,9 +145,68 @@ final class ChatPurgeCommand extends Command
 
             throw $exception;
         }
-        $this->logger->info('Chat purge finished.', ['deleted' => $deleted, 'links' => $links, 'read_marks' => $readMarks, 'idempotency_keys' => $keys, 'retention_days' => $days, 'trashed_channels' => $trashed['channels'], 'trashed_messages' => $trashed['messages']]);
-        (new SymfonyStyle($input, $output))->success(sprintf('Deleted %d chat message(s) and %d pinned link(s) older than %d days.', $deleted, $links, $days) . ($trashed['channels'] > 0 ? sprintf(' Deleted %d channel(s) from the trash.', $trashed['channels']) : ''));
+        $this->logger->info('Chat purge finished.', ['deleted' => $deleted, 'links' => $links, 'read_marks' => $readMarks, 'idempotency_keys' => $keys, 'retention_days' => $days, 'trashed_channels' => $trashed['channels'], 'trashed_messages' => $trashed['messages'], 'kept' => $kept, 'kept_channels' => $trashed['kept'] ?? 0, 'kept_texts' => $texts['kept'], 'released' => $texts['released']]);
+        (new SymfonyStyle($input, $output))->success(sprintf('Deleted %d chat message(s) and %d pinned link(s) older than %d days.', $deleted, $links, $days) . ($trashed['channels'] > 0 ? sprintf(' Deleted %d channel(s) from the trash.', $trashed['channels']) : '')
+            . sprintf(' Kept: %d.', $kept + $texts['kept'] + ($trashed['kept'] ?? 0)));
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * The retention purge without a hold service, a batch at a time.
+     *
+     * @return iterable<int> The messages each batch deleted
+     */
+    private function purgeMessages(DateTimeImmutable $cutoff, DateTimeImmutable $now, int $max): iterable
+    {
+        for ($batch = 0; $batch < $max; ++$batch) {
+            $files = false;
+            $mark  = $this->attachments instanceof ChatAttachmentCleanup ? function (array $ids) use ($now, &$files): void {
+                $files = $this->attachments?->forMessages(array_values(array_filter($ids, is_int(...))), $now) === true || $files;
+            } : null;
+            $count = $this->messages->purgeOlderThan($cutoff, self::BATCH, $mark);
+            if ($files) {
+                $this->attachments?->afterCommit();
+            }
+            yield $count;
+            if ($count < self::BATCH) {
+                break;
+            }
+        }
+    }
+
+    /**
+     * 1.19: pinned links not changed within the window.
+     */
+    private function purgeLinks(DateTimeImmutable $cutoff, int $max): int
+    {
+        $links = 0;
+        for ($batch = 0; $this->links instanceof ChatConversationLinkRepository && $batch < $max; ++$batch) {
+            $count = $this->links->purgeOlderThan($cutoff, self::BATCH);
+            $links += $count;
+            if ($count < self::BATCH) {
+                break;
+            }
+        }
+
+        return $links;
+    }
+
+    /**
+     * 1.35: read times (personal data) older than the window, in small units.
+     */
+    private function purgeReadMarks(DateTimeImmutable $cutoff, int $max): int
+    {
+        $readMarks = 0;
+        for ($batch = 0; $this->readMarks instanceof ChatReadMarkRepository && $batch < $max; ++$batch) {
+            $ids = $this->readMarks->idsBefore($cutoff);
+            $this->readMarks->deleteIds($ids);
+            $readMarks += count($ids);
+            if (count($ids) < ChatReadMarkRepository::PURGE_BATCH) {
+                break;
+            }
+        }
+
+        return $readMarks;
     }
 }

@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatImportChannel;
 use Nowo\ChatKitBundle\Entity\ChatImportRef;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Entity\ChatReaction;
 
 use function array_keys;
@@ -82,6 +83,8 @@ final readonly class ChannelKeyCollationListener
         // 2.25 (audit ZMP-M1): `_unicode_ci` / `_general_ci` weigh every emoji the same, so the reaction key folded a
         // person's different emoji into one.
         ChatReaction::class => ['emoji'],
+        // 2.51 (spec 028): the author's user reference (an erasure deletes exactly that person's kept texts).
+        ChatMessageHeld::class => ['authorKey'],
     ];
 
     /**

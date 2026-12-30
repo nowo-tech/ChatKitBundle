@@ -6,6 +6,7 @@ namespace Nowo\ChatKitBundle\Repository;
 
 use DateTimeImmutable;
 use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
+use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Types\Type;
 use Doctrine\DBAL\Types\Types;
@@ -24,7 +25,9 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use function array_chunk;
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_slice;
+use function array_values;
 use function count;
 use function implode;
 use function in_array;
@@ -83,6 +86,29 @@ class ChatConversationRepository extends ServiceEntityRepository
         $value = $stored === false ? null : Type::getType(Types::DATETIME_IMMUTABLE)->convertToPHPValue($stored, $connection->getDatabasePlatform());
 
         return $value instanceof DateTimeImmutable ? $value : null;
+    }
+
+    /**
+     * 2.51: the exclusive lock of lockActivity() on several conversations in one statement, in id order.
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return list<int> The ids whose row exists (and is now locked)
+     */
+    public function lockIds(array $ids): array
+    {
+        if ($ids === []) {
+            return [];
+        }
+        $id         = $this->getClassMetadata()->getSingleIdentifierColumnName();
+        $connection = $this->getEntityManager()->getConnection();
+
+        return array_values(array_map(intval(...), ChatKitRowLock::fetchFirstColumn($connection, $connection->createQueryBuilder()
+            ->select($id)
+            ->from($this->getClassMetadata()->getTableName())
+            ->where($id . ' IN (:ids)')
+            ->orderBy($id, 'ASC')
+            ->setParameter('ids', $ids, ArrayParameterType::INTEGER))));
     }
 
     /**

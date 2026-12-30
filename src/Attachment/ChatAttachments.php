@@ -22,6 +22,7 @@ use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
 use Nowo\ChatKitBundle\Event\ChatAttachmentBlockedEvent;
 use Nowo\ChatKitBundle\Event\ChatAttachmentRemovedEvent;
 use Nowo\ChatKitBundle\Event\ChatAttachmentUploadedEvent;
+use Nowo\ChatKitBundle\Hold\ChatHeldMessages;
 use Nowo\ChatKitBundle\Model\ChatAttachmentPut;
 use Nowo\ChatKitBundle\Model\ChatAttachmentUrl;
 use Nowo\ChatKitBundle\Model\ChatAttachmentView;
@@ -112,6 +113,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
      * @param LoggerInterface|null $logger Logs failed reference / scan dispatches (ids only)
      * @param ChatAttachmentPolicyInterface|null $policy FR-010: who may attach where; null: whoever may write
      * @param ChatAttachmentScopeResolverInterface|null $scopes 2.12: the target handed to a host storage's put() (StorageKit asks the resolver through its file context)
+     * @param ChatHeldMessages|null $held 2.51 (spec 028): whether a removed file of a sent message is put aside for a hold
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -137,6 +139,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         private ?LoggerInterface $logger = null,
         private ?ChatAttachmentPolicyInterface $policy = null,
         private ?ChatAttachmentScopeResolverInterface $scopes = null,
+        private ?ChatHeldMessages $held = null,
     ) {
     }
 
@@ -283,7 +286,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
         }
         $conversation = $this->conversationOf($row);
         $now          = $this->clock->now();
-        $removed      = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($conversation, $row, $now): bool {
+        $removed      = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($conversation, $row, $message, $now): bool {
             // The same order as a send (conversation first): a remove that races a send serializes behind it.
             if ($conversation instanceof ChatConversation) {
                 $this->conversations->lockActivity(ChatKitWrites::attach($this->entityManager, $conversation));
@@ -292,6 +295,14 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
             // A draft that a send attached meanwhile is no longer a draft: only its message's deleter removes it.
             if ($locked === null || $locked['message_id'] !== $row['message_id']) {
                 return false;
+            }
+
+            if ($message instanceof ChatMessage) {
+                // 2.51 (spec 028): under a hold the file goes for everybody, and its row and objects stay.
+                $message = ChatKitWrites::attach($this->entityManager, $message);
+                if ($this->held?->keeps($message) === true) {
+                    return $this->rows->hold([(int) $message->getId()], $locked['id']) > 0;
+                }
             }
 
             return $this->rows->markDeleted($locked['id'], $now);
@@ -410,7 +421,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
     public function visible(ChatUserInterface $viewer, string $attachmentUuid): array
     {
         $row = $this->rows->findRow($attachmentUuid);
-        if ($row === null || $row['state'] === ChatAttachmentState::Deleted->value || !$this->access->isReachable($viewer)) {
+        if ($row === null || in_array($row['state'], ChatAttachmentState::GONE, true) || !$this->access->isReachable($viewer)) {
             throw new ChatNotFoundException('attachment', $attachmentUuid);
         }
         $conversation = $this->conversationOf($row);

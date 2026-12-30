@@ -60,6 +60,26 @@ final readonly class ChatAttachmentCleanup
     }
 
     /**
+     * 2.51 (spec 028), inside the unit of work that deletes the message under a hold: its files are `held`.
+     */
+    public function hold(int $messageId): void
+    {
+        $this->rows->hold([$messageId]);
+    }
+
+    /**
+     * 2.51, inside the unit of work, once the hold ended: the `held` files of these messages are `deleted`.
+     *
+     * @param list<int> $messageIds
+     *
+     * @return bool Whether any row changed (call {@see self::afterCommit()} then)
+     */
+    public function releaseHeld(array $messageIds, DateTimeImmutable $now): bool
+    {
+        return $this->rows->releaseHeld($messageIds, $now) > 0;
+    }
+
+    /**
      * Inside the unit of work: every file of the conversation (drafts included) is `deleted`.
      */
     public function forConversation(int $conversationId, DateTimeImmutable $now): bool
@@ -78,7 +98,7 @@ final readonly class ChatAttachmentCleanup
     }
 
     /**
-     * GDPR export: the person's uploads (any state but deleted), oldest first. The bytes come from StorageKit's own
+     * GDPR export: the person's uploads (any state but deleted; 2.51: nor held), oldest first. The bytes come from StorageKit's own
      * export (`StoredFilesPersonalDataInterface`); `storage_uuid` joins the two.
      *
      * @return list<array{uuid: string, name: string, media_type: string, size_bytes: int, conversation_uuid: string, message_uuid: string|null, state: string, storage_uuid: string, created_at: string}>

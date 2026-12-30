@@ -55,4 +55,24 @@ final class ChatKitRowLock
 
         return $locked->fetchOne();
     }
+
+    /**
+     * 2.51: the first column of every row, each one locked exclusively (the clause fetchOne() uses), in the query's order.
+     *
+     * @param Connection $connection The connection of the query
+     * @param QueryBuilder $query A DBAL query on one table, ordered by its primary key
+     *
+     * @return list<mixed> The first column of the locked rows
+     */
+    public static function fetchFirstColumn(Connection $connection, QueryBuilder $query): array
+    {
+        $platform = $connection->getDatabasePlatform();
+        $clause   = match (true) {
+            $platform instanceof PostgreSQLPlatform    => ' FOR NO KEY UPDATE',
+            $platform instanceof AbstractMySQLPlatform => ' FOR UPDATE',
+            default                                    => '',
+        };
+
+        return $connection->fetchFirstColumn($query->getSQL() . $clause, $query->getParameters(), $query->getParameterTypes());
+    }
 }

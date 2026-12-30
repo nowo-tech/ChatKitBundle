@@ -346,6 +346,70 @@ class ChatAttachmentRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.51 (spec 028): puts the clean files of these messages aside for a hold (`held`: stored, never served, never
+     * swept), in the caller's unit of work. Files in another state stay as they are.
+     *
+     * @param list<int> $messageIds
+     * @param int|null $id Only this file
+     *
+     * @return int Rows changed
+     */
+    public function hold(array $messageIds, ?int $id = null): int
+    {
+        return $messageIds === [] ? 0 : $this->update(
+            'UPDATE ' . $this->table() . ' SET state = ? WHERE message_id IN (?) AND state = ?' . ($id === null ? '' : ' AND id = ?'),
+            [ChatAttachmentState::Held->value, $messageIds, ChatAttachmentState::Clean->value, ...($id === null ? [] : [$id])],
+            [ParameterType::STRING, ArrayParameterType::INTEGER, ParameterType::STRING, ...($id === null ? [] : [ParameterType::INTEGER])],
+        );
+    }
+
+    /**
+     * 2.51: the hold ended: the `held` files of these messages are `deleted`, in the caller's unit of work.
+     *
+     * @param list<int> $messageIds
+     *
+     * @return int Rows marked
+     */
+    public function releaseHeld(array $messageIds, DateTimeImmutable $now): int
+    {
+        return $messageIds === [] ? 0 : $this->update(
+            'UPDATE ' . $this->table() . ' SET state = ?, deleted_at = ? WHERE message_id IN (?) AND state = ?',
+            [ChatAttachmentState::Deleted->value, $now, $messageIds, ChatAttachmentState::Held->value],
+            [ParameterType::STRING, Types::DATETIME_IMMUTABLE, ArrayParameterType::INTEGER, ParameterType::STRING],
+        );
+    }
+
+    /**
+     * 2.51: moves the files of a message to another one of the conversation as `held` files (a duplicate a history
+     * restore drops), in the caller's unit of work.
+     *
+     * @param list<string> $states Only files in these states
+     */
+    public function moveHeld(int $fromMessageId, int $toMessageId, int $conversationId, array $states): void
+    {
+        $this->update(
+            'UPDATE ' . $this->table() . ' SET state = ?, message_id = ?, conversation_id = ? WHERE message_id = ? AND state IN (?)',
+            [ChatAttachmentState::Held->value, $toMessageId, $conversationId, $fromMessageId, $states],
+            [ParameterType::STRING, ParameterType::INTEGER, ParameterType::INTEGER, ParameterType::INTEGER, ArrayParameterType::STRING],
+        );
+    }
+
+    /**
+     * 2.51: the `held` files of the message with exactly this uuid, in their order (the host's read).
+     *
+     * @return list<AttachmentRow>
+     */
+    public function heldOf(string $messageUuid): array
+    {
+        $rows = $this->connection()->fetchAllAssociative(
+            'SELECT ' . self::COLUMNS . ', m.uuid AS message_uuid FROM ' . $this->table() . ' a INNER JOIN ' . $this->messageTable() . ' m ON m.id = a.message_id WHERE m.uuid = ? AND a.state = ? ORDER BY a.position, a.id',
+            [$messageUuid, ChatAttachmentState::Held->value],
+        );
+
+        return $this->exactly($rows, 'message_uuid', $messageUuid);
+    }
+
+    /**
      * Marks every file of a conversation `deleted` (drafts included), in the caller's unit of work.
      */
     public function markDeletedForConversation(int $conversationId, DateTimeImmutable $now): int
@@ -521,18 +585,18 @@ class ChatAttachmentRepository extends ServiceEntityRepository
     }
 
     /**
-     * The person's uploads for the GDPR export (any state but deleted), oldest first, a page at a time.
+     * The person's uploads for the GDPR export (any state but deleted; 2.51: nor held), oldest first, a page at a time.
      *
      * @return list<array{id: int, uuid: string, name: string, media_type: string, size_bytes: int, conversation_uuid: string, message_uuid: string|null, state: string, storage_uuid: string, created_at: string}>
      */
     public function exportPage(int|string $uploaderKey, int $afterId, int $limit): array
     {
         $message = $this->getEntityManager()->getClassMetadata(ChatMessage::class)->getTableName();
-        $sql     = 'SELECT a.id, a.uuid, a.name, a.media_type, a.size_bytes, a.conversation_uuid, m.uuid AS message_uuid, a.state, a.storage_uuid, a.created_at FROM ' . $this->table() . ' a LEFT JOIN ' . $message . ' m ON m.id = a.message_id WHERE a.uploader_id = ? AND a.state <> ? AND a.id > ? ORDER BY a.id';
+        $sql     = 'SELECT a.id, a.uuid, a.name, a.media_type, a.size_bytes, a.conversation_uuid, m.uuid AS message_uuid, a.state, a.storage_uuid, a.created_at FROM ' . $this->table() . ' a LEFT JOIN ' . $message . ' m ON m.id = a.message_id WHERE a.uploader_id = ? AND a.state NOT IN (?) AND a.id > ? ORDER BY a.id';
         $rows    = $this->connection()->fetchAllAssociative(
             $this->connection()->getDatabasePlatform()->modifyLimitQuery($sql, $limit),
-            [$this->refs->sqlValue($uploaderKey), ChatAttachmentState::Deleted->value, $afterId],
-            [$this->userType($uploaderKey), ParameterType::STRING, ParameterType::INTEGER],
+            [$this->refs->sqlValue($uploaderKey), ChatAttachmentState::GONE, $afterId],
+            [$this->userType($uploaderKey), ArrayParameterType::STRING, ParameterType::INTEGER],
         );
 
         return array_values(array_map(static fn (array $row): array => [

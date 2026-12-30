@@ -13,6 +13,7 @@ use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceWithOriginInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Entity\ChatParticipant;
 use Nowo\ChatKitBundle\Model\ChatChannel;
 use Nowo\ChatKitBundle\Model\ChatConversationView;
@@ -296,6 +297,14 @@ final readonly class ChatMessaging implements ChatMessagingWithOriginInterface
         if ($found !== []) {
             $this->chat->archive($user, $found, $archived);
         }
+    }
+
+    /**
+     * {@inheritDoc}
+     */
+    public function heldBody(string $messageUuid): ?string
+    {
+        return $this->entityManager->getRepository(ChatMessageHeld::class)->bodyOf($messageUuid);
     }
 
     /**

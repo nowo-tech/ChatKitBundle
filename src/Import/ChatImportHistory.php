@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatImportChannel;
 use Nowo\ChatKitBundle\Entity\ChatImportRef;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
@@ -28,6 +29,7 @@ use Nowo\ChatKitBundle\Entity\ChatReaction;
 use Nowo\ChatKitBundle\Entity\ChatSavedMessage;
 use Nowo\ChatKitBundle\Entity\ChatThreadRead;
 use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
+use Nowo\ChatKitBundle\Hold\ChatHeldMessages;
 use Nowo\ChatKitBundle\NowoChatKitBundle;
 use Nowo\ChatKitBundle\Repository\ChatChannelRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -96,6 +98,7 @@ final readonly class ChatImportHistory
      * @param ClockInterface $clock The clock
      * @param int $mergeBatch `import.merge_batch`
      * @param int $maxPins `max_pins`
+     * @param ChatHeldMessages|null $held 2.51 (spec 028): keeps what a hold needs of the duplicates a restore drops
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -107,6 +110,7 @@ final readonly class ChatImportHistory
         private ClockInterface $clock = new Clock(),
         private int $mergeBatch = 500,
         private int $maxPins = 20,
+        private ?ChatHeldMessages $held = null,
     ) {
     }
 
@@ -222,7 +226,8 @@ final readonly class ChatImportHistory
         if ($runChannel->getPhase() !== ChatImportChannel::MERGING) {
             return true;
         }
-        [$moved] = $this->transfer((int) $shadow->getConversation()->getId(), (int) $target->getConversation()->getId());
+        // A staged row was never visible: no hold is asked about a duplicate of it.
+        [$moved] = $this->transfer((int) $shadow->getConversation()->getId(), (int) $target->getConversation()->getId(), true);
         if ($moved !== []) {
             $runChannel->count(['merged' => count($moved)]);
             $runChannel->checkpoint(max($moved));
@@ -425,9 +430,9 @@ final readonly class ChatImportHistory
      *
      * @return array{list<int>, int} The ids moved, and the rows dropped as duplicates
      */
-    private function transfer(int $from, int $to): array
+    private function transfer(int $from, int $to, bool $staged = false): array
     {
-        [$handled, $dropped] = $this->dropDuplicates($from, $to);
+        [$handled, $dropped] = $this->dropDuplicates($from, $to, $staged);
 
         return $handled > 0 ? [[], $dropped] : [$this->move($from, $to), 0];
     }
@@ -542,7 +547,7 @@ final readonly class ChatImportHistory
      *
      * @return array{int, int} The pairs handled (0: none left), and the rows deleted
      */
-    private function dropDuplicates(int $from, int $to): array
+    private function dropDuplicates(int $from, int $to, bool $staged): array
     {
         $connection = $this->entityManager->getConnection();
         $refs       = $this->entityManager->getClassMetadata(ChatImportRef::class)->getTableName();
@@ -623,6 +628,10 @@ final readonly class ChatImportHistory
             $this->repointPinLines($from, $to, $renamed);
         }
         if ($gone !== []) {
+            if (!$staged) {
+                // 2.51 (spec 028): what a hold keeps of a dropped row stays with the row that stays.
+                $this->held?->beforeDrop($renamed, $to, $this->clock->now());
+            }
             $this->refs->deleteTargets(ChatImportRef::MESSAGE, $gone);
             $this->deleteMessages($gone);
             ChatKitManagedRows::refresh($this->entityManager, ChatMessage::class, array_map(static fn (array $pair): int => (int) $pair[1], $pairs));
@@ -821,7 +830,7 @@ final readonly class ChatImportHistory
         $qb = $this->entityManager->createQueryBuilder(...);
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
             // Every row that points at them (no reliance on the engine's cascades: SQLite may run without them).
-            foreach ([ChatReaction::class, ChatMessageLink::class, ChatSavedMessage::class, ChatMessageMention::class, ChatMessageUnfurl::class, ChatMessageRevision::class] as $class) {
+            foreach ([ChatReaction::class, ChatMessageLink::class, ChatSavedMessage::class, ChatMessageMention::class, ChatMessageUnfurl::class, ChatMessageRevision::class, ChatMessageHeld::class] as $class) {
                 $qb()->delete($class, 'x')->where('IDENTITY(x.message) IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute();
             }
             $qb()->delete(ChatThreadRead::class, 'x')->where('IDENTITY(x.root) IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute();
