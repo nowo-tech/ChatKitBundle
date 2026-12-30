@@ -5,7 +5,7 @@
 Q-A-1..Q-A-16 answered as recommended (2026-12-15); coordinator amendments 1–2 and the ZKC follow-ups are folded in
 [Amendments](#amendments-2026-12-15) and win over the older text below.
 **Request**: host application request 2026-12-14 "client API v1 writes and group conversations" (the host application decision D-20261214-15,
-The host application host spec 283), part A; the host application additions "Explore / join" and "conversation header slot".
+host application spec 283), part A; the host application additions "Explore / join" and "conversation header slot".
 **Owner decision (2026-12-15)**: ChatKit owns its channels: create, archive for everyone, leave, members and a channel
 admin role. Groups and projects come in through a host port. Build order: web UI first, then the client API v1 and
 the desktop client, all behind `me.features.channel_management` (see Q-A-1 for the exact key). The moderator is never

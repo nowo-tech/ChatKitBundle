@@ -479,7 +479,7 @@ Since 2.4.1, `POST <prefix>/chat/v1/logout` signs the client out. Only `POST` is
 `GET realtime` returns the hub URL and a 15-minute subscriber token for the caller's **own** private topic only
 (`/nowo-chat/users/<publicId>`).
 
-- The token comes from the host's `ChatRealtimeTransportInterface`. In a host that can be a realtime adapter over its
+- The token comes from the host's `ChatRealtimeTransportInterface`. A host can implement it with its own adapter over its
   Mercure hub. ChatKit signs nothing itself, unless its own `MercureChatRealtime` is the transport, as it is for the web
   UI today.
 - `enabled: false` means the client polls.
