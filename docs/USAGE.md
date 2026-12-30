@@ -2821,7 +2821,9 @@ panel header) and `nowo_chat_window_header_actions` (empty, first in a conversat
 {% block nowo_chat_window_header_actions %}
     <button type="button" class="nowo-chat-icon-btn" data-app-channel-settings aria-label="Channel settings"><span data-icon="hash"></span></button>
 {% endblock %}
-``` In `dock.html.twig`: `nowo_chat_assets` (the `<link>` / `<script>`; empty it when your bundler
+```
+
+In `dock.html.twig`: `nowo_chat_assets` (the `<link>` / `<script>`; empty it when your bundler
 ships them) and `nowo_chat_root`.
 
 Rules: keep every `data-part` (the script throws a clear error naming a missing one), `data-filter` on the filter chips
