@@ -55,6 +55,9 @@ Without the port nothing changes.
 | D20 | A channel stays in the trash while one of its history snapshots has a held author or a kept text | Without the channel the host could not recognise the snapshot |
 | D21 | A deadlock, a lock wait timeout or a lost connection during a question ends the unit | The server may have rolled back and dropped the locks: a "keep" would be written without them |
 | D22 | The host's reads are in `ChatHeldContentInterface` only | Hosts implement `ChatMessagingInterface`; it does not grow in 2.x |
+| D23 | A hidden conversation is one whose key is the exact prefix and a uuid; the whole prefix is refused, in any case, for new channels only | A host may have a channel `Chat-Kit.Held:ops`: it keeps working and is never purged as hidden, also where LIKE or an old column ignores case |
+| D24 | Erasures rewrite hidden texts but name them in no event and no result; one that cannot be scanned is a warning without its id | A host refreshes its own index by those ids and would show the message again |
+| D25 | Without a hold service, a run still deletes what is hidden | Removing the service ends the holds; the retention may have been raised meanwhile |
 
 ## What deletes, and what the hold does there
 

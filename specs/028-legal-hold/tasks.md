@@ -15,3 +15,5 @@
 - [x] T013 Audit follow-up: authors of kept rows, files the scanner did not clear, snapshots, lost transactions, one lock
   order, deletes by primary key (D18 to D22)
 - [x] T014 Two-session tests of erasures, edits, purges and restores (CI database matrix)
+- [x] T015 Reserved key prefix, events without hidden messages, hidden messages first in a channel purge, a removed
+  service (D23 to D25)

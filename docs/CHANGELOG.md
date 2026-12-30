@@ -489,7 +489,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     links, previous texts and files, the root of a thread with a kept reply, and the pinned links and read times of a
     held conversation. Kept rows do not use up the batches of a run and never hide the rows behind them.
   - Those expired rows are hidden from everybody: the conversation answers like one whose expired messages were deleted,
-    in every page, count, search, export, client API answer and realtime event. They go when the hold ends.
+    in every page, count, search, export, client API answer and realtime event. They go when the hold ends, or when the
+    hold service is removed. No event of an erasure names one.
+  - New channels cannot take a key that starts with `chat-kit.held:`, in any case (`ChatChannelKey::isReserved()`). Existing
+    ones keep working.
   - A channel in the trash stays whole and hidden while its conversation or one of its authors is held.
     `ChatMessagingInterface::deleteConversation()` and `purgeChannel()` answer `false`, log one line and delete nothing.
     The discard of a held imported direct conversation answers `discarding` and changes nothing. The result has a new
