@@ -3598,7 +3598,7 @@ collation fix and the findings of the audit OJ re-verification (AOJ2) and of aud
 
 Target 1.27.0 (minor; REQ-ARCH-001, with REQ-RUNTIME-002 and REQ-SEC-006 kept). Every change is additive: with an
 unchanged configuration and unchanged host services the bundle behaves exactly as 1.26.4. See
-[UPGRADING](UPGRADING.md#unreleased).
+[UPGRADING](UPGRADING.md#to-1270).
 
 ### Added
 
@@ -3774,7 +3774,7 @@ unchanged configuration and unchanged host services the bundle behaves exactly a
     fail closed instead of going through the look-alike channel;
   - a new `ChannelKeyCollationListener` gives `channel_key` a binary NO PAD collation in the generated schema:
     `utf8mb4_0900_bin` on MySQL 8.0+, `utf8mb4_nopad_bin` on MariaDB, `utf8mb4_bin` on MySQL 5.7. Existing tables need
-    the `ALTER TABLE` in [UPGRADING.md](UPGRADING.md#unreleased); until then a look-alike of an open channel fails
+    the `ALTER TABLE` in [UPGRADING.md](UPGRADING.md#to-1264); until then a look-alike of an open channel fails
     with a unique-key error instead of opening the other conversation.
 
   Regression tests: `ChatChannelKeyTest`, `ChannelKeyCollationListenerTest`, `ChatAccessLookAlikeChannelTest`,
@@ -4181,7 +4181,7 @@ Dialog rule v2: the link dialog uses the medium width and a content-driven heigh
 ### Changed
 
 - **Dialogs follow the owner's dialog rule v2 (symfony-beacon D-20261105-54, UI-PATTERNS §16; visual change, see
-  [UPGRADING](UPGRADING.md#unreleased)).** Inventory: the link dialog (add / edit a pinned link, attach a link card;
+  [UPGRADING](UPGRADING.md#to-1200)).** Inventory: the link dialog (add / edit a pinned link, attach a link card;
   1.19) is the only modal dialog the chat opens — the status menu is a view of the dock's panel, the quick replies a
   popover above the composer, the Links panel an overlay of the window, the edit / delete confirmations inline.
   - **Link dialog:** the medium dialog size from the shared tokens (`--nowo-dialog-width-md`, else
@@ -4241,7 +4241,7 @@ Dialog rule v2: the link dialog uses the medium width and a content-driven heigh
 - **Markdown links and autolinks now carry `rel="noopener noreferrer nofollow ugc"`** (`noreferrer` added, audit
   FZ-I7): the destination no longer receives the chat page as `Referer`, the same as link cards and the Links panel.
 - `ChatMarkdownRenderer` takes an optional `ChatLinkUrls` (link cards); `ChatService`, `ChatDockExtension` take an
-  optional `ChatLinks`. Two new tables (see [UPGRADING](UPGRADING.md#unreleased)).
+  optional `ChatLinks`. Two new tables (see [UPGRADING](UPGRADING.md#to-1190)).
 
 ## [1.18.0] - 2026-11-05
 
@@ -4366,7 +4366,7 @@ replaceable table-name prefix (doctrine.table_name_prefix), stricter prefix vali
   index and unique-constraint name (`chat_` gives `chat_message`, `idx_chat_message_created`,
   `uniq_chat_message_uuid`), so a host can name the tables after its own conventions. With the default every table,
   index, unique and foreign-key name is byte-identical to 1.14 (golden schema test). `doctrine.table_prefix` keeps
-  prepending to the result. Rename SQL for MySQL / MariaDB and PostgreSQL in [UPGRADING](UPGRADING.md#unreleased).
+  prepending to the result. Rename SQL for MySQL / MariaDB and PostgreSQL in [UPGRADING](UPGRADING.md#to-1150).
 - Container parameters with the physical table names for host SQL (GDPR erasers, reports):
   `nowo_chat_kit.doctrine.tables` (key => name) and `nowo_chat_kit.doctrine.table.<key>` for `conversation`,
   `message`, `message_mention`, `participant`, `quick_reply`, `reaction` and `user_settings`.

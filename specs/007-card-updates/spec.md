@@ -2,7 +2,7 @@
 
 **Package**: `nowo-tech/chat-kit-bundle`
 **Status**: Implemented (2.8.0, unreleased)
-**Request**: Beacon `docs/ops/BUNDLES-REQUESTS/2026-11-27-teams-calls.md` item 2 (spec 260 T002): "the host updates or
+**Request**: the host application `docs/ops/BUNDLES-REQUESTS/2026-11-27-teams-calls.md` item 2 (spec 260 T002): "the host updates or
 ends a card after it is posted (*Call ended*), pushed through Mercure like an edit". The header action provider, card
 actions in a new window and a copy-to-clipboard action kind are out of scope (later).
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md) · **Reference**: [`docs/USAGE.md`](../../docs/USAGE.md#card-updates-28)
@@ -15,7 +15,7 @@ renders the card again with its own permissions.
 
 ## User scenarios
 
-- **US-01 (P1)**: the host ends a call; every open web dock and Beacon Desktop window shows the call card as "Call
+- **US-01 (P1)**: the host ends a call; every open web dock and the desktop client window shows the call card as "Call
   ended" without a reload.
 - **US-02 (P1)**: a viewer who may not see the card still sees the neutral chip: the hint carries no card content.
 - **US-03 (P2)**: a card shared in many messages refreshes the newest ones only (bounded work per call).

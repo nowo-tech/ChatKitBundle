@@ -13,7 +13,7 @@
   references of a viewer-less payload (`refsPending`) and Desktop re-read the message (`GET …/messages/{uuid}`), where
   cards are rendered for the reader.
 - The conversation is required: no global search by card id (no cross-conversation or cross-tenant scan, no new
-  table or migration). Beacon knows the conversation it posted the call card in.
+  table or migration). The host application knows the conversation it posted the call card in.
 - Post-commit is the caller's rule (documented): ChatKit runs on its own connection and cannot see the host's
   transaction; the service only reads, so calling it inside ChatKit's transaction is harmless.
 - Failures never throw (the hint is best effort, like every realtime publish); a malformed type or id does (a

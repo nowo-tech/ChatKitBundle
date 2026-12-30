@@ -689,7 +689,7 @@ Part C of spec 010 (named threads) moves from 2.21 to 2.22, part D to 2.23 and p
 - **SC-001**: an OtherChat export imported twice (or killed and resumed at any chunk) produces the same rows and counts as
   one clean run, on MySQL, MariaDB and PostgreSQL.
 - **SC-002**: during the import and the seal no notification, push, digest, realtime event, mention row or
-  host-visible message event is produced, and every member's unread count for the channel is zero after the seal.
+  Host-visible message event is produced, and every member's unread count for the channel is zero after the seal.
 - **SC-003**: imported text renders through the same sanitiser output as a sent message (corpus test), no unmapped
   mention is clickable, and no guest can be reached as a user anywhere (web, client API, facades).
 - **SC-004**: hosts with `import.enabled: false` pass the 2.20 suite unchanged; coverage at the gate, PHPStan max, CS,

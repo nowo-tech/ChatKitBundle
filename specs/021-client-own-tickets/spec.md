@@ -8,7 +8,7 @@ agents' inbox (other people's tickets, assign, any status) is 2.37.0, with its o
 
 ## Summary
 
-Native clients (Beacon Desktop, the browser extension) list, read and write in support conversations since 2.4, but could
+Native clients (the desktop client, the browser extension) list, read and write in support conversations since 2.4, but could
 not open support, choose a ticket's topic, continue an earlier ticket or reopen one: only the web dock could. The client
 API now offers the person's own side of support with exactly the dock's rules (ChatSupportTickets, ChatSupportPolicy,
 ChatSupportTopics): open support (the active ticket, or the intake draft), the topics, the person's own tickets, choose
@@ -102,14 +102,14 @@ routes, and may only do what a requester may do.
 
 ## Open questions (built with the recommendation)
 
-- **Q1 Switch** (owner, Beacon): the topic provider (ChatSupportTopicProviderInterface), the directory that resolves a
+- **Q1 Switch** (owner, the host application): the topic provider (ChatSupportTopicProviderInterface), the directory that resolves a
   topic's default assignee and the host's listeners of the ticket events (SupportTicketCreatedEvent …) were only ever
   called from the web dock, where a web session exists; a host may read the organisation open in the browser there.
   Recommended (built): `client_api.support`, **off by default**, as `client_api.card_actions` (2.30) and
   `client_api.host_entries` (2.35); the host turns it on after checking them.
-- **Q2 Support and the context** (owner, Beacon): a ticket belongs to the person, not to a context. Recommended (built):
+- **Q2 Support and the context** (owner, the host application): a ticket belongs to the person, not to a context. Recommended (built):
   the host's context policy decides per conversation, as for the list since 2.4 (`includes()` gets `kind: support`); a new
-  draft is checked as a support conversation before it is created. Beacon should answer true for support in every
+  draft is checked as a support conversation before it is created. The host application should answer true for support in every
   context (one support desk) or in the person's personal context only.
 - **Q3 Two opens at once with different keys** (owner): the dock has no unique draft per person, so two opens racing
   from two devices may each create a draft (the second one is empty; ChatSupportTickets reads the newest one). Recommended:

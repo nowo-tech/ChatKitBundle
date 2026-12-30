@@ -6,7 +6,7 @@
 §17, §18 `attachment`, §19–§22); owner decisions Q-259-1..12 as recommended (scan before send, scan state machine in
 ChatKit, signed per-reader URLs + session, no forward of messages with files, archives opt-in, unscannable blocked),
 QB-259-2 (DEVOPS clamd, fail-closed, 5-minute alert hook as an event), QB-259-3 = A (scope resolver), QB-259-4 (Desktop
-BD-3 read-only), QB-259-6 (25 MB, worker limits), QB-259-8 (one `push_preview` switch); Beacon D-20261126-11 (owner
+BD-3 read-only), QB-259-6 (25 MB, worker limits), QB-259-8 (one `push_preview` switch); the host application D-20261126-11 (owner
 OK): "Send as a secret". Previews, unfurls and the Files and links tab are 2.8.0.
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md) · **Reference**: [`docs/USAGE.md`](../../docs/USAGE.md#attachments-27), [`docs/API.md`](../../docs/API.md#attachments-27)
 
@@ -17,7 +17,7 @@ OK): "Send as a secret". Previews, unfurls and the Files and links tab are 2.8.0
 - **US-02 (P1)**: an infected or uncheckable file is blocked; its uploader sees why; nobody else ever sees it.
 - **US-03 (P1)**: deleting a message, the retention purge, a conversation purge or a GDPR erasure takes the files with
   it, objects included.
-- **US-04 (P2)**: Beacon Desktop (client API) reads files with signed URLs (BD-3) and later uploads (BD-4).
+- **US-04 (P2)**: the desktop client (client API) reads files with signed URLs (BD-3) and later uploads (BD-4).
 - **US-05 (P2)**: the before-send detector flags a secret; the person picks "Send as a secret" and the host's dialog
   receives the draft in the browser; nothing is sent.
 

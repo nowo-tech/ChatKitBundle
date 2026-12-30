@@ -8,7 +8,7 @@ the prototype review Q8 (thread replies and reactions in BD-3); spec 259 (attach
 
 ## Summary
 
-Native clients (Beacon Desktop) write through the client API v1: send a message, reply in a thread, add and remove a
+Native clients (the desktop client) write through the client API v1: send a message, reply in a thread, add and remove a
 reaction, and edit or delete their own message. Same rules and side effects as the web UI, an `Idempotency-Key` on every
 write, off until the host turns writes on and grants `chat:write`.
 

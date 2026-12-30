@@ -67,9 +67,9 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [To 2.9.0](#to-290)
 - [To 2.8.0](#to-280)
 - [To 2.7.0](#to-270)
-  - [Beacon adoption (spec 259 block B, after 2.7.0)](#beacon-adoption-spec-259-block-b-after-270)
+  - [the host application adoption (spec 259 block B, after 2.7.0)](#the-host-application-adoption-spec-259-block-b-after-270)
 - [To 2.6.0](#to-260)
-  - [Beacon adoption (spec 259 block A, v1.180/181)](#beacon-adoption-spec-259-block-a-v1180181)
+  - [the host application adoption (spec 259 block A, v1.180/181)](#the-host-application-adoption-spec-259-block-a-v1180181)
 - [To 2.5.0](#to-250)
 - [To 2.4.1](#to-241)
 - [To 2.4.0](#to-240)
@@ -127,7 +127,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [To 1.25.0](#to-1250)
   - [Target 1.25.0: sidebar sections](#target-1250-sidebar-sections)
 - [To 1.24.0](#to-1240)
-  - [Chat room channels (Symfony Beacon spec 184)](#chat-room-channels-symfony-beacon-spec-184)
+  - [Chat room channels (host application spec 184)](#chat-room-channels-host-application-spec-184)
   - [DDD / hexagonal ports](#ddd--hexagonal-ports)
   - [Optional: `doctrine.user_reference: id`](#optional-doctrineuser_reference-id)
 - [To 1.23.0](#to-1230)
@@ -224,7 +224,7 @@ nowo_chat_kit:
 ### Import: author-only authors (spec 263 T013)
 
 Replace any per-call admission of disabled import accounts in your channel or access policies with
-`ChatImportAuthor::authorOnly($user, $run->scopeKey)` on the message. Beacon's `ImportedAuthorAdmission` is one such
+`ChatImportAuthor::authorOnly($user, $run->scopeKey)` on the message. The host application's `ImportedAuthorAdmission` is one such
 admission and can be removed. The mark lasts for that message in that call only.
 
 - The account must not be reachable (`ChatAccessPolicyInterface::isReachable()` answers `false`). A reachable person
@@ -536,7 +536,7 @@ in that case.
 From **2.45.x**. A minor release with no schema change and nothing to do: *Channel settings* in the dock may now show
 links to pages of your application. Nothing changes until a service implements the new optional port.
 
-To add links (Beacon: *Previous histories* for managers), implement
+To add links (the host application: *Previous histories* for managers), implement
 `Nowo\ChatKitBundle\Contract\ChatChannelSettingsLinksInterface`; with autoconfiguration the service is tagged
 `nowo_chat_kit.channel_settings_links` (without it, add the tag yourself):
 
@@ -723,7 +723,7 @@ From **2.43.x**. A minor release with no schema change, no configuration change 
 ## To 2.43.0 (unreleased)
 
 From **2.42.x**. A minor release with no schema change and nothing to do: for host callers of
-`ChatChannelsInterface::channelsFor()` (for example Beacon or MCP channel lists), the list now asks the delete policy once instead of once per channel when the policy supports it. ChatKit's own
+`ChatChannelsInterface::channelsFor()` (for example the host application or MCP channel lists), the list now asks the delete policy once instead of once per channel when the policy supports it. ChatKit's own
 sidebar, page and client API lists never ask the delete policy (they carry no permissions).
 
 - **Optional: answer a channel list in one call.** If your `channels.policy` service implements
@@ -913,7 +913,7 @@ What changes for hosts:
   who may archive a channel for everyone: the same people may now delete it (restorable for `channels.trash_days`).
 - **Mark the channels that must stay.** List names in `channels.undeletable_names` (every scope, compared as
   look-alikes), or implement the new `ChatChannelDeletePolicyInterface` on the `channels.policy` service for channels
-  your own rules pick (Beacon: the general channel and the project alert channels). A delete then answers
+  your own rules pick (the host application: the general channel and the project alert channels). A delete then answers
   `409 channel_undeletable`. A decorator or proxy of the policy must implement and forward the interface.
 - **The purge.** `nowo:chat:purge` (schedule it daily, as before) now deletes the channels in the trash for longer than
   `channels.trash_days` first, with their messages and files, bounded by `--max-batches`. A host that never runs it
@@ -1091,7 +1091,7 @@ option and one new token scope, both unused until you turn them on. Clear the ca
   people's support conversations (tickets and intake drafts) need `chat:support` on every client API route: a support
   agent's token without it lists, opens and writes only the person's own tickets, as a requester's token (other
   people's are left out of lists and counts, their uuids answer the audited `404`). Turn it on once every client that
-  answers support holds a `chat:support` token (Beacon Desktop's tickets list included); until then treat every token
+  answers support holds a `chat:support` token (the desktop client's tickets list included); until then treat every token
   of a support agent as a support credential. **It needs `realtime_events: ids`**: with `full` the container build
   fails, because `GET realtime` hands any `chat:read` token the person's topic, and with `full` an agent's chat token
   would receive the bodies of new ticket messages there. Set `realtime_events: ids` whenever support agents use the
@@ -1613,7 +1613,7 @@ now implement `ChatImmediateEventInterface` (never held for the application's co
 
 ## To 2.20.0
 
-From **2.19.x**. A minor release (Beacon request CK-MCP-ORIGIN). **A schema change** (two nullable columns); nothing
+From **2.19.x**. A minor release (host application request CK-MCP-ORIGIN). **A schema change** (two nullable columns); nothing
 else changes until you pass an origin, a conversation list, or turn `defer_side_effects_to_commit` on.
 
 ### Schema: `origin` and `edited_origin`
@@ -1684,7 +1684,7 @@ With it on, ChatKit's report events, realtime publishes and push / notification 
   `Nowo\ChatKitBundle\Transaction\ChatAfterCommit::flush()` (internal service; public API in 3.0).
 - Enabling it on DBAL 3 fails at container build (`AFTER_COMMIT_NEEDS_DBAL4`).
 
-If you wrapped ChatKit's realtime or push ports in your own after-commit decorators (as Beacon did), remove them when
+If you wrapped ChatKit's realtime or push ports in your own after-commit decorators (as the host application did), remove them when
 you turn this on, or effects are held twice (harmless, but redundant).
 
 ## To 2.19.1
@@ -1759,7 +1759,7 @@ To turn the feature on:
 
 1. Implement `Nowo\ChatKitBundle\Contract\ChatChannelPolicyInterface` (and optionally `ChatGroupSourceInterface`),
    then set `channels.enabled: true`, `channels.policy` (required: the build fails without it) and
-   `channels.group_source`. Pick `channels.key_prefix` once (Beacon: `channel:`, to keep its keys on import); never
+   `channels.group_source`. Pick `channels.key_prefix` once (the host application: `channel:`, to keep its keys on import); never
    let your `ChatChannelSourceInterface` answer keys with that prefix (ChatKit ignores and logs them).
 2. Optionally move your own channels in: implement `ChatChannelImportSourceInterface`, set `channels.import_source`,
    run `bin/console nowo:chat:channels:import --dry-run`, then without `--dry-run` (idempotent; refused or taken names
@@ -1797,7 +1797,7 @@ From **2.18.0**. A patch release. **No migration**, no new dependency, no config
 
 ## To 2.18.0
 
-From **2.17.0**. A minor release (audit ZJS follow-ups and small client API v1 items for Beacon Desktop). **No
+From **2.17.0**. A minor release (audit ZJS follow-ups and small client API v1 items for the desktop client). **No
 migration**, no new dependency, no configuration. Everything new is optional.
 
 - **Client API v1** responses gain fields; strict generated clients must accept them: `webUrl` on conversation rows,
@@ -1818,7 +1818,7 @@ migration**, no new dependency, no configuration. Everything new is optional.
 
 ## To 2.17.0
 
-From **2.16.1**. A minor release (Beacon spec 275 FR-017). **No migration**, no new dependency, no configuration.
+From **2.16.1**. A minor release (host application spec 275 FR-017). **No migration**, no new dependency, no configuration.
 
 - A card now keeps up to **5** actions (was 3). If your `render()` listed more than 3 and relied on the cut, the 4th
   and 5th now show (in the dock's **More** menu, and in client API `card.actions`): list only what each reader may use.
@@ -1831,7 +1831,7 @@ From **2.16.1**. A minor release (Beacon spec 275 FR-017). **No migration**, no 
 
 ## To 2.16.0
 
-From **2.15.2**. A minor release (Beacon spec 275: bot cards, thread replies and card actions). **No migration**: a
+From **2.15.2**. A minor release (host application spec 275: bot cards, thread replies and card actions). **No migration**: a
 bot card is a message row with the new `kind` value `card` (the column is a `varchar(16)`) and the bot snapshot and card
 revision in the existing JSON `meta` column. No new dependency; nothing changes until you configure `bots` or register
 a card action handler.
@@ -1862,7 +1862,7 @@ a card action handler.
 
 ## To 2.15.0
 
-From **2.14.1**. A minor release (REQ-RUNTIME-004 wave 1 completed, Beacon Desktop requests for the unfurl client API,
+From **2.14.1**. A minor release (REQ-RUNTIME-004 wave 1 completed, the desktop client requests for the unfurl client API,
 reply files in the web thread panel). No schema change, no new dependency, no configuration change needed.
 
 **Client API (behaviour changes, check your clients):**
@@ -2057,7 +2057,7 @@ included, and dispatches `ChatClientApiDeniedEvent` with reason `module_forbidde
 what the person may use, hide the chat, keep the token. `POST logout` still revokes such a token (204), so it does not work again when the chat reopens; pass the ids to get
 the logout budget and `ChatClientLoggedOutEvent`.
 
-**Beacon (TimeTrack `ClientFamilyTokenAuthenticator` as the resolver, audit ZDF-I1):** map TimeTrack's
+**The host application (TimeTrack `ClientFamilyTokenAuthenticator` as the resolver, audit ZDF-I1):** map TimeTrack's
 `module_forbidden` refusal for the `chat` family (`ClientFamilyAuthentication::$error === 'module_forbidden'`, the
 capabilities provider denies `chat`) to this exception instead of returning `null`, as `rate_limited` is already mapped
 to a 429. TimeTrack's refusal carries no principal, so throw it without ids (`new ChatModuleForbiddenException()`);
@@ -2087,9 +2087,9 @@ composer update nowo-tech/chat-kit-bundle
   $conversationUuid): int`. Call it **after your commit** when the item behind a typed card changes, so open clients
   render the card again (see [USAGE](USAGE.md#card-updates-28)). Stop calling the private `ChatNotifier` service or
   `ChatMessageRepository` for that: they carry no BC promise.
-- **Beacon (spec 260 T002 / T005):** after the call aggregate commits *Call ended*, call
+- **The host application (spec 260 T002 / T005):** after the call aggregate commits *Call ended*, call
   `changed('<call card type>', $callPublicId, $conversationUuid)`; the call card provider's `render()` answers the new
-  state. Beacon Desktop needs nothing new: it already re-reads a message on `message_updated`.
+  state. the desktop client needs nothing new: it already re-reads a message on `message_updated`.
 
 ## To 2.7.0
 
@@ -2150,7 +2150,7 @@ composer update nowo-tech/chat-kit-bundle
 - **Secret hand-off (optional).** `web_ui.dock.secret_handoff: true` plus a listener that answers
   `nowo-chat:secret-handoff-probe` with `preventDefault()`; see below.
 
-### Beacon adoption (spec 259 block B, after 2.7.0)
+### The host application adoption (spec 259 block B, after 2.7.0)
 
 1. **Storage (T008, QB-259-3 = A).** Require StorageKit ^2.2 and register its bundle. Implement
    `ChatAttachmentScopeResolverInterface::targetFor()` to map a conversation (its `channelKey` / kind, and your own
@@ -2236,7 +2236,7 @@ composer update nowo-tech/chat-kit-bundle
   `replyInThread()`) now refuse keys starting with `client:` in any letter case (`CLIENT:…`). Host code that generated
   such keys must use another prefix.
 
-### Beacon adoption (spec 259 block A, v1.180/181)
+### The host application adoption (spec 259 block A, v1.180/181)
 
 1. **Card providers.** `vault_item` and `one_time_secret`, both with `isSecret(): true`.
    - `canShare($authorScope, $id)`: the author may share this vault item (VaultBundle grant) or owns this one-time
@@ -2289,7 +2289,7 @@ To **2.5.0** from **2.4.x** (minor, nothing to change unless you opt in):
 composer update nowo-tech/chat-kit-bundle
 ```
 
-- **Client API writes (optional).** Off by default. To let native clients write (Beacon Desktop BD-3), set `client_api.writes: true` and make your `ChatClientPrincipalResolverInterface` return the `chat:write` scope (next to `chat:read`) only for tokens the person approved for writing:
+- **Client API writes (optional).** Off by default. To let native clients write (the desktop client BD-3), set `client_api.writes: true` and make your `ChatClientPrincipalResolverInterface` return the `chat:write` scope (next to `chat:read`) only for tokens the person approved for writing:
 
   ```yaml
   nowo_chat_kit:
@@ -3358,7 +3358,7 @@ From **1.29.0**:
 composer update nowo-tech/chat-kit-bundle
 ```
 
-Target 1.30.0 (Beacon spec 239, load readiness).
+Target 1.30.0 (host application spec 239, load readiness).
 
 - **New requires:** `nowo-tech/transaction-contract` ^1.0 and `nowo-tech/transaction-doctrine` ^1.1 (doctrine/dbal
   `^3.8.2 || ^4`, as before).
@@ -3844,7 +3844,7 @@ From **1.24.x**: `composer update nowo-tech/chat-kit-bundle`. Additive; no schem
 - **Browser storage:** folded sections and the Recent / Unread choice are kept per viewer in `localStorage`
   (`nowo-chat-sidebar:<public id>`), cleared with the other chat keys on logout; unavailable storage only means they
   are not remembered.
-- **Beacon:** register your Channels section as a provider (see [USAGE](USAGE.md#sidebar-sections-125)); the
+- **The host application:** register your Channels section as a provider (see [USAGE](USAGE.md#sidebar-sections-125)); the
   temporary `/dashboard/chat/channels` tabs (`chat/layout.html.twig`) can then go. "Browse channels" and "Create
   channel" are two `ChatSidebarAction`s with a `dialogUrl` served by your `RemoteDialogResponder` controllers.
 
@@ -3858,7 +3858,7 @@ composer update nowo-tech/chat-kit-bundle
 
 Target **1.24.0** (from **1.23.x**): `composer update nowo-tech/chat-kit-bundle`.
 
-### Chat room channels (Symfony Beacon spec 184)
+### Chat room channels (host application spec 184)
 
 No schema change: system lines use the existing nullable `author_id` and the `kind` column, the mute uses the existing
 `muted_until` column. Nothing changes until you use the new options, except:

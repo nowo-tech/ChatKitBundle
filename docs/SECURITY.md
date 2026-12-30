@@ -215,7 +215,7 @@ dependencies current. Security fixes are released as patch versions of the suppo
   effect (it runs on every read, push and digest). A `previewLine()` (2.29) reaches lock screens and e-mails: answer a fixed
   translated text per type, never a title or anything kept from `render()`. Your dialog pages are ordinary pages of your application: check
   the person and the conversation again (they get only ids in the URL), protect their forms with CSRF, and never read
-  the composer. A one-time secret's key stays server-side (Beacon: DoctrineEncrypt, bound to the conversation, released
+  the composer. A one-time secret's key stays server-side (the host application: DoctrineEncrypt, bound to the conversation, released
   by the *Reveal* page after a live membership check).
 
   **2.4.1 logout.** Your optional `ChatClientTokenRevokerInterface` (`client_api.token_revoker`) backs
@@ -312,7 +312,7 @@ dependencies current. Security fixes are released as patch versions of the suppo
 - **No state change on GET:** `GET /chat/{uuid}` only renders the conversation. The read cursor moves through the
   CSRF-protected `POST /api/conversations/{uuid}/read` (`X-CSRF-TOKEN` header) that the page script sends on load, or
   through the page's CSRF-protected message POST when JavaScript is off.
-- **CSRF token id `nowo_chat` stays a session token (1.26.1 docs, Symfony Beacon finding).** Do **not** list `nowo_chat`
+- **CSRF token id `nowo_chat` stays a session token (1.26.1 docs, the host application finding).** Do **not** list `nowo_chat`
   (nor `nowo_chat_page`) in `framework.csrf_protection.stateless_token_ids`. Symfony's `SameOriginCsrfTokenManager`
   keeps the double-submit state of stateless ids in the session, and signing in regenerates the session: every chat
   request after sign-in is then refused (log: "double-submit info was used in a previous request but is now missing"),

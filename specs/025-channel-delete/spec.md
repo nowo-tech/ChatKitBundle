@@ -183,7 +183,7 @@ recipient cache are dropped under the locks and after every commit.
 | Q-025-1 | Which routes? | Web only: `DELETE channels/{uuid}` with `{name}`, `GET channels/trash`, `POST channels/{uuid}/restore`; PHP and MCP through `ChatChannelsInterface`; no client API route (D8). |
 | Q-025-2 | Which codes? | `404 not_found`, `403 manage_forbidden`, `409 channel_undeletable`, `409 channel_busy`, `422 name_mismatch`; restore `404 not_found` for every reason, `409 channel_conflict` after three lost races. |
 | Q-025-3 | Is the typed name checked on the server too? | Yes, normalised like a channel name and case-sensitive, so an MCP tool or a script must name the channel as well. |
-| Q-025-4 | How are channels marked undeletable? | `channels.undeletable_names` (look-alikes, every scope) and the optional `ChatChannelDeletePolicyInterface` on `channels.policy` (Beacon marks its general and alert channels); a failing port fails closed. |
+| Q-025-4 | How are channels marked undeletable? | `channels.undeletable_names` (look-alikes, every scope) and the optional `ChatChannelDeletePolicyInterface` on `channels.policy` (the host application marks its general and alert channels); a failing port fails closed. |
 | Q-025-5 | Is the trash window configurable? | `channels.trash_days`, 30 by default, 1–365. Past `purgeAt` a channel is no longer restorable even before the purge ran. |
 | Q-025-6 | Where does the purge run? | Inside `nowo:chat:purge` (daily), before the retention step and with its own window, bounded by `--max-batches`; no new command or job. |
 | Q-025-7 | Is "deleted by" stored on the row? | No: no new personal data and no GDPR change; the actor is in the `deleted` event for the host's audit log. |

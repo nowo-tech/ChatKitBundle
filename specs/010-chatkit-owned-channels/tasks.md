@@ -36,7 +36,7 @@ Owner answers Q-A-1..Q-A-16: as recommended (2026-12-15). Amendments: [`spec.md`
 - [x] T011 `ChatClientChannelsController`: `POST conversations`, `GET|PATCH …/channel`, `POST|DELETE …/archive`,
       `POST …/leave`, members routes, `GET channels/groups`; Idempotency-Key; budgets; `ChatClientApiWriteEvent`
 - [x] T012 `me.features.channelManagement`, `channelCreate`, `me.channels`; `conversation.channel` block
-- [x] T013 `ChatChannelsInterface` facade (`origin`) for Beacon MCP tools
+- [x] T013 `ChatChannelsInterface` facade (`origin`) for the host application MCP tools
 - [x] T014 OpenAPI + parity test; API.md (routes keyed by channel uuid: confirmed decision in the spec)
 - [x] T015 Docs: USAGE, CONFIGURATION, SECURITY, CONCURRENCY, UPGRADING (To 2.19.0, DDL), CHANGELOG
 - [~] T016 House audit and fixes (CS, PHPStan, Igor, coverage done; the house audit runs before the tag)

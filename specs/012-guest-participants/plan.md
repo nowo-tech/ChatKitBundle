@@ -84,5 +84,5 @@ guests:
 3. Guest surface: controller, routes, Twig, `guest-dock.ts`, CSS, CSP nonce, translations; realtime topic, token
    route, guest payloads, revocation hints; `ChatGuestUnreadInterface`.
 4. Members' side: badge, header note, members panel guests section, mention autocomplete, client API fields, OpenAPI.
-5. Docs: USAGE "Guest participants" (host wiring with a Beacon-like example), CONFIGURATION, SECURITY (threat notes),
+5. Docs: USAGE "Guest participants" (host wiring with a host-like example), CONFIGURATION, SECURITY (threat notes),
    CONCURRENCY (lock order, races), API, UPGRADING (To 2.22.0 + DDL), CHANGELOG; house audit, fixes, draft PR.

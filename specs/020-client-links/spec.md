@@ -8,7 +8,7 @@ writing, host's composer actions and menu entries". **Plan**: [`plan.md`](plan.m
 
 ## Summary
 
-Native clients (Beacon Desktop, the browser extension) could read the links shared in a conversation (2.12) but not its
+Native clients (the desktop client, the browser extension) could read the links shared in a conversation (2.12) but not its
 pinned links, could not ask for the host's link previews of a link the person is typing, and only knew the host's
 composer actions by name (2.6), without the message menu entries. The client API now offers the pinned links (list, add,
 change, remove) with the dock's rules, the host's link previews for up to 10 URLs, and the host's composer actions and
@@ -107,7 +107,7 @@ unfurl fetcher and its SSRF guard; no client API route reaches that fetcher.
 
 ## Open questions (built with the recommendation)
 
-- **Q1 Host entries switch** (owner, Beacon): menu slot providers were never asked through the client API, and both kinds
+- **Q1 Host entries switch** (owner, the host application): menu slot providers were never asked through the client API, and both kinds
   of providers may have been written for the web (the person's open organization from the web session). Recommended: the
   new route behind `client_api.host_entries`, **off by default**, as `client_api.card_actions` in 2.30; the host turns it
   on after checking its providers with `ChatComposerScope::$api` / `$contextKey`. The 2.6 `composerActions` of `GET
@@ -123,17 +123,17 @@ unfurl fetcher and its SSRF guard; no client API route reaches that fetcher.
 - **Q4 Previews and the context** (owner): `ChatLinkPreviewProviderInterface::previews()` receives the viewer only, not
   the request's context, so a preview of a link of another tenant the person may open is answered in any context (the
   2.4 message rows already do the same). It is the person's own access, never another person's. Recommended: keep
-  (parity); a context-aware optional interface can follow if Beacon wants previews scoped to the context.
+  (parity); a context-aware optional interface can follow if the host application wants previews scoped to the context.
 - **Q5 Remote previews while writing** (owner): a client could want the link card (page title, image) of any URL while
   writing, as unfurls show after the send. That would be a new server-side fetch of URLs a person types before sending.
   Recommended: no; link cards stay a send-time feature through the unfurl fetcher and its SSRF guard.
-- **Q6 Sidebar host sections and actions** (owner, Beacon): deferred (see Out of scope). Recommended: a later release
+- **Q6 Sidebar host sections and actions** (owner, the host application): deferred (see Out of scope). Recommended: a later release
   with a context-aware section provider interface (optional, the context and `api` flag), then a read-only client route.
 - **Q7 Keys on pinned link writes** (CLIENTS): required, as every client write since 2.5 (a double tap adds one link; a
   retry after a lost answer never re-adds a link removed meanwhile on another device).
 - **Q8 The dock's own pinned link writes** (owner): decided in this release (audit ZOX): the dock's PATCH / DELETE use the
   same locked path as the client API (the link read again under the conversation's lock; gone meanwhile: `404`).
-- **Q9 Link previews switch** (owner, Beacon; audit ZOX): the host's link preview provider was written for the dock,
+- **Q9 Link previews switch** (owner, the host application; audit ZOX): the host's link preview provider was written for the dock,
   where it runs inside the web request; through the client API it runs in a stateless token request and gets only the
   person and the URLs. Recommended (built): `client_api.link_previews`, **off by default**, as `client_api.host_entries`;
   a provider that throws answers no previews instead of `500`. Alternative for later: an optional context-aware provider

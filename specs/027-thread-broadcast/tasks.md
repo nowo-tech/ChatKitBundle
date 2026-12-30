@@ -1,7 +1,7 @@
 # Tasks: "Also send to #channel" and files in the thread composer (2.42.0)
 
 - [x] T001 Spec, data model, contract, questions Q-027-1 … Q-027-17 with recommendations (this branch)
-- [x] T001b Beacon and CLIENTS review folded in (C1–C3, B1–B6); Q-027-17 revised, Q-027-18 and Q-027-19 added; MySQL / MariaDB DDL measured
+- [x] T001b the host application and CLIENTS review folded in (C1–C3, B1–B6); Q-027-17 revised, Q-027-18 and Q-027-19 added; MySQL / MariaDB DDL measured
 - [x] T002 Owner answers to Q-027-1 … Q-027-19
 - [x] T003 Schema: `thread_broadcast` column and `idx_nowo_chat_message_broadcast`; UPGRADING "To 2.42.0" (four dialects; MySQL / MariaDB with and without the search FULLTEXT index, Q-027-19)
 - [x] T004 Domain: `ChatMessage::replyIn(broadcast)`, `ChatDraft::$broadcast`, `ChatThreads::reply(broadcast)`, `postWith()` carries origin and flag, `ChatVoter::THREAD_BROADCAST`, config switch, companion host port, `ChatChannelThreadReplyPolicyInterface` (B1)

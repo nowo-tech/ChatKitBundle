@@ -2,7 +2,7 @@
 
 **Package**: `nowo-tech/chat-kit-bundle`
 **Status**: Implemented (2.12.0, unreleased)
-**Request**: Beacon `docs/ops/BUNDLES-REQUESTS/2026-11-29-chatkit-previews-unfurls-files-tab.md` (spec 259 blocks B and
+**Request**: the host application `docs/ops/BUNDLES-REQUESTS/2026-11-29-chatkit-previews-unfurls-files-tab.md` (spec 259 blocks B and
 C), plus the client API `request_id` from the host's correlation provider. Follows the 2.7 attachments (spec 006) and the
 roadmap decisions of 2026-11-18 (StorageKit by default, mandatory scan).
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md)
@@ -24,9 +24,9 @@ roadmap decisions of 2026-11-18 (StorageKit by default, mandatory scan).
 
 ## User scenarios
 
-- **US-01 (P1)**: Beacon stores chat files in its Files module (per-organization buckets) without StorageKit; a member
+- **US-01 (P1)**: the host application stores chat files in its Files module (per-organization buckets) without StorageKit; a member
   downloads a file through a URL signed for them; a guest who lost access gets the uniform 404.
-- **US-02 (P1)**: a PDF sent to a channel shows its first page in the message, drawn by Beacon in a sandboxed frame; a
+- **US-02 (P1)**: a PDF sent to a channel shows its first page in the message, drawn by the host application in a sandboxed frame; a
   screenshot shows inline with a lightbox; a file still being scanned shows no preview.
 - **US-03 (P1)**: a member opens *Files and links*, filters images, scrolls back page by page; a deleted message's file
   is not listed.
@@ -115,4 +115,4 @@ roadmap decisions of 2026-11-18 (StorageKit by default, mandatory scan).
   uniform 404; REQ-RUNTIME-003 (409 + `Retry-After` CONFLICT_001 / 002 on lock conflicts, the host manager never
   cleared, reset or closed); FrankenPHP worker mode (no per-request state in services); UiKit components; 7 locales;
   Modern Web Guidance for the dock (sandboxed iframes, `loading="lazy"`, `<dialog>` lightbox).
-- Query budget (Beacon SC-003): previews and unfurls are batched per message list (one provider call, one query).
+- Query budget (the host application SC-003): previews and unfurls are batched per message list (one provider call, one query).

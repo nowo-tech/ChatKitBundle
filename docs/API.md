@@ -1,8 +1,8 @@
 # Client API v1
 
-Since **2.4.0**. A versioned, stateless JSON API for native clients (Beacon Desktop, phase BD-2). In 2.4 it is read-only,
+Since **2.4.0**. A versioned, stateless JSON API for native clients (the desktop client, phase BD-2). In 2.4 it is read-only,
 except for the reader's own read marks and, since **2.4.1**, logout (the host revokes the client's own token). Since
-**2.5.0** (Beacon Desktop BD-3) it also writes: send, thread replies, reactions, and edit and delete of one's own message
+**2.5.0** (the desktop client BD-3) it also writes: send, thread replies, reactions, and edit and delete of one's own message
 (scope `chat:write`, off until `client_api.writes`; see [Writes](#writes-25)). The machine-readable reference is [`openapi/chat-client-v1.yaml`](openapi/chat-client-v1.yaml);
 a test keeps it in step with the routes.
 
@@ -98,7 +98,7 @@ CSRF, it is unversioned, and native clients must not use it.
 - [Channel delete and trash (2.40)](#channel-delete-and-trash-240)
 - [Also send to the conversation (2.42)](#also-send-to-the-conversation-242)
 - [Import history: merge, replace and snapshots (2.45)](#import-history-merge-replace-and-snapshots-245)
-- [Implementing the ports (Beacon)](#implementing-the-ports-beacon)
+- [Implementing the ports (the host application)](#implementing-the-ports-the-host-application)
 
 ## Turning it on
 
@@ -117,7 +117,7 @@ nowo_chat_kit:
                 writes: true                                        # optional (2.5): the write routes, for chat:write tokens
                 contacts: true                                      # 2.28: search people; a host with a context_policy needs its port instead
                 prefix: /api                                        # the API answers at /api/chat/v1
-                context_header: X-Beacon-Context
+                context_header: X-App-Context
 ```
 
 ```yaml
@@ -175,7 +175,7 @@ Do not enable credentialed CORS on this path. Native clients do not need CORS.
 ## Tenant (context)
 
 The client names its tenant **explicitly on every request**, in the context header (`client_api.context_header`,
-default `X-Chat-Context`; Beacon uses `X-Beacon-Context`). A key is 1–128 characters of `[A-Za-z0-9._:-]`, for example
+default `X-Chat-Context`; the host application uses `X-App-Context`). A key is 1–128 characters of `[A-Za-z0-9._:-]`, for example
 `personal` or `org:<uuid>`.
 
 - With a `context_policy`, the header is required, unless the token is bound to a context. `allows()` re-checks the
@@ -319,9 +319,9 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
     path in `url` (a web page of the host: open it in a webview or the browser). `url` of the reference is `null`.
     Cards are rendered for the reader with the API scope and the request's context. Read `card` only when
     `me.features.cards` is `true`; unknown keys must be ignored.
-  - **2.16 action kinds `post` and `select`** (Beacon spec 275) have an empty `url`: they run through the web dock's
+  - **2.16 action kinds `post` and `select`** (host application spec 275) have an empty `url`: they run through the web dock's
     card action route only (session and CSRF). Show them read-only, or open the item another way.
-  - **2.17 (Beacon spec 275 FR-017):** `actions` stays a **flat**, ordered list (no slot or menu field). The web dock
+  - **2.17 (host application spec 275 FR-017):** `actions` stays a **flat**, ordered list (no slot or menu field). The web dock
     shows the first 3 inline (2 on a narrow card) and the rest in a "More" menu; a client renders its own overflow the
     same way (keep the order). `post` / `select` actions the host's handler refuses for the caller are already left out.
   - References inside code are never resolved, and their titles are never shown.
@@ -354,7 +354,7 @@ Markdown by the dock renderer's own rules. Render every string as a text node.
 
 ## Writes (2.5)
 
-Since 2.5.0 (Beacon Desktop BD-3) a client can write. **Off by default**: the routes answer `404` until the host sets
+Since 2.5.0 (the desktop client BD-3) a client can write. **Off by default**: the routes answer `404` until the host sets
 `client_api.writes: true`, and then only for tokens holding both `chat:read` and `chat:write`. `me.features` tells a
 client what this server offers (`send`, `threadReply`, `reactions`, `editOwn`, `deleteOwn`; `threadReply` also needs
 `message_menu.threads.enabled`), so Desktop feature-detects instead of guessing.
@@ -479,7 +479,7 @@ Since 2.4.1, `POST <prefix>/chat/v1/logout` signs the client out. Only `POST` is
 `GET realtime` returns the hub URL and a 15-minute subscriber token for the caller's **own** private topic only
 (`/nowo-chat/users/<publicId>`).
 
-- The token comes from the host's `ChatRealtimeTransportInterface`. In Beacon that is `BeaconChatRealtime` over its
+- The token comes from the host's `ChatRealtimeTransportInterface`. In a host that can be a realtime adapter over its
   Mercure hub. ChatKit signs nothing itself, unless its own `MercureChatRealtime` is the transport, as it is for the web
   UI today.
 - `enabled: false` means the client polls.
@@ -536,7 +536,7 @@ rate-limiter cache pool. Share it across workers (for example in Redis).
   - They fetch messages only for the open conversation, with `after=`.
   - They batch catch-ups after a realtime hint or a wake-up instead of one call per event.
   - They honour `Retry-After`.
-  - A host may raise the budget (Beacon: up to 120) with `client_api.limits.per_token_per_minute`.
+  - A host may raise the budget (the host application: up to 120) with `client_api.limits.per_token_per_minute`.
 - **The per-IP budget reads `Request::getClientIp()`.** Behind a reverse proxy, configure `framework.trusted_proxies`
   and `trusted_headers` for the API path. Without them every client shares the proxy's bucket. With an over-broad
   trusted range a client could rotate `X-Forwarded-For` (the per-token budget still applies). Audit ZBW-I5.
@@ -733,7 +733,7 @@ title and body payload.
 
 ## Mute, members, references and mentions (2.13)
 
-The web UI's mute, member search and #reference search, and a mentions feed, for Beacon Desktop. `me.features` says
+The web UI's mute, member search and #reference search, and a mentions feed, for the desktop client. `me.features` says
 what the server offers: `mute` (writes on), `members`, `references` (the host has reference providers), `mentions`.
 Every route checks the conversation as the others do (ChatVoter::VIEW for the token's person, then the context policy's
 `includes()`; anything else `404`), and none answers more than the web UI does.
@@ -781,7 +781,7 @@ closed ones with `GET conversations?closed=1` (same as `archived=1`); each row h
 
 ## Web links and deleted messages (2.18)
 
-For Beacon Desktop's "Open in the browser" and its deleted-message placeholders.
+For the desktop client's "Open in the browser" and its deleted-message placeholders.
 
 - **`webUrl`** is an absolute `http(s)` URL into the host's web UI, or `null`:
   - each conversation row (`GET conversations`, `GET conversations/{uuid}`, the `conversation` of a mention): the
@@ -790,7 +790,7 @@ For Beacon Desktop's "Open in the browser" and its deleted-message placeholders.
     mention): the message (a thread reply points into its root's thread);
   - `thread.webUrl` on a thread root, and `webUrl` of `GET …/thread`: the thread panel (`null` while threads are off).
 
-  The host builds it through `Nowo\ChatKitBundle\Contract\ChatWebUrlResolverInterface` (Beacon: its Messages page
+  The host builds it through `Nowo\ChatKitBundle\Contract\ChatWebUrlResolverInterface` (the host application: its Messages page
   for that conversation, plus a message or thread anchor). It is only asked for what the caller may open in the
   request's context: anything else answers the same `404` as an unknown uuid and never reaches the resolver. The
   default resolver answers nothing, so every `webUrl` is `null` until the host aliases its own. A URL that is not
@@ -805,7 +805,7 @@ For Beacon Desktop's "Open in the browser" and its deleted-message placeholders.
 
 ## ChatKit-owned channels (2.19)
 
-Spec 010; routes keyed by the channel uuid (confirmed with Beacon on 2026-12-15). They exist only when
+Spec 010; routes keyed by the channel uuid (confirmed with the host application on 2026-12-15). They exist only when
 `me.features.channelManagement` is `true` (`channels.enabled` and `client_api.writes`); otherwise **every route below
 answers `404 not_found`**. `me.features.channelCreate` says whether the caller may create a channel in the request's
 context now; when it is `false`, `POST channels` answers `403 create_forbidden`.
@@ -1709,7 +1709,7 @@ a context that shows only some of them still lists up to 10 of its own; older on
 `tickets` follow the same rule. "Continue" (`prompt: resume`) and the ticket `POST support` opens are decided on the
 person's newest ticket overall, as in the dock: when that ticket is not shown in the request's context, `POST support`
 answers the audited `404` until it is resolved or idle. A host whose context policy splits support by context should
-keep that in mind (Beacon shows support in every context).
+keep that in mind (the host application shows support in every context).
 
 ### `POST support` `{context?}`
 
@@ -2140,7 +2140,7 @@ time, or **replace** the channel's history (the host's `ChatHistoryReplacePolicy
   channel trash nor restored as channels; `nowo:chat:purge` removes them after `channels.trash_days` unless the host's
   `holdsPurge()` holds the channel.
 
-## Implementing the ports (Beacon)
+## Implementing the ports (the host application)
 
 ```php
 final readonly class ClientTokens implements ChatClientPrincipalResolverInterface
@@ -2212,13 +2212,13 @@ final readonly class ClientFeatures implements ChatClientFeaturePolicyInterface
 **2.5 writes (BD-3).** Set `client_api.writes: true`, and let the chat family's device approval grant `chat:write`
 (next to `chat:read`) only when the person approves writing; existing tokens keep their scopes and stay read-only until
 re-approved. No schema change in ChatKit (the keys use the existing `nowo_chat_idempotency` table). Listen to
-`ChatClientApiWriteEvent` for the audit log (`client_api: chat`, action + token id). Beacon Desktop checks
+`ChatClientApiWriteEvent` for the audit log (`client_api: chat`, action + token id). the desktop client checks
 `me.features.send` (and `threadReply`, `reactions`, `editOwn`, `deleteOwn`) before showing the composer and actions, and
 `me.features.cards` before sending 2.6 cards.
 
-Beacon checklist for logout (audit ZCB-I5): set `client_api.token_revoker` to the revoker above; assert
+The host application checklist for logout (audit ZCB-I5): set `client_api.token_revoker` to the revoker above; assert
 `me.features.serverLogout === true` in the integration test (and that a `POST logout` makes the next request 401);
-Beacon Desktop shows the "revoke this device in the web" hint when it is `false`. Confirm that the chat resolver
+the desktop client shows the "revoke this device in the web" hint when it is `false`. Confirm that the chat resolver
 refuses only for reasons of the token, or that disabling an account revokes its client tokens (audit ZCB-I2).
 
 Listen to `ChatClientApiDeniedEvent` to audit refusals, the same way the TimeTrack client API refusals are audited

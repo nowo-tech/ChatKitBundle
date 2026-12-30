@@ -4,11 +4,11 @@
 **Status**: 2.19.0 in progress (phase 1: model, lifecycle, web UI, client API v1, facade, import). Owner questions
 Q-A-1..Q-A-16 answered as recommended (2026-12-15); coordinator amendments 1–2 and the ZKC follow-ups are folded in
 [Amendments](#amendments-2026-12-15) and win over the older text below.
-**Request**: Beacon request 2026-12-14 "client API v1 writes and group conversations" (Beacon decision D-20261214-15,
-Beacon host spec 283), part A; Beacon additions "Explore / join" and "conversation header slot".
+**Request**: host application request 2026-12-14 "client API v1 writes and group conversations" (the host application decision D-20261214-15,
+The host application host spec 283), part A; the host application additions "Explore / join" and "conversation header slot".
 **Owner decision (2026-12-15)**: ChatKit owns its channels: create, archive for everyone, leave, members and a channel
 admin role. Groups and projects come in through a host port. Build order: web UI first, then the client API v1 and
-Beacon Desktop, all behind `me.features.channel_management` (see Q-A-1 for the exact key). The moderator is never
+the desktop client, all behind `me.features.channel_management` (see Q-A-1 for the exact key). The moderator is never
 named on deleted messages.
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md)
 **Depends on**: 2.18.0 (per-viewer `close`, `deletedReason`, `webUrl`), 2.18.1 (every readable channel is listed before
@@ -84,9 +84,9 @@ spec.
 
 **Owner answers relayed with amendment 2 (all as recommended).**
 
-1. Beacon's channel quota counts only `project:` conversations with at least one message; `origin: list` rows are
+1. The host application's channel quota counts only `project:` conversations with at least one message; `origin: list` rows are
    ignored; `create_on_list` stays true.
-2. Deleted Beacon rooms are purged before the import; the importer may skip unknown rows.
+2. Deleted the host application rooms are purged before the import; the importer may skip unknown rows.
 3. Scope → context always goes through `contextOf()`.
 4. Rejected names are imported with `-2` and reported.
 5. The people picker is host-owned (`peopleFor()`).
@@ -100,11 +100,11 @@ spec.
 - ZKC-I5: the client API's first page may create conversation rows for channels outside the token's context
   (documented in SECURITY.md; no message, no participant, hidden by the context filter).
 
-**Client API routes: confirmed decision (Beacon, 2026-12-15).** The client API routes are keyed by the channel uuid
+**Client API routes: confirmed decision (the host application, 2026-12-15).** The client API routes are keyed by the channel uuid
 under `/chat/v1/channels…` (`POST channels`, `GET|PATCH channels/{uuid}`, `POST|DELETE channels/{uuid}/archive`,
 `POST channels/{uuid}/leave`, `GET|POST channels/{uuid}/members`, `DELETE channels/{uuid}/members/{ruleId}`,
 `POST …/{ruleId}/role`, `GET channels/scopes`, `GET channels/people`, `GET channels/groups`), mirroring the web routes.
-They replace the `conversations/{uuid}/channel…` rows of the [Client API v1](#client-api-v1) table. Beacon's three
+They replace the `conversations/{uuid}/channel…` rows of the [Client API v1](#client-api-v1) table. The host application's three
 binding conditions, each coded and tested:
 
 1. **Links both ways:** every conversation payload (client API and web JSON) carries `channel: {uuid, visibility,
@@ -128,11 +128,11 @@ ChatKit gains its own channel store. A channel is a ChatKit row with a name, a d
 private), an archived state that applies to everyone, and membership rules: people (each with a role, `admin` or
 `member`) and host groups (user groups, project roles, …) resolved through a new host port. Who may create channels
 and who moderates them stay host decisions, asked through a policy port. Host-owned channels
-(`ChatChannelSourceInterface`) keep working unchanged and can live next to ChatKit-owned ones; Beacon moves its spec 184
+(`ChatChannelSourceInterface`) keep working unchanged and can live next to ChatKit-owned ones; the host application moves its spec 184
 rooms into ChatKit with an idempotent import that keeps every conversation and message.
 
 Everything is off until a profile sets `channels.enabled: true`. The web UI ships first, then the client API v1 and
-Beacon Desktop, behind one `me.features` flag.
+the desktop client, behind one `me.features` flag.
 
 ## Today's model (2.18)
 
@@ -150,7 +150,7 @@ Read from the code at `v2.17.0` + the 2.18.0 draft (PR #166):
   says `ChatChannel::$readOnly`.
 - `ChatVoter::MODERATE` = support agent (`ChatAccessPolicyInterface::isSupportAgent()`) who can view the conversation.
   A moderator deletion shows "Removed by a moderator"; the client API exposes `deletedReason: moderator`, never a name.
-- Beacon implements rooms host-side (spec 184: `ChatRoomChannel`, `ChatChannelMember` rules person / group /
+- The host application implements rooms host-side (spec 184: `ChatRoomChannel`, `ChatChannelMember` rules person / group /
   project role with an `admin` flag on person rules, `RoomChannelAccess`, `RoomChannelManager`, *Browse channels*).
   Its keys are `channel:<uuid>`. This spec moves that model into ChatKit.
 
@@ -166,7 +166,7 @@ Read from the code at `v2.17.0` + the 2.18.0 draft (PR #166):
   leave or step down until another admin exists.
 - **US-05 (P1)**: someone creates `#dеsign-review` with a Cyrillic `е` in the same organisation: refused as a
   look-alike of an existing name.
-- **US-06 (P1)**: Beacon Desktop (token with `chat:read` + `chat:write`) does US-01..US-04 through the client API v1,
+- **US-06 (P1)**: the desktop client (token with `chat:read` + `chat:write`) does US-01..US-04 through the client API v1,
   retries a create with the same `Idempotency-Key` and gets the same channel back.
 - **US-07 (P2, 2.21)**: a person opens *Explore channels*, finds a public channel of their organisation and joins it;
   private channels they cannot see are never listed, in the web or the API.
@@ -185,7 +185,7 @@ Read from the code at `v2.17.0` + the 2.18.0 draft (PR #166):
 | `id` | int, PK | |
 | `uuid` | uuid string, unique | Public id (`PublicIdTrait`). Exposed as `channel.uuid`. |
 | `conversation_id` | FK → `nowo_chat_conversation.id`, unique, `ON DELETE CASCADE` | Created in the same unit of work as the channel; the conversation's `channel_key` is `<key_prefix><uuid>`. |
-| `scope_key` | varchar(120), binary collation | The host scope the channel belongs to (Beacon: `instance`, `org:<id>`). Same format rule as `ChatChannelKey`. |
+| `scope_key` | varchar(120), binary collation | The host scope the channel belongs to (the host application: `instance`, `org:<id>`). Same format rule as `ChatChannelKey`. |
 | `name` | varchar(60) | As entered, after normalisation (see [Lifecycle](#lifecycle)). |
 | `name_key` | varchar(240), binary collation | Look-alike skeleton of the name. **Unique with `scope_key`** (`uniq_nowo_chat_channel_name`). |
 | `description` | varchar(250), nullable | Shown as the `ChatChannel` subtitle (cut to 160). |
@@ -255,19 +255,19 @@ push, digest, search, mention inbox, client API) keeps one code path.
 - `channels.enabled: false` (the default): no new route, no new menu, the resolver goes straight to the host source,
   `me.features.channelManagement` is `false`. The two new tables exist (schema update) but stay empty.
 - `ChatChannelSourceInterface`, `ChatChannel`, `ChatChannelWritePolicyInterface` and
-  `ChatChannelMentionPolicyInterface` are unchanged. A host may keep host-owned channels for some keys (Beacon:
+  `ChatChannelMentionPolicyInterface` are unchanged. A host may keep host-owned channels for some keys (the host application:
   `project:<uuid>`) and let ChatKit own others.
 - `ChatChannel` gains no required argument; a ChatKit-owned channel is presented with the same value (`label` = name,
   `subtitle` = description, `readOnly` = archived, `icon` = null; the dock draws the private lock from the channel's
   visibility, see [Web UI flows](#web-ui-flows)).
 
-### Migrating host channels into ChatKit (Beacon rooms)
+### Migrating host channels into ChatKit (the host application rooms)
 
 - New optional port `ChatChannelImportSourceInterface::channels(?string $afterKey, int $limit): iterable<ChatChannelImport>`
   (`key`, `uuid`, `scopeKey`, `name`, `description`, `visibility`, `archivedAt`, `createdBy`, `createdAt`, `rules`:
   person + role, or group ref).
 - Command `nowo:chat:channels:import [--dry-run] [--batch=100] [--after-key=…]`:
-  - The imported channel keeps its **key** (Beacon: `channel:<uuid>`; set `channels.key_prefix: 'channel:'`) and its
+  - The imported channel keeps its **key** (the host application: `channel:<uuid>`; set `channels.key_prefix: 'channel:'`) and its
     **uuid**, so the existing conversation row, messages, threads, pins, links, read cursors and deep links stay.
   - One unit of work per channel; idempotent by key (a second run updates nothing it already holds; `--dry-run` reports
     adds, skips and refusals). A name that collides as a look-alike inside its scope is imported with a numeric suffix
@@ -302,7 +302,7 @@ interface ChatChannelPolicyInterface
 }
 ```
 
-The build fails when `channels.enabled` is true and no policy is aliased. Beacon maps `canCreate()` to its existing
+The build fails when `channels.enabled` is true and no policy is aliased. The host application maps `canCreate()` to its existing
 "Create chat channels" permission and plan limit (spec 180), `isModerator()` to platform managers and organisation
 admins inside the scope (owner decision 2026-11-09: never across organisations).
 
@@ -365,7 +365,7 @@ is always re-read: a person removed from a user group in the host loses the chan
   default), `members.users[]` (uuids), `members.groups[]` (`{type, id}`).
 - **Name rules** (`ChatChannelName`):
   - trimmed, a leading `#` dropped, Unicode NFC, inner whitespace runs collapsed to one space;
-  - 2–60 characters after that (Beacon's spec 184 bounds);
+  - 2–60 characters after that (the host application's spec 184 bounds);
   - refused, never cleaned: control, format (bidi overrides, zero-width), surrogate, private-use, line / paragraph
     separators (the `ChatChannelKey` character classes), and emoji-only names (Q-A-3);
   - **mixed scripts** refused (`name_mixed_script`): Latin with Cyrillic or Greek letters in one name (digits, `-`, `_`,
@@ -465,7 +465,7 @@ moderator of the scope who can view it. Every lookup of an unknown, private-and-
 - Refusals that matter for security (`manage_forbidden` on a visible channel, `create_forbidden`, look-alike refusals)
   dispatch the existing `ChatClientApiDeniedEvent` on the client API and a new `ChatChannelDeniedEvent` on the web, ids
   only, so the host can rate-alert.
-- Beacon maps the event to its `chat.channel_changed` audit row (Admin → User → Activity), as spec 184 does today.
+- The host application maps the event to its `chat.channel_changed` audit row (Admin → User → Activity), as spec 184 does today.
 - Client API writes also dispatch `ChatClientApiWriteEvent` (`channel_create`, `channel_update`, `channel_archive`,
   `channel_unarchive`, `channel_leave`, `channel_members`, `channel_join`).
 
@@ -579,11 +579,11 @@ OpenAPI (`docs/openapi`) and API.md updated with the parity test, as for every c
 
 ## MCP exposure
 
-ChatKit ships no MCP server; Beacon's MCP tools call ChatKit services (as its `chat_*` tools do today). 2.19 adds the
+ChatKit ships no MCP server; the host application's MCP tools call ChatKit services (as its `chat_*` tools do today). 2.19 adds the
 framework-free facade `ChatChannelsInterface` (`create`, `update`, `archive`, `leave`, `rules`, `addRules`,
 `removeRule`, `setRole`, `explore`, `join`) taking the acting `ChatUserInterface` and an `origin` (`mcp`), returning the
 same views as the client API and throwing `ChatChannelActionException` with the same error codes. Same voters, same
-budgets, same events (`origin: mcp`). Recommended Beacon tools: `chat_channel_list` (exists) extended with
+budgets, same events (`origin: mcp`). Recommended the host application tools: `chat_channel_list` (exists) extended with
 `visibility`/`archived`, `chat_channel_explore`, `chat_channel_join`, `chat_channel_create`, `chat_channel_update`,
 `chat_channel_archive`, `chat_channel_leave`, `chat_channel_members`, `chat_channel_member_add`,
 `chat_channel_member_remove` (Q-A-12 on which ship enabled).
@@ -604,7 +604,7 @@ budgets, same events (`origin: mcp`). Recommended Beacon tools: `chat_channel_li
   key is URL-encoded in the path (`channel%3A<uuid>`); the uuid form `channels/{uuid}/join` is accepted too (Q-A-11).
 - Host-owned channels (`ChatChannelSourceInterface`) are **not** listed: they have no public/private notion. A host
   that wants them in *Explore* implements the optional `ChatChannelDiscoveryInterface::discoverable(user, scope, query,
-  cursor)` companion (2.21, optional; Beacon does not need it).
+  cursor)` companion (2.21, optional; the host application does not need it).
 - Web: the *Explore channels* page and dialog use the same service (`ChatChannelExplorer`) and the same answer.
 
 **Implementation notes (2.21.0).**
@@ -625,7 +625,7 @@ budgets, same events (`origin: mcp`). Recommended Beacon tools: `chat_channel_li
   happens in the host. Wired with `channels.discovery_source`.
 - `ChatChannelsInterface::join()` answers `{channel, replayed}` (the `channel` view; MCP tools read the conversation
   through it); the client API answers `{conversation}` (the object of `GET conversations/{uuid}`).
-- `me.features.channelExplore` has the value of `channelManagement` (Beacon condition 2: every channel route is
+- `me.features.channelExplore` has the value of `channelManagement` (the host application condition 2: every channel route is
   offered with it). `channel.join` also needs the person to be reachable now.
 - Web: a dialog (dock button next to *New message*, `?browse=channels`), no separate page.
 
@@ -661,7 +661,7 @@ membership.
 
 ## Conversation header slot (later)
 
-Beacon asks for a per-conversation host action provider `(conversation, viewer) -> {key, label, icon, url, dialog}`,
+The host application asks for a per-conversation host action provider `(conversation, viewer) -> {key, label, icon, url, dialog}`,
 rendered escaped by the dock only when present and exposed later as `headerActions` in the client API.
 
 **Decision proposed (Q-A-13): ChatKit's own framework-free port, rendered with UiKit's `header_slot` partial.**
@@ -715,7 +715,7 @@ ETAs are estimates from 2026-12-15 (each phase: build, house audit, fixes, draft
 | 0 | 2.18.0 / 2.18.1 | `close`, `deletedReason`, `webUrl` (PR #166); channels listed before the first message (2.18.1) | in progress |
 | 1a | 2.19.0 (web) | Data model, ports, voters, events, system lines, import command, **web UI** (create, settings, members, archive, leave), GDPR, docs | 2026-12-21 |
 | 1b | 2.19.0 (API) | Client API v1 channel routes, `me.features.channelManagement`, `ChatChannelsInterface` facade for MCP, OpenAPI | same release, after 1a lands (web first); 2026-12-22 |
-| — | Beacon | Adopt 2.19, alias the policy and group ports, run the import on staging then production, MCP tools, Desktop 1.1 channel screens | from 2026-12-22 |
+| — | The host application | Adopt 2.19, alias the policy and group ports, run the import on staging then production, MCP tools, Desktop 1.1 channel screens | from 2026-12-22 |
 | 2 | 2.21.0 | Explore / join (web + API + MCP facade). 2.20.0 shipped the message origin badge instead | 2026-12-24 |
 | 2b | later | Header actions slot (web + API), UiKit 2.84 floor when tagged (not in 2.21; to be scheduled) | — |
 | 2c | 2.22.0 | Explorable scopes and visibility by scope (CK-EXPLORE-SCOPES, host request 2026-12-17) | 2026-12-18 |
@@ -734,7 +734,7 @@ its own `specs/NNN-*` folder.
   asserted between web and client API.
 - **SC-002**: the concurrency tests listed above pass on MySQL, MariaDB and PostgreSQL with two worker processes; Igor
   clean; one kernel serving two users in a loop without resetter leaks nothing.
-- **SC-003**: a host with `channels.enabled: false` passes the 2.18 test suite unchanged; Beacon's rooms import with
+- **SC-003**: a host with `channels.enabled: false` passes the 2.18 test suite unchanged; the host application's rooms import with
   zero message loss (counts of messages, threads, pins, participants equal before and after) on a production copy.
 - **SC-004**: PHP coverage stays at the gate, PHPStan max, CS, 100% of `BUNDLES_FULL_SPECS_DETAILS.md` REQs, seven
   locales, axe clean on the new dialogs, MWG checks for dialog / combobox / menu.
@@ -751,27 +751,27 @@ Each with the recommended answer (**R**).
 
 - **Q-A-1 — `me.features` key name.** The request says `channel_management`; every existing key is camelCase (`send`,
   `threadReply`, `deleteOwn`). **R:** `channelManagement` (+ `channelCreate`, later `channelExplore`, `headerActions`);
-  Beacon and Desktop read the camelCase key.
-- **Q-A-2 — Who may create channels.** **R:** only the host policy (`canCreate`, Beacon: the "Create chat channels"
+  The host application and Desktop read the camelCase key.
+- **Q-A-2 — Who may create channels.** **R:** only the host policy (`canCreate`, the host application: the "Create chat channels"
   permission and the plan limit); ChatKit adds no role of its own.
 - **Q-A-3 — Name rules.** **R:** 2–60 characters, NFC, leading `#` dropped, no control / format / bidi characters,
   mixed Latin–Cyrillic–Greek refused, emoji allowed inside a name but not emoji-only, uniqueness per scope on the
   look-alike skeleton (case, accents, separators, homoglyphs, `0/o`, `1/l/i`).
 - **Q-A-4 — Admins through groups** ("project managers administer the project channel"). **R:** not now; admin is a
   person rule only, moderators cover the gap.
-- **Q-A-5 — Default visibility on create.** **R:** public (as Beacon's spec 184 form); the dialog shows the choice.
+- **Q-A-5 — Default visibility on create.** **R:** public (as the host application's spec 184 form); the dialog shows the choice.
 - **Q-A-6 — Naming the actor in channel system lines.** The owner rule covers deleted messages. **R:** name admins and
   members ("Ana archived the channel"), never moderators who act without being admins ("A moderator archived the
   channel"); the audit event always holds the real actor.
 - **Q-A-7 — Leaving while still a member through a group.** **R:** refuse with `leave_through_group` and offer the
-  per-viewer Close (Beacon's current behaviour); ChatKit does not add per-person exclusions from a group rule.
+  per-viewer Close (the host application's current behaviour); ChatKit does not add per-person exclusions from a group rule.
 - **Q-A-8 — The last admin.** **R:** cannot leave, step down or be removed by another admin while other members remain;
   moderators can; erasure can; an admin-less channel shows "No admin — a moderator can assign one" to members.
 - **Q-A-9 — Names of archived channels.** **R:** stay taken (unarchive never fails on a name clash); an admin can
   rename an archived channel to free the name.
 - **Q-A-10 — Private channels in Explore for moderators.** **R:** no; moderators manage private channels from a host
   admin list (or the 2.19 settings panel by link), *Explore* shows private channels only to their members.
-- **Q-A-11 — Join route parameter.** Beacon wrote `channels/{key}/join`; keys contain `:`. **R:** accept both the
+- **Q-A-11 — Join route parameter.** the host application wrote `channels/{key}/join`; keys contain `:`. **R:** accept both the
   URL-encoded key and the channel uuid; Desktop uses the uuid.
 - **Q-A-12 — MCP tools enabled by default.** **R:** read tools (`list`, `explore`, `members`) and `join` / `leave`
   on; `create`, `update`, `archive`, `member_add`, `member_remove` shipped but off until the tenant enables agent
@@ -782,9 +782,9 @@ Each with the recommended answer (**R**).
   action key, so it cannot serve the client API or the token principal.
 - **Q-A-14 — Header actions cap.** **R:** 5 per conversation (same as card actions), overflow into a "More" menu on
   narrow docks.
-- **Q-A-15 — Delete for everyone.** Beacon rooms have "delete, purge after N days". **R:** keep it host-side in 2.19
-  (Beacon calls `ChatServiceInterface` to delete the conversation after its retention); a ChatKit `delete` with a grace
+- **Q-A-15 — Delete for everyone.** the host application rooms have "delete, purge after N days". **R:** keep it host-side in 2.19
+  (the host application calls `ChatServiceInterface` to delete the conversation after its retention); a ChatKit `delete` with a grace
   period can come later if another host needs it.
-- **Q-A-16 — Migration of Beacon rooms.** **R:** ChatKit imports them keeping the `channel:<uuid>` keys and uuids
-  (`channels.key_prefix: 'channel:'`), served by ChatKit as soon as each row commits; Beacon removes `RoomChatChannels`
+- **Q-A-16 — Migration of the host application rooms.** **R:** ChatKit imports them keeping the `channel:<uuid>` keys and uuids
+  (`channels.key_prefix: 'channel:'`), served by ChatKit as soon as each row commits; the host application removes `RoomChatChannels`
   and its tables in its following release, after the import report shows zero refusals.

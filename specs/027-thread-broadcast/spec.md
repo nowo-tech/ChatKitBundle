@@ -1,7 +1,7 @@
 # Feature specification: "Also send to #channel" and files in the thread composer (2.42.0)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Accepted and built on `feat/thread-broadcast` (2.42.0, unreleased). Beacon and CLIENTS accepted Q-027-1 …
+**Status**: Accepted and built on `feat/thread-broadcast` (2.42.0, unreleased). The host application and CLIENTS accepted Q-027-1 …
 Q-027-17 (2026-12-24) and their review points C1–C3, B1–B6 are folded in; the owner accepted every recommendation
 (2026-12-24, "Si, a todo"), Q-027-18 and Q-027-19 included. [Implementation notes](#implementation-notes-242) list
 where the build differs from the first draft.
@@ -75,7 +75,7 @@ Read from the code at `v2.41.0`:
   (direct: the peer may be written; channel: `canWriteChannel()`, so a read-only, archived or host-announcement channel
   refuses; support: not read-only). A trashed channel refuses in the unit (`assertNotTrashed()`, 404).
 - **Clients**: the dock's `ThreadView.merge()` and `dock.ts` drop every message with `threadRootUuid` from the timeline,
-  the list preview, the badge and the sound. Beacon Desktop shows what the server lists and opens the thread for a
+  the list preview, the badge and the sound. the desktop client shows what the server lists and opens the thread for a
   search hit or a link with `threadRootUuid`; its outbox keeps a pending reply (`root`) with its `Idempotency-Key` and
   offers *Undo* of a discard (client-side undo-send).
 - **Files**: `ChatThreads::reply(…, attachments: […])` → `ChatAttachments::postWith()`; the web route ignores
@@ -109,9 +109,9 @@ Read from the code at `v2.41.0`:
   reply box (as today) and so no checkbox.
 - **US-06 (P1)**: Ana drags a PDF onto the pane: it uploads into the pane's tray, shows "Scanning…", then "Ready"; she
   sends the reply with the file. A file the scanner blocks is shown blocked and the reply is not sent with it.
-- **US-07 (P2)**: Beacon imports a source channel: a reply the source had "also sent to the channel" shows in the thread
+- **US-07 (P2)**: the host application imports a source channel: a reply the source had "also sent to the channel" shows in the thread
   and in the timeline after the seal, already read.
-- **US-08 (P2)**: Beacon Desktop sends a reply with `broadcast: true` while offline; the outbox keeps the flag; Ana
+- **US-08 (P2)**: the desktop client sends a reply with `broadcast: true` while offline; the outbox keeps the flag; Ana
   discards and undoes the discard; the retry sends the same key and the same flag (one message).
 
 ## Data model and migration
@@ -203,7 +203,7 @@ THREAD_BROADCAST = THREAD (threads on, root can start a thread, the person may r
                  AND the conversation is a channel or a direct conversation (not support)
 ```
 
-**Reply-only channels (B1).** Beacon has system-only alert channels where people may answer an alert in its thread but
+**Reply-only channels (B1).** the host application has system-only alert channels where people may answer an alert in its thread but
 may not post in the channel. In 2.41 that mode does not exist: THREAD requires `canSend()`, so whoever may not post may
 not reply either. 2.42 adds it as an optional host port (Q-027-18):
 `ChatChannelThreadReplyPolicyInterface::canReplyInThread(ChatUserInterface $user, ChatChannel $channel): bool`, a
@@ -299,7 +299,7 @@ A broadcast reply is **one channel message** and **one thread reply**, and every
   a reply tombstone, and the root's count drops (`countReply(-1)`). `message_updated` (deleted) tells clients to remove
   the timeline line. The unread counts and the list preview follow from the queries. Moderator deletes and GDPR erasure
   behave the same way.
-- **Undo-send**: ChatKit's web UI has no undo-send. Beacon Desktop's outbox (client-side, before the server has the
+- **Undo-send**: ChatKit's web UI has no undo-send. the desktop client's outbox (client-side, before the server has the
   message) keeps `broadcast` on the pending reply; *Undo* of a discard restores it; a retry sends the same
   `Idempotency-Key` with the same flag. Once sent, "undo" is a delete (above).
 - **Idempotency**: the request hash gains `'broadcast'` only when the flag is true (`['thread', root, body, (files),
@@ -386,7 +386,7 @@ The host maps the source's "also sent to the channel" reply (`subtype: thread_br
   window's own title.
 - Window config gains `threads.broadcast: bool` (offered by the server), so the pane knows before the first GET.
 
-### Client API v1 (`/chat/v1`, Beacon Desktop and other clients)
+### Client API v1 (`/chat/v1`, the desktop client and other clients)
 
 - `GET /me` → `features.threadBroadcast: bool` (`writes && threads && message_menu.threads.broadcast`, narrowed by
   `ChatClientFeaturePolicyInterface` like every feature). `features.threadAttachments` already exists (2.15.2).
@@ -612,15 +612,15 @@ deadlock); the same key with two flags; broadcast reply with files against a fil
 | Q-027-7 | Does reading the line in the channel move the thread cursor? | No in v1; the channel read marks its mentions read; opening the thread moves the thread cursor. |
 | Q-027-8 | Pin a broadcast reply? | No in v1 (replies are never pinned). |
 | Q-027-9 | Configuration? | `message_menu.threads.broadcast`, default `true` (on whenever threads are on); `features.threadBroadcast` in the client API, deniable by the feature policy. |
-| Q-027-10 | Old clients? | Always include broadcast replies in timeline pages (additive field, no opt-in parameter); old clients show them as plain lines; Beacon Desktop adopts `threadBroadcast` / `threadContext` in its next minor. |
+| Q-027-10 | Old clients? | Always include broadcast replies in timeline pages (additive field, no opt-in parameter); old clients show them as plain lines; the desktop client adopts `threadBroadcast` / `threadContext` in its next minor. |
 | Q-027-11 | One draft pool for both composers? | Yes: drafts are per person and conversation; each tray sends only its own chips; the quota is shared. |
 | Q-027-12 | Search hit of a broadcast reply? | One hit with `threadBroadcast: true`; it opens the thread at the reply, as every reply. |
 | Q-027-13 | Checkbox state? | Unchecked on open and after every send; not remembered. |
 | Q-027-14 | Grouping in the timeline? | A broadcast line always starts a new author group (it carries a context row). |
-| Q-027-15 | Host port? | Yes: companion `ChatMessageActionsWithBroadcastInterface` (`replyInThread(…, broadcast: true)`), so Beacon's agent tools can broadcast; no change to existing interfaces. |
+| Q-027-15 | Host port? | Yes: companion `ChatMessageActionsWithBroadcastInterface` (`replyInThread(…, broadcast: true)`), so the host application's agent tools can broadcast; no change to existing interfaces. |
 | Q-027-16 | Thread field in the attach policy scope? | No in v1: the pane asks the same `mayAttach()` as the channel composer. |
-| Q-027-17 | Import: flag on a top-level message, or a re-run with a changed flag? | Ignored on a top-level message. **Revised after Beacon's review (B2)**: a re-import finds the imported reply by its import key and marks it `false → true` (never a duplicate, never `true → false`, import only, row locked and re-read); `broadcastReplies` counts `created` and `marked` separately. |
-| Q-027-18 | Reply-only channels (Beacon's system alert channels: reply in threads, no posting)? | Add the optional host port `ChatChannelThreadReplyPolicyInterface::canReplyInThread()` in 2.42: it grants THREAD when `canWrite()` refuses; THREAD_BROADCAST still needs `canWrite()`, so `canBroadcast` is false and `broadcast: true` is `422 broadcast_not_allowed`. Without the port, 2.41's rule (no reply). |
+| Q-027-17 | Import: flag on a top-level message, or a re-run with a changed flag? | Ignored on a top-level message. **Revised after the host application's review (B2)**: a re-import finds the imported reply by its import key and marks it `false → true` (never a duplicate, never `true → false`, import only, row locked and re-read); `broadcastReplies` counts `created` and `marked` separately. |
+| Q-027-18 | Reply-only channels (the host application's system alert channels: reply in threads, no posting)? | Add the optional host port `ChatChannelThreadReplyPolicyInterface::canReplyInThread()` in 2.42: it grants THREAD when `canWrite()` refuses; THREAD_BROADCAST still needs `canWrite()`, so `canBroadcast` is false and `broadcast: true` is `422 broadcast_not_allowed`. Without the port, 2.41's rule (no reply). |
 | Q-027-19 | MySQL / MariaDB hosts with the search FULLTEXT index (the column cannot be added online there: measured)? | Document the three ways in UPGRADING (maintenance window; drop the FULLTEXT index, `ALGORITHM=INPLACE, LOCK=NONE`, online index, `nowo:chat:search-index --force` with writes waiting during the FULLTEXT rebuild (corrected after ZPN-1: INSTANT stays refused); or an online schema tool, the only zero-block path) and choose by measuring the search rebuild; the new index always `ALGORITHM=INPLACE LOCK=NONE`. |
 
 ## Tests plan
