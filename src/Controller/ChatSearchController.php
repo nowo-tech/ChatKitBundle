@@ -61,7 +61,7 @@ final class ChatSearchController extends AbstractController
      * @param int $maxQueryLength `search.max_query_length` (the input's maxlength)
      * @param ChatCurrentUserPort|null $currentUser The signed-in user's chat participant
      */
-    public function __construct(
+    public function __construct(// @phpstan-ignore constructor.unusedParameter (the 1.x page_layout argument, kept until 3.0)
         private readonly ChatMessageSearch $search,
         private readonly ChatAccess $access,
         #[Autowire(service: 'limiter.nowo_chat_search')]

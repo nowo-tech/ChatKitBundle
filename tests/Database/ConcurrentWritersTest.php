@@ -981,7 +981,7 @@ final class ConcurrentWritersTest extends LoadDatabaseTestCase
     {
         $pipes = [];
         // Test-only helper process; the CI job has a timeout.
-        // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout
+        // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout (test helper process, the CI job has a timeout)
         $handle = proc_open([PHP_BINARY, __DIR__ . '/../Database/Support/concurrent-writer.php', ...$arguments], [1 => ['pipe', 'w']], $pipes);
         if (!is_resource($handle)) {
             throw new RuntimeException('Could not start a writer.');

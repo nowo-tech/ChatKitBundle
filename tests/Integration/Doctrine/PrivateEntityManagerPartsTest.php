@@ -178,7 +178,7 @@ final class PrivateEntityManagerPartsTest extends DatabaseTestCase
             self::assertTrue($connection->isTransactionActive(), 'the application transaction is still usable');
         } finally {
             // The test plays the application's own level-1 transaction (SQLite: no deadlock, no lost savepoint).
-            $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin
+            $connection->rollBack(); // @phpstan-ignore frankenphp.worker.noRollbackAfterNestedBegin (the test plays the application's own transaction)
         }
     }
 

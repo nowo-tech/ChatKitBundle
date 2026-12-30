@@ -78,7 +78,7 @@ final class ChatPageController extends AbstractController
      * @param ChatChannels|null $ownedChannels 2.19.1 (audit ZKF-L7): the `channel` block of ChatKit-owned channels
      * @param ChatWebContext|null $webContext 2.24: the host's context narrows the conversation list
      */
-    public function __construct(
+    public function __construct(// @phpstan-ignore constructor.unusedParameter (the 1.x page_layout argument, kept until 3.0)
         private readonly ChatServiceInterface $chat,
         private readonly ChatPresenter $presenter,
         private readonly ChatAccess $access,

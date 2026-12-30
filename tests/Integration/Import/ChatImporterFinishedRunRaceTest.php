@@ -68,7 +68,7 @@ final class ChatImporterFinishedRunRaceTest extends TestCase
     {
         $pipes = [];
         // Local-only test: each child ends with its database lock wait, and the caller's run has a deadline.
-        // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout
+        // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout (local test, the child ends with its database lock wait)
         $handle = proc_open([PHP_BINARY, dirname(__DIR__, 2) . '/Support/race/import_finished.php', ...$arguments], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
         if (!is_resource($handle)) {
             throw new RuntimeException('Could not start the race script.');

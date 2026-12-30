@@ -233,7 +233,7 @@ final readonly class ChatMentions
                     if (in_array($clash, $pending, true)) {
                         // The row it may fold onto is not stored yet: store it, then ask the column. 1.30: sync() runs inside
                         // ChatService's unit of work (TransactionRunnerInterface), which recovers the manager on failure.
-                        $this->entityManager->flush(); // @phpstan-ignore frankenphp.worker.noFlushWithoutClosedManagerRecovery
+                        $this->entityManager->flush(); // @phpstan-ignore frankenphp.worker.noFlushWithoutClosedManagerRecovery (runs inside ChatService's unit of work, which recovers the manager)
                         $stored  = [...$stored, ...$pending];
                         $pending = [];
                     }

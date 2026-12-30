@@ -34,7 +34,7 @@ use const PHP_URL_PATH;
 abstract class LoadDatabaseTestCase extends TestCase
 {
     /** The schema is created once per test process (a test helper, never a worker). */
-    protected static bool $schema = false; // @phpstan-ignore frankenphp.worker.noMutableStaticProperty
+    protected static bool $schema = false; // @phpstan-ignore frankenphp.worker.noMutableStaticProperty (test only, one schema per test process)
 
     protected TestKernel $kernel;
 
@@ -63,7 +63,7 @@ abstract class LoadDatabaseTestCase extends TestCase
             $tool->dropDatabase();
             $tool->createSchema($em->getMetadataFactory()->getAllMetadata());
             $connection->executeStatement('CREATE TABLE load_ballast (id INT NOT NULL PRIMARY KEY)');
-            self::$schema = true; // @phpstan-ignore frankenphp.worker.noMutableStaticProperty
+            self::$schema = true; // @phpstan-ignore frankenphp.worker.noMutableStaticProperty (test only, one schema per test process)
         }
         foreach (['nowo_chat_attachment', 'load_ballast', 'test_host_ticket_link', 'nowo_chat_ticket_counter', 'nowo_chat_message_link', 'nowo_chat_message_unfurl', 'nowo_chat_message_mention', 'nowo_chat_reaction', 'nowo_chat_message', 'nowo_chat_conversation_link', 'nowo_chat_participant', 'nowo_chat_conversation', 'nowo_chat_quick_reply', 'nowo_chat_user_settings', 'test_user', 'test_sti_member'] as $table) {
             $connection->executeStatement('DELETE FROM ' . $table);

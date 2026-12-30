@@ -201,7 +201,7 @@ final class StringReferenceLookAlikeWritesTest extends TestCase
         } catch (ChatUserLookAlikeException) {
         }
         // The test plays a host that flushes inside its own hand-written transaction (what PV-L6 protects).
-        $this->em->flush(); // @phpstan-ignore frankenphp.worker.noFlushInHandWrittenTransaction
+        $this->em->flush(); // @phpstan-ignore frankenphp.worker.noFlushInHandWrittenTransaction (the test plays a host with its own transaction)
         $connection->commit();
 
         self::assertSame(['host body'], $connection->fetchFirstColumn('SELECT body FROM nowo_chat_quick_reply'));

@@ -28,7 +28,7 @@ final class DeprecationRecorder
     {
         $messages = [];
         // Test-only, restored in the finally below.
-        // @phpstan-ignore frankenphp.worker.noSetErrorExceptionHandler
+        // @phpstan-ignore frankenphp.worker.noSetErrorExceptionHandler (test only, restored in the finally block)
         $previous = set_error_handler(static function (int $level, string $message, string $file = '', int $line = 0) use (&$messages, $marker, &$previous): bool {
             if ($level === E_USER_DEPRECATED && str_contains($message, $marker)) {
                 $messages[] = $message;
