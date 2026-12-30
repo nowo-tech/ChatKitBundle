@@ -30,9 +30,6 @@ use Nowo\ChatKitBundle\Tests\Support\ClientApiCalls;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Tests\Support\HoldTestCase;
 use Symfony\Bundle\FrameworkBundle\KernelBrowser;
-use Symfony\Component\Clock\Clock;
-use Symfony\Component\Clock\MockClock;
-use Symfony\Component\Clock\NativeClock;
 use Throwable;
 
 use function array_filter;
@@ -95,12 +92,6 @@ final class ChatHoldReadersTest extends HoldTestCase
         ]]]);
     }
 
-    protected function tearDown(): void
-    {
-        Clock::set(new NativeClock());
-        parent::tearDown();
-    }
-
     public function testAHeldConversationAnswersLikeOneWhoseExpiredMessagesWereDeleted(): void
     {
         $deleted = $this->play(false);
@@ -126,9 +117,6 @@ final class ChatHoldReadersTest extends HoldTestCase
      */
     private function play(bool $held): array
     {
-        // One moment for the whole play: conversations are listed by the second of their last activity, so two that are
-        // written in one second in one play and in two seconds in the other would change places.
-        Clock::set(new MockClock());
         $client = $this->kernel->getContainer()->get('test.client');
         assert($client instanceof KernelBrowser);
         $client->disableReboot();
