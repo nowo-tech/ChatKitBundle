@@ -8,7 +8,7 @@ automatic reply, quick replies, settings, typing, close all read, sidebar; buzz 
 
 ## Summary
 
-Native clients (Beacon Desktop, the browser extension) could not change anything about the person: status, automatic
+Native clients (the desktop client, the browser extension) could not change anything about the person: status, automatic
 reply, quick replies, chat settings, the sidebar state, nor send typing, "Close all read" or a buzz. The client API now
 offers each of them for the token's person, with the dock's own rules, limits and realtime signals. Everything is the
 person's own state; no route names another person.
@@ -97,9 +97,9 @@ person's own state; no route names another person.
 
 ## Open questions (built with the recommendation)
 
-- **Q1 Status per context** (owner, Beacon): the dock keeps one status per person, shown to every direct contact
+- **Q1 Status per context** (owner, the host application): the dock keeps one status per person, shown to every direct contact
   whatever the tenant. A per-context status would need a schema change and a web change. Recommended: keep one status
-  per person (as the web) and document it; revisit only if Beacon asks.
+  per person (as the web) and document it; revisit only if the host application asks.
 - **Q2 Typing without a key** (CLIENTS): typing is ephemeral; a key would store a row per ping. Recommended: no key,
   `200 sent: false` over the budget (the dock's silent drop) instead of `429`, so clients never back off their sends.
 - **Q3 Typing and invisible** (owner): the dock sends typing while the person's status is `invisible`, which tells the

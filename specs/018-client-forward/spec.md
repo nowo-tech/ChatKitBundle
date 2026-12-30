@@ -90,6 +90,6 @@ source and every target must belong to it.
   Recommended: the same audited `404` without the index (no oracle for ids of other contexts).
 - **Q3 Host veto and the client API**: `ChatForwardRequest` and `ChatMessageForwardingEvent` do not tell a client
   forward from a web forward, nor carry the context. Recommended: unchanged in this release (no new interface; both
-  sides are already in the request's context); Beacon may ask for it later.
+  sides are already in the request's context); the host application may ask for it later.
 - **Q4 Rights the host decides, under the lock**: channel membership through the host's provider, blocks and ticket
   status are checked before the unit, as for every send (no host call under a lock). Recommended: keep.

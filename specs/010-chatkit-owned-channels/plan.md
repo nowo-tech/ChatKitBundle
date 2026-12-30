@@ -1,7 +1,7 @@
 # Plan: ChatKit-owned channels (part A) — 2.19 / 2.22
 
 Spec: [`spec.md`](spec.md). Nothing here is built yet; the plan follows the owner's order (web UI first, then the
-client API v1 and Beacon Desktop).
+client API v1 and the desktop client).
 
 ## Units
 
@@ -36,7 +36,7 @@ client API v1 and Beacon Desktop).
 ```yaml
 channels:
     enabled: false                 # off: nothing changes
-    key_prefix: 'chatkit:'         # Beacon: 'channel:' (keeps its keys on import)
+    key_prefix: 'chatkit:'         # the host application: 'channel:' (keeps its keys on import)
     policy: null                   # service id of ChatChannelPolicyInterface (required when enabled)
     group_source: null             # service id of ChatGroupSourceInterface (optional)
     import_source: null            # service id of ChatChannelImportSourceInterface (optional)

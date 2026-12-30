@@ -2,13 +2,13 @@
 
 **Package**: `nowo-tech/chat-kit-bundle`
 **Status**: Implemented (2.4.0, unreleased)
-**Design**: time-track-desktop `docs/design/BEACON_DESKTOP.md` §3.2–§3.5, §4.3–§4.4 (phase BD-2); Beacon constraints R1–R7;
+**Design**: time-track-desktop `docs/design/BEACON_DESKTOP.md` §3.2–§3.5, §4.3–§4.4 (phase BD-2); the host application constraints R1–R7;
 owner decisions Q-BD-1..19 as recommended (2026-11-25).
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md) · **Reference**: [`docs/API.md`](../../docs/API.md)
 
 ## Summary
 
-A versioned, stateless, read-only JSON API for native clients (Beacon Desktop) at `<prefix>/chat/v1`. It uses Bearer
+A versioned, stateless, read-only JSON API for native clients (the desktop client) at `<prefix>/chat/v1`. It uses Bearer
 tokens resolved by a host port, takes the tenant explicitly on every request, and returns message bodies as structured
 tokens filtered per reader. It is off unless the host configures a principal resolver.
 
@@ -51,7 +51,7 @@ tokens filtered per reader. It is off unless the host configures a principal res
   - 404s are audited.
 - **FR-CAPI-010**: thread reads (root + a page of replies), the reply count and last reply time per message, and reaction
   summaries (`emoji`, `count`, `mine`) per message. Writing them comes in 2.5.0 (owner, 2026-11-25).
-- **FR-CAPI-012** (2.4.1, Beacon Desktop): `POST logout` revokes the presented token only, through the optional host
+- **FR-CAPI-012** (2.4.1, the desktop client): `POST logout` revokes the presented token only, through the optional host
   port `ChatClientTokenRevokerInterface`. Always 204 without body for any token (valid, revoked, expired, unknown: no
   oracle); 401 only without a Bearer header. Per-IP and per-token budgets apply; no scope, context or reachability
   check. A revoker failure propagates. `ChatClientLoggedOutEvent` (ids only) after the revocation. Without a revoker:
@@ -59,20 +59,20 @@ tokens filtered per reader. It is off unless the host configures a principal res
 - **FR-CAPI-013** (2.4.1, audit ZBWv): `unreadTotalCapped` only when more than 200 conversations exist (I2); the dock
   coalesces ids-only `status` list reloads (I3); docs name the person's own status on the hub (I1).
 - **FR-CAPI-009**: the profile option `realtime_events: ids` sends ids-only message events. The dock fetches the message.
-- **FR-CAPI-014** (2.18, Beacon Desktop): `webUrl` on conversation rows, message rows, `thread` summaries and the
+- **FR-CAPI-014** (2.18, the desktop client): `webUrl` on conversation rows, message rows, `thread` summaries and the
   thread read: an absolute `http(s)` URL into the host's web UI from the optional host port
   `ChatWebUrlResolverInterface` (default: none, `null`). Asked only for items the caller may open in the request's
   context (anything else is the same 404 as an unknown uuid and never reaches the port); unusable URLs (not absolute
   `http(s)` with a host, credentials, whitespace / control characters, over 2048 bytes) and resolver exceptions give
   `null`.
-- **FR-CAPI-016** (2.18, Beacon Desktop, request part A subset): `POST|DELETE conversations/{uuid}/close` closes or
+- **FR-CAPI-016** (2.18, the desktop client, request part A subset): `POST|DELETE conversations/{uuid}/close` closes or
   reopens the conversation in the caller's list only, as the web UI's archive and through `ChatService::archive()`;
   `chat:write`, `client_api.writes`, uniform 404; `GET conversations?closed=1`; `me.features.close`. Channel creation,
   archive for everyone and leave have no web counterpart yet and wait for their own spec.
-- **FR-CAPI-015** (2.18, Beacon Desktop): deleted-message placeholders as the web UI shows them: `deletedReason`
+- **FR-CAPI-015** (2.18, the desktop client): deleted-message placeholders as the web UI shows them: `deletedReason`
   (`author` | `moderator` | `null`) on message rows and on `lastMessage`; `lastMessage.mine` next to
   `lastMessage.deleted`. The moderator is never named or identified (the web UI does not name them): no `removedBy`.
-- **FR-CAPI-017** (2.18.1, Beacon, owner-confirmed bug on 2.16.1): `GET conversations` (and every other conversation
+- **FR-CAPI-017** (2.18.1, the host application, owner-confirmed bug on 2.16.1): `GET conversations` (and every other conversation
   list: web page, dock, JSON API, `ChatQueryInterface::conversationsFor()`) includes every channel the caller may read
   today (`channelsFor()` and the VIEW rule), before its first message and without a participant row: `unread` 0,
   `lastMessage` null. Access, the context filter, `archived` / `closed`, the cursor and the unread totals are unchanged.

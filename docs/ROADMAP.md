@@ -22,7 +22,7 @@ business chat is expected to offer. It is a plan, not a commitment: every item b
 - [Considering](#considering)
 - [Non-goals](#non-goals)
 - [Decided](#decided)
-- [Requested for CrmKit (Beacon spec 254, 2026-11-23)](#requested-for-crmkit-beacon-spec-254-2026-11-23)
+- [Requested for CrmKit (host application spec 254, 2026-11-23)](#requested-for-crmkit-host-application-spec-254-2026-11-23)
 
 ## Ground rules
 
@@ -253,9 +253,9 @@ Owner decisions of 2026-11-18 on the questions this review raised.
    separate package.
 5. **Guests and cross-organisation channels** wait for a tenancy contract and stay under Considering.
 
-## Requested for CrmKit (Beacon spec 254, 2026-11-23)
+## Requested for CrmKit (host application spec 254, 2026-11-23)
 
-Beacon spec 254 "CRM HubSpot parity" (owner decision D-20261123-11) and the owner's reuse rule of 2026-11-23 ("if a
+host application spec 254 "CRM HubSpot parity" (owner decision D-20261123-11) and the owner's reuse rule of 2026-11-23 ("if a
 nowo bundle already does, or nearly does, a CRM capability, use it or extend it") send these pieces here instead of
 building CRM-only copies in CrmKitBundle. Each piece is opt-in, generic (no CRM dependency) and gets its own contract
 revision before it is built. Versions are planned next minors and move if this bundle releases something else first.

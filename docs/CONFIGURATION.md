@@ -112,7 +112,7 @@ nowo_chat_kit:
 | `profiles.<name>.client_api.support_agents` | bool | `false` | 2.37: the support agents' inbox through the client API (`GET support/inbox`, `GET support/inbox/{uuid}`, `GET support/agents`, `POST support/inbox/{uuid}/status`, `/assign`, `/topic`), for support agents only and only with a token holding `chat:support`. The widest power of the client API (other people's tickets): turn it on once your ticket event listeners work without the web session (`scope.api` is true there) and your token approval grants `chat:support` only to tokens approved for answering support. Off: the routes answer 404 and `me.features.supportInbox` is `false`. `true` needs `support`. |
 | `profiles.<name>.client_api.agent_tickets_need_support` | bool | `false` | 2.37: other people's support conversations (tickets and intake drafts) need the token scope `chat:support` on every client API route (lists and counts, search, mentions, a conversation, its messages, threads, files, reactions, sends, edits, forwards). Off (the 2.x default, the web's rule): a support agent's `chat:read` token reads every ticket and a `chat:write` token posts in them. On: a support agent's token without `chat:support` is a requester like any other there (other people's tickets are left out of its lists and counts, their uuids answer the audited 404); the person's own tickets and every other conversation are unchanged. Recommended `true`; the default becomes `true` in 3.0. Does not need `support` or `support_agents`. **Needs `realtime_events: ids`** (the build fails with `full`: the realtime topic is the person's whatever the token's scopes, and `full` would carry ticket bodies to a token without `chat:support`); `ids` is recommended anyway whenever support agents use the client API. With a context policy, one `GET support/inbox` may call `includes()` up to about 3,000 times. |
 | `profiles.<name>.channels.enabled` | bool | `false` | 2.19 (spec 010): ChatKit-owned channels (create, settings, archive for everyone, leave, members). Needs `channels.policy` (the build fails otherwise). Off: the routes answer 404 and the two channel tables stay empty. |
-| `profiles.<name>.channels.key_prefix` | string | `chatkit:` | 2.19: conversation keys starting with it belong to ChatKit, never to your `ChatChannelSourceInterface`. 1 to 32 characters of `[a-z0-9_.-]` followed by `:` (Beacon: `channel:`, which keeps its keys on import). |
+| `profiles.<name>.channels.key_prefix` | string | `chatkit:` | 2.19: conversation keys starting with it belong to ChatKit, never to your `ChatChannelSourceInterface`. 1 to 32 characters of `[a-z0-9_.-]` followed by `:` (the host application: `channel:`, which keeps its keys on import). |
 | `profiles.<name>.channels.policy` | ?string | `null` | 2.19: service id of your `ChatChannelPolicyInterface` (scopes, scope → client context, who may create, moderators, the people picker). 2.22: the same service may also implement `ChatChannelExplorePolicyInterface` (explorable scopes) and `ChatChannelVisibilityPolicyInterface` (where channels may be public); no new key. 2.40: `ChatChannelDeletePolicyInterface` (channels that may never be deleted); 2.43: `ChatChannelBatchDeletePolicyInterface` (the same, one call per channel list). |
 | `profiles.<name>.channels.group_source` | ?string | `null` | 2.19: service id of your `ChatGroupSourceInterface` (groups as members; two-level picker). Without it only people are members. |
 | `profiles.<name>.channels.import_source` | ?string | `null` | 2.19: service id of your `ChatChannelImportSourceInterface` (`nowo:chat:channels:import`). |
@@ -121,7 +121,7 @@ nowo_chat_kit:
 | `profiles.<name>.channels.trash_days` | int 1–365 | `30` | 2.40 (spec 025): days a deleted channel stays in the trash, restorable by its admins and the scope's moderators, before `nowo:chat:purge` deletes it for good with its messages and files. Read when the container is built. |
 | `profiles.<name>.channels.undeletable_names` | list | `[]` | 2.40 (spec 025): channel names that can never be deleted (compared as look-alikes, so `General` also covers `general`), in every scope, such as a default or general channel. A delete answers `409 channel_undeletable` and the settings show no *Delete channel*. For channels picked by your own rules (a project's alert channel), implement `ChatChannelDeletePolicyInterface` on `channels.policy` (2.43: or `ChatChannelBatchDeletePolicyInterface`, so a channel list asks once). Archiving is not affected. |
 | `profiles.<name>.client_api.prefix` | string | `/api` | 2.4: the API answers at `<prefix>/chat/v1`. Empty or a lowercase path without a trailing slash. |
-| `profiles.<name>.client_api.context_header` | string | `X-Chat-Context` | 2.4: header naming the tenant (Beacon: `X-Beacon-Context`). |
+| `profiles.<name>.client_api.context_header` | string | `X-Chat-Context` | 2.4: header naming the tenant (the host application: `X-App-Context`). |
 | `profiles.<name>.client_api.limits.per_ip_per_minute` | int ≥ 1 | `300` | 2.4: client API requests per IP (IPv6: per /64). |
 | `profiles.<name>.client_api.limits.per_token_per_minute` | int ≥ 1 | `60` | 2.4: client API requests per token. |
 | `profiles.<name>.client_api.limits.writes_per_token_per_minute` | int ≥ 1 | `30` | 2.5: client API writes per token (on top of `per_token_per_minute` and the person's action and send budgets). |
@@ -687,14 +687,14 @@ nowo-tech/storage-kit-bundle ^2.2 (the build fails without them).
 
 ## Bots (2.16)
 
-Beacon spec 275. The bots that may post cards through `ChatBotCardsInterface` (see USAGE, *Bot cards and card
+host application spec 275. The bots that may post cards through `ChatBotCardsInterface` (see USAGE, *Bot cards and card
 actions*). Per profile; empty by default (no bot, nothing changes).
 
 ```yaml
 nowo_chat_kit:
     bots:
         alerts:                             # the bot key: [a-z0-9_]{1,32}
-            name: 'Beacon alerts'           # required, plain text, at most 60 characters
+            name: 'Project alerts'           # required, plain text, at most 60 characters
             avatar_url: null                # same-origin path (/…) or null for initials
             card_types: [issue_alert]       # required, at least one card type key
 ```
@@ -729,7 +729,7 @@ nowo_chat_kit:
                 link_previews: false                 # 2.35: the host's link previews through the client API (check your provider first)
                 support: false                       # 2.36: own support tickets through the client API (check your topic provider and ticket listeners first)
                 prefix: /api                         # → /api/chat/v1
-                context_header: X-Beacon-Context
+                context_header: X-App-Context
                 limits: { per_ip_per_minute: 300, per_token_per_minute: 60, writes_per_token_per_minute: 30 }
 ```
 

@@ -83,7 +83,7 @@ deletion of its conversation or of earlier messages queues on the conversation's
 races card sends against deletes (`testCardSendsAgainstDeletes`: every call answers, no deleted message keeps a card
 token, every live card message is whole) and card reads against sends and deletes (`testCardReadsAgainstDeletes`: every
 read answers, a deleted message never shows a card) with two worker processes. Revealing a one-time secret is a host
-page (Beacon) and never a ChatKit write: its race with a membership removal is the host's (the reveal checks live
+page (the host application) and never a ChatKit write: its race with a membership removal is the host's (the reveal checks live
 membership), while ChatKit never memoises a card across requests (`ChatCardsWorkerTest`).
 
 2.5 client API writes (send, thread reply, reactions, edit and delete of one's own message) are `ChatService`'s own units

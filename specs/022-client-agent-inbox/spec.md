@@ -127,20 +127,20 @@ chatting token keeps the web's access to tickets there (since 2.4 / 2.5) unless 
 
 ## Open questions (built with the recommendation)
 
-- **Q1 Switch** (owner, Beacon): the inbox through a client is the widest power of the API. Recommended (built):
+- **Q1 Switch** (owner, the host application): the inbox through a client is the widest power of the API. Recommended (built):
   `client_api.support_agents`, off by default, separate from `client_api.support` and needing it (the build fails
   otherwise): a host may give requesters the client without giving agents the inbox.
-- **Q2 Scope** (owner, Beacon, CLIENTS; the 2.36 audit's blast radius): recommended (built): a token scope of its own,
+- **Q2 Scope** (owner, the host application, CLIENTS; the 2.36 audit's blast radius): recommended (built): a token scope of its own,
   `chat:support`, needed on every inbox route besides `chat:read` / `chat:write`. A long-lived desktop token approved for
   chatting gets no inbox routes (it keeps the web's access to tickets on the general routes unless Q12's switch is on); the host grants `chat:support` only when the person approves it (or only to agent
   devices). Alternative: `chat:write` alone (simpler, wider).
-- **Q3 Agents and contexts** (owner, Beacon): the web's agent check takes no context: an agent is an agent everywhere,
+- **Q3 Agents and contexts** (owner, the host application): the web's agent check takes no context: an agent is an agent everywhere,
   and the web inbox shows every ticket. Recommended (built): the same check, plus the host's context policy per ticket
   (FR-CAI-004), so the client is stricter than the web where the host splits support by context. The agent list and the
   assignee check are the web's (every agent). A host that has one support desk per organisation must answer
   `includes()` per ticket uuid (the reference carries no requester: Q4) and should say whether it needs "is an agent in
   this context" as a new optional port in a later minor.
-- **Q4 The requester in the context reference** (owner, Beacon): ChatClientConversationRef carries no requester for a
+- **Q4 The requester in the context reference** (owner, the host application): ChatClientConversationRef carries no requester for a
   support conversation, so a host deciding per organisation must look the ticket up by uuid. Recommended: no change in
   2.37 (filling `memberPublicIds` for support changes what hosts receive today); an optional field can come later.
 - **Q5 Resolve and reopen** (CLIENTS): the web dock's "resolve" button uses `conversations/{uuid}/resolve` (no line, only
@@ -166,7 +166,7 @@ chatting token keeps the web's access to tickets there (since 2.4 / 2.5) unless 
   batches up to 1,000 threads), with `capped` computed over those tickets only. Ticket numbers are global (audit
   ZOZ-I4): the gaps between the numbers an agent sees show how many tickets were opened elsewhere, as on the web;
   per-context numbering would be a later feature.
-- **Q11 Ticket events' scope** (owner, Beacon; 2.36 Q10): recommended (built): an optional `scope` on the five ticket
+- **Q11 Ticket events' scope** (owner, the host application; 2.36 Q10): recommended (built): an optional `scope` on the five ticket
   events (null when the change did not come through the client API, ChatSupportScope with `api: true` and the context
   from the client API: 2.36's routes too).
   ChatSupportTopicProviderInterface::topics() and ChatDirectoryInterface stay as they are (no BC break); the topic

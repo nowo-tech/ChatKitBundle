@@ -171,7 +171,7 @@ viewed is offered first in the people picker.
 
 #### Room channels (1.24)
 
-`ChatChannel` takes three optional arguments (Symfony Beacon spec 184, chat room channels):
+`ChatChannel` takes three optional arguments (host application spec 184, chat room channels):
 
 ```php
 new ChatChannel('channel:' . $room->getUuid(), $room->getName(),
@@ -204,9 +204,9 @@ final class RoomChannels implements ChatChannelSourceInterface, ChatChannelWrite
 
 Read-only rules live in `ChatVoter` / `ChatAccess::canWriteChannel()`, so the API answers `403 read_only` to a send and
 `404` to an edit, a reaction or a typing ping, whatever the dock shows (deleting one's own message within the 15-minute
-edit window stays allowed, so people can remove what they wrote, as Beacon's archived rooms did); the conversation summary has `canSend: false`
+edit window stays allowed, so people can remove what they wrote, as the host application's archived rooms did); the conversation summary has `canSend: false`
 and the dock shows "This channel is read only." (`chat.channel_read_only`) instead of the composer. A decorator of
-`ChatVoter` written only for this (Beacon's `ArchivedChannelVoter`) can be removed.
+`ChatVoter` written only for this (the host application's `ArchivedChannelVoter`) can be removed.
 
 `@channel` / `@here` are plain words in the message (outside code, e-mail addresses and longer words). When the
 policy allows the writer, the members (or the online members) get a mention row and `ChatMentionEvent` like any
@@ -1388,7 +1388,7 @@ Who: the channel's admins and the moderators of its scope; for a **private** cha
 it (anyone else gets `404 not_found`, as for an unknown channel). Mark the channels that must stay with
 `channels.undeletable_names` or a `ChatChannelDeletePolicyInterface` on `channels.policy` (a rename does not escape
 the port, which identifies channels by key and uuid). 2.43: implement `ChatChannelBatchDeletePolicyInterface` instead
-(it extends it) so a host call of `ChatChannelsInterface::channelsFor()` (a Beacon or MCP channel list) asks at most
+(it extends it) so a host call of `ChatChannelsInterface::channelsFor()` (a host application or MCP channel list) asks at most
 once, and only when it first needs a delete permission — `undeletableUuids(list<ChatChannelDeleteRef>)` answers the
 uuids of the list
 that must stay, for the channels whose name is not configured; single reads still call `isUndeletable()`. A failing
@@ -1398,7 +1398,7 @@ forward the interface. See [API.md](API.md#channel-delete-and-trash-240).
 
 ### Host links in *Channel settings* (2.46)
 
-*Channel settings* can list links to pages of your application, for example Beacon's *Previous histories* for the
+*Channel settings* can list links to pages of your application, for example the host application's *Previous histories* for the
 people who manage the channel. Implement the optional port; with autoconfiguration the service is tagged
 `nowo_chat_kit.channel_settings_links` (several providers are asked in tag priority order):
 
@@ -1616,7 +1616,7 @@ with Bearer tokens of your own token system. To turn it on:
 3. Import the `nowo_chat_kit_client_api` routes.
 4. Give the path a stateless firewall.
 
-[API.md](API.md) is the reference: routes, token bodies, contexts, limits, errors, and a Beacon example.
+[API.md](API.md) is the reference: routes, token bodies, contexts, limits, errors, and a host application example.
 
 Since 2.24 the same `context_policy` can also narrow the web chat's lists to the context the person chose in your
 header: see [`ChatWebContextResolverInterface`](#chatwebcontextresolverinterface-optional-224).
@@ -1877,7 +1877,7 @@ Spec 259 block A. Three optional host ports, autoconfigured by interface; nothin
 
 ### Typed cards (`ChatCardProviderInterface`)
 
-A typed card is an item the host shares in a message (Beacon: `vault_item`, `one_time_secret`). It is stored as a
+A typed card is an item the host shares in a message (the host application: `vault_item`, `one_time_secret`). It is stored as a
 reference token `#[…](type:id)`: the title is always the neutral `…`, the id is an **opaque host id**
 (`[A-Za-z0-9_-]{1,64}`) that must never decrypt or reveal anything on its own.
 
@@ -1920,7 +1920,7 @@ final class VaultItemCards implements ChatCardProviderInterface
 - **Read.** `render()` is asked per reader, at most 50 ids per call, one call per type and conversation for a page,
   memoised for the request only. It must have no side effect (never burn a one-time secret). The scope is scalars:
   `viewerPublicId`, `conversationUuid`, `conversationKind`, `channelKey`, `contextKey` (client API context, null on the
-  web) and `api` (true for Beacon Desktop).
+  web) and `api` (true for the desktop client).
 - **Text.** Every string is plain text (control and bidi characters removed, clipped); facts at most 4, actions at most
   5 (2.17; 3 before, see *Card action limits and the "More" menu*); action URLs are same-origin paths (`/…`); an action with `dialog: true` opens in the dock's dialog.
 - **Secrets.** With `isSecret(): true` the title never leaves the reader's own card: push, digest, previews and search
@@ -2027,7 +2027,7 @@ confirms. The text never leaves the browser before that.
 
 ### Card updates (2.8)
 
-When the item behind a card changes after the message was posted (Beacon: a Teams call that ended), tell the open
+When the item behind a card changes after the message was posted (the host application: a Teams call that ended), tell the open
 clients through `Nowo\ChatKitBundle\Contract\ChatCardUpdatesInterface` (autowired, BC-promised):
 
 ```php
@@ -2045,7 +2045,7 @@ public function endCall(Call $call): void
 
 - It sends the existing `message_updated` event for every message of that conversation that holds `#[…](type:id)`
   outside code: thread replies included, deleted messages left out, with the message's reactions. Your
-  `render()` then runs for each viewer again: the dock re-resolves the card (`refsPending`), Beacon Desktop re-reads the
+  `render()` then runs for each viewer again: the dock re-resolves the card (`refsPending`), the desktop client re-reads the
   message (`GET conversations/{uuid}/messages/{messageUuid}`). The event carries **no card content** in either
   `realtime_events` mode, so a viewer who may not see the card keeps the neutral chip.
 - **Call it after your transaction commits.** ChatKit runs on its own connection and cannot see your transaction; a
@@ -2064,7 +2064,7 @@ public function endCall(Call $call): void
 
 ## Bot cards and card actions (2.16)
 
-Beacon spec 275 (issue alerts in channels). Your application posts a typed card **as a bot**, optionally as a thread
+host application spec 275 (issue alerts in channels). Your application posts a typed card **as a bot**, optionally as a thread
 reply, updates that card in place later, and lets readers act on it (*Resolve*, *Assign to…*) without leaving the chat.
 Everything is opt-in: without `bots` and handlers nothing changes. No migration.
 
@@ -2074,7 +2074,7 @@ Everything is opt-in: without `bots` and handlers nothing changes. No migration.
 nowo_chat_kit:
     bots:
         alerts:
-            name: 'Beacon alerts'           # plain text, at most 60 characters
+            name: 'Project alerts'           # plain text, at most 60 characters
             avatar_url: '/images/bot.png'   # same-origin path or null (initials)
             card_types: [issue_alert]       # the card types this bot posts
 ```
@@ -2252,7 +2252,7 @@ A handler that throws is `422 card_action_failed` (logged by class name) and fre
 
 ### Card action limits and the "More" menu (2.17)
 
-Beacon spec 275 FR-017 (an issue card with *Resolve*, *Archive*, *Assign*, *Analyze with AI* and *Open issue*).
+host application spec 275 FR-017 (an issue card with *Resolve*, *Archive*, *Assign*, *Analyze with AI* and *Open issue*).
 
 - **At most 5 actions per card** (`ChatCard::MAX_ACTIONS`, 3 before 2.17). A card keeps the first 5 actions your
   `render()` lists, in order, and drops the rest: a sixth is never rendered, and the card action route refuses it
@@ -2660,7 +2660,7 @@ members; `authorAvatarUrl` on messages (also in realtime events); `me.avatarUrl`
 
 ## Author badges
 
-1.29 (Beacon spec 234): pills next to a message author's name, decided by your application — typically an **Agent**
+1.29 (host application spec 234): pills next to a message author's name, decided by your application — typically an **Agent**
 pill on messages written by service accounts (API tokens, MCP agents). They show in the dock, on the full page and in
 the message JSON (`authorBadges`, also in realtime events). Without a provider nothing is asked and every output is
 exactly as in 1.28.
@@ -2949,7 +2949,7 @@ more contrast) are on `:root`.
 are mixes of the bubble colours (`--nowo-chat-accent`, `--nowo-chat-on-accent`, `--nowo-chat-warn`) and the INVERSE of the
 text on the accent (`rgb(from var(--nowo-chat-on-accent) calc(255 - r) calc(255 - g) calc(255 - b))`), so the panel
 moves away from the bubble text whatever the theme: white text on a dark accent gets a darker panel, dark text on a
-light accent a lighter one, and the chip text is opaque white or black, chosen on the relative luminance (0.179) of the chip colour in effect, a host `--nowo-chat-mention-me-bg` included (at least 4.58:1 on that colour). The text is judged on the chip colour itself: a translucent chip is judged without what lies behind it (Beacon's 32% amber over transparent reads 4.4:1 over the default green bubble, 4.7:1 over `#1264a3`), so a host should prefer an opaque `--nowo-chat-mention-me-mine-bg`. Both are 4.5:1 or more when the text on the accent is near white or near black (a host with accent `#1264a3`, white on it and light page text: code 9.8:1, chip
+light accent a lighter one, and the chip text is opaque white or black, chosen on the relative luminance (0.179) of the chip colour in effect, a host `--nowo-chat-mention-me-bg` included (at least 4.58:1 on that colour). The text is judged on the chip colour itself: a translucent chip is judged without what lies behind it (the host application's 32% amber over transparent reads 4.4:1 over the default green bubble, 4.7:1 over `#1264a3`), so a host should prefer an opaque `--nowo-chat-mention-me-mine-bg`. Both are 4.5:1 or more when the text on the accent is near white or near black (a host with accent `#1264a3`, white on it and light page text: code 9.8:1, chip
 17.2:1). Browsers without relative colour syntax (`@supports (color: rgb(from red calc(255 - r) calc(255 - g) calc(255 - b)))`) keep the neutral code panel
 and the chip of every other bubble (the 2.43 look). A subtree that maps those tokens gets matching panels, and setting
 one of them anywhere overrides it. The bubble is never
@@ -3067,7 +3067,7 @@ a handle instead; it shares UiKit's depth when UiKit's registry is on the page (
 inside `nowo-ui-dialog.js` / `nowo-ui-side-panel.js`) and keeps its own count otherwise:
 
 ```js
-// e.g. Beacon's EdgeDrawer: open
+// e.g. a host drawer: open
 this.overlay = window.NowoChat?.acquireOverlay(slider, { kind: 'drawer' }) ?? null;
 // close (idempotent; also call it when the drawer is disconnected)
 this.overlay?.release();
@@ -3338,7 +3338,7 @@ message cannot open another element's menu.
 
 ### Message menu (1.35)
 
-*(1.35, Beacon request, owner decision D-20261118-02)* The kebab and its context menu offer the everyday message actions
+*(1.35, host application request, owner decision D-20261118-02)* The kebab and its context menu offer the everyday message actions
 (react, quote, copy, save, mark unread, info). They are configured under `message_menu` ([CONFIGURATION](CONFIGURATION.md#reference)), and
 every one is checked again on the server:
 
@@ -3395,7 +3395,7 @@ parts for the items it wants.
 
 ### Forward, threads and edit history (1.36)
 
-*(1.36, Beacon request, owner decision D-20261118-02)* Three more items, all off by default because they store data:
+*(1.36, host application request, owner decision D-20261118-02)* Three more items, all off by default because they store data:
 
 | Item | Shown to | Server |
 |------|----------|--------|
@@ -3813,7 +3813,7 @@ inline.
 
 ## High load
 
-1.30 (Beacon spec 239): ChatKit is built for 1,000 concurrent users / 300 requests per second on long-running workers
+1.30 (host application spec 239): ChatKit is built for 1,000 concurrent users / 300 requests per second on long-running workers
 (FrankenPHP worker mode with the kernel reset off, RoadRunner, Messenger consumers).
 
 - **One unit of work per write.** Every write runs in one transaction on ChatKit's own runner

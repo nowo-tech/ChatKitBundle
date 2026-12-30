@@ -476,15 +476,15 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/Security/ChatUuidAccess.php` | 2.2: default ChatAccessInterface (aliased to it): loads the conversation by its public uuid through ChatKit's own entity manager, compared in SQL and again byte | FR-ARCH-002 |
 | `src/Service/ChatConversationPurger.php` | 2.0: deletes a whole conversation through ChatKit's own (private) entity manager, for ChatMessagingInterface::deleteConversation() and purgeChannel(). | FR-PRIV-002 |
 | `src/Service/ChatDraft.php` | 1.36: one message ChatService::post() is to write — in the main timeline, as a thread reply, or as a forward. | FR-MENU-004 |
-| `src/Service/ChatEditHistory.php` | 1.36 (Beacon, D-20261118-02): edit history (`message_menu.edit_history`). | FR-HIST-001 |
+| `src/Service/ChatEditHistory.php` | 1.36 (the host application, D-20261118-02): edit history (`message_menu.edit_history`). | FR-HIST-001 |
 | `src/Service/ChatForwardRefused.php` | 1.36: a forward was refused for one of its targets (no SEND there, a ticket for a non-agent, a person one may not write to, the application's veto). | FR-FWD-001 |
-| `src/Service/ChatForwarder.php` | 1.36 (Beacon, D-20261118-02): "Forward" (`message_menu.forward`) — copies a text message to up to `max_targets` conversations (or new direct conversations), all | FR-FWD-001 |
+| `src/Service/ChatForwarder.php` | 1.36 (the host application, D-20261118-02): "Forward" (`message_menu.forward`) — copies a text message to up to `max_targets` conversations (or new direct conversations), all | FR-FWD-001 |
 | `src/Service/ChatIdempotency.php` | 1.36 (REQ-RUNTIME-003 rule 7): `Idempotency-Key` for writes a client may send again after a lost answer (forward, thread reply; optional on send). | FR-IDEM-001 |
 | `src/Service/ChatIdempotencyConflict.php` | 1.36: a write unit of work was refused by its `Idempotency-Key` claim (another request used the key first). | FR-IDEM-001 |
 | `src/Service/ChatMentionInbox.php` | 2.0: default ChatMentionInboxInterface (aliased to it): the mention repository's queries answered as views, and the mark-read writes by user key on ChatKit's ru | FR-QUERY-001 |
 | `src/Service/ChatMenuOptions.php` | 1.36: which of the message menu's data items are offered — forward, threads, edit history — and their limits (`message_menu.forward`, `message_menu.threads`, `m | FR-MENU-004 |
 | `src/Service/ChatSupportDesk.php` | 2.2: default ChatSupportInboxInterface (aliased to it): the agent is resolved (ChatActorResolver) and must be a reachable support agent; the threads come from C | FR-QUERY-001 |
-| `src/Service/ChatThreads.php` | 1.36 (Beacon, D-20261118-02): one-level threads (`message_menu.threads`). | FR-THREAD-001 |
+| `src/Service/ChatThreads.php` | 1.36 (the host application, D-20261118-02): one-level threads (`message_menu.threads`). | FR-THREAD-001 |
 
 ## Client API v1 (2.4)
 

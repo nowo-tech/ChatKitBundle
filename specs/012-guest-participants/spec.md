@@ -2,11 +2,11 @@
 
 **Package**: `nowo-tech/chat-kit-bundle`
 **Status**: Draft (spec only; nothing implemented). Owner questions Q-G-1..Q-G-18 below are open.
-**Request**: Beacon request 2026-12-15 "ChatKit — guest participants" (Beacon spec 286 block A, owner decision
-D-20261215-06). Beacon's own spec (`specs/286-chat-guests/` on its branch `docs/1.204.0-chat-guests`) owns the
+**Request**: host application request 2026-12-15 "ChatKit — guest participants" (host application spec 286 block A, owner decision
+D-20261215-06). The host application's own spec (`specs/286-chat-guests/` on its branch `docs/1.204.0-chat-guests`) owns the
 invitation, the one-time code, the `^/guest/` firewall and session, the organisation switch, the plan limit, the admin
 screens, the e-mails and the GDPR lookup by e-mail; this spec covers only what ChatKit must provide.
-**Owner priority (2026-12-15)**: a Beacon request, so it goes ahead of plan work. Proposed slot: **2.22.0, around
+**Owner priority (2026-12-15)**: a host application request, so it goes ahead of plan work. Proposed slot: **2.22.0, around
 2027-01-22**, right after 2.21.0 (import, spec 011) and 2.21.1 (guest linking). Parts C, D and B of spec 010's plan move
 one release later again (Q-G-1).
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md)
@@ -60,7 +60,7 @@ Guests join **ChatKit-owned channels only** (spec 010). Host-owned channels (`Ch
 
 A guest author of spec 011 with `source: "invite"` becomes a **guest participant**: a person without a host account who
 reads and writes in the ChatKit-owned channels they were invited to, only from the moment they joined, always labelled
-*Guest*. The host authenticates the guest (Beacon: link + one-time code, its own firewall and cookie) and tells ChatKit
+*Guest*. The host authenticates the guest (the host application: link + one-time code, its own firewall and cookie) and tells ChatKit
 who the guest is through a new port, `ChatGuestPrincipalInterface`. ChatKit stores the membership
 (`nowo_chat_guest_participant`), decides every guest action with its own voter (`ChatGuestVoter`), serves a reduced
 dock (`guest` mode) on host-mounted routes and keeps guests away from every user route, user voter, directory, picker,
@@ -101,7 +101,7 @@ Read from the code at 2.18.1 (`main`) and the merged specs 010 and 011:
 - **Budgets**: `limits.send_per_minute`, `actions_per_minute`, `reads_per_minute`, `typing_per_minute`,
   `mention_all_per_hour` … keyed by the person's public id (Symfony rate limiters).
 - **Events**: `ChatMessageSentEvent`, `ChatThreadReplyEvent`, `ChatMentionEvent` carry the message entity and are read by
-  host listeners (Beacon webhooks, audit) that assume a person or a system author.
+  host listeners (the host application webhooks, audit) that assume a person or a system author.
 - **Dock**: `dock.html.twig` renders nothing for visitors without a chat user ("Guests and unreachable accounts get
   nothing"); one external deferred script `js/nowo-chat.js` from the `nowo_chat_kit` asset package (REQ-ASSETS-004), no
   inline script; theme tokens `--nowo-chat-*` over UiKit `--nowo-ui-*` (REQ-UI-003).
@@ -113,7 +113,7 @@ Read from the code at 2.18.1 (`main`) and the merged specs 010 and 011:
 
 ## User scenarios
 
-- **US-01 (P1)**: Elena, admin of `#acme-rollout`, invites `luis@acme.example` in Beacon. After the code step Beacon calls
+- **US-01 (P1)**: Elena, admin of `#acme-rollout`, invites `luis@acme.example` in the host application. After the code step the host application calls
   `ChatGuestAuthorsInterface::upsertInvited()` and `ChatGuestParticipantsInterface::join()`; Luis lands on
   `/guest/chat`, sees only `#acme-rollout`, from his join on, and writes. Members see "Luis (Acme) · Guest".
 - **US-02 (P1)**: Luis is invited to `#acme-support` too; the same guest uuid joins a second conversation; his list shows
@@ -128,9 +128,9 @@ Read from the code at 2.18.1 (`main`) and the merged specs 010 and 011:
   channel leaves his list at once (realtime hint), his half-sent message is either stored before the removal or refused.
 - **US-07 (P1)**: Ana (member) types `@Lu` in `#acme-rollout` and gets Luis in the autocomplete; in `#internal`, where
   Luis is not, he is not offered and a pasted guest token stays plain text.
-- **US-08 (P2)**: Beacon's daily digest job asks `ChatGuestUnreadInterface` for Luis: "3 unread in #acme-support from
+- **US-08 (P2)**: the host application's daily digest job asks `ChatGuestUnreadInterface` for Luis: "3 unread in #acme-support from
   Elena, Marta", no text.
-- **US-09 (P2)**: Luis asks for erasure; Beacon finds his uuid and calls `ChatPersonalData::eraseGuest()`: his messages
+- **US-09 (P2)**: Luis asks for erasure; the host application finds his uuid and calls `ChatPersonalData::eraseGuest()`: his messages
   become *Former guest* tombstones, his participations go, his sessions end on the host side.
 - **US-10 (P1)**: a host that never enables `guests` sees no change: same routes, same answers, same queries.
 
@@ -149,7 +149,7 @@ Read from the code at 2.18.1 (`main`) and the merged specs 010 and 011:
 | Exception | `ChatGuestException` | stable `code` (list in [Posting](#posting-editing-and-deleting-as-a-guest)) |
 | Events | `ChatGuestJoinedEvent`, `ChatGuestRemovedEvent`, `ChatGuestMessagePostedEvent`, `ChatGuestMessageChangedEvent` | ids only; 2.21 `ChatGuestErasedEvent` reused |
 | Tables | `nowo_chat_guest_participant`, `nowo_chat_guest_thread_read` | DDL in [Database migrations](#database-migrations) |
-| Routes | `nowo_chat_guest_*` from `@NowoChatKitBundle/Resources/config/routes_guest.php` | host-mounted (Beacon: prefix `/guest/chat`) |
+| Routes | `nowo_chat_guest_*` from `@NowoChatKitBundle/Resources/config/routes_guest.php` | host-mounted (the host application: prefix `/guest/chat`) |
 | Twig | `@NowoChatKitBundle/guest.html.twig`, `nowo_chat_guest_config()` | dock mode `guest` |
 | Script | `js/nowo-chat-guest.js` (source `guest-dock.ts`) | separate entry; no member-only code |
 | Realtime topic | `/nowo-chat/guests/<guestUuid>` (`ChatTopics::forGuest()`) | one private topic per guest (Q-G-17) |
@@ -160,9 +160,9 @@ Read from the code at 2.18.1 (`main`) and the merged specs 010 and 011:
 
 - A guest participant is a `nowo_chat_guest_author` row with `source = 'invite'`. The host creates or reuses it with
   `ChatGuestAuthorsInterface::upsertInvited(string $scopeKey, string $externalId, string $displayName): string` (returns
-  the guest uuid; idempotent on the 2.21 unique `(scope_key, source, external_id)`; Beacon's external id is its own
+  the guest uuid; idempotent on the 2.21 unique `(scope_key, source, external_id)`; the host application's external id is its own
   `ChatGuest` id, e.g. `beacon:guest:<uuid>`, `ChatChannelKey` character rule).
-- `rename(string $guestUuid, string $displayName): void`: the guest edits the name at join (Beacon). Same display-name
+- `rename(string $guestUuid, string $displayName): void`: the guest edits the name at join (the host application). Same display-name
   rules as 2.21 (1–80 characters, control / format / bidi classes refused). No suffix is stored or added for `invite`
   (the *Guest* badge carries the label; imports keep "Name (Slack)").
 - Imported guests (`source: slack`, …) stay inert: `join()` refuses them (`guest_not_invitable`). A Slack guest who is
@@ -231,7 +231,7 @@ interface ChatGuestParticipantsInterface
   one).
 - `removeGuestFromConversation()` with an actor checks `ChatChannelVoter::MANAGE` on the channel (channel admin or scope
   moderator; Q-G-15) and throws `ChatGuestException(guest_remove_forbidden)` otherwise; with `actor: null` it is a host
-  system action (Beacon: invitation revoked, plan limit lowered, switch off, block).
+  system action (the host application: invitation revoked, plan limit lowered, switch off, block).
 - `ChatGuestRemoval` enum: `Removed`, `Left`, `Erased`, `ChannelGone`.
 
 ## Guest principal resolution
@@ -298,11 +298,11 @@ Three independent layers; any one of them is enough to deny, and the security ma
 
 The reverse direction: guest routes resolve the principal first; no principal → 404. A request where **both** a chat
 user (token) and a guest principal resolve is ambiguous: guest routes answer 404 and user routes answer 404 (layer 2);
-it is logged once per request at `warning` with the route name only. Beacon's separate firewalls (`^/guest/` cookie
+it is logged once per request at `warning` with the route name only. The host application's separate firewalls (`^/guest/` cookie
 with `Path=/guest`) make this case impossible in practice; ChatKit does not rely on it.
 
-The client API and Beacon Desktop are user-only: `ChatClientApiGuard` also checks `ChatGuestRequestState`, and a guest
-never gets a client token (host rule, Beacon FR-021).
+The client API and the desktop client are user-only: `ChatClientApiGuard` also checks `ChatGuestRequestState`, and a guest
+never gets a client token (host rule, the host application FR-021).
 
 ## The guest voter
 
@@ -411,7 +411,7 @@ interface ChatGuestMessagesInterface
 - **Budgets** ([Limits](#limits)): `guests.limits.posts_per_minute` / `posts_per_day` per guest uuid (Q-G-5), on top of
   the conversation's existing per-conversation protections; 429 `rate_limited` with `Retry-After`.
 - **Leave**: `leave()` = `removeGuestFromConversation(reason: Left)` by the guest; leaving the last conversation is a
-  host concern (Beacon ends the session).
+  host concern (the host application ends the session).
 
 Other `ChatGuestException` codes: `guests_disabled`, `guest_not_found`, `guest_not_invitable`, `guest_erased`,
 `guest_scope_mismatch`, `guest_conversation_unsupported`, `channel_not_found`, `channel_archived`,
@@ -467,7 +467,7 @@ user route, and the guest never learns a member's public id. The key is derived 
 
 ## Payloads: `author.kind` everywhere
 
-One shape for a guest author, in every member-facing payload (web dock JSON, page mode, client API v1, Beacon's MCP read
+One shape for a guest author, in every member-facing payload (web dock JSON, page mode, client API v1, the host application's MCP read
 models built on the client API views, realtime `message` events, push and digest texts):
 
 ```json
@@ -493,14 +493,14 @@ models built on the client API views, realtime `message` events, push and digest
 - Client API v1 (additive, OpenAPI + parity test): message `author` as above; conversation rows of a channel with guests
   gain `channel.guests: {count}`; `GET conversations/{uuid}/members` gains `guests: [{id, name, initials, joinedAt}]`
   (users stay in their array, unchanged). `me.features` gains nothing (members need no flag to read guest messages).
-- MCP: ChatKit ships no MCP server; Beacon's `chat_*` read tools reuse the client API views and carry the same `kind`. No
+- MCP: ChatKit ships no MCP server; the host application's `chat_*` read tools reuse the client API views and carry the same `kind`. No
   tool may target a guest (DM, mention, member add), and guests never use MCP.
 - Guest-side payloads come only from `ChatGuestPresenter` ([What a guest sees](#what-a-guest-sees-of-other-content)).
 
 ## The guest surface (dock mode `guest`)
 
 **Routes** (`@NowoChatKitBundle/Resources/config/routes_guest.php`, names `nowo_chat_guest_*`, the host imports them
-under its own prefix and firewall; Beacon: `/guest/chat`):
+under its own prefix and firewall; the host application: `/guest/chat`):
 
 | Method | Path | Action |
 |--------|------|--------|
@@ -539,7 +539,7 @@ Reads within `guests.limits.reads_per_minute`.
   `--nowo-ui-*` tokens (REQ-UI-003); no host menu is rendered by ChatKit.
 - **Strict CSP**: no inline script or style attribute; configuration in `data-*` attributes and one
   `<script type="application/json">`; every `<script>` / `<link>` ChatKit prints carries `nonce="{{ nowo_chat_csp_nonce
-  }}"` when the host passes it (Beacon: its per-request nonce); no `eval`, no `new Function`, no `innerHTML` with
+  }}"` when the host passes it (the host application: its per-request nonce); no `eval`, no `new Function`, no `innerHTML` with
   untrusted text (rendered HTML comes only from the server sanitiser); `connect-src` needs only the host origin and the
   hub.
 - **WCAG 2.1 AA**: landmarks (`nav` channel list, `main` timeline, `form` composer), a polite live region for new
@@ -590,7 +590,7 @@ Reads within `guests.limits.reads_per_minute`.
 ## Realtime
 
 - **One private topic per guest**: `ChatTopics::forGuest($guestUuid)` = `/nowo-chat/guests/<guestUuid>` (Q-G-17).
-  Beacon asked for per-conversation topics; with a hub such as Mercure a JWT cannot be revoked before it expires, so a
+  The host application asked for per-conversation topics; with a hub such as Mercure a JWT cannot be revoked before it expires, so a
   per-conversation grant would keep streaming a channel to a removed guest until expiry. With one topic per guest and
   the recipients decided by the server on every publish (the 2.18 model for users), removal stops delivery at once and
   the token needs no reissue when the guest joins a channel.
@@ -637,7 +637,7 @@ All dispatched after commit, ids and enums only (no names, no texts, no e-mail):
 - `ChatGuestMessageChangedEvent {guestUuid, conversationUuid, messageUuid, action: edited|deleted}`
 - 2.21 `ChatGuestErasedEvent` (reused).
 
-Spec 010's `ChatChannelChangedEvent` gains the changes `guest_joined` / `guest_removed` (additive enum cases) so Beacon's
+Spec 010's `ChatChannelChangedEvent` gains the changes `guest_joined` / `guest_removed` (additive enum cases) so the host application's
 `chat.channel_changed` audit rows cover guests without a second listener.
 
 ## Privacy (GDPR)
@@ -719,7 +719,7 @@ REQ-RUNTIME-003 and [`docs/CONCURRENCY.md`](../../docs/CONCURRENCY.md):
 | `guests.realtime_token_ttl` | 600 s | 3600 s | capped by `principal.expiresAt` |
 | `unreadForMany()` guests per call | 500 | — | `ChatGuestException(chunk_too_large)` |
 
-The host's plan limit (Beacon: active guests per organisation) is separate and checked by the host before `join()`.
+The host's plan limit (the host application: active guests per organisation) is separate and checked by the host before `join()`.
 Query budget: the guest timeline page and conversation list stay within 8 queries for 50 messages and 25 channels
 (test).
 
@@ -747,7 +747,7 @@ guests:
 
 `guests.enabled` accepts a literal or `%env(bool:…)%` and is deliberately **not** offered to the runtime settings
 contract (`RUNTIME_SOURCES`): turning guests on is a deployment decision, not an admin toggle; the host's own
-per-organisation switch (Beacon) works through the principal and `join()`.
+per-organisation switch (the host application) works through the principal and `join()`.
 
 ## Database migrations
 
@@ -829,7 +829,7 @@ Notes:
   `@channel` from guests; references, cards, slots and files of members render as placeholders; no member public id,
   avatar URL, presence or receipt reaches a guest (opaque per-conversation handles).
 - **Impersonation**: a guest name can look like a member's; the *Guest* badge is always shown and never removable by
-  the guest; no avatar image; the look-alike check is the host's at invite (Beacon) — ChatKit refuses control / bidi /
+  the guest; no avatar image; the look-alike check is the host's at invite (the host application) — ChatKit refuses control / bidi /
   format characters as in 2.21.
 - **CSRF / origin**: separate CSRF id, same-origin check on writes, `SameSite=Strict` cookie on the host side.
 - **Resource limits**: per-guest budgets, page caps, principal list cap, `unreadForMany()` cap.
@@ -848,7 +848,7 @@ Notes:
   unread SQL (floor, cursor, own messages, deleted, threads, import floor); members' unread unchanged with guest
   messages; `unreadForMany()` (authors, mentions, no text); purge rules (removed rows after 90 days, invited guest
   without messages kept); export / erase with participations, mention rewrite, *Former guest*.
-- **Security matrix** (functional, both firewalls layouts: Beacon-like split firewalls and a single firewall):
+- **Security matrix** (functional, both firewalls layouts: host-like split firewalls and a single firewall):
   - every route of the router whose name starts with `nowo_chat_` and **not** `nowo_chat_guest_` (web API, page,
     search, sidebar, files, attachments, cards, links, unfurls, client API v1 `nowo_chat_api_v1_*`), each method, with a
     request where the guest principal resolves and no user → **404**; the same with a user token **and** a guest
@@ -882,10 +882,10 @@ ETAs from 2026-12-15, assuming the Q-G answers by 2026-12-19, 2.21.0 on ~2026-12
 
 | Phase | Version | Content | ETA |
 |-------|---------|---------|-----|
-| 0 | — | This spec, owner answers, Beacon review of the names | 2026-12-19 |
+| 0 | — | This spec, owner answers, the host application review of the names | 2026-12-19 |
 | 1 | 2.22.0 (core) | Tables, `upsertInvited` / `rename`, participants facade, principal port, `ChatGuestAccess` intersection, exclusion listener, voter guards, `ChatGuestVoter`, floor queries, guest messages facade (post / edit / delete / read / leave / threads / mentions / handles), moderation, events, purge / GDPR, concurrency + worker tests, security matrix | 2027-01-15 |
 | 2 | 2.22.0 (surface, payloads) | Guest routes and dock (Twig + `guest-dock.ts`), realtime topic and token, `ChatGuestUnreadInterface`, members' side (badge, header, members panel, mention autocomplete), client API fields + OpenAPI, docs (USAGE "Guest participants", CONFIGURATION, SECURITY, CONCURRENCY, API, UPGRADING "To 2.22.0" with the DDL), house audit | 2027-01-22 |
-| — | Beacon | Spec 286 blocks B–I on 2.22 | from 2027-01-22 |
+| — | The host application | Spec 286 blocks B–I on 2.22 | from 2027-01-22 |
 
 Spec 010's part C (named threads) moves from 2.22 to 2.23, part D to 2.24 and part B to 2.25 (Q-G-1).
 
@@ -908,33 +908,33 @@ Spec 010's part C (named threads) moves from 2.22 to 2.23, part D to 2.24 and pa
 
 Files from or to guests, reactions by guests, DMs and groups with guests, search for guests, `from:` search on guests,
 cross-organisation channels, guests in host-owned channels, guest → account linking (Q-I-16 covers imported guests),
-guest-to-guest linking, Beacon Desktop / client API / MCP for guests, push or Web Push for guests, the invitation, code,
-session, e-mails, plan limit and admin screens (Beacon).
+guest-to-guest linking, the desktop client / client API / MCP for guests, push or Web Push for guests, the invitation, code,
+session, e-mails, plan limit and admin screens (the host application).
 
 ## Owner questions
 
 Each with the recommended answer (**R**).
 
 - **Q-G-1 — Release slot.** **R:** 2.22.0 (~2027-01-22), right after 2.21.1; spec 010's part C moves to 2.23, D to
-  2.24 and B to 2.25. Why: Beacon blocks B–I wait on it; it builds directly on the 2.21 guest-author table, `author.kind`
+  2.24 and B to 2.25. Why: the host application blocks B–I wait on it; it builds directly on the 2.21 guest-author table, `author.kind`
   and the read-floor queries, so doing it while that code is fresh is cheaper and safer; it changes no existing table;
   and shipping it before part B (groups) lets B's tests pin "no guests in groups" from day one instead of retrofitting.
-  Alternative: after B (2.25), if Beacon can wait about six weeks more.
+  Alternative: after B (2.25), if the host application can wait about six weeks more.
 - **Q-G-2 — Guest edit and delete window.** **R:** the members' window (`EDIT_WINDOW_SECONDS` = 900 s), own messages
   only, edit history kept like members'; no separate setting.
 - **Q-G-3 — Read receipts.** **R:** guests never see members' read receipts, "seen by" or message info, and members
   never see guests' read state (guests are left out of receipts both ways).
 - **Q-G-4 — Presence and typing.** **R:** none in either direction: members do not see a guest's presence or typing,
   guests do not see members' presence, status or typing.
-- **Q-G-5 — Guest posting rate limits.** **R:** per guest 20 posts / minute and 500 / day (Beacon's owner numbers), 60
+- **Q-G-5 — Guest posting rate limits.** **R:** per guest 20 posts / minute and 500 / day (the host application's owner numbers), 60
   other actions / minute, 120 reads / minute, 30 mention lookups / minute; all configurable per profile; 429 with
   `Retry-After`.
 - **Q-G-6 — Max guests per channel.** **R:** 50 active guests per conversation by default (configurable up to 500), and
-  50 active channels per guest; the host's plan limit (Beacon: active guests per organisation) is checked separately by
+  50 active channels per guest; the host's plan limit (the host application: active guests per organisation) is checked separately by
   the host.
 - **Q-G-7 — Channel archived, or made private / public.** **R:** while archived for everyone, guests lose access (404,
   the channel leaves their list); their rows stay and unarchiving restores access with the same floor. Public ↔ private
-  changes nothing for guests (they were invited explicitly). Beacon may still end a session whose last channel was
+  changes nothing for guests (they were invited explicitly). The host application may still end a session whose last channel was
   archived.
 - **Q-G-8 — What a removed guest sees.** **R:** the channel leaves their list at once (realtime hint) with the neutral
   notice "You no longer have access to this channel"; any request there answers 404; their past messages stay in the
@@ -951,7 +951,7 @@ Each with the recommended answer (**R**).
   badges other than *Bot* / *Guest*, no profile; the mention autocomplete lists the channel's members (person and group
   rules, reachable) by name, at most 10 per lookup.
 - **Q-G-13 — Digest content.** **R:** `ChatGuestUnreadInterface` gives per channel the name, unread count, mention count,
-  up to 5 author names and the newest time — never message text (Beacon's owner answer); no ChatKit e-mail, the host
+  up to 5 author names and the newest time — never message text (the host application's owner answer); no ChatKit e-mail, the host
   sends the digest.
 - **Q-G-14 — Members' content a guest cannot use.** **R:** attachments show "File not available" (no link), reference
   cards / bot cards / secret and card slots show neutral placeholders, reactions show emoji counts without names, pins
@@ -964,7 +964,7 @@ Each with the recommended answer (**R**).
   a removal other than the join line.
 - **Q-G-17 — Realtime topic shape.** **R:** one private topic per guest (`/nowo-chat/guests/<guestUuid>`), recipients
   decided by the server on every publish, token minted through the host's transport and capped at 10 minutes and the
-  session expiry — instead of Beacon's per-conversation topics, because a hub JWT cannot be revoked before it expires,
+  session expiry — instead of the host application's per-conversation topics, because a hub JWT cannot be revoked before it expires,
   and per-guest delivery makes removal immediate.
 - **Q-G-18 — Turning guests on.** **R:** `guests.enabled` per profile, default false, env only (not a runtime setting);
   it needs `channels.enabled: true` and a `guests.principal` service, or the container build fails. The host's

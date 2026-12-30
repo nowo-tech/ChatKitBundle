@@ -2,7 +2,7 @@
 
 **Package**: `nowo-tech/chat-kit-bundle`
 **Status**: Implemented (2.16.0); FR-017 in 2.17.0; FR-018 in 2.18.0 (unreleased)
-**Request**: Beacon `specs/275-issue-alerts-chat-channels` T008 (issue alerts in organisation chat channels): post an
+**Request**: the host application `specs/275-issue-alerts-chat-channels` T008 (issue alerts in organisation chat channels): post an
 alert card as a bot, follow-ups as thread replies, *Resolve* / *Assign* from the card, the card kept current in place.
 **Plan**: [`plan.md`](plan.md) · **Tasks**: [`tasks.md`](tasks.md) · **Reference**: [`docs/USAGE.md`](../../docs/USAGE.md#bot-cards-and-card-actions-216)
 
@@ -14,7 +14,7 @@ rendered per viewer by the host's card provider (2.6).
 
 ## User scenarios
 
-- **US-01 (P1)**: a new issue posts an alert card in the project channel as *Beacon alerts* (Bot badge).
+- **US-01 (P1)**: a new issue posts an alert card in the project channel as *Project alerts* (Bot badge).
 - **US-02 (P1)**: a regression posts a follow-up card in the thread of the first alert.
 - **US-03 (P1)**: a triager resolves or assigns the issue from the card; every open viewer sees the new state.
 - **US-04 (P2)**: the alert card shows the issue's current status without new messages (in-place update).
@@ -44,7 +44,7 @@ rendered per viewer by the host's card provider (2.6).
 - **FR-ACT-003**: bot names show as the author in the timeline, list, push, notification previews and search; the
   client API exposes `author.bot`, `author.botKey`, `cardRevision`.
 
-- **FR-017** (2.17, Beacon spec 275 FR-017): a card holds **at most 5 actions** (`ChatCard::MAX_ACTIONS`, was 3),
+- **FR-017** (2.17, host application spec 275 FR-017): a card holds **at most 5 actions** (`ChatCard::MAX_ACTIONS`, was 3),
   enforced where the cap lives (the `ChatCard` model keeps the first 5; a sixth is never rendered and the action route
   refuses it with `card_action_forbidden`). `post` / `select` actions the type's handler `isAllowed()` refuses for the
   reader are dropped at render (`ChatCards::render()`), so they never show, inline, in the menu or in the client API.

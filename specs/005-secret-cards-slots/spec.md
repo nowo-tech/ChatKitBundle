@@ -10,7 +10,7 @@ QB-259-4 (BD-3 read-only cards), QB-259-8 (one `push_preview` switch). Attachmen
 
 ## Summary
 
-Hosts share typed cards in messages (Beacon: vault items and one-time secrets) through composer action slots, act on
+Hosts share typed cards in messages (the host application: vault items and one-time secrets) through composer action slots, act on
 messages, selections and cards through message menu slots, and warn about secrets before a send. ChatKit stores only a
 reference (`#[…](type:id)`) and never a secret value, key or vault title.
 
@@ -23,7 +23,7 @@ reference (`#[…](type:id)`) and never a secret value, key or vault title.
 - **US-04 (P2)**: a reader selects text and picks "Save to vault"; the selection reaches the host dialog in the
   browser only.
 - **US-05 (P2)**: the host warns before a send that contains a secret; the person may send anyway.
-- **US-06 (P2)**: Beacon Desktop (client API) reads cards (`card` object) and may send `cards: [{type, id}]`.
+- **US-06 (P2)**: the desktop client (client API) reads cards (`card` object) and may send `cards: [{type, id}]`.
 
 ## Functional requirements
 

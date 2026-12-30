@@ -4,7 +4,7 @@
 **Status**: Implemented (2.39.0, unreleased)
 **Request**: the host team, CK-IMPORT-INTO-CHANNEL (high priority). **Builds on**: [spec 011](../011-import-api/spec.md)
 (the import facade) and [spec 010](../010-chatkit-owned-channels/spec.md) (owned channels). **Tasks**:
-[`tasks.md`](tasks.md) · **Reference**: [`docs/API.md`](../../docs/API.md#import-into-an-existing-channel-239)
+[`tasks.md`](tasks.md) · **Reference**: [`docs/API.md`](../../docs/API.md#channel-errors-and-imports-239)
 
 ## Table of contents
 
@@ -182,7 +182,7 @@ either; `status()` lists the run's importing channels).
 | Q-024-16 | How does the settings dialog show a 409 / 422? | On the field it concerns (`aria-invalid`, `aria-describedby`, focus) or above the save button; the typed text stays; `name_taken` with `archived` says an archived channel holds the name. |
 | Q-024-17 | Which confirmations become modals? | Every native one of the bundle's UI: "Archive for everyone" and "Leave channel" (the only two). |
 | Q-024-18 | Expose `archived` of the name holder? | Only with `similarTo`, so only when the actor can see the holder. |
-| Q-024-19 | A stable reason for every `channel_conflict`? (Beacon review) | `conflictReason`: `name_taken` / `key_in_use` / `key_importing`; `name_taken` adds `archived` only for a holder the actor can see or choose (null for a console run), like `details.archived` of the settings; `details()` for the host's JSON. |
+| Q-024-19 | A stable reason for every `channel_conflict`? (the host application review) | `conflictReason`: `name_taken` / `key_in_use` / `key_importing`; `name_taken` adds `archived` only for a holder the actor can see or choose (null for a console run), like `details.archived` of the settings; `details()` for the host's JSON. |
 | Q-024-20 | What does a discard of a later run delete? (audit ZPE-L2) | Only the rows its run mapped (placeholders included); the floor moves above every existing row on the run's first upsert. |
 | Q-024-21 | A moved key's parent that the previous channel held only as a placeholder? A root held there? (ZPE-L3) | The placeholder does not hold it: the parent is written into the target. A real root held there is never copied: replies here keep a placeholder root. |
 | Q-024-22 | Discard of the run that moved a key? (ZPE-L4) | The key points back at the channel it left (its `channel_was` row names the moving run). |
