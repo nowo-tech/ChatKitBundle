@@ -261,7 +261,8 @@ The minimum of 30 stays: a smaller value is raised to 30 with a warning in the l
 ## Legal hold (2.51)
 
 There is no option for it: alias `Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface` to a service of yours and
-`nowo:chat:purge`, the channel trash and the deletes keep what it names. See [USAGE](USAGE.md#legal-hold).
+`nowo:chat:purge`, the channel trash and the deletes keep what it names. A service that implements it without that alias fails the
+container build. See [USAGE](USAGE.md#legal-hold).
 
 ## Retention from a runtime setting (1.32)
 

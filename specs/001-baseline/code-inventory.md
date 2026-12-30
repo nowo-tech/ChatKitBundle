@@ -54,9 +54,9 @@
 | Sources added 2.16–2.20 (REQ audit remediation 2026-12-17) | 75 |
 | Contacts and direct conversations (2.28) | 4 |
 | Generic card lines (2.29) | 1 |
-| Sources added 2.21 to 2.51 | 100 |
+| Sources added 2.21 to 2.51 | 104 |
 | Vitest suite and test fixtures | 60 |
-| **Total** | **670** |
+| **Total** | **674** |
 
 ## Bundle, configuration & DI
 
@@ -795,6 +795,10 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/Event/ChatImportedEvent.php` | 2.25 | FR-IMPORT-001 |
 | `src/History/ChatSortKeys.php` | 2.45 | FR-SORT-001 |
 | `src/Hold/ChatHeldContent.php` | 2.51 | FR-008 (028-legal-hold) |
+| `src/Hold/ChatHeldPreviews.php` | 2.51 | FR-013 (028-legal-hold) |
+| `src/Enum/ChatRefusalReason.php` | 2.51 | FR-014 (028-legal-hold) |
+| `src/Model/ChatHeldCounts.php` | 2.51 | FR-015 (028-legal-hold) |
+| `src/DependencyInjection/Compiler/PurgeHoldPass.php` | 2.51 | FR-016 (028-legal-hold) |
 | `src/Hold/ChatHeldMessages.php` | 2.51 | FR-005..007 (028-legal-hold) |
 | `src/Hold/ChatHoldAwarePurge.php` | 2.51 | FR-002, FR-009 (028-legal-hold) |
 | `src/Hold/ChatPurgeHolds.php` | 2.51 | FR-001, FR-010 (028-legal-hold) |

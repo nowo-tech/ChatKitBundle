@@ -217,7 +217,10 @@ edit and the removal of a file under the locks they already took. Two purge runs
 the host names: the second reads the rows again under the lock. A purge and a delete of the same message serialise on the
 conversation: the tombstone with its kept text, or the purged message, never a text lost in between. A hold committed
 before a unit starts is honoured; one committed while the unit runs applies from the next unit on (at most one page of
-500 messages, or one chunk of the trash). A failed question keeps its batch.
+500 messages, or one chunk of the trash). A failed question keeps its batch. Replacing a bot card asks under the
+conversation's lock it already took. With a hold service, dropping link previews (*Remove preview*, the unfurl worker
+after an edit) is one unit under that lock: keep, then drop; without one it is the single statement of 2.50. A preview a
+worker stores while its message is being deleted is dropped with it and may not be kept.
 
 2.51 import: the unit of `upsertChannel()` and `finish()` locks the run's row last and reads its state and lease owner
 there. A call whose lease was taken over, or whose run was finished meanwhile, rolls back with `run_busy` or

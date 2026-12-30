@@ -9,4 +9,5 @@
 - [x] T007 Erasures take the kept content
 - [x] T008 Tests on SQLite; process race test
 - [ ] T009 The same tests on MySQL 8.4 and 9.7, MariaDB and PostgreSQL (CI database matrix, `.scripts/test-hold-databases.sh`)
+- [x] T011 Refusal reason, replaced cards and link previews, counts for the host, build check of the port (D13 to D15)
 - [x] T010 Docs: USAGE, CONFIGURATION, SECURITY, CONCURRENCY, UPGRADING, CHANGELOG, worker audit

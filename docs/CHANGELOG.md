@@ -490,12 +490,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
     held conversation. Kept rows do not use up the batches of a run and never hide the rows behind them.
   - A channel in the trash stays whole and hidden while its conversation or one of its authors is held.
     `ChatMessagingInterface::deleteConversation()` and `purgeChannel()` answer `false`, log one line and delete nothing.
-    The discard of a held imported direct conversation answers `discarding` and changes nothing.
+    The discard of a held imported direct conversation answers `discarding` and changes nothing. The result has a new
+    property, `?ChatRefusalReason $reason` (`Held`, `null` in every other case), so that a host does not call again in a
+    loop.
   - A message a person deletes under a hold is the usual tombstone for everybody. Its text, previous texts and files stay
     stored in a table of their own and as `held` files, which no reader of ChatKit reads. An edit keeps the replaced
     text when `message_menu.edit_history` is off or drops it.
+  - The card of a bot card message that is replaced under a hold stays stored like a replaced text. So do the link previews
+    dropped with their message, by *Remove preview* or by an edit.
   - Host-only reads: `ChatMessagingInterface::heldBody()` and the new `ChatHeldContentInterface` (`previousTexts()`,
-    `files()`). There is no route, client API field or agent tool.
+    `files()`, `linkPreviews()`). There is no route, client API field or agent tool.
+  - `ChatHeldContentInterface::countsForAuthor()` and `countsForGuest()` tell the host how many messages and files of a
+    person are kept. The personal data export says nothing about them.
+  - The container build fails when a service implements the port and nothing is aliased to it, or when the alias points at
+    a missing or a wrong service.
   - When the hold ends, the next `nowo:chat:purge` run clears what was kept, in batches.
   - It fails closed: a port that throws keeps the batch, with one warning that holds ids only.
   - An erasure (`ChatPersonalData::erase()`, `eraseGuest()`) is the host's decision and also deletes the person's kept
@@ -510,6 +518,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   same holds for a facade call whose host policy cleared the manager.
 - **Import: a call that outlives its lease writes nothing.** `upsertChannel()` and `finish()` check the lease again,
   with the run's row locked, in the unit that writes (audit ZRW-v-L2). They answer `run_busy` or `run_finished`.
+- **Link previews on PostgreSQL with `SEQUENCE` ids.** Storing a preview, and *Remove preview*, failed because the insert
+  left the id out. It asks the sequence first now.
 
 ### Tests
 

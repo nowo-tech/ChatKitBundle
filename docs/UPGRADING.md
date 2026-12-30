@@ -8,6 +8,7 @@ This guide lists the changes integrators must apply when upgrading between versi
   - [Schema: kept texts](#schema-kept-texts)
   - [Turning the hold on](#turning-the-hold-on)
   - [What changes without a hold service](#what-changes-without-a-hold-service)
+  - [Imported direct conversations: why a discard stopped](#imported-direct-conversations-why-a-discard-stopped)
   - [If you implement or build ChatKit classes yourself](#if-you-implement-or-build-chatkit-classes-yourself)
 - [To 2.50.0 (unreleased)](#to-2500-unreleased)
   - [Schema](#schema)
@@ -187,7 +188,7 @@ From **2.50.x**. A minor release with a **schema change**: one new, empty table.
 
 ### Schema: kept texts
 
-`nowo_chat_message_held` holds the texts a legal hold keeps. Run `doctrine:schema:update`, or a migration of your own. It
+`nowo_chat_message_held` holds the texts, cards and link previews a legal hold keeps. Run `doctrine:schema:update`, or a migration of your own. It
 is a plain `CREATE TABLE`: the message table is not rebuilt and no row is rewritten, so its size does not matter. The
 foreign key needs a short metadata lock on `nowo_chat_message` (PostgreSQL: `SHARE ROW EXCLUSIVE`), which waits for the
 transactions open on it: set a `lock_wait_timeout` (PostgreSQL: `lock_timeout`) and retry on a busy database. **Create
@@ -227,13 +228,17 @@ CREATE INDEX idx_nowo_chat_message_held_by ON nowo_chat_message_held (author_key
 ```
 
 Doctrine generates its own foreign-key name (and an index on `message_id` of its own); prefer the statements
-`doctrine:schema:update --dump-sql` prints for your mapping. The table prefix options apply to it (`message_held`).
+`doctrine:schema:update --dump-sql` prints for your mapping. The PostgreSQL statement above works with both id
+strategies: the sequence of its identity column has the name Doctrine asks with `SEQUENCE` ids
+(`nowo_chat_message_held_id_seq`), and ids given by Doctrine are accepted. The table prefix options apply to it (`message_held`).
 
 The attachment table keeps its columns. `state` has one more value, `held` (it fits the column).
 
 ### Turning the hold on
 
-Alias `Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface` to your service. There is no option. See
+Alias `Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface` to your service. There is no option. **The container build
+fails** when a service implements the interface and nothing is aliased to it, or when the alias points at a missing or a
+wrong service, so that a hold is never off in silence. See
 [Legal hold](USAGE.md#legal-hold) for the port, the reads and the limits. Check that `nowo:chat:purge` logs
 `"holds": true` in *Chat purge started.*
 
@@ -244,11 +249,17 @@ Alias `Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface` to your service. Ther
   2.50.
 - Deleting a conversation, purging a channel and erasing a person also delete from the new, empty table.
 
+### Imported direct conversations: why a discard stopped
+
+`ChatImportedDirectDiscardResult` has a new last property, `?ChatRefusalReason $reason`: `Held` when a hold keeps the
+conversation, `null` otherwise (always without a hold service). The states do not change. If you call `discard()` until it
+is done, stop when there is a reason.
+
 ### If you implement or build ChatKit classes yourself
 
 - `ChatMessagingInterface` gains `heldBody(string $messageUuid): ?string`. A class of yours that implements or decorates
   the interface has to add it.
-- `ChatService`, `ChatConversationPurger`, `ChatChannelTrash`, `ChatAttachments`, `ChatImportHistory` and
+- `ChatService`, `ChatLinkUnfurls`, `ChatConversationPurger`, `ChatChannelTrash`, `ChatAttachments`, `ChatImportHistory` and
   `ChatPurgeCommand` take new optional last constructor arguments. Autowired services need no change. **Built by hand
   without them, these classes ignore the hold.**
 - `ChatAttachmentState` has a new case, `Held`. A `match` over the states needs it. A held file is never served.

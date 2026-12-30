@@ -41,10 +41,13 @@ Without the port nothing changes.
 | D6 | The trash asks before `startPurge()` | A held channel is never half purged by a run that starts under the hold |
 | D7 | `deleteConversation()` and `purgeChannel()` also refuse for a held author or a kept text | The safest reading of "held": the deletion would destroy content the host named |
 | D8 | A kept text counts as held for the retention | Otherwise the message row would go and take the text with it |
-| D9 | The discard of a held imported direct conversation answers `discarding` and changes nothing | No new state a client has to learn; the host already calls again |
+| D9 | The discard of a held imported direct conversation answers `discarding`, with `reason: Held`, and changes nothing | No new state for hosts that ignore the reason; one that reads it does not retry in a loop. A refusal in a `bool` (`deleteConversation()`, `purgeChannel()`) cannot carry it: a new return type would break implementers and callers |
 | D10 | The discard of an unsealed import does not ask | Nobody ever saw that content in ChatKit, and the source still has it |
 | D11 | The host gets the kept previous texts and files too (`ChatHeldContentInterface`) | An export with only the last text would lose what the hold is for. A separate interface keeps the messaging facade small |
 | D12 | An erasure deletes the kept content of the person | The host decides before it calls (it may refuse while a hold lasts); ChatKit must not hide personal data it was told to erase |
+| D13 | A replaced bot card and a dropped link preview are kept like a replaced text | A card may quote what people wrote, and ChatKit cannot tell. The card is a token (type and id), so its rendered text stays the host's to preserve |
+| D14 | What is kept of a person is told by a method of its own (`countsForAuthor()`), never inside the export | A host may forward the whole export. It counts stored rows and does not ask the hook, so a failing hook gives no false zero |
+| D15 | A hold service that is not wired to the port fails the build, one implementation alone included | The port is optional, so the hold would be off in silence |
 
 ## What deletes, and what the hold does there
 
@@ -54,18 +57,21 @@ Without the port nothing changes.
 | `ChatConversationLinkRepository::purgeOlderThan()`, `ChatReadMarkRepository` (retention) | `ChatHoldAwarePurge::links()` / `readMarks()`: those of a held conversation stay |
 | `ChatChannelTrash::purge()` and `purgeStarted()` | The channel stays, hidden; a purge under way stops |
 | `ChatConversationPurger` (`deleteConversation()`, `purgeChannel()`) | `false`, one log line |
-| `ChatImportedDirectChannels::discard()` | `discarding`, nothing changed |
+| `ChatImportedDirectChannels::discard()` | `discarding` with the reason `Held`, nothing (more) deleted |
 | `ChatService::deleteWith()` (web, client API, facade, moderators, agent tools) | Tombstone; text, previous texts and files put aside |
 | `ChatService::editWith()` | The replaced text is put aside when the edit history is off or drops it |
 | `ChatAttachments::remove()` on a sent message | The file is `held` |
-| `ChatImportHistory::restore()` (duplicates of a newer import) | Previous texts, a differing text and files move to the row that stays |
+| `ChatImportHistory::restore()` (duplicates of a newer import) | Previous texts, a differing text, link previews and files move to the row that stays |
 | `ChatImportHistory` (merge and replace) | Messages move to the snapshot; nothing is deleted. The snapshot follows the hold of its channel |
 | `ChatImporter` discard, `ChatImportSweeper` | Not asked (D10) |
 | `ChatPersonalData::erase()`, `eraseGuest()`, `eraseFormerAccount()` | Not asked; kept content goes too (D12) |
 | `ChatPersonalData::eraseMentions()` | Kept texts are scrubbed of the mention as well |
 | `nowo:chat:attachments:sweep`, StorageKit clean-up | `held` files are neither stale, nor deleted, nor orphans |
 | `ChatConversationPurger::purgeDiscarded()` | Internal, after a discarded import (D10) |
-| `ChatService::replaceBotCard()` | Not kept: the host replaces its own content |
+| `ChatService::replaceBotCard()` | The card tokens it had are put aside (asked with an empty author key); the same card again keeps nothing |
+| `ChatLinkUnfurls::remove()` (*Remove preview*) and `unfurl()` (links an edit removed) | The previews are put aside in the unit that drops them |
+| Link previews of a deleted message | Put aside with its text, in the delete's unit |
+| Card actions | ChatKit stores none: they come from the host's card provider on every read |
 
 ## What reads, and why it shows nothing
 
@@ -73,12 +79,12 @@ Without the port nothing changes.
 | --- | --- |
 | Timelines, threads, list previews, notifications, digests, Web Push, realtime (`ChatPresenter`, `ChatMessageRepository`) | They read `body` and `body_html` of a tombstone: empty |
 | Message search, the search backfill, the SearchKit provider | `search_text` is empty and deleted messages are left out |
-| Links panel, unfurls | The link and unfurl rows are deleted with the message, held or not |
+| Links panel, unfurls | The link and unfurl rows are deleted with the message, held or not; the kept copy of a preview is in the kept texts' table |
 | Forwards | A deleted message is not forwardable; earlier copies are messages of their own |
 | Edit history (web and client API) | It reads `nowo_chat_message_revision`, emptied by the delete |
 | Files tab, downloads, previews, the client API | They require the state `clean`; `visible()` answers 404 for `held` as for `deleted` |
 | Support tickets, the agent inbox, exports of a conversation, agent tools | They go through the readers above |
-| Personal data export | It lists neither kept texts nor `held` files (the host decides what to tell the person) |
+| Personal data export | It lists neither kept texts nor `held` files, and does not say that there are any (the host asks `countsForAuthor()`) |
 | Counters and sizes (trash, imported direct conversations) | `held` files are not counted |
 | Templates | They receive the presenter's output |
 
@@ -88,13 +94,18 @@ Without the port nothing changes.
 - `ChatPurgeHoldInterface::heldAuthors(list<string>): list<string>`
 - `ChatPurgeHoldInterface::keepsDeletedBody(string $conversationUuid, string $authorKey): bool`
 - `ChatMessagingInterface::heldBody(string $messageUuid): ?string`
-- `ChatHeldContentInterface::previousTexts(string $messageUuid)` and `files(string $messageUuid)`
+- `ChatHeldContentInterface::previousTexts(string $messageUuid)`, `files(string $messageUuid)` and
+  `linkPreviews(string $messageUuid)`
+- `ChatHeldContentInterface::countsForAuthor(string $authorKey): ChatHeldCounts` and
+  `countsForGuest(string $guestUuid): ?ChatHeldCounts` (`int $messages`, `int $files`)
+- `ChatImportedDirectDiscardResult::$reason`: `?ChatRefusalReason` (`Held = 'held'`)
 
 The reads are for host code only.
 
 ## Data model and migration
 
-`nowo_chat_message_held`: `message_id` (`ON DELETE CASCADE`), `kind` (`body` or `previous`), `body`, `edited_at`,
+`nowo_chat_message_held`: `message_id` (`ON DELETE CASCADE`), `kind` (`body`, `previous`, or
+`preview` with a JSON object), `body`, `edited_at`,
 `author_key` (compared byte for byte), `held_at`; indexes on `(message_id, id)` and `(author_key)`. A new, empty table: no
 existing table is altered or rewritten. DDL in [UPGRADING](../../docs/UPGRADING.md#schema-kept-texts).
 
@@ -127,6 +138,11 @@ existing table is altered or rewritten. DDL in [UPGRADING](../../docs/UPGRADING.
 - **FR-010** A question that fails keeps what it was about, logs one warning with ids only, and the run goes on.
 - **FR-011** An erasure deletes the person's kept content.
 - **FR-012** Nothing a chat user can observe differs under a hold. The command output and the log count what was kept.
+- **FR-013** A bot card replaced under a hold and a link preview dropped under one are kept, released and erased like the
+  rest.
+- **FR-014** A discard that a hold stops says so (`reason`), and no other answer has a reason.
+- **FR-015** The host can ask how much is kept of a person; the export does not tell.
+- **FR-016** The container does not build with a hold service that is not wired to the port.
 
 ## Concurrency
 
@@ -148,6 +164,9 @@ Every class is readonly. No answer of the host is kept, neither between units no
 
 - `tests/Integration/Hold/ChatHoldPurgeTest.php`: FR-001 to FR-004, FR-010 and the counts.
 - `tests/Integration/Hold/ChatHeldMessagesTest.php`, `ChatHeldRevisionsTest.php`: FR-005 to FR-009, FR-011, FR-012.
-- `tests/Integration/Hold/ChatHoldImportTest.php`: imported direct conversations, snapshots, restores, discarded imports, guests.
+- `tests/Integration/Hold/ChatHoldCardsTest.php`: FR-013, FR-015.
+- `tests/Unit/DependencyInjection/PurgeHoldPassTest.php`: FR-016.
+- `tests/Integration/Hold/ChatHoldImportTest.php`: FR-014, imported direct conversations, snapshots,
+  restores, discarded imports, guests.
 - `tests/Integration/Hold/ChatHoldProcessRaceTest.php` (server databases only): two purges, purge and delete, a hold
   placed between two units.

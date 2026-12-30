@@ -172,7 +172,9 @@ dependencies current. Security fixes are released as patch versions of the suppo
   screens and answers must not tell either. `ChatMessagingInterface::heldBody()` and `ChatHeldContentInterface` return
   content its author deleted, without any access check: call them only from your legal export, behind your own
   permission and audit log. Kept texts are stored in clear in `nowo_chat_message_held`, and kept files in your attachment
-  storage, so limit who reads both. ChatKit logs ids and counts only.
+  storage, so limit who reads both. ChatKit logs ids and counts only. `ChatPersonalData::export()` never says that something
+  is kept; `countsForAuthor()` and `countsForGuest()` say it to you only, so do not merge them into the export by habit.
+  A hold service that is not wired to the port fails the container build instead of holding nothing.
 
 - **2.25 import facade.** `ChatImportInterface` is host code only (no route, no MCP tool) and asks your
   `ChatImportPolicyInterface::mayImport()` on every call: answer from current data (never cache). The import trusts the
@@ -283,7 +285,8 @@ dependencies current. Security fixes are released as patch versions of the suppo
   assets load from the `nowo_chat_kit` package).
 - **Retention:** schedule `nowo:chat:purge` (cron / Scheduler).
 - **Legal hold (2.51):** the host's `ChatPurgeHoldInterface` may keep data past the retention and past a person's own
-  delete; `ChatPersonalData::export()` does not list it, `erase()` deletes it. Tell your data subjects what your law asks.
+  delete; `ChatPersonalData::export()` does not list it (`ChatHeldContentInterface::countsForAuthor()` tells the host how much there
+  is), `erase()` deletes it. Tell your data subjects what your law asks.
 - **Read times (1.35, personal data):** message info stores when a person's read receipt reached a message
   (`nowo_chat_read_mark`). It does so only with `message_menu.message_info.enabled` and `read_times`, only for people
   who keep the reciprocal **Share read times** preference on, and only in conversations up to `per_person_max_members`
