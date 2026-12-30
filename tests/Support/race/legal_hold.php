@@ -8,25 +8,52 @@ declare(strict_types=1);
  * is refused.
  *
  *     legal_hold.php setup <messages of each person>        prints the conversation's uuid
- *     legal_hold.php count <email>                          prints how many live messages the person has
+ *     legal_hold.php count <email>                          prints how many live messages the person has (hidden or not)
  *     legal_hold.php place <email> <start timestamp>        places a hold on the person
  *     legal_hold.php purge <start timestamp> [pause ms]     one run of nowo:chat:purge
- *     legal_hold.php delete <email> <start timestamp>       the person deletes their oldest message; prints its uuid
+ *     legal_hold.php delete <email> <start> [pause ms]      the person deletes their oldest message; prints its uuid
+ *     legal_hold.php edit <email> <start> [pause ms]        the person edits their oldest message; prints its uuid
+ *     legal_hold.php erase <email> <start timestamp>        erases the person
+ *     legal_hold.php ticket <email>                         gives the person a support ticket with an old message
  *     legal_hold.php kept <message uuid>                    prints the kept text
+ *     legal_hold.php left <text>                            prints the tables that still have the text
+ *     legal_hold.php replaced                               a channel with a history snapshot; prints both uuids
+ *     legal_hold.php restore <channel> <snapshot> <start timestamp>
+ *     legal_hold.php bodies <text>                          how many messages and kept texts are exactly this text
  *
- * The holds are rows of the table `test_hold`, read again on every question, as a host does. `pause` is waited in the
- * first unit of the purge, between its locks and its delete.
+ * `start` is a timestamp. The holds are rows of the table `test_hold`, read again on every question, as a host does.
+ * `pause` is waited in the first unit of the purge, between its locks and its delete, or in the unit of a delete or an
+ * edit, under its locks.
  */
 
 use Doctrine\ORM\EntityManagerInterface;
 use Doctrine\ORM\Tools\SchemaTool;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
+use Nowo\ChatKitBundle\Contract\ChatChannelHistoryInterface;
+use Nowo\ChatKitBundle\Contract\ChatHeldContentInterface;
+use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
+use Nowo\ChatKitBundle\Contract\ChatImportInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
+use Nowo\ChatKitBundle\Enum\ChatChannelRole;
+use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
+use Nowo\ChatKitBundle\Model\Import\ChatImportAuthor;
+use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
+use Nowo\ChatKitBundle\Model\Import\ChatImportMember;
+use Nowo\ChatKitBundle\Model\Import\ChatImportMessage;
+use Nowo\ChatKitBundle\Model\Import\ChatImportStart;
+use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Service\ChatService;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelPolicy;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestGroupSource;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestImportPolicy;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestPurgeHold;
+use Nowo\ChatKitBundle\Tests\Support\Chat\TestReplacePolicy;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Tests\Support\TestKernel;
 use Psr\Container\ContainerInterface;
@@ -39,7 +66,11 @@ if (preg_match('/(?:^|_)(?:test|race|throwaway)(?:_|$)/', $database) !== 1) {
     throw new RuntimeException(sprintf('Refusing to use database "%s": setup drops everything in it.', $database));
 }
 
-$kernel = new TestKernel(['profiles' => ['default' => ['retention_days' => 365]]], purgeHolds: true);
+$kernel = new TestKernel(['profiles' => ['default' => [
+    'retention_days' => 365,
+    'channels'       => ['enabled' => true, 'key_prefix' => 'chatkit:', 'policy' => TestChannelPolicy::class, 'group_source' => TestGroupSource::class],
+    'import'         => ['enabled' => true, 'policy' => TestImportPolicy::class, 'replace_policy' => TestReplacePolicy::class, 'merge_batch' => 2],
+]]], purgeHolds: true);
 $kernel->boot();
 $container = $kernel->getContainer();
 $em        = $container->get(TestKernel::ENTITY_MANAGER_ALIAS);
@@ -88,7 +119,7 @@ if ($command === 'count') {
     return;
 }
 if ($command === 'kept') {
-    echo (string) $messaging->heldBody($argv[2] ?? '');
+    echo (string) $services->get(ChatHeldContentInterface::class)->heldBody($argv[2] ?? '');
 
     return;
 }
@@ -101,16 +132,92 @@ if ($command === 'place') {
     return;
 }
 
-$pause      = $command === 'purge' ? (int) ($argv[3] ?? 0) : 0;
+if ($command === 'ticket') {
+    $chat = $services->get(ChatService::class);
+    assert($chat instanceof ChatService);
+    $person = $user($argv[2] ?? '');
+    $chat->send($person, $chat->openSupport($person), 'of Ana in a ticket');
+    $connection->executeStatement('UPDATE nowo_chat_message SET created_at = ?', ['2000-01-01 00:00:00']);
+    echo 'ready';
+
+    return;
+}
+if ($command === 'left') {
+    $tables = [];
+    foreach ($em->getMetadataFactory()->getAllMetadata() as $metadata) {
+        foreach ($connection->fetchAllAssociative('SELECT * FROM ' . $connection->getDatabasePlatform()->quoteSingleIdentifier($metadata->getTableName())) as $row) {
+            if (str_contains((string) json_encode($row, \JSON_INVALID_UTF8_SUBSTITUTE | \JSON_PARTIAL_OUTPUT_ON_ERROR), $argv[2] ?? '')) {
+                $tables[$metadata->getTableName()] = true;
+            }
+        }
+    }
+    echo implode(' ', array_keys($tables));
+
+    return;
+}
+if ($command === 'bodies') {
+    $text = $argv[2] ?? '';
+    echo count($em->getRepository(ChatMessage::class)->findBy(['body' => $text])), ' ', count($em->getRepository(ChatMessageHeld::class)->findBy(['body' => $text]));
+
+    return;
+}
+if ($command === 'erase') {
+    $person = $user($argv[2] ?? '');
+    $data   = $services->get(ChatPersonalData::class);
+    assert($data instanceof ChatPersonalData);
+    time_sleep_until(max((float) ($argv[3] ?? 0), microtime(true) + 0.01));
+    $data->erase($person);
+    echo 'erased';
+
+    return;
+}
+if ($command === 'replaced') {
+    $ana      = $user('ana@example.test');
+    $importer = $services->get(ChatImportInterface::class);
+    $advance  = $services->get(ChatImportChannelAdvanceInterface::class);
+    assert($importer instanceof ChatImportInterface && $advance instanceof ChatImportChannelAdvanceInterface);
+    $text = static fn (string $body): ChatImportMessage => new ChatImportMessage('m1', ChatImportAuthor::user($ana), $body, new DateTimeImmutable('2024-03-01 10:01:00'));
+    $run  = $importer->begin(new ChatImportStart(TestChannelPolicy::SCOPE, 'other_chat', 'job-1', $ana))->uuid;
+    $importer->upsertChannel($run, new ChatImportChannel('other_chat:T1:C1', 'imported', null, ChatChannelVisibility::Public, [new ChatImportMember($ana, ChatChannelRole::Admin)], allowSuffix: true));
+    $importer->importMessages($run, 'other_chat:T1:C1', [$text('from the first export')]);
+    $key = $importer->sealChannel($run, 'other_chat:T1:C1')->channelKey;
+    $importer->finish($run);
+    $channel = $em->getRepository(ChatChannel::class)->findOneBy(['conversation' => $em->getRepository(ChatConversation::class)->findOneBy(['channelKey' => $key])]);
+    assert($channel instanceof ChatChannel);
+    $again = $importer->begin(new ChatImportStart(TestChannelPolicy::SCOPE, 'other_chat', 'job-2', $ana))->uuid;
+    $importer->upsertChannel($again, new ChatImportChannel('other_chat:T1:C1', $channel->getName(), null, ChatChannelVisibility::Public, targetChannelUuid: $channel->getUuid(), nativeMode: ChatImportNativeMode::Replace));
+    $advance->advanceChannel($again, 'other_chat:T1:C1');
+    $importer->importMessages($again, 'other_chat:T1:C1', [$text('from the second export')]);
+    echo $channel->getUuid(), ' ', $importer->sealChannel($again, 'other_chat:T1:C1')->snapshotUuid;
+    $importer->finish($again);
+
+    return;
+}
+
+$pause      = in_array($command, ['purge', 'delete', 'edit'], true) ? (int) ($argv[$command === 'purge' ? 3 : 4] ?? 0) : 0;
 $hold->hook = static function (string $question) use ($connection, $hold, &$pause): void {
     $hold->authors = array_values(array_map(strval(...), $connection->fetchFirstColumn('SELECT author_key FROM test_hold')));
-    if ($question === 'heldAuthors' && $pause > 0) {
+    if (in_array($question, ['heldAuthors', 'keepsDeletedBody'], true) && $pause > 0) {
         usleep($pause * 1000);
         $pause = 0;
     }
 };
 
-if ($command === 'delete') {
+if ($command === 'restore') {
+    $history = $services->get(ChatChannelHistoryInterface::class);
+    assert($history instanceof ChatChannelHistoryInterface);
+    $ana = $user('ana@example.test');
+    time_sleep_until(max((float) ($argv[4] ?? 0), microtime(true) + 0.01));
+    try {
+        $history->restoreHistory($ana, $argv[2] ?? '', $argv[3] ?? '');
+        echo 'restored';
+    } catch (Throwable $refused) {
+        echo $refused::class, ' ', $refused->getMessage();
+    }
+
+    return;
+}
+if ($command === 'delete' || $command === 'edit') {
     $person  = $user($argv[2] ?? '');
     $message = $em->getRepository(ChatMessage::class)->findOneBy(['author' => $person], ['id' => 'ASC']);
     assert($message instanceof ChatMessage);
@@ -120,7 +227,7 @@ if ($command === 'delete') {
     time_sleep_until(max((float) ($argv[3] ?? 0), microtime(true) + 0.01));
     try {
         // The service, not the facade: the message is far past the 15 minutes the facade allows.
-        $chat->delete($person, $message);
+        $command === 'edit' ? $chat->edit($message, 'edited by Ana') : $chat->delete($person, $message);
         echo $uuid;
     } catch (Throwable $refused) {
         echo $refused::class;

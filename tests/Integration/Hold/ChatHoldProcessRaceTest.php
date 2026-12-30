@@ -4,12 +4,16 @@ declare(strict_types=1);
 
 namespace Nowo\ChatKitBundle\Tests\Integration\Hold;
 
+use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Tests\Support\TestKernel;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 
 use function dirname;
+use function explode;
 use function fclose;
+use function implode;
 use function is_resource;
 use function microtime;
 use function proc_close;
@@ -48,7 +52,8 @@ final class ChatHoldProcessRaceTest extends TestCase
     }
 
     /**
-     * The message is a tombstone with its kept text whichever of the two came first.
+     * The delete came first: a tombstone with its kept text, hidden by the purge. The purge came first: the delete finds
+     * the message hidden and is refused, and the text is whole.
      */
     public function testAPurgeRacingADeleteLosesNoKeptText(): void
     {
@@ -59,12 +64,16 @@ final class ChatHoldProcessRaceTest extends TestCase
         $delete = $this->start(['delete', 'ana@example.test', (string) ($start + 0.2)]);
 
         self::assertStringStartsWith('0 ', $this->finish($purge));
-        $uuid = $this->finish($delete);
-        self::assertSame('of Ana', $this->call(['kept', $uuid]), $uuid);
-        self::assertSame('19', $this->call(['count', 'ana@example.test']));
-        // The next run keeps it too.
-        self::assertStringStartsWith('0 ', $this->call(['purge', '0']));
-        self::assertSame('of Ana', $this->call(['kept', $uuid]));
+        $answer = $this->finish($delete);
+        foreach (['', 'after the next run'] as $when) {
+            if ($answer === ChatNotFoundException::class) {
+                self::assertSame('20', $this->call(['count', 'ana@example.test']), $when);
+            } else {
+                self::assertSame('of Ana', $this->call(['kept', $answer]), $answer . $when);
+                self::assertSame('19', $this->call(['count', 'ana@example.test']), $when);
+            }
+            self::assertStringStartsWith('0 ', $this->call(['purge', '0']));
+        }
     }
 
     /**
@@ -82,6 +91,84 @@ final class ChatHoldProcessRaceTest extends TestCase
         // 600 messages, one of each person in turn, 500 to a unit: the last 50 of Ana's are in the second one.
         self::assertGreaterThanOrEqual(50, (int) $this->call(['count', 'ana@example.test']));
         self::assertSame('0', $this->call(['count', 'luis@example.test']));
+    }
+
+    /**
+     * An erasure takes everything of the person, whether it came before, during or after a delete or an edit of theirs
+     * that keeps texts for a hold.
+     */
+    #[DataProvider('writes')]
+    public function testAnErasureRacingAWriteLeavesNoText(string $write, int $pause, float $eraseAfter, float $writeAfter): void
+    {
+        $this->call(['setup', '5']);
+        $this->call(['place', 'ana@example.test']);
+        $start   = microtime(true) + 1.5;
+        $writing = $this->start([$write, 'ana@example.test', (string) ($start + $writeAfter), (string) $pause]);
+        $erasing = $this->start(['erase', 'ana@example.test', (string) ($start + $eraseAfter)]);
+
+        $wrote = $this->finish($writing);
+        self::assertSame('erased', $this->finish($erasing));
+        self::assertSame('', $this->call(['left', 'of Ana']), $wrote);
+        self::assertSame('', $this->call(['left', 'edited by Ana']), $wrote);
+        self::assertSame('5', $this->call(['count', 'luis@example.test']));
+    }
+
+    /**
+     * @return iterable<string, array{string, int, float, float}>
+     */
+    public static function writes(): iterable
+    {
+        foreach (['delete', 'edit'] as $write) {
+            yield $write . ' under its locks when the erasure begins' => [$write, 600, 0.2, 0.0];
+            yield $write . ' at the same moment' => [$write, 0, 0.0, 0.0];
+            yield $write . ' just after the erasure began' => [$write, 0, 0.0, 0.005];
+        }
+    }
+
+    /**
+     * An erasure and a purge lock the same conversations and messages in one order, the person's own ticket included:
+     * neither ends in a deadlock.
+     */
+    #[DataProvider('pauses')]
+    public function testAnErasureRacingAPurgeDeadlocksNeither(string $pause, float $eraseAfter): void
+    {
+        $this->call(['setup', '50']);
+        $this->call(['ticket', 'ana@example.test']);
+        $this->call(['place', 'ana@example.test']);
+        $start   = microtime(true) + 1.5;
+        $purging = $this->start(['purge', (string) $start, $pause]);
+        $erasing = $this->start(['erase', 'ana@example.test', (string) ($start + $eraseAfter)]);
+
+        self::assertStringStartsWith('0 ', $this->finish($purging));
+        self::assertSame('erased', $this->finish($erasing));
+        self::assertSame('', $this->call(['left', 'of Ana']));
+    }
+
+    /**
+     * @return iterable<string, array{string, float}>
+     */
+    public static function pauses(): iterable
+    {
+        yield 'the erasure waits' => ['600', 0.2];
+        yield 'at the same moment' => ['0', 0.0];
+    }
+
+    /**
+     * Two people restore the same snapshot: the text only the dropped row had is kept once.
+     */
+    public function testTwoRestoresAtOnceKeepATextOnce(): void
+    {
+        $this->call(['setup', '1']);
+        [$channel, $snapshot] = explode(' ', $this->call(['replaced']) . ' ');
+        $this->call(['place', 'ana@example.test']);
+        $start  = (string) (microtime(true) + 1.5);
+        $first  = $this->start(['restore', $channel, $snapshot, $start]);
+        $second = $this->start(['restore', $channel, $snapshot, $start]);
+
+        $answers = [$this->finish($first), $this->finish($second)];
+        self::assertContains('restored', $answers, implode(' / ', $answers));
+        self::assertSame('0 1', $this->call(['bodies', 'from the first export']), implode(' / ', $answers));
+        self::assertSame('1 0', $this->call(['bodies', 'from the second export']), implode(' / ', $answers));
     }
 
     /**
