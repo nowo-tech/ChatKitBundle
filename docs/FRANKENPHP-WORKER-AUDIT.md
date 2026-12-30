@@ -25,6 +25,13 @@
 - [2.7.0 additions: attachments (2026-11-26)](#270-additions-attachments-2026-11-26)
 - [2.20.0 additions: after-commit side effects (2026-12-15)](#2200-additions-after-commit-side-effects-2026-12-15)
 - [Rules for future code](#rules-for-future-code)
+- [2.28.0 additions: contacts and direct conversations (2026-12-21)](#2280-additions-contacts-and-direct-conversations-2026-12-21)
+- [2.29.0 additions: generic card lines (2026-12-21)](#2290-additions-generic-card-lines-2026-12-21)
+- [2.30.0 additions: client card actions and read markers (2026-12-22)](#2300-additions-client-card-actions-and-read-markers-2026-12-22)
+- [2.31.0 additions: client search (2026-12-22)](#2310-additions-client-search-2026-12-22)
+- [2.32.0 additions: client message tools (2026-12-22)](#2320-additions-client-message-tools-2026-12-22)
+- [2.33.0 additions: client forward (2026-12-22)](#2330-additions-client-forward-2026-12-22)
+- [2.42.0 additions: thread broadcast (2026-12-24)](#2420-additions-thread-broadcast-2026-12-24)
 
 ## Execution model assumed
 

@@ -1,14 +1,14 @@
 # Chat Kit Bundle — baseline code inventory
 
 **Package**: `nowo-tech/chat-kit-bundle`  
-**Last audited**: 2026-12-17 (2.20.1: +75 units of 2.16-2.20, bot cards, card actions, owned channels, runtime settings, after-commit events, `webUrl`, message origin, see the last section; 2026-11-29 2.12.0: 428 production files; 2.10.0: 385 production files, +2 units of 2.9.0 and 2.10.0, see the last section; 2.7.0: 381 production files; 2.6.0: 342 production files, `git ls-files src` minus the Vitest suite, `assets/README.md` and the build output `nowo-chat.js`; the 5 rows of files removed in 2.0.0 are gone)  
-**Production units**: **503/503** units below (2.20.1: +75 units, see the last section; 2.12.0: +28 storage, preview, shared-file and unfurl units, see the last section; `ChatAttachments`, `ChatAttachmentScan`, `ChatAttachmentObjects`, `ChatAttachmentDownloads`, `ChatFileStream`, `ChatClientApiController`, `ChatDockExtension`, `NowoChatKitExtension`, `thread.ts`, `api.ts`, `types.ts`, `nowo-chat.css` and the translations extended, `specs/008-files-previews-unfurls/`; 2.11.0: +15 notification preview, desktop heartbeat and request id units, see the last section; 2.7.0: +39 attachment and secret hand-off units, see the last section; `ChatService`, `ChatPresenter`, `ChatNotifier`, `ChatForwarder`, `ChatConversationPurger`, `ChatPersonalData`, `ChatPurgeCommand`, `ChatMessageRepository`, `ChatDigestDispatcher`, `ChatPushDispatcher`, `ChatApiController`, `ChatPageController`, `ChatClientApiController`, `ChatDockExtension`, `UserReferenceListener`, `TablePrefixListener`, `Configuration`, `NowoChatKitExtension`, `services.php`, the templates, `thread.ts`, `thread-panel.ts`, `slots.ts`, `dock.ts`, `api.ts`, `types.ts`, `dom.ts`, `nowo-chat.css` and the translations extended, `specs/006-attachments/`; 2.6.0: +17 typed card and host slot units, see the last section; `ChatReferences`, `ChatReference`, `ChatService`, `ChatForwarder`, `ChatPresenter`, `ChatIdempotency`, `ChatMessageMenu`, `ChatPushDispatcher`, `ChatDigestDispatcher`, `ChatMessageSearch`, `ChatMessageTokens`, `ChatApiController`, `ChatClientApiController`, `ChatDockExtension`, `Configuration`, `NowoChatKitExtension`, the templates, `thread.ts`, `api.ts`, `index.ts`, `types.ts`, `dom.ts`, `message-menu.ts`, `nowo-chat.css` and the translations extended, `specs/005-secret-cards-slots/`; 2.5.0: +1 client API writes unit, `ChatClientApiWriteEvent`; `ChatClientApiController`, `ChatClientApiGuard`, `ChatService`, `ChatClientPrincipal`, `Configuration`, `NowoChatKitExtension` and `services.php` extended, `specs/004-client-api-writes/`; 2.4.1: +2 logout units, `ChatClientTokenRevokerInterface` and `ChatClientLoggedOutEvent`; 2.4: +13 client API units; `ChatNotifier`, `ChatReferences`, `ChatConversationRepository`, `ChatApiException`, `Configuration`, `NowoChatKitExtension`, `services.php`, `dock.ts` and `types.ts` extended); **all 385 files** the audit command returns (2026-11-28) are named in this file (some rows group several files or repeat one file under two sections)  
-**Audit command**: `find src -type f \( -name '*.php' -o -name '*.twig' -o -name '*.yaml' -o -name '*.ts' -o -name '*.css' \) -not -path 'src/Resources/assets/tests/*' | wc -l`
+**Last audited**: 2026-12-30 (2.50.0: every file of `git ls-files src` listed once, 662 files; earlier: 2026-12-17 (2.20.1: +75 units of 2.16-2.20, bot cards, card actions, owned channels, runtime settings, after-commit events, `webUrl`, message origin, see the last section; 2026-11-29 2.12.0: 428 production files; 2.10.0: 385 production files, +2 units of 2.9.0 and 2.10.0, see the last section; 2.7.0: 381 production files; 2.6.0: 342 production files, `git ls-files src` minus the Vitest suite, `assets/README.md` and the build output `nowo-chat.js`; the 5 rows of files removed in 2.0.0 are gone))  
+**Files**: **662/662** files of `src/`, the Vitest suite, the assets README and the build output included.  
+**Audit command**: `git ls-files src | wc -l`
 
 ## Scope notes
 
-- Vitest files under `src/Resources/assets/tests/` are **excluded** (test code, not shipped behaviour).
-- `src/Resources/public/js/nowo-chat.js` is the Vite **build output** of `index.ts` / `iife.ts` (`FR-BUILD-001`), not a separate unit.
+- Vitest files under `src/Resources/assets/tests/` are test code, not shipped behaviour; they are listed in the last section.
+- `src/Resources/public/js/nowo-chat.js` is the Vite **build output** of `index.ts` / `iife.ts` (`FR-BUILD-001`).
 - Covers the 1.2 "hide the dock to the side" feature (`FR-TS-007`, `FR-TWIG-003`, `FR-THEME-003`): no new file, existing units extended.
 - Covers 1.3: dock Form types (`FR-TWIG-004`), page mark-read script `page.ts` (`FR-TS-008`), page layout global and asset blocks (`FR-TWIG-002`).
 - Covers 1.33 (message menu and context menu, `FR-MENU-001`): one new unit `message-menu.ts`; `ChatApiController`, `ChatMarkdownRenderer`, `ChatPresenter`, `ChatDockExtension`, `Configuration`, `_templates.html.twig`, `thread.ts`, `dock.ts`, `api.ts`, `types.ts`, `nowo-chat.css` and the translations extended.
@@ -44,17 +44,19 @@
 | Browser (TypeScript) — feature modules | 15 |
 | Message search (1.37) | 17 |
 | Sources added 1.34–2.2 (sweep 2026-11-22) | 54 |
-| Client API v1 (2.4, 2.4.1, 2.5) | 16 |
+| Client API v1 (2.4) | 16 |
 | Typed cards and host slots (2.6) | 17 |
-| Attachments and the secret hand-off (2.7) | 39 |
 | Typed card updates (2.8) | 2 |
+| Attachments and the secret hand-off (2.7) | 39 |
 | Client API module gate and on-demand dialog (2.9, 2.10) | 2 |
-| Notification previews, desktop heartbeat, request ids (2.11) | 15 |
+| Notification previews, desktop heartbeat, request ids (2.11) | 17 |
 | Files, previews and link unfurls (2.12) | 28 |
-| Sources added 2.16–2.20 (audit remediation 2026-12-17) | 75 |
+| Sources added 2.16–2.20 (REQ audit remediation 2026-12-17) | 75 |
 | Contacts and direct conversations (2.28) | 4 |
 | Generic card lines (2.29) | 1 |
-| **Total** | **508** |
+| Sources added 2.21 to 2.50 | 92 |
+| Vitest suite and test fixtures | 60 |
+| **Total** | **662** |
 
 ## Bundle, configuration & DI
 
@@ -734,3 +736,165 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | Source path | Spec section | Requirement ID(s) |
 | --- | --- | --- |
 | `src/Contract/ChatCardPreviewLineInterface.php` | 2.29: optional generic line of a secret card type | FR-CPV-002..006 (014-card-previews) |
+
+## Sources added 2.21 to 2.50
+
+| Source path | Spec section | Requirement ID(s) |
+| --- | --- | --- |
+| `src/Channel/ChatChannelExplorer.php` | 2.21 | FR-CHANNEL-003 |
+| `src/Channel/ChatChannelRowMap.php` | 2.23 | FR-CHANNEL-003 |
+| `src/Channel/ChatChannelSettingsLinks.php` | 2.46 | FR-CHANNEL-004 |
+| `src/Channel/ChatChannelTrash.php` | 2.40 | FR-CD-001..008 (025-channel-delete) |
+| `src/Channel/ChatChannelUndeletableScope.php` | 2.43 | FR-CD-003 (025-channel-delete) |
+| `src/Channel/ChatImportedDirectChannels.php` | 2.47 | FR-CHANNEL-005 |
+| `src/Channel/ChatImportedDirectException.php` | 2.47 | FR-CHANNEL-005 |
+| `src/ClientApi/AllowAllChatClientFeaturePolicy.php` | 2.38 | FR-CFP-001 (023-client-feature-policy) |
+| `src/ClientApi/ChatClientCards.php` | 2.30 | FR-CCA-001..006 (015-client-card-actions-read-markers) |
+| `src/ClientApi/ChatClientCardsController.php` | 2.30 | FR-CCA-001..006 (015-client-card-actions-read-markers) |
+| `src/ClientApi/ChatClientFeatureGate.php` | 2.38 | FR-CFP-003..005 (023-client-feature-policy) |
+| `src/ClientApi/ChatClientForwardController.php` | 2.33 | FR-CFW-001..011 (018-client-forward) |
+| `src/ClientApi/ChatClientLinksController.php` | 2.35 | FR-CLK-001..007 (020-client-links) |
+| `src/ClientApi/ChatClientMessageToolsController.php` | 2.32 | FR-CMT-001..011 (017-client-message-tools) |
+| `src/ClientApi/ChatClientPersonController.php` | 2.34 | FR-CPS-001..013 (019-client-person) |
+| `src/ClientApi/ChatClientSearchController.php` | 2.31 | FR-CS-001..007 (016-client-search) |
+| `src/ClientApi/ChatClientSupportAgentController.php` | 2.37 | FR-CAI-001..014 (022-client-agent-inbox) |
+| `src/ClientApi/ChatClientSupportController.php` | 2.36 | FR-CST-001..011 (021-client-own-tickets) |
+| `src/Command/ChatImportSweepCommand.php` | 2.50 | FR-IMPORT-003 |
+| `src/Command/ChatSortKeyBackfillCommand.php` | 2.45 | FR-SORT-001 |
+| `src/Contract/ChatChannelBatchDeletePolicyInterface.php` | 2.43 | FR-CD-003 (025-channel-delete) |
+| `src/Contract/ChatChannelDeletePolicyInterface.php` | 2.40 | FR-CD-003 (025-channel-delete) |
+| `src/Contract/ChatChannelDeleteRef.php` | 2.43 | FR-CD-003 (025-channel-delete) |
+| `src/Contract/ChatChannelDiscoveryInterface.php` | 2.21 | FR-CHANNEL-003 |
+| `src/Contract/ChatChannelExplorePolicyInterface.php` | 2.22 | FR-CHANNEL-003 |
+| `src/Contract/ChatChannelHistoryInterface.php` | 2.45 | FR-IMPORT-002 |
+| `src/Contract/ChatChannelScopeLabelInterface.php` | 2.26 | FR-CHANNEL-003 |
+| `src/Contract/ChatChannelSettingsLinksInterface.php` | 2.46 | FR-CHANNEL-004 |
+| `src/Contract/ChatChannelThreadReplyPolicyInterface.php` | 2.42 | FR-015 (027-thread-broadcast) |
+| `src/Contract/ChatChannelVisibilityPolicyInterface.php` | 2.22 | FR-CHANNEL-003 |
+| `src/Contract/ChatClientFeaturePolicyInterface.php` | 2.38 | FR-CFP-001, FR-CFP-003 (023-client-feature-policy) |
+| `src/Contract/ChatGuestAuthorsInterface.php` | 2.25 | FR-IMPORT-001 |
+| `src/Contract/ChatHistoryReplacePolicyInterface.php` | 2.45 | FR-IMPORT-002 |
+| `src/Contract/ChatImportChannelAdvanceInterface.php` | 2.45 | FR-IMPORT-002 |
+| `src/Contract/ChatImportInterface.php` | 2.25 | FR-IMPORT-001 |
+| `src/Contract/ChatImportPolicyInterface.php` | 2.25 | FR-IMPORT-001 |
+| `src/Contract/ChatImportedDirectChannelsInterface.php` | 2.47 | FR-CHANNEL-005 |
+| `src/Contract/ChatMessageActionsWithBroadcastInterface.php` | 2.42 | FR-002 (027-thread-broadcast) |
+| `src/DependencyInjection/Compiler/UnavailableBuiltInActionsPass.php` | 2.26 | FR-SIDEBAR-002 |
+| `src/Doctrine/ChatMessageSortKeyListener.php` | 2.45 | FR-SORT-001 |
+| `src/Entity/ChatGuestAuthor.php` | 2.25 | FR-IMPORT-001 |
+| `src/Entity/ChatImport.php` | 2.25 | FR-IMPORT-001 |
+| `src/Entity/ChatImportChannel.php` | 2.25 | FR-IMPORT-001 |
+| `src/Entity/ChatImportRef.php` | 2.25 | FR-IMPORT-001 |
+| `src/Enum/ChatChannelKind.php` | 2.47 | FR-CHANNEL-005 |
+| `src/Enum/ChatImportNativeMode.php` | 2.45 | FR-IMPORT-002 |
+| `src/Event/ChatGuestErasedEvent.php` | 2.25 | FR-IMPORT-001 |
+| `src/Event/ChatImportFinishedEvent.php` | 2.25 | FR-IMPORT-001 |
+| `src/Event/ChatImportedEvent.php` | 2.25 | FR-IMPORT-001 |
+| `src/History/ChatSortKeys.php` | 2.45 | FR-SORT-001 |
+| `src/Import/ChatGuestAuthors.php` | 2.25 | FR-IMPORT-001 |
+| `src/Import/ChatImportChunkWriter.php` | 2.25 | FR-IMPORT-001 |
+| `src/Import/ChatImportException.php` | 2.25 | FR-IMPORT-001 |
+| `src/Import/ChatImportHistory.php` | 2.45 | FR-IMPORT-002 |
+| `src/Import/ChatImportRules.php` | 2.25 | FR-IMPORT-001 |
+| `src/Import/ChatImportSweeper.php` | 2.50 | FR-IMPORT-003 |
+| `src/Import/ChatImporter.php` | 2.25 | FR-IMPORT-001 |
+| `src/LinkPreview/ChatLinkPreviewUrls.php` | 2.35 | FR-CLK-005 (020-client-links) |
+| `src/Model/ChatChannelRef.php` | 2.23 | FR-CHANNEL-003 |
+| `src/Model/ChatChannelView.php` | 2.46 | FR-CHANNEL-004 |
+| `src/Model/ChatClientFeatures.php` | 2.38 | FR-CFP-002 (023-client-feature-policy) |
+| `src/Model/ChatDiscoveredChannel.php` | 2.21 | FR-CHANNEL-003 |
+| `src/Model/ChatHostLink.php` | 2.46 | FR-CHANNEL-004 |
+| `src/Model/ChatImportedDirectChannelView.php` | 2.47 | FR-CHANNEL-005 |
+| `src/Model/ChatImportedDirectDiscardResult.php` | 2.47 | FR-CHANNEL-005 |
+| `src/Model/ChatSupportScope.php` | 2.37 | FR-CAI-013 (022-client-agent-inbox) |
+| `src/Model/ChatThreadContextView.php` | 2.42 | FR-016 (027-thread-broadcast) |
+| `src/Model/Import/ChatImportAuthor.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportChannel.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportChannelView.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportChunkView.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportFile.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportGuest.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportMember.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportMessage.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportReaction.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportReport.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportRunView.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatImportStart.php` | 2.25 | FR-IMPORT-001 |
+| `src/Model/Import/ChatReplaceDecision.php` | 2.45 | FR-IMPORT-002 |
+| `src/Repository/ChatGuestAuthorRepository.php` | 2.25 | FR-IMPORT-001 |
+| `src/Repository/ChatImportChannelRepository.php` | 2.25 | FR-IMPORT-001 |
+| `src/Repository/ChatImportRefRepository.php` | 2.25 | FR-IMPORT-001 |
+| `src/Repository/ChatImportRepository.php` | 2.25 | FR-IMPORT-001 |
+| `src/Resources/assets/README.md` | Front end notes | FR-BUILD-001 |
+| `src/Resources/assets/src/confirm-dialog.ts` | 2.39 | FR-IIC-014 (024-import-into-channel) |
+| `src/Resources/assets/src/empty-state.ts` | 2.26 | FR-SIDEBAR-002 |
+| `src/Resources/assets/src/list-filter.ts` | 2.26 | FR-SIDEBAR-002 |
+| `src/Resources/assets/src/web-context.ts` | 2.27 | FR-WEBCTX-001 |
+| `src/Resources/public/js/nowo-chat.js` | Vite build output | FR-BUILD-001 |
+| `src/Search/ChatMessageSearchRun.php` | 2.31 | FR-CS-004 (016-client-search) |
+| `src/Sidebar/ChatSidebarBuiltIns.php` | 2.26 | FR-SIDEBAR-002 |
+
+## Vitest suite and test fixtures
+
+| Source path | Spec section | Requirement ID(s) |
+| --- | --- | --- |
+| `src/Resources/assets/tests/api.test.ts` | Vitest tests | FR-TS-004 |
+| `src/Resources/assets/tests/attachments.test.ts` | Vitest tests | FR-ATT-005 |
+| `src/Resources/assets/tests/avatar.test.ts` | Vitest tests | FR-AVATAR-001 |
+| `src/Resources/assets/tests/badges.test.ts` | Vitest tests | FR-BADGE-001 |
+| `src/Resources/assets/tests/card-actions.test.ts` | Vitest tests | FR-ACT-002 (009-bot-cards) |
+| `src/Resources/assets/tests/channels.test.ts` | Vitest tests | FR-CHANNEL-003 |
+| `src/Resources/assets/tests/composer-tools.test.ts` | Vitest tests | FR-QUICKREPLY-001 |
+| `src/Resources/assets/tests/confirm-dialog.test.ts` | Vitest tests | FR-IIC-014 (024-import-into-channel) |
+| `src/Resources/assets/tests/dock.test.ts` | Vitest tests | FR-TS-002 |
+| `src/Resources/assets/tests/dom.test.ts` | Vitest tests | FR-TS-005 |
+| `src/Resources/assets/tests/emoji.test.ts` | Vitest tests | FR-TS-005 |
+| `src/Resources/assets/tests/files-panel.test.ts` | Vitest tests | FR-FILES-003 (008-files-previews-unfurls) |
+| `src/Resources/assets/tests/fixtures/avatar-urls.json` | Test helper or fixture | FR-AVATAR-001 |
+| `src/Resources/assets/tests/fixtures/templates.html` | Test helper or fixture | FR-TS-005 |
+| `src/Resources/assets/tests/format-choice.test.ts` | Vitest tests | FR-I18N-001 |
+| `src/Resources/assets/tests/format.test.ts` | Vitest tests | FR-TS-005 |
+| `src/Resources/assets/tests/forward-dialog.test.ts` | Vitest tests | FR-FWD-001 |
+| `src/Resources/assets/tests/iife.test.ts` | Vitest tests | FR-TS-001 |
+| `src/Resources/assets/tests/index.test.ts` | Vitest tests | FR-TS-001 |
+| `src/Resources/assets/tests/links.test.ts` | Vitest tests | FR-LINK-005 |
+| `src/Resources/assets/tests/logger-once.test.ts` | Vitest tests | FR-TS-011 |
+| `src/Resources/assets/tests/logger.test.ts` | Vitest tests | FR-TS-011 |
+| `src/Resources/assets/tests/mention.test.ts` | Vitest tests | FR-MENTION-001 |
+| `src/Resources/assets/tests/message-info.test.ts` | Vitest tests | FR-MENU-002 |
+| `src/Resources/assets/tests/message-menu.test.ts` | Vitest tests | FR-MENU-001 |
+| `src/Resources/assets/tests/motion.test.ts` | Vitest tests | FR-TS-010 |
+| `src/Resources/assets/tests/origin.test.ts` | Vitest tests | CK-MCP-ORIGIN (001-baseline) |
+| `src/Resources/assets/tests/overlay.test.ts` | Vitest tests | FR-TS-010 |
+| `src/Resources/assets/tests/page-mode.test.ts` | Vitest tests | FR-TS-002 |
+| `src/Resources/assets/tests/page.test.ts` | Vitest tests | FR-TS-008 |
+| `src/Resources/assets/tests/prefs.test.ts` | Vitest tests | FR-PREFS-001 |
+| `src/Resources/assets/tests/previews.test.ts` | Vitest tests | FR-PREV-004 (008-files-previews-unfurls) |
+| `src/Resources/assets/tests/public.test.ts` | Vitest tests | FR-PREFS-001 |
+| `src/Resources/assets/tests/realtime.test.ts` | Vitest tests | FR-TS-004 |
+| `src/Resources/assets/tests/reference.test.ts` | Vitest tests | FR-REF-001 |
+| `src/Resources/assets/tests/saved-page.test.ts` | Vitest tests | FR-MENU-002 |
+| `src/Resources/assets/tests/search-dialog.test.ts` | Vitest tests | FR-SEARCHKIT-001 |
+| `src/Resources/assets/tests/secret-handoff.test.ts` | Vitest tests | FR-HANDOFF-001 |
+| `src/Resources/assets/tests/setup.ts` | Test helper or fixture | FR-TS-005 |
+| `src/Resources/assets/tests/sidebar-dock.test.ts` | Vitest tests | FR-SIDEBAR-001 |
+| `src/Resources/assets/tests/sidebar.test.ts` | Vitest tests | FR-SIDEBAR-001 |
+| `src/Resources/assets/tests/slack-sidebar.test.ts` | Vitest tests | FR-SIDEBAR-002 |
+| `src/Resources/assets/tests/slots.test.ts` | Vitest tests | FR-SLOT-001..003 |
+| `src/Resources/assets/tests/sounds.test.ts` | Vitest tests | FR-TS-005 |
+| `src/Resources/assets/tests/state.test.ts` | Vitest tests | FR-TS-005 |
+| `src/Resources/assets/tests/status.test.ts` | Vitest tests | FR-PREFS-001 |
+| `src/Resources/assets/tests/support.test.ts` | Vitest tests | FR-SUPPORT-002 |
+| `src/Resources/assets/tests/support.ts` | Test helper or fixture | FR-TS-005 |
+| `src/Resources/assets/tests/templates.test.ts` | Vitest tests | FR-TS-005 |
+| `src/Resources/assets/tests/theme-contrast.test.ts` | Vitest tests | FR-THEME-001 |
+| `src/Resources/assets/tests/thread-attachments.test.ts` | Vitest tests | FR-HANDOFF-001 |
+| `src/Resources/assets/tests/thread-broadcast.test.ts` | Vitest tests | FR-010 (027-thread-broadcast) |
+| `src/Resources/assets/tests/thread-cards.test.ts` | Vitest tests | FR-SLOT-001..003 |
+| `src/Resources/assets/tests/thread-pane-view.test.ts` | Vitest tests | FR-001..010 (026-thread-pane) |
+| `src/Resources/assets/tests/thread-pane.test.ts` | Vitest tests | FR-001..010 (026-thread-pane) |
+| `src/Resources/assets/tests/thread-panel.test.ts` | Vitest tests | FR-THREAD-001 |
+| `src/Resources/assets/tests/thread-web-context.test.ts` | Vitest tests | FR-WEBCTX-001 |
+| `src/Resources/assets/tests/thread.test.ts` | Vitest tests | FR-TS-003 |
+| `src/Resources/assets/tests/unfurls.test.ts` | Vitest tests | FR-UNF-004 (008-files-previews-unfurls) |
+| `src/Resources/assets/tests/web-context.test.ts` | Vitest tests | FR-WEBCTX-001 |

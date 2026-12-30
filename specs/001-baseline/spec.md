@@ -1,9 +1,9 @@
 # Feature specification: Chat Kit Bundle (baseline)
 
 **Package**: `nowo-tech/chat-kit-bundle`
-**Status**: Active (1.3)
-**Last reviewed**: 2026-10-16
-**Inventory**: [`code-inventory.md`](code-inventory.md) — 100% of the production units under `src/`.
+**Status**: Active (2.50.0)
+**Last reviewed**: 2026-12-30
+**Inventory**: [`code-inventory.md`](code-inventory.md) — 100% of the files under `src/`.
 
 ## Summary
 
@@ -226,6 +226,20 @@ A floating chat dock for Symfony applications. Installing the bundle gives integ
 - **FR-MENU-002** — Richer message menu (1.35, Beacon D-20261118-02): `message_menu` adds quick reactions (configured row + "More…" picker; the server accepts `reactions` ∪ `ChatEmojiCatalog`), Quote (mentions as names), Copy text (plain text the viewer sees), Mark unread from here (`POST …/unread`; the forward-only `receipt_message_id` keeps other people's receipts), Save for later (`PUT`/`DELETE …/save`, `GET /chat/api/saved`, page `/chat/saved`, dock entry; rows of a lost conversation hidden) and Message info (`GET …/info`: people up to `per_person_max_members`, counts above; read times in `nowo_chat_read_mark` only with `read_times` and the reciprocal `shareReadTimes` preference). Voter attributes SAVE / MARK_UNREAD / INFO, `ChatMessageActionsInterface` by uuid, events after commit, GDPR export / erasure and purge of the new rows, UiKit 2.58 kebab rows, separators and phone bottom sheet. Every conflict answer carries `code` and `X-Conflict-Code` (REQ-RUNTIME-003 rule 6).
 - **FR-MENU-003** — Forward, threads and edit history (1.36, Beacon D-20261118-02, all off by default): Forward (`GET /chat/api/forward-targets`, `POST …/forward` with a required `Idempotency-Key`; all or nothing over SEND, agents-only tickets, `ChatMessageForwardingEvent` and `ChatForwardPolicyInterface`; the copy mentions nobody, keeps #references, and its marker names the source only to readers who may read it), one-level threads (`GET`/`POST …/thread` with a key, `POST …/thread/read`; replies out of the main timeline, unread counts and previews; the root's atomic `thread_reply_count`; followers in `nowo_chat_thread_read` get Web Push and realtime `thread`; replies never pinned) and edit history (`nowo_chat_message_revision` pruned to `max_revisions` in the edit's unit; edit times in info; `GET …/revisions` for author, moderators and `ChatHistoryPolicyInterface`). `nowo_chat_idempotency` (REQ-RUNTIME-003 rule 7; optional on send), voter attributes FORWARD / THREAD / HISTORY, `ChatMessageActionsInterface` additions, events after commit, GDPR export / erasure and purge of the new rows.
 
+### Additions 2.21 to 2.50
+
+The feature specifications under `specs/010-*` to `specs/027-*` hold the detailed requirements of these releases. The ids below name the parts of the code that the baseline inventory maps.
+
+- **FR-CHANNEL-003** — *Explore channels* (2.21 to 2.23, `specs/010-chatkit-owned-channels/`): `ChatChannelExplorer` lists the public ChatKit-owned channels of the person's explorable scopes and the host channels of the optional `ChatChannelDiscoveryInterface`; `ChatChannelExplorePolicyInterface`, `ChatChannelVisibilityPolicyInterface` and `ChatChannelScopeLabelInterface` are optional companions of the channel policy. `ChatChannelRowMap` reads each channel once per request, and `channelRefsFor()` answers `ChatChannelRef` values for a host sidebar.
+- **FR-CHANNEL-004** — *Channel settings* links (2.46): services implementing `ChatChannelSettingsLinksInterface` add `ChatHostLink` entries, given a `ChatChannelView`; a provider that throws adds no link and the panel still opens.
+- **FR-CHANNEL-005** — Imported direct conversations (2.47): `ChatChannelKind::ImportedDirect` channels are hidden, unhidden, discarded and marked through `ChatImportedDirectChannelsInterface` under the channel row lock, and refusals are `ChatImportedDirectException` with a stable reason.
+- **FR-IMPORT-001** — Import facade (2.25, `specs/011-import-api/`): `ChatImportInterface` imports external chat history chunk by chunk into ChatKit-owned channels, idempotent by external id, under the host's `ChatImportPolicyInterface` and a run lease; no HTTP route and no notification. Guest authors (`ChatGuestAuthor`) name people without an account and are exported and erased through `ChatPersonalData`.
+- **FR-IMPORT-002** — `merge` and `replace` imports into a channel that holds native messages (2.45): resumable steps through `ChatImportChannelAdvanceInterface`; `replace` needs `ChatHistoryReplacePolicyInterface` (deny by default) and keeps the previous history as a snapshot (`ChatChannelHistoryInterface`).
+- **FR-IMPORT-003** — `nowo:chat:import:sweep` (2.50) finishes abandoned import runs and discards their unsealed channels.
+- **FR-SORT-001** — Timeline position (2.45): `ChatSortKeys` stamps `sort_key` on every new message under the conversation row lock; `nowo:chat:sort-key:backfill` fills older messages and keeps their order.
+- **FR-SIDEBAR-002** — Sidebar and empty state (2.26): `ChatSidebarBuiltIns` offers only the built-in actions the viewer may use, with an optional empty state and a select list filter; `new_group` is accepted in the configuration and not offered.
+- **FR-WEBCTX-001** — Web context (2.27): with a host web context, the dock shows the unread count of the other contexts and a notice for a conversation opened outside the current one.
+
 ## Key entities
 
 | Entity | Source | Description |
@@ -255,7 +269,7 @@ A floating chat dock for Symfony applications. Installing the bundle gives integ
 
 ## Success criteria
 
-- **SC-01** — `code-inventory.md` maps **385/385** production units (see its audit command).
+- **SC-01** — `code-inventory.md` maps **662/662** files of `src/` (see its audit command).
 - **SC-02** — PHPUnit: 100% line coverage of `src/`.
 - **SC-03** — Vitest: 100% line coverage of `Resources/assets/src`.
 - **SC-04** — PHPStan level 8 (with the FrankenPHP rulesets), Rector and PHP-CS-Fixer report nothing; Igor passes.
@@ -280,7 +294,7 @@ make test-ts                # Vitest with coverage
 make validate-translations  # key parity across the 7 locales
 make -C demo/symfony8 test-e2e
 # Inventory count (must equal SC-01):
-find src -type f \( -name '*.php' -o -name '*.twig' -o -name '*.yaml' -o -name '*.ts' -o -name '*.css' \) -not -path 'src/Resources/assets/tests/*' | wc -l
+git ls-files src | wc -l
 ```
 
 ## Links
