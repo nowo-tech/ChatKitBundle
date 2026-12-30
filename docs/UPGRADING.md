@@ -5,9 +5,18 @@ This guide lists the changes integrators must apply when upgrading between versi
 ## Table of contents
 
 - [To 2.50.0 (unreleased)](#to-2500-unreleased)
+  - [Schema](#schema)
+  - [Configuration](#configuration)
+  - [Import: author-only authors (spec 263 T013)](#import-author-only-authors-spec-263-t013)
+  - [Extending the import repository](#extending-the-import-repository)
+  - [Client API](#client-api)
 - [To 2.49.0 (unreleased)](#to-2490-unreleased)
 - [To 2.48.0 (unreleased)](#to-2480-unreleased)
 - [To 2.47.0 (unreleased)](#to-2470-unreleased)
+  - [Schema](#schema-1)
+  - [Imported direct conversations](#imported-direct-conversations)
+  - [Moderators and private channels](#moderators-and-private-channels)
+  - [Other changes](#other-changes)
 - [To 2.46.0 (unreleased)](#to-2460-unreleased)
 - [To 2.45.0 (unreleased)](#to-2450-unreleased)
 - [To 2.44.0 (unreleased)](#to-2440-unreleased)
