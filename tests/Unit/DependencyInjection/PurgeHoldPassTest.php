@@ -54,6 +54,29 @@ final class PurgeHoldPassTest extends TestCase
     }
 
     #[DoesNotPerformAssertions]
+    public function testADecoratedHoldServiceIsFine(): void
+    {
+        $container = $this->container();
+        $container->register('app.hold', TestPurgeHold::class);
+        $container->register('app.logging', TestPurgeHold::class)->setDecoratedService('app.hold');
+        $container->setAlias(ChatPurgeHoldInterface::class, 'app.hold');
+        $container->compile();
+    }
+
+    /**
+     * What a decorator wraps is not a second implementation to choose from.
+     */
+    public function testTheMessageNamesADecoratorOnce(): void
+    {
+        $container = $this->container();
+        $container->register('app.hold', TestPurgeHold::class);
+        $container->register('app.logging', TestPurgeHold::class)->setDecoratedService('app.hold');
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('is implemented by "app.logging", but');
+        $container->compile();
+    }
+
+    #[DoesNotPerformAssertions]
     public function testAServiceUnderTheInterfaceIdOrFromAFactoryIsFine(): void
     {
         $container = $this->container();

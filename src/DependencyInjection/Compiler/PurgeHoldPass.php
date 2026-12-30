@@ -56,9 +56,16 @@ final class PurgeHoldPass implements CompilerPassInterface
 
             return;
         }
+        // What a decorator wraps is not a second implementation.
+        $wrapped = [];
+        foreach ($container->findTaggedServiceIds('container.decorator') as $tags) {
+            foreach ($tags as $tag) {
+                $wrapped[(string) ($tag['inner'] ?? '')] = true;
+            }
+        }
         $found = [];
         foreach ($container->getDefinitions() as $id => $definition) {
-            if (!$definition->isAbstract() && !$definition->hasTag('container.excluded') && $this->classOf($container, $id, $definition)?->implementsInterface($port) === true) {
+            if (!isset($wrapped[$id]) && !$definition->isAbstract() && !$definition->hasTag('container.excluded') && $this->classOf($container, $id, $definition)?->implementsInterface($port) === true) {
                 $found[] = '"' . $id . '"';
             }
         }
