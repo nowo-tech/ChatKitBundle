@@ -176,7 +176,7 @@ if ($command === 'replaced') {
     $importer = $services->get(ChatImportInterface::class);
     $advance  = $services->get(ChatImportChannelAdvanceInterface::class);
     assert($importer instanceof ChatImportInterface && $advance instanceof ChatImportChannelAdvanceInterface);
-    $text = static fn (string $body): ChatImportMessage => new ChatImportMessage('m1', ChatImportAuthor::user($ana), $body, new DateTimeImmutable('2024-03-01 10:01:00'));
+    $text = static fn (string $body): ChatImportMessage => new ChatImportMessage('m1', ChatImportAuthor::user($ana), $body, new DateTimeImmutable('-1 day'));
     $run  = $importer->begin(new ChatImportStart(TestChannelPolicy::SCOPE, 'other_chat', 'job-1', $ana))->uuid;
     $importer->upsertChannel($run, new ChatImportChannel('other_chat:T1:C1', 'imported', null, ChatChannelVisibility::Public, [new ChatImportMember($ana, ChatChannelRole::Admin)], allowSuffix: true));
     $importer->importMessages($run, 'other_chat:T1:C1', [$text('from the first export')]);

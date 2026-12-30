@@ -381,9 +381,11 @@ final class ChatHoldReadersTest extends HoldTestCase
     {
         $text = strtr((string) json_encode($answer, JSON_PARTIAL_OUTPUT_ON_ERROR | JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES), $this->names);
 
+        // Tokens first: a part of one may look like a number.
         return (string) preg_replace([
-            '/\d{10}[^s]{1,14}s=[\w-]+/', '/request_id\W{1,8}[0-9a-f]{32}/', '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}/', '/\d{4}-\d\d-\d\d[T ]\d\d:\d\d[\d:.+Z-]*/', '/\b\d{12,}\b/', '/\b\d{1,2}:\d\d\b/',
             '/(csrf|_token|token|value|sig|signature)(\W{1,12})[\w.\/+=-]{16,}/', '/[\w-]{24,}\.[\w-]{24,}(?:\.[\w-]{20,})?/',
-        ], ['<signed>', '<request>', '<uuid>', '<time>', '<number>', '<clock>', '$1$2<random>', '<random>'], $text);
+            '/\d{10}[^s]{1,14}s=[\w-]+/', '/request_id\W{1,8}[0-9a-f]{32}/', '/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f-]{22}/',
+            '/\d{4}-\d\d-\d\d[T ]\d\d:\d\d[\d:.+Z-]*/', '/\b\d{12,}\b/', '/\b\d{1,2}:\d\d\b/',
+        ], ['$1$2<random>', '<random>', '<signed>', '<request>', '<uuid>', '<time>', '<number>', '<clock>'], $text);
     }
 }

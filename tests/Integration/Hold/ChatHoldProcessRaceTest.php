@@ -166,7 +166,7 @@ final class ChatHoldProcessRaceTest extends TestCase
         $second = $this->start(['restore', $channel, $snapshot, $start]);
 
         $answers = [$this->finish($first), $this->finish($second)];
-        self::assertContains('restored', $answers, implode(' / ', $answers));
+        self::assertCount(1, array_keys($answers, 'restored', true), implode(' / ', $answers));
         self::assertSame('0 1', $this->call(['bodies', 'from the first export']), implode(' / ', $answers));
         self::assertSame('1 0', $this->call(['bodies', 'from the second export']), implode(' / ', $answers));
     }
