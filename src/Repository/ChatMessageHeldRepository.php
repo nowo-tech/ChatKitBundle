@@ -13,13 +13,17 @@ use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatAttachment;
+use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
+use Nowo\ChatKitBundle\Hold\ChatHeldShelf;
 
 use function array_filter;
 use function array_map;
 use function array_unique;
 use function array_values;
+use function in_array;
+use function is_array;
 
 /**
  * 2.51 (spec 028): the texts a hold keeps, and which messages have any (a kept text, or a `held` file).
@@ -68,21 +72,28 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
     }
 
     /**
-     * The messages of this author (user reference, compared byte for byte) with a text or a preview kept.
+     * The hidden messages of this author (user reference): the expired ones a hold keeps, and those with a text or a
+     * preview kept. Each counts once.
      */
     public function countMessagesOf(string $authorKey): int
     {
-        return (int) $this->createQueryBuilder('h')->select('COUNT(DISTINCT h.message)')->where('h.authorKey = :key')->setParameter('key', $authorKey)
-            ->getQuery()->getSingleScalarResult();
+        return $this->countHidden($this->refs->field('m', 'author') . ' = :person', $this->refs->sqlValue($authorKey), 'h.authorKey = :key', $authorKey);
     }
 
     /**
-     * The messages of this imported guest author with a text or a preview kept.
+     * countMessagesOf() for an imported guest author.
      */
     public function countMessagesOfGuest(int $guestId): int
     {
-        return (int) $this->createQueryBuilder('h')->select('COUNT(DISTINCT h.message)')->innerJoin('h.message', 'm')
-            ->where('IDENTITY(m.guestAuthor) = :guest')->setParameter('guest', $guestId)
+        return $this->countHidden('IDENTITY(m.guestAuthor) = :person', $guestId, 'EXISTS (SELECT 1 FROM ' . ChatMessage::class . ' g WHERE g = h.message AND IDENTITY(g.guestAuthor) = :key)', $guestId);
+    }
+
+    private function countHidden(string $written, mixed $person, string $kept, int|string $key): int
+    {
+        return (int) $this->getEntityManager()->createQueryBuilder()->select('COUNT(m.id)')->from(ChatMessage::class, 'm')
+            ->where('(' . $written . ' AND IDENTITY(m.conversation) IN (' . ChatHeldShelf::DQL . '))')
+            ->orWhere('m.id IN (SELECT IDENTITY(h.message) FROM ' . ChatMessageHeld::class . ' h WHERE ' . $kept . ')')
+            ->setParameter('person', $person)->setParameter('key', $key)->setParameter('shelves', ChatHeldShelf::LIKE)
             ->getQuery()->getSingleScalarResult();
     }
 
@@ -129,41 +140,25 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
     }
 
     /**
-     * The authors (user references; '' for none) of the messages of a conversation that have anything kept.
+     * The authors (user references; '' for none) of what is kept of the messages of these conversations, and the uploaders
+     * of the kept files.
+     *
+     * @param list<int> $conversationIds
      *
      * @return list<string>
      */
-    public function authorsIn(int $conversationId): array
+    public function authorsIn(array $conversationIds): array
     {
         $texts = $this->createQueryBuilder('h')->select('DISTINCT h.authorKey')->innerJoin('h.message', 'm')
-            ->where('IDENTITY(m.conversation) = :c')->setParameter('c', $conversationId)
+            ->where('IDENTITY(m.conversation) IN (:c)')->setParameter('c', $conversationIds)
             ->getQuery()->getSingleColumnResult();
-        $files = $this->getEntityManager()->createQueryBuilder()->select('DISTINCT ' . $this->refs->identity('m', 'author'))
+        $files = $this->getEntityManager()->createQueryBuilder()->select('DISTINCT ' . $this->refs->identity('m', 'author') . ' AS author', $this->refs->identity('a', 'uploader') . ' AS uploader')
             ->from(ChatAttachment::class, 'a')->innerJoin('a.message', 'm')
-            ->where('IDENTITY(m.conversation) = :c AND a.state = :held')
-            ->setParameter('c', $conversationId)->setParameter('held', ChatAttachmentState::Held->value)
-            ->getQuery()->getSingleColumnResult();
+            ->where('IDENTITY(m.conversation) IN (:c) AND a.state = :held')
+            ->setParameter('c', $conversationIds)->setParameter('held', ChatAttachmentState::Held->value)
+            ->getQuery()->getArrayResult();
 
-        return array_values(array_unique(array_map(strval(...), [...$texts, ...$files])));
-    }
-
-    /**
-     * The author each of these messages had when something of it was kept (it outlives the message's author column).
-     *
-     * @param list<int> $messageIds
-     *
-     * @return array<int, string> message id => user reference
-     */
-    public function authorsOf(array $messageIds): array
-    {
-        $authors = [];
-        foreach ($messageIds === [] ? [] : $this->createQueryBuilder('h')->select('IDENTITY(h.message) AS m', 'h.authorKey AS k')
-            ->where('IDENTITY(h.message) IN (:ids) AND h.authorKey IS NOT NULL')->setParameter('ids', $messageIds)
-            ->getQuery()->getArrayResult() as $row) {
-            $authors[(int) $row['m']] = (string) $row['k'];
-        }
-
-        return $authors;
+        return array_values(array_unique(array_map(strval(...), [...$texts, ...array_column($files, 'author'), ...array_column($files, 'uploader')])));
     }
 
     /**
@@ -175,13 +170,89 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
      */
     public function deleteFor(array $messageIds): int
     {
-        if ($messageIds === []) {
-            return 0;
+        return $messageIds === [] ? 0 : $this->deleteRows($this->ids('IDENTITY(h.message) IN (:of)', $messageIds));
+    }
+
+    /**
+     * Deletes every kept text of this author (user reference, compared byte for byte), inside the caller's unit of work.
+     *
+     * @return int Rows deleted
+     */
+    public function deleteOfAuthor(string $authorKey): int
+    {
+        return $this->deleteRows($this->ids('h.authorKey = :of', $authorKey));
+    }
+
+    /**
+     * Deletes these rows by primary key: a delete by message or author would lock, on MySQL and MariaDB, the gap next to
+     * what it looked for, and with it the kept texts other units of work are writing.
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return int Rows deleted
+     */
+    public function deleteRows(array $ids): int
+    {
+        $deleted = 0;
+        foreach (array_chunk($ids, 500) as $chunk) {
+            $deleted += (int) ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->createQueryBuilder('h')->delete()->where('h.id IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute());
         }
-        $deleted = (int) ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->createQueryBuilder('h')->delete()->where('IDENTITY(h.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute());
-        ChatKitManagedRows::forgetGone($this->getEntityManager(), [ChatMessageHeld::class]);
+        if ($deleted > 0) {
+            ChatKitManagedRows::forgetGone($this->getEntityManager(), [ChatMessageHeld::class]);
+        }
 
         return $deleted;
+    }
+
+    /**
+     * What is kept of these messages: every text and preview with the author it had, every `held` file with its uploader.
+     *
+     * @param list<int> $messageIds
+     *
+     * @return array{texts: list<array{id: int, message: int, author: string}>, files: list<array{id: int, message: int, author: string}>} `author`: a user reference, '' for none
+     */
+    public function rowsIn(array $messageIds): array
+    {
+        if ($messageIds === []) {
+            return ['texts' => [], 'files' => []]; // @codeCoverageIgnore
+        }
+        $row = static fn (array $row): array => ['id' => (int) $row['id'], 'message' => (int) $row['message'], 'author' => (string) $row['author']];
+
+        return [
+            'texts' => array_values(array_map($row, $this->createQueryBuilder('h')->select('h.id', 'IDENTITY(h.message) AS message', 'h.authorKey AS author')
+                ->where('IDENTITY(h.message) IN (:ids)')->setParameter('ids', $messageIds)->orderBy('h.id', 'ASC')->getQuery()->getArrayResult())),
+            'files' => array_values(array_map($row, $this->connection()->fetchAllAssociative(
+                'SELECT a.id, a.message_id AS message, a.uploader_id AS author FROM ' . $this->tableOf(ChatAttachment::class) . ' a WHERE a.message_id IN (?) AND a.state = ? ORDER BY a.id',
+                [$messageIds, ChatAttachmentState::Held->value],
+                [ArrayParameterType::INTEGER, ParameterType::STRING],
+            ))),
+        ];
+    }
+
+    /**
+     * Whether exactly this text is kept already as a previous one of the message.
+     */
+    public function hasPrevious(int $messageId, string $body): bool
+    {
+        $rows = $this->createQueryBuilder('h')->select('h.body')->where('IDENTITY(h.message) = :id AND h.kind = :kind AND h.body = :body')
+            ->setParameter('id', $messageId)->setParameter('kind', ChatMessageHeld::PREVIOUS)->setParameter('body', $body)
+            ->getQuery()->getSingleColumnResult();
+
+        // A folding collation may match another text.
+        return in_array($body, $rows, true);
+    }
+
+    /**
+     * @param list<int>|string $of
+     *
+     * @return list<int>
+     */
+    private function ids(string $where, array|string $of): array
+    {
+        $rows = $this->createQueryBuilder('h')->select('h.id', 'h.authorKey AS author')->where($where)->setParameter('of', $of)->orderBy('h.id', 'ASC')->getQuery()->getArrayResult();
+
+        // REQ-SEC-006: a folding collation may match a look-alike's reference.
+        return array_values(array_map(static fn (array $row): int => (int) $row['id'], array_filter($rows, static fn (array $row): bool => is_array($of) || $row['author'] === $of)));
     }
 
     /**
@@ -189,10 +260,15 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
      */
     public function move(int $from, int $to): void
     {
+        $ids = $this->ids('IDENTITY(h.message) IN (:of)', [$from]);
+        if ($ids === []) {
+            return;
+        }
+        // The text of the dropped message is a previous one of the message that stays (which may be deleted later).
         ChatKitSavepoint::write($this->getEntityManager(), fn (): int|string => $this->connection()->executeStatement(
-            'UPDATE ' . $this->getClassMetadata()->getTableName() . ' SET message_id = ? WHERE message_id = ?',
-            [$to, $from],
-            [ParameterType::INTEGER, ParameterType::INTEGER],
+            'UPDATE ' . $this->getClassMetadata()->getTableName() . ' SET message_id = ?, kind = CASE WHEN kind = ? THEN ? ELSE kind END WHERE id IN (?)',
+            [$to, ChatMessageHeld::BODY, ChatMessageHeld::PREVIOUS, $ids],
+            [ParameterType::INTEGER, ParameterType::STRING, ParameterType::STRING, ArrayParameterType::INTEGER],
         ));
         // The statement bypassed the manager: a row it holds would still point at the dropped message.
         ChatKitManagedRows::refreshManaged($this->getEntityManager(), ChatMessageHeld::class);

@@ -117,8 +117,9 @@ final class ChatPurgeCommand extends Command
                 $done      = $this->holds->messages($cutoff, $now, $max * self::BATCH);
                 $deleted   = $done['deleted'];
                 $kept      = $done['kept'];
-                $links     = $this->holds->links($cutoff, $max * self::BATCH)['deleted'];
-                $readMarks = $this->holds->readMarks($cutoff, $max * ChatReadMarkRepository::PURGE_BATCH)['deleted'];
+                $links     = $this->holds->links($cutoff, $now, $max * self::BATCH)['deleted'];
+                $readMarks = $this->holds->readMarks($cutoff, $now, $max * ChatReadMarkRepository::PURGE_BATCH)['deleted'];
+                $this->holds->tidy();
             } else {
                 foreach ($this->purgeMessages($cutoff, $now, $max) as $count) {
                     $deleted += $count;

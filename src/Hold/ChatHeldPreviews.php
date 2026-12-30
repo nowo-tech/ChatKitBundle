@@ -66,6 +66,7 @@ final readonly class ChatHeldPreviews
         return ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($message, $stay, $now, $drop): int {
             $message = ChatKitWrites::attach($this->entityManager, $message);
             $this->conversations->lockActivity($message->getConversation());
+            $this->entityManager->getRepository(ChatMessage::class)->lockIds([(int) $message->getId()]);
             // A message deleted meanwhile put its previews aside in its own unit.
             if ($this->previews->messageIsLive((int) $message->getId())) {
                 $rows = $this->ready((int) $message->getId(), $stay);
@@ -84,9 +85,9 @@ final readonly class ChatHeldPreviews
      * @param int $messageId The message that loses its previews
      * @param ChatMessage $to The message they are kept with (another one when a history restore drops a duplicate)
      */
-    public function keep(int $messageId, ChatMessage $to, DateTimeImmutable $now): void
+    public function keep(int $messageId, ChatMessage $to, ?string $author, DateTimeImmutable $now): void
     {
-        $this->persist($to, $this->ready($messageId, null), $to->getAuthorReference(), $now);
+        $this->persist($to, $this->ready($messageId, null), $author === '' ? null : $author, $now);
     }
 
     /**

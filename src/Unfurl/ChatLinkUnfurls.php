@@ -380,7 +380,7 @@ final readonly class ChatLinkUnfurls
     /** A text message of a person, not deleted. */
     private function unfurlable(ChatMessage $message): bool
     {
-        return !$message->isDeleted() && $message->getKind() === ChatMessage::KIND_TEXT && !$message->isBot();
+        return !$message->isDeleted() && $message->getKind() === ChatMessage::KIND_TEXT && !$message->isBot() && !$message->getConversation()->isShelf();
     }
 
     /** The conversation whose uuid is exactly `$uuid`, when the person may read it now. */

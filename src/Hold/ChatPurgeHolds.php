@@ -6,6 +6,9 @@ namespace Nowo\ChatKitBundle\Hold;
 
 use Closure;
 use Doctrine\DBAL\ArrayParameterType;
+use Doctrine\DBAL\Exception\ConnectionException;
+use Doctrine\DBAL\Exception\RetryableException;
+use Doctrine\DBAL\ParameterType;
 use Doctrine\ORM\EntityManagerInterface;
 use Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
@@ -13,6 +16,7 @@ use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Repository\ChatMessageHeldRepository;
 use Psr\Log\LoggerInterface;
 use Throwable;
@@ -30,6 +34,9 @@ use function count;
 use function in_array;
 use function is_int;
 use function is_string;
+use function str_starts_with;
+use function strlen;
+use function substr;
 
 /**
  * 2.51 (spec 028): asks the host's {@see ChatPurgeHoldInterface} and gives a safe answer. Without a host service nothing
@@ -38,6 +45,8 @@ use function is_string;
  * Fail closed: a question that throws, or whose answer is not a list of strings (integer ids are accepted), keeps
  * everything it was about and logs one warning with ids only. Each question runs in a savepoint, so a failed query of
  * the host never aborts the unit it was asked in (PostgreSQL).
+ *
+ * But for a deadlock, a lock wait timeout and a lost connection, which end the unit of work: it deletes nothing.
  *
  * Stateless: every question reaches the host, no answer is kept (FrankenPHP worker mode, REQ-RUNTIME-002).
  *
@@ -159,9 +168,10 @@ final readonly class ChatPurgeHolds
         }
         $author  = $this->refs->identity('m', 'author');
         $authors = [];
+        $places  = $this->wholeOf($conversationId);
         do {
             $qb = $this->entityManager->createQueryBuilder()->select('DISTINCT ' . $author . ' AS author')->from(ChatMessage::class, 'm')
-                ->where('IDENTITY(m.conversation) = :c AND ' . $author . ' IS NOT NULL')->setParameter('c', $conversationId)
+                ->where('IDENTITY(m.conversation) IN (:c) AND ' . $author . ' IS NOT NULL')->setParameter('c', $places)
                 ->orderBy('author', 'ASC')->setMaxResults(self::AUTHORS);
             if ($authors !== []) {
                 $qb->andWhere($author . ' > :after')->setParameter('after', $this->refs->sqlValue($authors[array_key_last($authors)]));
@@ -171,6 +181,47 @@ final readonly class ChatPurgeHolds
         } while (count($page) === self::AUTHORS);
 
         return $authors;
+    }
+
+    /**
+     * How the host knows these conversations: their own uuid, or for a history snapshot and a hidden conversation the
+     * one of the conversation they belong to.
+     *
+     * @param list<int> $conversationIds
+     *
+     * @return array<int, string> row id => conversation uuid
+     */
+    public function uuidsOf(array $conversationIds): array
+    {
+        return $conversationIds === [] ? [] : array_map(static fn (array $conversation): string => $conversation['conversation'], $this->describe($conversationIds));
+    }
+
+    /**
+     * What goes, or must stay, with a conversation that is deleted whole: itself, its hidden conversation, and the
+     * history snapshots of its channel (without the channel the host could not recognise them, and their files would
+     * lose the conversation they are stored for).
+     *
+     * @return list<int>
+     */
+    private function wholeOf(int $conversationId): array
+    {
+        $connection = $this->entityManager->getConnection();
+        $channels   = $this->entityManager->getClassMetadata(ChatChannel::class);
+        $of         = $channels->getSingleAssociationJoinColumnName('conversation');
+        $uuid       = $connection->fetchOne('SELECT uuid FROM ' . $this->conversationTable() . ' WHERE id = ?', [$conversationId], [ParameterType::INTEGER]);
+        $hidden     = $connection->fetchFirstColumn('SELECT id FROM ' . $this->conversationTable() . ' WHERE channel_key = ?', [ChatChannelKey::SHELF . $uuid]);
+        $snapshots  = $connection->fetchFirstColumn(
+            'SELECT s.' . $of . ' FROM ' . $channels->getTableName() . ' s INNER JOIN ' . $channels->getTableName() . ' t ON t.id = s.' . $channels->getColumnName('shadowOfId') . ' WHERE t.' . $of . ' = ?',
+            [$conversationId],
+            [ParameterType::INTEGER],
+        );
+
+        return array_values(array_unique(array_map(intval(...), [$conversationId, ...$hidden, ...$snapshots])));
+    }
+
+    private function conversationTable(): string
+    {
+        return $this->entityManager->getClassMetadata(ChatConversation::class)->getTableName();
     }
 
     /**
@@ -188,7 +239,7 @@ final readonly class ChatPurgeHolds
         if ($this->conversations([$conversationId]) !== []) {
             return true;
         }
-        $kept = $this->kept->authorsIn($conversationId);
+        $kept = $this->kept->authorsIn($this->wholeOf($conversationId));
         if ($this->authors([...$authorKeys, ...$kept]) !== []) {
             return true;
         }
@@ -211,28 +262,49 @@ final readonly class ChatPurgeHolds
      */
     private function describe(array $conversationIds): array
     {
-        $conversations = $this->entityManager->getClassMetadata(ChatConversation::class)->getTableName();
+        $conversations = $this->conversationTable();
         $metadata      = $this->entityManager->getClassMetadata(ChatChannel::class);
         $channels      = $metadata->getTableName();
         $of            = $metadata->getSingleAssociationJoinColumnName('conversation');
         $shadow        = $metadata->getColumnName('shadowOfId');
         $scope         = $metadata->getColumnName('scopeKey');
-        $described     = [];
-        foreach ($this->entityManager->getConnection()->fetchAllAssociative(
-            'SELECT c.id, c.uuid, ch.uuid AS channel, ch.' . $scope . ' AS scope, tc.uuid AS main_uuid, t.uuid AS main_channel FROM ' . $conversations . ' c'
+        $read          = fn (string $column, array $values): array => $this->entityManager->getConnection()->fetchAllAssociative(
+            'SELECT c.id, c.uuid, c.channel_key AS place, ch.uuid AS channel, ch.' . $scope . ' AS scope, tc.uuid AS main_uuid, t.uuid AS main_channel FROM ' . $conversations . ' c'
             . ' LEFT JOIN ' . $channels . ' ch ON ch.' . $of . ' = c.id'
             . ' LEFT JOIN ' . $channels . ' t ON t.id = ch.' . $shadow
             . ' LEFT JOIN ' . $conversations . ' tc ON tc.id = t.' . $of
-            . ' WHERE c.id IN (?) ORDER BY c.id',
-            [array_values(array_unique($conversationIds))],
-            [ArrayParameterType::INTEGER],
-        ) as $row) {
-            $channel                     = $row['main_channel'] ?? $row['channel'];
-            $described[(int) $row['id']] = [
+            . ' WHERE c.' . $column . ' IN (?) ORDER BY c.id',
+            [$values],
+            [$column === 'id' ? ArrayParameterType::INTEGER : ArrayParameterType::STRING],
+        );
+        $view = static function (array $row): array {
+            $channel = $row['main_channel'] ?? $row['channel'];
+
+            return [
                 'conversation' => (string) ($row['main_uuid'] ?? $row['uuid']),
                 'scope'        => (string) $row['scope'],
                 'channel'      => $channel === null ? null : (string) $channel,
             ];
+        };
+        $described = [];
+        $hidden    = [];
+        foreach ($read('id', array_values(array_unique($conversationIds))) as $row) {
+            $id             = (int) $row['id'];
+            $described[$id] = $view($row);
+            if (str_starts_with((string) $row['place'], ChatChannelKey::SHELF)) {
+                // A hidden conversation: described as the one it belongs to, below.
+                $hidden[$id]    = substr((string) $row['place'], strlen(ChatChannelKey::SHELF));
+                $described[$id] = ['conversation' => $hidden[$id], 'scope' => '', 'channel' => null];
+            }
+        }
+        if ($hidden !== []) {
+            $mains = [];
+            foreach ($read('uuid', array_values(array_unique($hidden))) as $row) {
+                $mains[(string) $row['uuid']] = $view($row);
+            }
+            foreach ($hidden as $id => $uuid) {
+                $described[$id] = $mains[$uuid] ?? $described[$id];
+            }
         }
 
         return $described;
@@ -260,6 +332,13 @@ final readonly class ChatPurgeHolds
 
             return $answer;
         } catch (Throwable $failure) {
+            for ($cause = $failure; $cause instanceof Throwable; $cause = $cause->getPrevious()) {
+                if ($cause instanceof RetryableException || $cause instanceof ConnectionException) {
+                    // A deadlock, a lock wait that timed out or a lost connection: the server may have rolled the unit
+                    // back and dropped its locks, so nothing more is written in it.
+                    throw $failure;
+                }
+            }
             $this->logger?->warning('ChatKit: the hold service failed; everything asked about is kept.', [
                 'question'  => $question,
                 'exception' => $failure::class,

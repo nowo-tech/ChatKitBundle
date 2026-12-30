@@ -13,9 +13,11 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\Command\ChatPurgeCommand;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
+use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatReadMark;
+use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageHeldRepository;
 use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
@@ -23,20 +25,21 @@ use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
 
 use function array_chunk;
-use function array_diff;
+use function array_diff_key;
 use function array_filter;
 use function array_flip;
+use function array_intersect_key;
 use function array_key_last;
 use function array_keys;
 use function array_map;
+use function array_merge;
 use function array_unique;
 use function array_values;
 use function count;
 use function in_array;
-use function sort;
+use function str_starts_with;
 
 use const ARRAY_FILTER_USE_BOTH;
-use const ARRAY_FILTER_USE_KEY;
 
 /**
  * 2.51 (spec 028): what `nowo:chat:purge` runs when the host has a hold service ({@see ChatPurgeHolds::active()});
@@ -64,6 +67,7 @@ final readonly class ChatHoldAwarePurge
      * @param ChatConversationRepository $conversations Locks the conversation rows
      * @param ChatMessageRepository $messages Deletes the messages
      * @param ChatMessageHeldRepository $kept The kept texts
+     * @param ChatHeldShelf $shelf Hides the expired rows a hold keeps
      * @param ChatUserReferences $refs The user columns of the message table
      * @param ChatAttachmentCleanup|null $attachments The files; null: attachments off
      */
@@ -74,6 +78,7 @@ final readonly class ChatHoldAwarePurge
         private ChatConversationRepository $conversations,
         private ChatMessageRepository $messages,
         private ChatMessageHeldRepository $kept,
+        private ChatHeldShelf $shelf,
         private ChatUserReferences $refs = new ChatUserReferences(),
         private ?ChatAttachmentCleanup $attachments = null,
     ) {
@@ -88,7 +93,7 @@ final readonly class ChatHoldAwarePurge
     }
 
     /**
-     * Clears the kept texts and files whose hold ended.
+     * Clears the kept texts and files whose hold ended, but for those of hidden messages (messages() decides them).
      *
      * @param int $maxBatches The most units of work that clear something
      *
@@ -106,13 +111,13 @@ final readonly class ChatHoldAwarePurge
             }
             $after  = $page[array_key_last($page)];
             $places = $this->conversationsOf($page);
-            $done   = $this->write(fn (): int => $this->releaseUnit($page, $places, $now));
-            if ($done > 0) {
+            $done   = $this->write(fn (): array => $this->releaseUnit($page, $places, $now));
+            if ($done['cleared']) {
                 ++$batches;
                 $this->attachments?->afterCommit();
             }
-            $released += $done;
-            $kept += count($page) - $done;
+            $released += $done['released'];
+            $kept += $done['kept'];
         }
 
         return ['released' => $released, 'kept' => $kept];
@@ -120,44 +125,63 @@ final readonly class ChatHoldAwarePurge
 
     /**
      * The retention purge: messages older than the cutoff, but for those of a held conversation or author, those with
-     * something kept, and the root of a thread with a kept reply.
+     * something kept, and the root of a thread with a kept reply. The kept ones are hidden ({@see ChatHeldShelf}); first
+     * the hidden ones whose hold ended go, whatever the retention is now.
      *
      * @param int $max The most messages deleted (a unit may go over it by its threads)
      *
-     * @return array{deleted: int, kept: int}
+     * @return array{deleted: int, kept: int} `kept` leaves out the messages release() counted
      */
     public function messages(DateTimeImmutable $cutoff, DateTimeImmutable $now, int $max): array
     {
         $deleted = 0;
         $kept    = 0;
-        $after   = null;
-        while ($deleted < $max) {
-            $page = $this->expired($cutoff, $after);
-            if ($page === []) {
-                break;
+        foreach ([$this->hidden(...), $this->expired(...)] as $hidden => $next) {
+            $after = null;
+            while ($deleted < $max) {
+                $page = $next($cutoff, $after);
+                if ($page === []) {
+                    break;
+                }
+                $after   = $page[array_key_last($page)];
+                $ids     = array_map(static fn (array $row): int => $row['id'], $page);
+                $replies = $this->repliesOf($ids);
+                $places  = $this->shelf->places(array_values(array_unique([...array_map(static fn (array $row): int => $row['conversation'], $page), ...array_values($replies)])));
+                $unit    = $this->write(fn (): array => $this->messagesUnit($ids, array_keys($replies), $places, $now, $hidden === 0));
+                if ($unit['files']) {
+                    $this->attachments?->afterCommit();
+                }
+                $deleted += $unit['deleted'];
+                $kept += $unit['kept'];
             }
-            $after  = $page[array_key_last($page)];
-            $ids    = array_map(static fn (array $row): int => $row['id'], $page);
-            $places = array_values(array_unique([...array_map(static fn (array $row): int => $row['conversation'], $page), ...$this->conversationsOf($ids, true)]));
-            $unit   = $this->write(fn (): array => $this->messagesUnit($ids, $places, $now));
-            if ($unit['files']) {
-                $this->attachments?->afterCommit();
-            }
-            $deleted += $unit['deleted'];
-            $kept += $unit['kept'];
         }
 
         return ['deleted' => $deleted, 'kept' => $kept];
     }
 
     /**
-     * Pinned links not changed since the cutoff, but for those of a held conversation.
+     * Deletes the hidden conversations with nothing left in them: the last step of a run.
+     */
+    public function tidy(): void
+    {
+        for ($after = 0; ($page = $this->shelf->emptyAfter($after)) !== [];) {
+            $after  = $page[array_key_last($page)];
+            $places = $this->shelf->places($page);
+            $this->write(function () use ($page, $places): void {
+                $this->conversations->lockIds($places);
+                $this->shelf->drop($page);
+            });
+        }
+    }
+
+    /**
+     * Pinned links not changed since the cutoff, but for those of a held conversation, which are hidden.
      *
      * @return array{deleted: int, kept: int}
      */
-    public function links(DateTimeImmutable $cutoff, int $max): array
+    public function links(DateTimeImmutable $cutoff, DateTimeImmutable $now, int $max): array
     {
-        return $this->rows(ChatConversationLink::class, 'IDENTITY(x.conversation)', '((x.updatedAt IS NULL AND x.createdAt < :cutoff) OR x.updatedAt < :cutoff)', $cutoff, $max);
+        return $this->rows(ChatConversationLink::class, 'IDENTITY(x.conversation)', '((x.updatedAt IS NULL AND x.createdAt < :cutoff) OR x.updatedAt < :cutoff)', $cutoff, $max, fn (array $kept) => $this->shelf->links($kept, $now));
     }
 
     /**
@@ -165,71 +189,97 @@ final readonly class ChatHoldAwarePurge
      *
      * @return array{deleted: int, kept: int}
      */
-    public function readMarks(DateTimeImmutable $cutoff, int $max): array
+    public function readMarks(DateTimeImmutable $cutoff, DateTimeImmutable $now, int $max): array
     {
-        return $this->rows(ChatReadMark::class, 'IDENTITY(p.conversation)', 'x.readAt < :cutoff', $cutoff, $max, 'x.participant');
+        return $this->rows(ChatReadMark::class, 'IDENTITY(p.conversation)', 'x.readAt < :cutoff', $cutoff, $max, fn (array $kept) => $this->shelf->readMarks($kept, $now), 'x.participant');
     }
 
     /**
      * @param list<int> $page Message ids with something kept
      * @param list<int> $places Their conversations, as read before the unit (its first statement is the lock)
      *
-     * @return int The messages cleared
+     * @return array{released: int, kept: int, cleared: bool} Messages with nothing kept any more, messages with something
+     *                                                        left, and whether anything was cleared
      */
-    private function releaseUnit(array $page, array $places, DateTimeImmutable $now): int
+    private function releaseUnit(array $page, array $places, DateTimeImmutable $now): array
     {
         $this->conversations->lockIds($places);
-        $known   = $this->kept->authorsOf($page);
+        $this->messages->lockIds($page);
+        $messages = array_filter($this->read($page), static fn (array $message): bool => !$message['hidden']);
+        $rows     = $this->kept->rowsIn(array_keys($messages) === [] ? $page : array_keys($messages));
+        $authors  = [];
+        foreach ($rows['texts'] as $row) {
+            // A message whose author column was emptied: the author its texts were kept with.
+            $authors[$row['message']] ??= $row['author'];
+        }
         $answers = [];
-        $ended   = [];
-        $deleted = [];
-        foreach ($this->read($page) as $id => $message) {
-            $author = $message['author'] !== '' ? $message['author'] : $known[$id] ?? '';
-            $answer = $answers[$message['conversation'] . ':' . $author] ??= $this->holds->keepsDeleted($message['conversation'], $author) ?? 'failed';
-            if ($answer === 'failed') {
-                // One failed question keeps the whole page (and is asked once).
-                return 0;
-            }
-            if ($answer) {
-                continue;
-            }
-            $ended[] = $id;
-            if ($message['deleted']) {
-                $deleted[] = $id;
+        $keeps   = function (int $conversation, string $author) use (&$answers): bool {
+            $answer = $answers[$conversation . ':' . $author] ??= $this->holds->keepsDeleted($conversation, $author) ?? 'failed';
+
+            return $answer !== false;
+        };
+        $ended = ['texts' => [], 'files' => []];
+        $left  = [];
+        foreach ($rows as $kind => $kept) {
+            foreach ($kept as $row) {
+                $message = $messages[$row['message']] ?? null;
+                if ($message === null) {
+                    continue;
+                }
+                $own = $message['author'] !== '' ? $message['author'] : $authors[$row['message']] ?? '';
+                // Each row by the author it had (a restore may have given the message another one); a file also by its message's.
+                $asked = $kind === 'texts' ? [$row['author'] !== '' ? $row['author'] : $own] : array_unique([$own, $row['author'] !== '' ? $row['author'] : $own]);
+                $keep  = false;
+                foreach ($asked as $author) {
+                    $keep = $keeps($message['conversation'], $author) || $keep;
+                }
+                if ($keep) {
+                    $left[$row['message']] = true;
+                } else {
+                    $ended[$kind][] = $row['id'];
+                }
             }
         }
-        $this->kept->deleteFor($ended);
-        // Every file of a deleted message goes (a blocked one too, as without a hold); of any other, only the kept ones.
-        $this->attachments?->forMessages($deleted, $now);
-        $this->attachments?->releaseHeld($ended, $now);
+        if (in_array('failed', $answers, true)) {
+            // One failed question keeps the whole page (and is asked once).
+            return ['released' => 0, 'kept' => count($messages), 'cleared' => false];
+        }
+        $this->kept->deleteRows($ended['texts']);
+        $this->attachments?->releaseFiles($ended['files'], $now);
 
-        return count($ended);
+        return ['released' => count($messages) - count($left), 'kept' => count($left), 'cleared' => $ended !== ['texts' => [], 'files' => []]];
     }
 
     /**
-     * @param list<int> $candidates Expired message ids
-     * @param list<int> $places The conversations of the candidates and of their replies, as read before the unit
+     * @param list<int> $candidates Expired (or hidden) message ids
+     * @param list<int> $replyIds The replies of their threads, as read before the unit
+     * @param list<int> $places What ChatHeldShelf::places() names for them, as read before the unit
+     * @param bool $hidden Whether the candidates are hidden already
      *
      * @return array{deleted: int, kept: int, files: bool}
      */
-    private function messagesUnit(array $candidates, array $places, DateTimeImmutable $now): array
+    private function messagesUnit(array $candidates, array $replyIds, array $places, DateTimeImmutable $now, bool $hidden): array
     {
-        $locked  = $this->conversations->lockIds($places);
+        $locked = $this->conversations->lockIds($places);
+        $this->messages->lockIds([...$candidates, ...$replyIds]);
         $expired = $this->read($candidates);
         $replies = $this->read($candidates, true);
         $all     = $expired + $replies;
         if ($all === []) {
             return ['deleted' => 0, 'kept' => 0, 'files' => false];
         }
+        $texts   = array_flip($this->kept->among(array_keys($all)));
         $held    = $this->holds->conversations(array_values(array_unique(array_map(static fn (array $row): int => $row['conversation'], $all))));
         $authors = $held === null ? null : $this->holds->authors(array_values(array_unique(array_map(static fn (array $row): string => $row['author'], $all))));
+        // A message with something kept outside the hidden conversations is release()'s: it is counted there.
+        $count = static fn (array $ids): int => count(array_filter($ids, static fn (int $id): bool => isset($expired[$id]) && ($hidden || !isset($texts[$id]))));
         if ($held === null || $authors === null) {
-            // Fail closed: the whole batch stays.
-            return ['deleted' => 0, 'kept' => count($expired), 'files' => false];
+            // Fail closed: the whole batch stays as it is.
+            return ['deleted' => 0, 'kept' => $count(array_keys($expired)), 'files' => false];
         }
-        $texts = array_flip($this->kept->among(array_keys($all)));
+        $asked = $hidden ? $this->stillKept(array_keys($texts), $all) : $texts;
         $keep  = array_filter($all, static fn (array $row, int $id): bool => in_array($row['conversation'], $held, true)
-            || in_array($row['author'], $authors, true) || isset($texts[$id])
+            || in_array($row['author'], $authors, true) || isset($asked[$id])
             // Moved to another conversation since the page was read (its lock is not held): the next run asks.
             || !in_array($row['conversation'], $locked, true), ARRAY_FILTER_USE_BOTH);
         foreach ($keep as $row) {
@@ -238,26 +288,68 @@ final readonly class ChatHoldAwarePurge
                 $keep[$row['root']] = $expired[$row['root']];
             }
         }
-        $gone = array_diff(array_keys($expired), array_keys($keep));
-        $gone = [...$gone, ...array_keys(array_filter($replies, static fn (array $row): bool => $row['root'] !== null && in_array($row['root'], $gone, true)))];
-        // Replies first (they point at their roots).
-        $gone    = array_values(array_unique($gone));
+        // An expired root takes its whole thread with it, kept or not: its replies are deleted, or hidden with it.
+        $gone    = array_keys(array_diff_key($all, $keep));
         $ordered = [...array_filter($gone, static fn (int $id): bool => $all[$id]['root'] !== null), ...array_filter($gone, static fn (int $id): bool => $all[$id]['root'] === null)];
         $files   = false;
         $deleted = 0;
         foreach (array_chunk($ordered, self::PAGE) as $chunk) {
             $files = $this->attachments?->forMessages($chunk, $now) === true || $files;
+            $this->kept->deleteFor($chunk);
             $deleted += $this->messages->deleteRows($chunk);
         }
-        // A kept root that lost replies counts the ones it still has.
-        $roots = array_filter(array_map(static fn (int $id): ?int => $all[$id]['root'], $gone), static fn (?int $root): bool => $root !== null && !in_array($root, $gone, true));
+        $hide  = array_map(static fn (array $row): int => $row['conversation'], array_filter($keep, static fn (array $row): bool => !$row['hidden'] && in_array($row['conversation'], $locked, true)));
+        $files = $this->shelf->messages($hide, $now) || $files;
+        // A root that lost replies counts the ones left beside it.
+        $lost  = array_flip($gone);
+        $roots = array_filter(array_map(static fn (int $id): ?int => $all[$id]['root'], [...$gone, ...array_keys($hide)]), static fn (?int $root): bool => $root !== null && !isset($lost[$root]));
         $this->messages->recountReplies(array_values(array_unique($roots)));
 
-        return ['deleted' => $deleted, 'kept' => count(array_filter($keep, static fn (int $id): bool => isset($expired[$id]), ARRAY_FILTER_USE_KEY)), 'files' => $files];
+        return ['deleted' => $deleted, 'kept' => $count(array_keys($keep)), 'files' => $files];
     }
 
     /**
-     * The next page of expired messages, in `(created_at, id)` order. The cursor carries the column's own text, so a
+     * Of these hidden messages with something kept, those whose texts or files the host still keeps (a failed question
+     * keeps them).
+     *
+     * @param list<int> $ids
+     * @param array<int, array{conversation: int, root: int|null, author: string, hidden: bool}> $messages
+     *
+     * @return array<int, true>
+     */
+    private function stillKept(array $ids, array $messages): array
+    {
+        $kept    = [];
+        $answers = [];
+        foreach ($ids === [] ? [] : array_merge(...array_values($this->kept->rowsIn($ids))) as $row) {
+            $message = $messages[$row['message']];
+            foreach (array_unique([$message['author'], $row['author']]) as $author) {
+                if ($answers[$message['conversation'] . ':' . $author] ??= $this->holds->keepsDeleted($message['conversation'], $author) !== false) {
+                    $kept[$row['message']] = true;
+                }
+            }
+        }
+
+        return $kept;
+    }
+
+    /**
+     * The next page of hidden messages, by id.
+     *
+     * @param array{id: int, conversation: int, at: string}|null $after The last row of the previous page
+     *
+     * @return list<array{id: int, conversation: int, at: string}>
+     */
+    private function hidden(DateTimeImmutable $cutoff, ?array $after): array
+    {
+        return array_values(array_map(static fn (array $row): array => ['id' => (int) $row['id'], 'conversation' => (int) $row['conversation'], 'at' => ''], $this->entityManager->createQueryBuilder()
+            ->select('m.id', 'IDENTITY(m.conversation) AS conversation')->from(ChatMessage::class, 'm')
+            ->where('IDENTITY(m.conversation) IN (' . ChatHeldShelf::DQL . ') AND m.id > :after')->setParameter('shelves', ChatHeldShelf::LIKE)->setParameter('after', $after['id'] ?? 0)
+            ->orderBy('m.id', 'ASC')->setMaxResults(self::PAGE)->getQuery()->getArrayResult()));
+    }
+
+    /**
+     * The next page of expired messages that are not hidden yet, in `(created_at, id)` order. The cursor carries the column's own text, so a
      * column with fractions of a second never repeats a page.
      *
      * @param array{id: int, conversation: int, at: string}|null $after The last row of the previous page
@@ -273,6 +365,8 @@ final readonly class ChatHoldAwarePurge
             ->select('m.id', 'm.' . $metadata->getSingleAssociationJoinColumnName('conversation') . ' AS conversation', $at . ' AS at')
             ->from($metadata->getTableName(), 'm')
             ->where($at . ' < :cutoff')->setParameter('cutoff', $cutoff, Types::DATETIME_IMMUTABLE)
+            ->andWhere('m.' . $metadata->getSingleAssociationJoinColumnName('conversation') . ' NOT IN (SELECT shelf.id FROM ' . $this->entityManager->getClassMetadata(ChatConversation::class)->getTableName() . ' shelf WHERE shelf.channel_key LIKE :shelves)')
+            ->setParameter('shelves', ChatHeldShelf::LIKE)
             ->orderBy($at, 'ASC')->addOrderBy('m.id', 'ASC')->setMaxResults(self::PAGE);
         if ($after !== null) {
             $qb->andWhere($at . ' >= :at AND (' . $at . ' > :at OR m.id > :id)')->setParameter('at', $after['at'])->setParameter('id', $after['id'], ParameterType::INTEGER);
@@ -286,20 +380,20 @@ final readonly class ChatHoldAwarePurge
      *
      * @param list<int> $ids
      *
-     * @return array<int, array{conversation: int, root: int|null, author: string, deleted: bool}>
+     * @return array<int, array{conversation: int, root: int|null, author: string, hidden: bool}>
      */
     private function read(array $ids, bool $replies = false): array
     {
         $rows = [];
         foreach ($this->entityManager->createQueryBuilder()
-            ->select('m.id', 'IDENTITY(m.conversation) AS conversation', 'IDENTITY(m.threadRoot) AS root', $this->refs->identity('m', 'author') . ' AS author', 'm.deletedAt AS gone')
-            ->from(ChatMessage::class, 'm')->where(($replies ? 'IDENTITY(m.threadRoot)' : 'm.id') . ' IN (:ids)')->setParameter('ids', $ids)
+            ->select('m.id', 'IDENTITY(m.conversation) AS conversation', 'IDENTITY(m.threadRoot) AS root', $this->refs->identity('m', 'author') . ' AS author', 'c.channelKey AS place')
+            ->from(ChatMessage::class, 'm')->innerJoin('m.conversation', 'c')->where(($replies ? 'IDENTITY(m.threadRoot)' : 'm.id') . ' IN (:ids)')->setParameter('ids', $ids)
             ->orderBy('m.id', 'ASC')->getQuery()->getArrayResult() as $row) {
             $rows[(int) $row['id']] = [
                 'conversation' => (int) $row['conversation'],
                 'root'         => $row['root'] === null ? null : (int) $row['root'],
                 'author'       => (string) $row['author'],
-                'deleted'      => $row['gone'] !== null,
+                'hidden'       => str_starts_with((string) $row['place'], ChatChannelKey::SHELF),
             ];
         }
 
@@ -307,62 +401,90 @@ final readonly class ChatHoldAwarePurge
     }
 
     /**
-     * The conversations of these messages, or of the replies of their threads.
+     * The conversations of these messages.
      *
      * @param list<int> $ids
      *
      * @return list<int>
      */
-    private function conversationsOf(array $ids, bool $replies = false): array
+    private function conversationsOf(array $ids): array
     {
         return array_values(array_map(intval(...), $this->entityManager->createQueryBuilder()->select('DISTINCT IDENTITY(m.conversation)')
-            ->from(ChatMessage::class, 'm')->where(($replies ? 'IDENTITY(m.threadRoot)' : 'm.id') . ' IN (:ids)')->setParameter('ids', $ids)->getQuery()->getSingleColumnResult()));
+            ->from(ChatMessage::class, 'm')->where('m.id IN (:ids)')->setParameter('ids', $ids)->getQuery()->getSingleColumnResult()));
     }
 
     /**
-     * Walks the expired rows of a table that hang on a conversation, by id, and deletes those not of a held one.
+     * The replies of the threads of these messages.
+     *
+     * @param list<int> $ids
+     *
+     * @return array<int, int> message id => conversation id
+     */
+    private function repliesOf(array $ids): array
+    {
+        return array_map(static fn (array $row): int => $row['conversation'], $this->read($ids, true));
+    }
+
+    /**
+     * Walks the expired rows of a table that hang on a conversation, by id, deletes those not of a held one and hides the
+     * others; then the hidden ones, and deletes those whose hold ended.
      *
      * @param class-string $class
      * @param string $conversation The DQL path of the conversation id
      * @param string $expired The DQL condition (`:cutoff`)
+     * @param Closure(array<int, int>): void $hide Hides rows (row id => conversation id)
      * @param string|null $through The relation the path goes through, joined as `p`
      *
      * @return array{deleted: int, kept: int}
      */
-    private function rows(string $class, string $conversation, string $expired, DateTimeImmutable $cutoff, int $max, ?string $through = null): array
+    private function rows(string $class, string $conversation, string $expired, DateTimeImmutable $cutoff, int $max, Closure $hide, ?string $through = null): array
     {
         $deleted = 0;
         $kept    = 0;
-        $after   = 0;
-        while ($deleted < $max) {
-            $qb = $this->entityManager->createQueryBuilder()->select('x.id', $conversation . ' AS conversation')->from($class, 'x')
-                ->where($expired . ' AND x.id > :after')->setParameter('cutoff', $cutoff)->setParameter('after', $after)
-                ->orderBy('x.id', 'ASC')->setMaxResults(self::PAGE);
-            if ($through !== null) {
-                $qb->innerJoin($through, 'p');
-            }
-            /** @var array<int, int> $page row id => conversation id */
-            $page = [];
-            foreach ($qb->getQuery()->getArrayResult() as $row) {
-                $page[(int) $row['id']] = (int) $row['conversation'];
-            }
-            if ($page === []) {
-                break;
-            }
-            $after = array_key_last($page);
-            $gone  = $this->write(function () use ($class, $page, $expired, $cutoff): int {
-                $places = array_values(array_unique($page));
-                sort($places);
-                $this->conversations->lockIds($places);
-                $held = $this->holds->conversations($places);
-                $ids  = $held === null ? [] : array_keys(array_filter($page, static fn (int $place): bool => !in_array($place, $held, true)));
+        foreach ([[$expired, ' NOT IN (', ['cutoff' => $cutoff]], ['x.id > 0', ' IN (', []]] as [$condition, $in, $parameters]) {
+            $after = 0;
+            while ($deleted < $max) {
+                $qb = $this->entityManager->createQueryBuilder()->select('x.id', $conversation . ' AS conversation')->from($class, 'x')
+                    ->where($condition . ' AND x.id > :after AND ' . $conversation . $in . ChatHeldShelf::DQL . ')')->setParameter('after', $after)->setParameter('shelves', ChatHeldShelf::LIKE)
+                    ->orderBy('x.id', 'ASC')->setMaxResults(self::PAGE);
+                foreach ($parameters as $name => $value) {
+                    $qb->setParameter($name, $value);
+                }
+                if ($through !== null) {
+                    $qb->innerJoin($through, 'p');
+                }
+                /** @var array<int, int> $page row id => conversation id */
+                $page = [];
+                foreach ($qb->getQuery()->getArrayResult() as $row) {
+                    $page[(int) $row['id']] = (int) $row['conversation'];
+                }
+                if ($page === []) {
+                    break;
+                }
+                $after  = array_key_last($page);
+                $places = $this->shelf->places(array_values(array_unique($page)));
+                $gone   = $this->write(function () use ($class, $page, $places, $condition, $parameters, $hide): int {
+                    $this->conversations->lockIds($places);
+                    $held = $this->holds->conversations(array_values(array_unique($page)));
+                    if ($held === null) {
+                        return 0;
+                    }
+                    // Read again: a link changed since the page was read is not expired any more.
+                    $still = $this->entityManager->createQueryBuilder()->select('x.id')->from($class, 'x')->where('x.id IN (:ids) AND ' . $condition)->setParameter('ids', array_keys($page));
+                    foreach ($parameters as $name => $value) {
+                        $still->setParameter($name, $value);
+                    }
+                    $rows = array_intersect_key($page, array_flip(array_map(intval(...), $still->getQuery()->getSingleColumnResult())));
+                    if ($parameters !== []) {
+                        $hide(array_filter($rows, static fn (int $place): bool => in_array($place, $held, true)));
+                    }
+                    $ids = array_keys(array_filter($rows, static fn (int $place): bool => !in_array($place, $held, true)));
 
-                // The condition again: a link changed since the page was read is not expired any more.
-                return $ids === [] ? 0 : (int) $this->entityManager->createQueryBuilder()->delete($class, 'x')->where('x.id IN (:ids) AND ' . $expired)
-                    ->setParameter('ids', $ids)->setParameter('cutoff', $cutoff)->getQuery()->execute();
-            });
-            $deleted += $gone;
-            $kept += count($page) - $gone;
+                    return $ids === [] ? 0 : (int) $this->entityManager->createQueryBuilder()->delete($class, 'x')->where('x.id IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
+                });
+                $deleted += $gone;
+                $kept += count($page) - $gone;
+            }
         }
         ChatKitManagedRows::forgetGone($this->entityManager, [$class]);
 

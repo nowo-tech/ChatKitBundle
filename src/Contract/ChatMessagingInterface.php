@@ -311,17 +311,6 @@ interface ChatMessagingInterface
     public function deleteConversation(string $conversationUuid): bool;
 
     /**
-     * 2.51 (spec 028): the text of a deleted message that a hold keeps (ChatPurgeHoldInterface), for the host's own legal
-     * export. Host code only: no access check, and nothing else in ChatKit shows it. Its previous texts and its files are
-     * in ChatHeldContentInterface.
-     *
-     * @param string $messageUuid Public uuid of the message (compared byte for byte)
-     *
-     * @return string|null The text (Markdown; '' for a message with files only); null when nothing is kept
-     */
-    public function heldBody(string $messageUuid): ?string;
-
-    /**
      * 2.0: deleteConversation() for the conversation of an application channel, by its channel key (house rule LQ: the
      * SQL lookup is re-checked byte for byte; a look-alike key or one that breaks the ChatChannelKey rule finds nothing).
      * Channel keys are unique, so no scope is needed. Opening the channel again later starts a new, empty conversation.

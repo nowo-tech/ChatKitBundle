@@ -13,8 +13,7 @@ use Nowo\ChatKitBundle\Repository\ChatMessageHeldRepository;
 /**
  * 2.51 (spec 028): a text a hold keeps (ChatPurgeHoldInterface::keepsDeletedBody()): the text of a deleted message, or a
  * previous text of an edited one. It lives apart from the message, whose own row is the usual tombstone with no text, so
- * no reader of messages can show it. Read by the host only (ChatMessagingInterface::heldBody(),
- * ChatHeldContentInterface). The rows go when the hold ends (`nowo:chat:purge`), with the message, or with the erasure
+ * no reader of messages can show it. Read by the host only (ChatHeldContentInterface). The rows go when the hold ends (`nowo:chat:purge`), with the message, or with the erasure
  * of their author.
  */
 #[ORM\Entity(repositoryClass: ChatMessageHeldRepository::class)]

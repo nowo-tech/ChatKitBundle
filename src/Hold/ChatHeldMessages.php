@@ -62,7 +62,7 @@ final readonly class ChatHeldMessages
         foreach (array_reverse($this->revisions->forMessage($message)) as $revision) {
             $this->keep($message, ChatMessageHeld::PREVIOUS, $revision->getBody(), $revision->getEditedAt(), $now);
         }
-        $this->previews->keep((int) $message->getId(), $message, $now);
+        $this->previews->keep((int) $message->getId(), $message, $message->getAuthorReference(), $now);
         $this->keep($message, ChatMessageHeld::BODY, $message->getBody(), null, $now);
 
         return true;
@@ -70,7 +70,7 @@ final readonly class ChatHeldMessages
 
     /**
      * Before the message's text is replaced: keeps the text it has (no edit history), or the previous texts the edit
-     * history is about to drop. Also before the card of a bot card message is replaced (it has no edit history).
+     * history is about to drop.
      *
      * @param int|null $maxRevisions `message_menu.max_revisions`; null: `message_menu.edit_history` is off
      */
@@ -91,6 +91,17 @@ final readonly class ChatHeldMessages
     }
 
     /**
+     * Before the card of a bot card message is replaced: keeps the card it has, once (a card that goes back and forth
+     * between two states adds no rows). A bot card has no author, so the host is asked with ''.
+     */
+    public function beforeCard(ChatMessage $message, DateTimeImmutable $now): void
+    {
+        if ($this->keeps($message) && !$this->kept->hasPrevious((int) $message->getId(), $message->getBody())) {
+            $this->keep($message, ChatMessageHeld::PREVIOUS, $message->getBody(), $now, $now);
+        }
+    }
+
+    /**
      * Whether the host keeps what a person removes of this message (a failed question keeps it).
      */
     public function keeps(ChatMessage $message): bool
@@ -101,6 +112,7 @@ final readonly class ChatHeldMessages
     /**
      * Before the restore of a history snapshot drops the rows whose message was imported again: what is kept of them goes
      * to the row that stays, and under a hold so do their files, their link previews, their previous texts and a text that differs.
+     * Each with the author the dropped row had: the row that stays may have another one.
      *
      * @param array<int, int> $pairs dropped message id => the message that stays
      * @param int $conversationId The conversation of the messages that stay
@@ -132,19 +144,20 @@ final readonly class ChatHeldMessages
             }
             $old = $this->entityManager->getReference(ChatMessage::class, $dropped);
             foreach ($old instanceof ChatMessage ? array_reverse($this->revisions->forMessage($old)) : [] as $revision) {
-                $this->keep($message, ChatMessageHeld::PREVIOUS, $revision->getBody(), $revision->getEditedAt(), $now);
+                $this->keep($message, ChatMessageHeld::PREVIOUS, $revision->getBody(), $revision->getEditedAt(), $now, $source['author']);
             }
             if ($source['body'] !== '' && $source['body'] !== ($rows[$stays]['body'] ?? '')) {
-                $this->keep($message, ChatMessageHeld::PREVIOUS, $source['body'], null, $now);
+                $this->keep($message, ChatMessageHeld::PREVIOUS, $source['body'], null, $now, $source['author']);
             }
-            $this->previews->keep($dropped, $message, $now);
+            $this->previews->keep($dropped, $message, $source['author'], $now);
             $this->files->moveHeld($dropped, $stays, $conversationId, [ChatAttachmentState::Held->value, ChatAttachmentState::Clean->value]);
         }
         $this->entityManager->flush(); // @phpstan-ignore frankenphp.worker.noFlushWithoutClosedManagerRecovery (inside the caller's ChatKitWrites::runRecovering)
     }
 
-    private function keep(ChatMessage $message, string $kind, string $body, ?DateTimeImmutable $editedAt, DateTimeImmutable $now): void
+    private function keep(ChatMessage $message, string $kind, string $body, ?DateTimeImmutable $editedAt, DateTimeImmutable $now, ?string $author = null): void
     {
-        $this->entityManager->persist(new ChatMessageHeld($message, $kind, $body, $editedAt, $message->getAuthorReference(), $now));
+        $author ??= $message->getAuthorReference();
+        $this->entityManager->persist(new ChatMessageHeld($message, $kind, $body, $editedAt, $author === '' ? null : $author, $now));
     }
 }

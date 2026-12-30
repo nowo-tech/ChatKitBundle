@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Enum\ConversationKind;
+use Nowo\ChatKitBundle\Hold\ChatHeldShelf;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 
 use function array_key_exists;
@@ -363,7 +364,9 @@ class ChatMessageMentionRepository extends ServiceEntityRepository
         /** @var list<array{id: int|string, ref: int|string|null, readAt: DateTimeImmutable|null}> $rows */
         $rows = $this->createQueryBuilder('mm')
             ->select('mm.id AS id', $this->refs->identity('mm', 'user') . ' AS ref', 'mm.readAt AS readAt')
-            ->where('mm.id IN (:ids)')
+            // 2.51 (spec 028): the mention of a hidden message is gone.
+            ->where('mm.id IN (:ids) AND NOT EXISTS (SELECT 1 FROM ' . ChatMessage::class . ' hm INNER JOIN hm.conversation hc WHERE hm = mm.message AND hc.channelKey LIKE :shelves)')
+            ->setParameter('shelves', ChatHeldShelf::LIKE)
             ->andWhere($this->refs->identity('mm', 'user') . ' = :user')
             ->setParameter('ids', $ids)
             ->setParameter('user', $this->refs->sqlValue($userKey))

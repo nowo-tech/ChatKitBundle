@@ -208,7 +208,7 @@ final readonly class ChatIdempotency
         }
         /** @var list<ChatMessage> $found */
         $found = $this->messages->findBy(['uuid' => $uuids]);
-        $found = array_values(array_filter($found, static fn (ChatMessage $message): bool => in_array($message->getUuid(), $uuids, true)));
+        $found = array_values(array_filter($found, static fn (ChatMessage $message): bool => in_array($message->getUuid(), $uuids, true) && !$message->getConversation()->isShelf()));
         usort($found, static fn (ChatMessage $a, ChatMessage $b): int => $a->getId() <=> $b->getId());
 
         return $found;
