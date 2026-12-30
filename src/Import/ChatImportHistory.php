@@ -508,8 +508,12 @@ final readonly class ChatImportHistory
     {
         $target   = ChatKitWrites::attach($this->entityManager, $target);
         $snapshot = ChatKitWrites::attach($this->entityManager, $snapshot);
-        $this->lockIds([(int) $target->getId(), (int) $snapshot->getId()]);
+        $locked   = $this->lockIds([(int) $target->getId(), (int) $snapshot->getId()]);
         $this->lockConversations([$target->getConversation(), $snapshot->getConversation()]);
+        if (count($locked) < 2) {
+            // A refresh leaves an entity whose row is gone as it was: another restore ended while this one waited.
+            throw new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND);
+        }
         $this->entityManager->refresh($target);
         $this->entityManager->refresh($snapshot);
         $deletedAt = $snapshot->getDeletedAt();
@@ -698,8 +702,10 @@ final readonly class ChatImportHistory
      * Channel rows locked exclusive in id order (null entries skipped).
      *
      * @param list<int|null> $ids
+     *
+     * @return list<int> The ids whose row exists
      */
-    private function lockIds(array $ids): void
+    private function lockIds(array $ids): array
     {
         $wanted = [];
         foreach ($ids as $id) {
@@ -707,7 +713,8 @@ final readonly class ChatImportHistory
                 $wanted[] = $id;
             }
         }
-        $this->channels->lockIds($wanted);
+
+        return $this->channels->lockIds($wanted);
     }
 
     /**

@@ -23,6 +23,8 @@ use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
 use Nowo\ChatKitBundle\Enum\ChatRefusalReason;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
+use Nowo\ChatKitBundle\Import\ChatImportException;
+use Nowo\ChatKitBundle\Import\ChatImportHistory;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectDiscardResult;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
 use Nowo\ChatKitBundle\Model\Import\ChatImportGuest;
@@ -225,6 +227,19 @@ final class ChatHoldImportTest extends ImportTestCase
         $stays = array_values(array_filter($this->messagesOf($channel->getKey()), static fn (ChatMessage $message): bool => $message->getBody() === 'from the second export'))[0];
         self::assertSame(['before an edit', 'from the first export'], array_column($this->get(ChatHeldContentInterface::class)->previousTexts($stays->getUuid()), 'text'));
         self::assertNull($this->em->find(ChatMessage::class, $edited));
+    }
+
+    /**
+     * Another restore of the same snapshot ended while this one waited for its locks: nothing is left to restore.
+     */
+    public function testARestoreOfASnapshotThatIsGoneIsRefused(): void
+    {
+        [, $channel, $uuid] = $this->replaced();
+        $snapshot           = $this->em->getRepository(ChatChannel::class)->findOneBy(['uuid' => $uuid]);
+        self::assertInstanceOf(ChatChannel::class, $snapshot);
+        $this->em->getConnection()->executeStatement('DELETE FROM nowo_chat_channel WHERE id = ?', [$snapshot->getId()]);
+        $this->expectExceptionObject(new ChatImportException(ChatImportException::CHANNEL_NOT_FOUND));
+        $this->em->wrapInTransaction(fn (): array => $this->get(ChatImportHistory::class)->restoreHistoryStep($channel, $snapshot, true, 0, new DateTimeImmutable()));
     }
 
     public function testARestoreWithoutAHoldKeepsNothing(): void

@@ -531,6 +531,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   with the run's row locked, in the unit that writes (audit ZRW-v-L2). They answer `run_busy` or `run_finished`.
 - **Link previews on PostgreSQL with `SEQUENCE` ids.** Storing a preview, and *Remove preview*, failed because the insert
   left the id out. It asks the sequence first now.
+- **Two restores of one history snapshot at once.** The second one is answered "not found", as documented. It added a
+  second "history restored" line and event.
 
 ### Tests
 
