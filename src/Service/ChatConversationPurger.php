@@ -200,14 +200,33 @@ final readonly class ChatConversationPurger
         if ($kept()) {
             return null;
         }
+        // 2.51 (spec 028): what a hold that ended kept of it goes first.
+        $hidden     = $this->conversations->shelfOf($conversation);
+        $messageIds = [...($hidden === null ? [] : $this->deletePlace($hidden)), ...$this->deletePlace($id)];
+        // 2.25 (spec 011): the source ids of its imported messages go with it.
+        $this->entityManager->createQueryBuilder()->delete(ChatImportRef::class, 'ir')->where('ir.kind = :kind AND ir.containerId = :c')
+            ->setParameter('kind', ChatImportRef::MESSAGE)->setParameter('c', $id)->getQuery()->execute();
+
+        return $messageIds;
+    }
+
+    /**
+     * One conversation row with everything that hangs on it.
+     *
+     * @return list<int> The ids of its messages
+     */
+    private function deletePlace(int $id): array
+    {
         // 2.7 (spec 259): its files (drafts included) are deleted in this unit; their objects go after the commit.
         $this->attachments?->forConversation($id, new DateTimeImmutable());
         $qb         = $this->entityManager->createQueryBuilder(...);
         $messageIds = array_values(array_map(intval(...), $qb()->select('m.id')->from(ChatMessage::class, 'm')
             ->where('IDENTITY(m.conversation) = :c')->setParameter('c', $id)->getQuery()->getSingleColumnResult()));
 
+        $this->entityManager->getRepository(ChatMessage::class)->lockIds($messageIds);
+        $this->entityManager->getRepository(ChatMessageHeld::class)->deleteFor($messageIds);
         foreach (array_chunk($messageIds, self::CHUNK) as $ids) {
-            foreach ([[ChatMessageMention::class, 'message'], [ChatReaction::class, 'message'], [ChatSavedMessage::class, 'message'], [ChatMessageLink::class, 'message'], [ChatMessageUnfurl::class, 'message'], [ChatMessageRevision::class, 'message'], [ChatMessageHeld::class, 'message'], [ChatThreadRead::class, 'root']] as [$entity, $field]) {
+            foreach ([[ChatMessageMention::class, 'message'], [ChatReaction::class, 'message'], [ChatSavedMessage::class, 'message'], [ChatMessageLink::class, 'message'], [ChatMessageUnfurl::class, 'message'], [ChatMessageRevision::class, 'message'], [ChatThreadRead::class, 'root']] as [$entity, $field]) {
                 $qb()->delete($entity, 'x')->where('IDENTITY(x.' . $field . ') IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
             }
             // Forwards of these messages (here or in other conversations) keep their neutral "Forwarded" marker.
@@ -227,9 +246,6 @@ final readonly class ChatConversationPurger
         $qb()->delete(ChatMessage::class, 'm')->where('IDENTITY(m.conversation) = :c AND m.threadRoot IS NOT NULL')->setParameter('c', $id)->getQuery()->execute();
         $qb()->delete(ChatMessage::class, 'm')->where('IDENTITY(m.conversation) = :c')->setParameter('c', $id)->getQuery()->execute();
         $qb()->delete(ChatConversation::class, 'c')->where('c.id = :c')->setParameter('c', $id)->getQuery()->execute();
-        // 2.25 (spec 011): the source ids of its imported messages go with it.
-        $qb()->delete(ChatImportRef::class, 'ir')->where('ir.kind = :kind AND ir.containerId = :c')
-            ->setParameter('kind', ChatImportRef::MESSAGE)->setParameter('c', $id)->getQuery()->execute();
 
         return $messageIds;
     }

@@ -620,14 +620,17 @@ final readonly class ChatChannelTrash
             $conversation   = $channel->getConversation();
             $conversationId = (int) $conversation->getId();
             $this->conversations->lockActivity($conversation);
-            $ids = $this->chunk($conversationId);
+            $hidden = $this->conversations->shelfOf($conversation);
+            // 2.51 (spec 028): then what a hold that ended kept of it.
+            $ids = $this->chunk($conversationId) ?: ($hidden === null ? [] : $this->chunk($hidden));
             if ($ids !== []) {
+                $this->entityManager->getRepository(ChatMessage::class)->lockIds($ids);
                 $this->deleteMessages($ids);
 
                 return ['messageIds' => $ids, 'done' => null];
             }
             $done = ['uuid' => $channel->getUuid(), 'conversationId' => $conversationId, 'conversationUuid' => $conversation->getUuid(), 'key' => $channel->getKey(), 'scope' => $channel->getScopeKey()];
-            $this->deleteChannel($channel, $conversationId);
+            $this->deleteChannel($channel, $conversationId, $hidden);
 
             return ['messageIds' => [], 'done' => $done];
         });
@@ -666,9 +669,10 @@ final readonly class ChatChannelTrash
     {
         $qb = $this->entityManager->createQueryBuilder(...);
         $this->attachments?->forMessages($ids, $this->clock->now());
-        foreach ([[ChatMessageMention::class, 'message'], [ChatReaction::class, 'message'], [ChatSavedMessage::class, 'message'], [ChatMessageLink::class, 'message'], [ChatMessageUnfurl::class, 'message'], [ChatMessageRevision::class, 'message'], [ChatMessageHeld::class, 'message'], [ChatThreadRead::class, 'root']] as [$entity, $field]) {
+        foreach ([[ChatMessageMention::class, 'message'], [ChatReaction::class, 'message'], [ChatSavedMessage::class, 'message'], [ChatMessageLink::class, 'message'], [ChatMessageUnfurl::class, 'message'], [ChatMessageRevision::class, 'message'], [ChatThreadRead::class, 'root']] as [$entity, $field]) {
             $qb()->delete($entity, 'x')->where('IDENTITY(x.' . $field . ') IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
         }
+        $this->entityManager->getRepository(ChatMessageHeld::class)->deleteFor($ids);
         // Forwards of these messages (here or in other conversations) keep their neutral "Forwarded" marker.
         $qb()->update(ChatMessage::class, 'f')->set('f.forwardedFrom', ':none')
             ->where('IDENTITY(f.forwardedFrom) IN (:ids)')->setParameter('none', null)->setParameter('ids', $ids)->getQuery()->execute();
@@ -678,7 +682,7 @@ final readonly class ChatChannelTrash
     /**
      * Inside the last unit: everything else of the channel, children before parents (no database cascade is relied on).
      */
-    private function deleteChannel(ChannelRow $channel, int $conversationId): void
+    private function deleteChannel(ChannelRow $channel, int $conversationId, ?int $hidden): void
     {
         $qb        = $this->entityManager->createQueryBuilder(...);
         $channelId = (int) $channel->getId();
@@ -686,17 +690,19 @@ final readonly class ChatChannelTrash
         $this->attachments?->forConversation($conversationId, $this->clock->now());
         $qb()->update(ChatMessage::class, 'f')->set('f.forwardedFromConversation', ':none')
             ->where('IDENTITY(f.forwardedFromConversation) = :c')->setParameter('none', null)->setParameter('c', $conversationId)->getQuery()->execute();
-        $participants = $qb()->select('p.id')->from(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $conversationId)->getQuery()->getSingleColumnResult();
-        for ($offset = 0; $offset < count($participants); $offset += self::PURGE_CHUNK) {
-            $qb()->delete(ChatReadMark::class, 'rm')->where('IDENTITY(rm.participant) IN (:ids)')->setParameter('ids', array_slice($participants, $offset, self::PURGE_CHUNK))->getQuery()->execute();
+        foreach ($hidden === null ? [$conversationId] : [$conversationId, $hidden] as $place) {
+            $participants = $qb()->select('p.id')->from(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $place)->getQuery()->getSingleColumnResult();
+            for ($offset = 0; $offset < count($participants); $offset += self::PURGE_CHUNK) {
+                $qb()->delete(ChatReadMark::class, 'rm')->where('IDENTITY(rm.participant) IN (:ids)')->setParameter('ids', array_slice($participants, $offset, self::PURGE_CHUNK))->getQuery()->execute();
+            }
+            $qb()->delete(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $place)->getQuery()->execute();
+            $qb()->delete(ChatConversationLink::class, 'l')->where('IDENTITY(l.conversation) = :c')->setParameter('c', $place)->getQuery()->execute();
         }
-        $qb()->delete(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $conversationId)->getQuery()->execute();
-        $qb()->delete(ChatConversationLink::class, 'l')->where('IDENTITY(l.conversation) = :c')->setParameter('c', $conversationId)->getQuery()->execute();
         $this->refs->deleteChannel($channelId, $conversationId);
         $qb()->delete(ChatImportChannel::class, 'ic')->where('IDENTITY(ic.channel) = :ch')->setParameter('ch', $channelId)->getQuery()->execute();
         $qb()->delete(ChatChannelRule::class, 'r')->where('IDENTITY(r.channel) = :ch')->setParameter('ch', $channelId)->getQuery()->execute();
         $qb()->delete(ChannelRow::class, 'ch')->where('ch.id = :ch')->setParameter('ch', $channelId)->getQuery()->execute();
-        $qb()->delete(ChatConversation::class, 'c')->where('c.id = :c')->setParameter('c', $conversationId)->getQuery()->execute();
+        $qb()->delete(ChatConversation::class, 'c')->where('c.id IN (:c)')->setParameter('c', $hidden === null ? [$conversationId] : [$conversationId, $hidden])->getQuery()->execute();
     }
 
     /**

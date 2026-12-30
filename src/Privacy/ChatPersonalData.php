@@ -61,6 +61,7 @@ use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Throwable;
 
 use function array_chunk;
+use function array_column;
 use function array_count_values;
 use function array_filter;
 use function array_key_exists;
@@ -182,7 +183,7 @@ final readonly class ChatPersonalData
             // 2.25 (spec 011): an imported message names its source (only on those rows).
         ] + ($message->getImport() === null ? [] : ['imported' => $message->getImport()['source']])
             // 2.42 (spec 027, B4): a broadcast reply is one entry, marked (other rows keep their shape).
-            + ($message->isThreadBroadcast() ? ['thread_broadcast' => 'true'] : []), static fn (ChatMessage $message): bool => !$message->getDeletedAt() instanceof DateTimeImmutable && ChatUserReferences::same($message->getAuthor(), $user));
+            + ($message->isThreadBroadcast() ? ['thread_broadcast' => 'true'] : []), static fn (ChatMessage $message): bool => !$message->getDeletedAt() instanceof DateTimeImmutable && !$message->getConversation()->isShelf() && ChatUserReferences::same($message->getAuthor(), $user));
         $settings = $this->settings->forUser($user);
         $now      = $this->clock->now();
         // 1.10: messages the user pinned (any author), oldest pin first.
@@ -190,7 +191,7 @@ final readonly class ChatPersonalData
             'conversation_uuid' => $message->getConversation()->getUuid(),
             'message_uuid'      => $message->getUuid(),
             'pinned_at'         => $message->getPinnedAt()?->format(DATE_ATOM),
-        ], static fn (ChatMessage $message): bool => $message->getPinnedAt() instanceof DateTimeImmutable && ChatUserReferences::same($message->getPinnedBy(), $user));
+        ], static fn (ChatMessage $message): bool => $message->getPinnedAt() instanceof DateTimeImmutable && !$message->getConversation()->isShelf() && ChatUserReferences::same($message->getPinnedBy(), $user));
         // Stable sort: pins of the same moment keep their id order.
         usort($pins, static fn (array $a, array $b): int => $a['pinned_at'] <=> $b['pinned_at']);
         $quickReplies = $this->exportPages(ChatQuickReply::class, 'user', $user, static fn (ChatQuickReply $reply): array => ['title' => $reply->getTitle(), 'text' => $reply->getBody()], static fn (ChatQuickReply $reply): bool => ChatUserReferences::same($reply->getUser(), $user), false);
@@ -201,7 +202,7 @@ final readonly class ChatPersonalData
             'title'             => $link->getTitle(),
             'created_at'        => $link->getCreatedAt()->format(DATE_ATOM),
             'updated_at'        => $link->getUpdatedAt()?->format(DATE_ATOM),
-        ], static fn (ChatConversationLink $link): bool => ChatUserReferences::same($link->getCreatedBy(), $user));
+        ], static fn (ChatConversationLink $link): bool => !$link->getConversation()->isShelf() && ChatUserReferences::same($link->getCreatedBy(), $user));
 
         // 1.35: messages the user saved for later (the message text only while the user may still read it is not the
         // export's business: the uuid and the time are the user's own data).
@@ -220,6 +221,9 @@ final readonly class ChatPersonalData
                 ->where('p.id IN (:ids)')->setParameter('ids', $participantIds)->orderBy('r.id', 'ASC')
                 ->getQuery()->getResult();
             foreach ($marks as $mark) {
+                if ($mark->getParticipant()->getConversation()->isShelf()) {
+                    continue; // 2.51 (spec 028): expired, kept by a hold.
+                }
                 $readMarks[] = [
                     'conversation_uuid' => $mark->getParticipant()->getConversation()->getUuid(),
                     'up_to_message_id'  => (string) $mark->getUpToMessageId(),
@@ -243,7 +247,7 @@ final readonly class ChatPersonalData
             'source_message_uuid'      => $message->getForwardedFrom()?->getUuid(),
             'source_conversation_uuid' => $message->getForwardedFromConversation()?->getUuid(),
             'sent_at'                  => $message->getCreatedAt()->format(DATE_ATOM),
-        ], static fn (ChatMessage $message): bool => $message->isForwarded() && !$message->isDeleted() && ChatUserReferences::same($message->getAuthor(), $user));
+        ], static fn (ChatMessage $message): bool => $message->isForwarded() && !$message->isDeleted() && !$message->getConversation()->isShelf() && ChatUserReferences::same($message->getAuthor(), $user));
         $revisions = [];
         foreach (array_chunk($this->exactIds(ChatMessage::class, 'author', $user), self::EXPORT_BATCH) as $chunk) {
             /** @var list<ChatMessageRevision> $rows */
@@ -251,6 +255,9 @@ final readonly class ChatPersonalData
                 ->innerJoin('v.message', 'm')->where('m.id IN (:ids) AND m.deletedAt IS NULL')->setParameter('ids', $chunk)->orderBy('v.id', 'ASC')
                 ->getQuery()->getResult();
             foreach ($rows as $revision) {
+                if ($revision->getMessage()->getConversation()->isShelf()) {
+                    continue; // 2.51 (spec 028): expired, kept by a hold.
+                }
                 $revisions[] = ['message_uuid' => $revision->getMessage()->getUuid(), 'text' => $revision->getBody(), 'edited_at' => $revision->getEditedAt()->format(DATE_ATOM)];
             }
         }
@@ -405,7 +412,12 @@ final readonly class ChatPersonalData
                 ->orderBy('m.id', 'ASC')->setMaxResults(self::EXPORT_BATCH)->getQuery()->getResult();
             $channels = $this->channelNames($page);
             foreach ($page as $message) {
-                $after      = (int) $message->getId();
+                $after = (int) $message->getId();
+                if ($message->getConversation()->isShelf()) {
+                    $this->entityManager->detach($message);
+
+                    continue; // 2.51 (spec 028): expired, kept by a hold.
+                }
                 $messages[] = [
                     'conversation_uuid' => $message->getConversation()->getUuid(),
                     'channel'           => $channels[(int) $message->getConversation()->getId()] ?? null,
@@ -439,11 +451,13 @@ final readonly class ChatPersonalData
             return false;
         }
         $qb  = $this->entityManager->createQueryBuilder(...);
-        $ids = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($qb, $guest): array {
+        $all = array_values(array_map(intval(...), $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.guestAuthor = :g')->setParameter('g', $guest)->getQuery()->getSingleColumnResult()));
+        $ids = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($qb, $guest, $all): array {
             $guest = ChatKitWrites::attach($this->entityManager, $guest);
             // Audit ZMP-L5: the import chunk locks the same row, so its messages are all in the list below (or the
             // chunk, once this commits, sees the guest erased and writes nothing for it).
             $this->guests?->lockRows([$guest]);
+            $this->entityManager->getRepository(ChatMessage::class)->lockIds($all);
             if ($guest->isErased()) {
                 return [];
             }
@@ -463,7 +477,7 @@ final readonly class ChatPersonalData
             }
             // 2.51 (spec 028): and what a hold kept of any of their messages, the ones deleted before included.
             $this->eraseHeld(array_values(array_map(intval(...), $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.guestAuthor = :g')
-                ->setParameter('g', $guest)->getQuery()->getSingleColumnResult())), $now);
+                ->setParameter('g', $guest)->getQuery()->getSingleColumnResult())), '', $now);
             $guest->erase($now);
 
             return $ids;
@@ -476,15 +490,20 @@ final readonly class ChatPersonalData
     }
 
     /**
-     * 2.51 (spec 028), inside an erasure's unit of work: the texts and the files a hold kept of these messages.
+     * 2.51 (spec 028), inside an erasure's unit of work: the texts and the files a hold kept of these messages, but for
+     * what somebody else wrote or uploaded (a history restore may have put it there).
      *
      * @param list<int> $messageIds
+     * @param string $key The erased person's user reference; '' for a guest
      */
-    private function eraseHeld(array $messageIds, DateTimeImmutable $now): void
+    private function eraseHeld(array $messageIds, string $key, DateTimeImmutable $now): void
     {
+        $kept = $this->entityManager->getRepository(ChatMessageHeld::class);
         foreach (array_chunk($messageIds, self::EXPORT_BATCH) as $ids) {
-            $this->entityManager->createQueryBuilder()->delete(ChatMessageHeld::class, 'h')->where('IDENTITY(h.message) IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
-            $this->attachments?->releaseHeld($ids, $now);
+            $own                                   = static fn (array $rows): array => array_column(array_filter($rows, static fn (array $row): bool => $row['author'] === '' || $row['author'] === $key), 'id');
+            ['texts' => $texts, 'files' => $files] = $kept->rowsIn($ids);
+            $kept->deleteRows($own($texts));
+            $this->attachments?->releaseFiles($own($files), $now);
         }
     }
 
@@ -536,7 +555,11 @@ final readonly class ChatPersonalData
 
         // 1.30 (Beacon spec 239): one unit of work through the transaction runner (a failure rolls the whole erasure back
         // and leaves no transaction open).
-        [$erasure, $removedLinks] = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($qb, $user): array {
+        [$places, $messages]      = $this->rowsOf($user);
+        [$erasure, $removedLinks] = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($qb, $user, $places, $messages): array {
+            // 2.51: one lock order with a purge, a delete and an edit: the conversations, then the messages, each by id.
+            $this->conversations->lockIds($places);
+            $this->entityManager->getRepository(ChatMessage::class)->lockIds($messages);
             $erasure = $this->scrubMentions($user, self::ERASED_MENTION);
             // 2.7 (spec 259): every file the person uploaded is deleted (sent or not) and forgets them.
             $this->attachments?->forUploader($user, $this->clock->now());
@@ -591,8 +614,8 @@ final readonly class ChatPersonalData
             }
             // 2.51 (spec 028): what a hold kept of their messages goes too (the host decides before it calls), the texts of
             // messages whose author column was emptied before included.
-            $this->eraseHeld($authored, $this->clock->now());
-            $qb()->delete(ChatMessageHeld::class, 'h')->where('h.authorKey = :key')->setParameter('key', (string) ChatUserReferences::key($user))->getQuery()->execute();
+            $this->eraseHeld($authored, (string) ChatUserReferences::key($user), $this->clock->now());
+            $this->entityManager->getRepository(ChatMessageHeld::class)->deleteOfAuthor((string) ChatUserReferences::key($user));
             // 1.35: the user's read times go before their participant rows (no cascade is relied on).
             $participantIds = $this->exactIds(ChatParticipant::class, 'user', $user);
             if ($participantIds !== []) {
@@ -604,7 +627,9 @@ final readonly class ChatPersonalData
 
             // Every support ticket of the user (and the intake draft), with its messages (1.27: exactly this user's).
             $tickets = array_filter($this->conversations->findBy($this->refs->criteria('supportOwner', $user)), static fn (ChatConversation $support): bool => ChatUserReferences::same($support->getSupportOwner(), $user));
-            foreach ($tickets as $support) {
+            // 2.51 (spec 028): what a hold kept of them goes too.
+            $hidden = $this->conversations->shelvesOf(array_values(array_map(static fn (ChatConversation $support): string => $support->getUuid(), $tickets)));
+            foreach ([...($hidden === [] ? [] : $this->conversations->findBy(['id' => array_values($hidden)])), ...$tickets] as $support) {
                 // 2.7: the ticket's files (other people's too) go with it.
                 $this->attachments?->forConversation((int) $support->getId(), $this->clock->now());
                 $messageIds = $qb()->select('m.id')->from(ChatMessage::class, 'm')->where('m.conversation = :c')->setParameter('c', $support)->getQuery()->getSingleColumnResult();
@@ -616,7 +641,7 @@ final readonly class ChatPersonalData
                     $qb()->delete(ChatSavedMessage::class, 'sv')->where('IDENTITY(sv.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     // 1.36: their previous texts and thread rows; forwards of them elsewhere show the neutral "Forwarded".
                     $qb()->delete(ChatMessageRevision::class, 'v')->where('IDENTITY(v.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
-                    $qb()->delete(ChatMessageHeld::class, 'h')->where('IDENTITY(h.message) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
+                    $this->entityManager->getRepository(ChatMessageHeld::class)->deleteFor(array_values(array_map(intval(...), $messageIds)));
                     $qb()->delete(ChatThreadRead::class, 'tr')->where('IDENTITY(tr.root) IN (:ids)')->setParameter('ids', $messageIds)->getQuery()->execute();
                     $qb()->update(ChatMessage::class, 'f')->set('f.forwardedFrom', ':none')->set('f.forwardedFromConversation', ':none')
                         ->where('IDENTITY(f.forwardedFrom) IN (:ids)')->setParameter('none', null)->setParameter('ids', $messageIds)->getQuery()->execute();
@@ -649,6 +674,34 @@ final readonly class ChatPersonalData
         $this->dispatchLinksRemoved($removedLinks);
 
         return $erasure;
+    }
+
+    /**
+     * 2.51: the rows an erasure changes, read before its unit of work so that the unit's first statements are their locks:
+     * the conversations (the person's tickets, those assigned to or resolved by them) and the messages (written, pinned
+     * or deleted by them, or that mention them).
+     *
+     * @return array{list<int>, list<int>}
+     */
+    private function rowsOf(ChatUserInterface $user): array
+    {
+        $places = [];
+        foreach (['supportOwner', 'assignee', 'resolvedBy'] as $field) {
+            $places = [...$places, ...$this->exactIds(ChatConversation::class, $field, $user)];
+        }
+        $messages = $this->entityManager->createQueryBuilder()->select('IDENTITY(n.message)')->from(ChatMessageMention::class, 'n')
+            ->where($this->refs->field('n', 'user') . ' = :user')->setParameter('user', $this->refs->value($user))->getQuery()->getSingleColumnResult();
+        foreach (['author', 'pinnedBy', 'deletedBy'] as $field) {
+            $messages = [...$messages, ...$this->exactIds(ChatMessage::class, $field, $user)];
+        }
+
+        if ($places !== []) {
+            // 2.51 (spec 028): with the hidden conversations of the tickets.
+            $uuids  = $this->entityManager->createQueryBuilder()->select('c.uuid')->from(ChatConversation::class, 'c')->where('c.id IN (:ids)')->setParameter('ids', $places)->getQuery()->getSingleColumnResult();
+            $places = [...$places, ...array_values($this->conversations->shelvesOf(array_values(array_map(strval(...), $uuids))))];
+        }
+
+        return [$places, array_values(array_map(intval(...), $messages))];
     }
 
     /**
@@ -715,7 +768,7 @@ final readonly class ChatPersonalData
         $events = [];
         foreach ($links as $link) {
             $conversation = $link->getConversation();
-            if (!ChatUserReferences::same($conversation->getSupportOwner(), $user)) {
+            if (!$conversation->isShelf() && !ChatUserReferences::same($conversation->getSupportOwner(), $user)) {
                 $events[] = new ChatLinkRemovedEvent($conversation, $link->getUuid(), $link->getUrl(), $link->getTitle(), $user);
             }
         }
