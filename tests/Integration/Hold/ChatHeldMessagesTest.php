@@ -11,6 +11,7 @@ use Nowo\ChatKitBundle\Attachment\ChatAttachmentsSweepCommand;
 use Nowo\ChatKitBundle\Contract\ChatHeldContentInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Event\ChatMessageDeletedEvent;
 use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Search\ChatMessageSearch;
@@ -263,9 +264,9 @@ final class ChatHeldMessagesTest extends HoldTestCase
         for ($i = 0; $i < $rows; ++$i) {
             $copy = new ChatMessage($this->em->contains($chat) ? $chat : $message->getConversation(), $message->getAuthor(), '', '');
             $this->em->persist($copy);
-            $this->em->flush();
-            $this->em->getConnection()->insert('nowo_chat_message_held', ['message_id' => $copy->getId(), 'kind' => 'body', 'body' => 'kept', 'author_key' => $this->author($ana), 'held_at' => '2026-01-01 00:00:00']);
+            $this->em->persist(new ChatMessageHeld($copy, ChatMessageHeld::BODY, 'kept', null, $this->author($ana), new DateTimeImmutable('2026-01-01')));
         }
+        $this->em->flush();
         self::assertSame($rows, $this->rowsOf('nowo_chat_message_held'));
         $this->purge(['--max-batches' => '1']);
         self::assertSame(1, $this->rowsOf('nowo_chat_message_held'));
