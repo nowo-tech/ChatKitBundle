@@ -750,7 +750,7 @@ final readonly class ChatImportHistory
             $historyOnly ? [ParameterType::INTEGER, ParameterType::BOOLEAN] : [ParameterType::INTEGER],
         ));
         foreach (array_chunk($roots, self::CHUNK) as $chunk) {
-            $threads = $connection->fetchAllAssociative('SELECT thread_root_id AS root_id, COUNT(id) AS reply_count, MAX(created_at) AS last_reply FROM ' . $table . ' WHERE thread_root_id IN (?) GROUP BY thread_root_id', [$chunk], [ArrayParameterType::INTEGER]);
+            $threads = $connection->fetchAllAssociative('SELECT thread_root_id AS root_id, COUNT(id) AS reply_count, MAX(created_at) AS last_reply FROM ' . $table . ' WHERE thread_root_id IN (?) AND conversation_id = ? GROUP BY thread_root_id', [$chunk, $conversationId], [ArrayParameterType::INTEGER, ParameterType::INTEGER]);
             foreach ($threads as $thread) {
                 $connection->executeStatement('UPDATE ' . $table . ' SET thread_reply_count = ?, thread_last_reply_at = ? WHERE id = ?', [(int) $thread['reply_count'], $thread['last_reply'], (int) $thread['root_id']], [ParameterType::INTEGER, ParameterType::STRING, ParameterType::INTEGER]);
             }
@@ -830,9 +830,10 @@ final readonly class ChatImportHistory
         $qb = $this->entityManager->createQueryBuilder(...);
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {
             // Every row that points at them (no reliance on the engine's cascades: SQLite may run without them).
-            foreach ([ChatReaction::class, ChatMessageLink::class, ChatSavedMessage::class, ChatMessageMention::class, ChatMessageUnfurl::class, ChatMessageRevision::class, ChatMessageHeld::class] as $class) {
+            foreach ([ChatReaction::class, ChatMessageLink::class, ChatSavedMessage::class, ChatMessageMention::class, ChatMessageUnfurl::class, ChatMessageRevision::class] as $class) {
                 $qb()->delete($class, 'x')->where('IDENTITY(x.message) IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute();
             }
+            $this->entityManager->getRepository(ChatMessageHeld::class)->deleteFor($chunk);
             $qb()->delete(ChatThreadRead::class, 'x')->where('IDENTITY(x.root) IN (:ids)')->setParameter('ids', $chunk)->getQuery()->execute();
         }
         foreach (array_chunk($ids, self::CHUNK) as $chunk) {

@@ -43,6 +43,9 @@ use Psr\Log\NullLogger;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 
+use function array_intersect_key;
+use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_slice;
 use function array_values;
@@ -453,6 +456,8 @@ final readonly class ChatImportChunkWriter
             $this->add($counts, $refused instanceof UniqueConstraintViolationException ? 'reactionsDropped' : 'reactions');
         }
         $released = [...array_values($byExternal), ...array_values($rows), ...array_values($guestRows)];
+        // 2.51: a thread root the retention took is a placeholder again; its source id names that one from now on.
+        $this->refs->deleteMessages($scope, $conversationId, array_values(array_map(strval(...), array_keys(array_intersect_key($newRefs, $mapped)))));
         foreach ($newRefs as $external => $row) {
             $ref = new ChatImportRef($run, $scope, ChatImportRef::MESSAGE, $conversationId, (string) $external, (int) $row->getId(), $now);
             $this->entityManager->persist($ref);
@@ -624,11 +629,14 @@ final readonly class ChatImportChunkWriter
             return [];
         }
         /** @var list<ChatMessage> $rows */
-        $rows = $this->entityManager->createQueryBuilder()->select('m')->from(ChatMessage::class, 'm')
+        $rows = $this->entityManager->createQueryBuilder()->select('m', 'c')->from(ChatMessage::class, 'm')->innerJoin('m.conversation', 'c')
             ->where('m.id IN (:ids)')->setParameter('ids', $ids)->getQuery()->getResult();
         $found = [];
         foreach ($rows as $row) {
-            $found[(int) $row->getId()] = $row;
+            // 2.51 (spec 028): a hidden message is as gone as a purged one.
+            if (!$row->getConversation()->isShelf()) {
+                $found[(int) $row->getId()] = $row;
+            }
         }
 
         return $found;
