@@ -14,7 +14,7 @@ use Nowo\ChatKitBundle\Model\ChatHeldCounts;
 interface ChatHeldContentInterface
 {
     /**
-     * 2.51 (spec 028): the text of a deleted message that a hold keeps (ChatPurgeHoldInterface)).
+     * 2.51 (spec 028): the text of a deleted message that a hold keeps (ChatPurgeHoldInterface).
      *
      * @param string $messageUuid Public uuid of the message (compared byte for byte)
      *

@@ -226,6 +226,21 @@ final class ChatHoldCardsTest extends HoldTestCase
     }
 
     /**
+     * A worker that comes late asks nobody for a preview of a message that is hidden meanwhile.
+     */
+    public function testAHiddenMessageGetsNoPreview(): void
+    {
+        $ana     = $this->user('Ana');
+        $chat    = $this->direct($ana, $this->user('Luis'));
+        $message = $this->say($ana, $chat, 'read ' . self::LINK);
+        $this->expire($message);
+        $this->hold()->conversations = [$chat->getUuid()];
+        $this->purge();
+        self::assertTrue($this->isHidden($message->getUuid()));
+        self::assertSame([0, 0], [$this->get(ChatLinkUnfurls::class)->unfurl((int) $message->getId()), $this->rowsOf('nowo_chat_message_unfurl')]);
+    }
+
+    /**
      * @return array{TestUser, TestUser, ChatConversation, ChatMessage} Ana's message has one link preview
      */
     private function previewed(): array

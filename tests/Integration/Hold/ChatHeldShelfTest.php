@@ -114,6 +114,7 @@ final class ChatHeldShelfTest extends HoldTestCase
         self::assertSame([1, 2, 3], [$this->rowsOf('nowo_chat_read_mark'), $this->rowsOf('nowo_chat_conversation'), $this->rowsOf('nowo_chat_participant')]);
         $export = $this->get(ChatPersonalData::class)->export($participant->getUser());
         self::assertSame([[], []], [$export['links'], $export['read_marks']]);
+        self::assertSame([$chat->getUuid()], array_map(static fn (ChatConversation $place): string => $place->getUuid(), $this->get(ChatConversationRepository::class)->findParticipating($participant->getUser(), 50)));
         // The next run finds them hidden and leaves them there.
         $this->purge();
         self::assertSame([1, 1], [$this->rowsOf('nowo_chat_conversation_link'), $this->rowsOf('nowo_chat_read_mark')]);
