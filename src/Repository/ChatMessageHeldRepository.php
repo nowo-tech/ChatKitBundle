@@ -58,6 +58,35 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
     }
 
     /**
+     * The kept link previews of the message with exactly this uuid, oldest first.
+     *
+     * @return list<ChatMessageHeld>
+     */
+    public function previewsOf(string $messageUuid): array
+    {
+        return $this->rowsOf($messageUuid, ChatMessageHeld::PREVIEW);
+    }
+
+    /**
+     * The messages of this author (user reference, compared byte for byte) with a text or a preview kept.
+     */
+    public function countMessagesOf(string $authorKey): int
+    {
+        return (int) $this->createQueryBuilder('h')->select('COUNT(DISTINCT h.message)')->where('h.authorKey = :key')->setParameter('key', $authorKey)
+            ->getQuery()->getSingleScalarResult();
+    }
+
+    /**
+     * The messages of this imported guest author with a text or a preview kept.
+     */
+    public function countMessagesOfGuest(int $guestId): int
+    {
+        return (int) $this->createQueryBuilder('h')->select('COUNT(DISTINCT h.message)')->innerJoin('h.message', 'm')
+            ->where('IDENTITY(m.guestAuthor) = :guest')->setParameter('guest', $guestId)
+            ->getQuery()->getSingleScalarResult();
+    }
+
+    /**
      * The next messages, by id, that have anything kept (the release pass of `nowo:chat:purge`).
      *
      * @param int $after The last message id already read (0 for the start)

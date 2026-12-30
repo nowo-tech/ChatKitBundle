@@ -26,8 +26,11 @@ class ChatMessageHeld
     /** The text a deleted message had. */
     public const string BODY = 'body';
 
-    /** A text the message had before an edit. */
+    /** A text the message had before an edit, or the card a bot card message had before it was replaced. */
     public const string PREVIOUS = 'previous';
+
+    /** A link preview (unfurl) the message had: a JSON object in `body`. */
+    public const string PREVIEW = 'preview';
 
     #[ORM\Id]
     #[ORM\GeneratedValue]
@@ -38,9 +41,9 @@ class ChatMessageHeld
      * Records a text a hold keeps.
      *
      * @param ChatMessage $message The message
-     * @param string $kind BODY or PREVIOUS
-     * @param string $body The text (Markdown)
-     * @param DateTimeImmutable|null $editedAt When it was replaced (PREVIOUS); null for BODY
+     * @param string $kind BODY, PREVIOUS or PREVIEW
+     * @param string $body The text (Markdown), or the preview (JSON)
+     * @param DateTimeImmutable|null $editedAt When it was replaced (PREVIOUS); null for the others
      * @param string|null $authorKey The author's user reference (it outlives the author column); null without one
      * @param DateTimeImmutable $heldAt When it was put here
      */
@@ -78,7 +81,7 @@ class ChatMessageHeld
     }
 
     /**
-     * BODY or PREVIOUS.
+     * BODY, PREVIOUS or PREVIEW.
      */
     public function getKind(): string
     {
@@ -86,7 +89,7 @@ class ChatMessageHeld
     }
 
     /**
-     * The kept text (Markdown).
+     * The kept text (Markdown), or the kept preview (JSON).
      */
     public function getBody(): string
     {

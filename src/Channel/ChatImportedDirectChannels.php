@@ -16,6 +16,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelCapacity;
 use Nowo\ChatKitBundle\Enum\ChatChannelChange;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Enum\ChatRefusalReason;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Import\ChatImportRules;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectChannelView;
@@ -174,8 +175,8 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
                 return $this->beginDiscard($row, $id, $shadows);
             });
             if ($counts === false) {
-                // Nothing changed: the caller asks again later, as after a call that ran out of its batches.
-                return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::DISCARDING);
+                // Nothing changed: a hold keeps it.
+                return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::DISCARDING, 0, ChatRefusalReason::Held);
             }
             if ($counts === null) {
                 return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::GONE);
@@ -197,7 +198,7 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
             $messages += $step['messages'];
             $budget -= $step['batches'];
             if (!$step['done']) {
-                return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::DISCARDING, $messages);
+                return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::DISCARDING, $messages, isset($step['held']) ? ChatRefusalReason::Held : null);
             }
         }
 

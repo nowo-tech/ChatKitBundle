@@ -35,6 +35,7 @@ final readonly class ChatHeldMessages
      * @param ChatMessageRevisionRepository $revisions The previous texts of `message_menu.edit_history`
      * @param ChatMessageHeldRepository $kept The texts kept already
      * @param ChatAttachmentRepository $files The attachment rows
+     * @param ChatHeldPreviews $previews Puts the link previews aside
      * @param ChatUserReferences $refs The user columns of the message table
      */
     public function __construct(
@@ -43,6 +44,7 @@ final readonly class ChatHeldMessages
         private ChatMessageRevisionRepository $revisions,
         private ChatMessageHeldRepository $kept,
         private ChatAttachmentRepository $files,
+        private ChatHeldPreviews $previews,
         private ChatUserReferences $refs = new ChatUserReferences(),
     ) {
     }
@@ -60,6 +62,7 @@ final readonly class ChatHeldMessages
         foreach (array_reverse($this->revisions->forMessage($message)) as $revision) {
             $this->keep($message, ChatMessageHeld::PREVIOUS, $revision->getBody(), $revision->getEditedAt(), $now);
         }
+        $this->previews->keep((int) $message->getId(), $message, $now);
         $this->keep($message, ChatMessageHeld::BODY, $message->getBody(), null, $now);
 
         return true;
@@ -67,7 +70,7 @@ final readonly class ChatHeldMessages
 
     /**
      * Before the message's text is replaced: keeps the text it has (no edit history), or the previous texts the edit
-     * history is about to drop.
+     * history is about to drop. Also before the card of a bot card message is replaced (it has no edit history).
      *
      * @param int|null $maxRevisions `message_menu.max_revisions`; null: `message_menu.edit_history` is off
      */
@@ -97,7 +100,7 @@ final readonly class ChatHeldMessages
 
     /**
      * Before the restore of a history snapshot drops the rows whose message was imported again: what is kept of them goes
-     * to the row that stays, and under a hold so do their files, their previous texts and a text that differs.
+     * to the row that stays, and under a hold so do their files, their link previews, their previous texts and a text that differs.
      *
      * @param array<int, int> $pairs dropped message id => the message that stays
      * @param int $conversationId The conversation of the messages that stay
@@ -134,6 +137,7 @@ final readonly class ChatHeldMessages
             if ($source['body'] !== '' && $source['body'] !== ($rows[$stays]['body'] ?? '')) {
                 $this->keep($message, ChatMessageHeld::PREVIOUS, $source['body'], null, $now);
             }
+            $this->previews->keep($dropped, $message, $now);
             $this->files->moveHeld($dropped, $stays, $conversationId, [ChatAttachmentState::Held->value, ChatAttachmentState::Clean->value]);
         }
         $this->entityManager->flush(); // @phpstan-ignore frankenphp.worker.noFlushWithoutClosedManagerRecovery (inside the caller's ChatKitWrites::runRecovering)

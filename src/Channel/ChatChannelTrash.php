@@ -543,7 +543,8 @@ final readonly class ChatChannelTrash
      * @param int $channelId The channel's row id
      * @param int $maxBatches The most units of work
      *
-     * @return array{done: bool, messages: int, batches: int} Whether nothing is left of it, the messages deleted and the units used
+     * @return array{done: bool, messages: int, batches: int, held?: true} Whether nothing is left of it, the messages deleted, the units used and
+     *                                                                     (2.51) whether a hold stopped it
      */
     public function purgeStarted(int $channelId, int $maxBatches): array
     {
@@ -555,7 +556,7 @@ final readonly class ChatChannelTrash
             $unit = $this->purgeUnit($channelId, $this->clock->now(), $authors);
             if ($unit === false) {
                 // 2.51: a hold arrived after the purge began: nothing more of it is deleted while it lasts.
-                break;
+                return ['done' => false, 'messages' => count($ids), 'batches' => $batches, 'held' => true];
             }
             if ($unit === null) {
                 return ['done' => true, 'messages' => count($ids), 'batches' => $batches]; // Gone already.

@@ -300,7 +300,8 @@ interface ChatMessagingInterface
      * commit. 2.47: the conversation of a channel ChatKit owns is never deleted here (false): its channel goes through
      * the trash (ChatChannelsInterface::deleteChannel(), `nowo:chat:purge`) or, for an imported direct conversation,
      * ChatImportedDirectChannelsInterface::discard(). 2.51: nor a conversation a hold keeps (ChatPurgeHoldInterface):
-     * false, logged, nothing deleted; call it again once the hold ended.
+     * false, logged, nothing deleted. Do not retry in a loop: call it again once the hold ended (a bool carries no
+     * reason; your own hold service knows).
      *
      * @param string $conversationUuid Public uuid of the conversation (compared byte for byte)
      *
@@ -328,7 +329,7 @@ interface ChatMessagingInterface
      * @param string $channelKey The application channel key (ChatChannel::$key)
      *
      * @return bool True when this call deleted it; false when no channel conversation has exactly this key, or when it
-     *              is the conversation of a channel ChatKit owns (2.47)
+     *              is the conversation of a channel ChatKit owns (2.47) or a hold keeps it (2.51, as deleteConversation())
      */
     public function purgeChannel(string $channelKey): bool;
 }

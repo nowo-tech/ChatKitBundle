@@ -410,6 +410,30 @@ class ChatAttachmentRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.51: how many `held` files this person uploaded.
+     *
+     * @param string $uploaderKey The person's user reference
+     */
+    public function countHeldOf(string $uploaderKey): int
+    {
+        return (int) $this->connection()->fetchOne(
+            'SELECT COUNT(*) FROM ' . $this->table() . ' WHERE uploader_id = ? AND state = ?',
+            [$this->refs->sqlValue($uploaderKey), ChatAttachmentState::Held->value],
+            [$this->userType($uploaderKey), ParameterType::STRING],
+        );
+    }
+
+    /**
+     * 2.51: how many `held` files hang on the messages of this imported guest author.
+     */
+    public function countHeldOfGuest(int $guestId): int
+    {
+        return (int) $this->getEntityManager()->createQueryBuilder()->select('COUNT(a.id)')->from(ChatAttachment::class, 'a')->innerJoin('a.message', 'm')
+            ->where('IDENTITY(m.guestAuthor) = :guest AND a.state = :held')->setParameter('guest', $guestId)->setParameter('held', ChatAttachmentState::Held->value)
+            ->getQuery()->getSingleScalarResult();
+    }
+
+    /**
      * Marks every file of a conversation `deleted` (drafts included), in the caller's unit of work.
      */
     public function markDeletedForConversation(int $conversationId, DateTimeImmutable $now): int

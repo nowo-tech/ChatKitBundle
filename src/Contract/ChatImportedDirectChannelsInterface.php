@@ -92,6 +92,9 @@ interface ChatImportedDirectChannelsInterface
      * Discards it for good (hidden or not), in at most `$maxBatches` units of work. The first call puts it out of
      * everyone's sight at once and for good (never restorable); every call deletes more until nothing is left.
      *
+     * 2.51: a call that a hold stops (ChatPurgeHoldInterface) answers `discarding` with the reason
+     * ChatRefusalReason::Held. Do not call again in a loop then: nothing changes until the hold ends.
+     *
      * @param string $channelUuid The channel's public uuid
      * @param string|null $operatorRef Who asked, for the audit; null for the system
      * @param string|null $reason Why, for the audit (`[a-z0-9_]{1,40}`, e.g. `consent_refused`); null for none

@@ -1093,7 +1093,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     /**
      * 2.16 (Beacon spec 275): replaces the cards of a bot card message in place, under the conversation's row lock (the
      * message read again there), and sends `message_updated` after the commit. Not an edit (no edit time, no previous
-     * text).
+     * text). 2.51: under a hold the replaced card is kept, hidden (ChatHeldContentInterface::previousTexts()).
      *
      * @param ChatMessage $message A bot card message
      * @param string $body The new card tokens
@@ -1118,6 +1118,10 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             }
             if ($expectedRevision !== null && $expectedRevision !== $message->getCardRevision()) {
                 throw new InvalidArgumentException('card_conflict');
+            }
+            if ($body !== $message->getBody()) {
+                // 2.51 (spec 028): a card may quote what people wrote: under a hold the replaced one is put aside too.
+                $this->held?->beforeEdit($message, null, $this->clock->now());
             }
             $message->replaceCard($body, $html);
 

@@ -159,6 +159,9 @@ final readonly class ChatPersonalData
     /**
      * Exports the user's chat settings and their own non-deleted messages, oldest first.
      *
+     * 2.51: it never says what a hold keeps hidden, so that you can hand it over as it is. Ask
+     * ChatHeldContentInterface::countsForAuthor() for that, for yourself.
+     *
      * @param ChatUserInterface $user The user whose data is exported
      *
      * @return array{settings: array<string, mixed>, quick_replies: list<array{title: string, text: string}>, messages: list<array<string, string|null>>, pins: list<array<string, string|null>>, links: list<array<string, string|null>>, saved: list<array<string, string>>, read_marks: list<array<string, string>>, thread_reads: list<array<string, string|null>>, forwards: list<array<string, string|null>>, revisions: list<array<string, string>>, channels?: array{created: list<array{channel_uuid: string, name: string, created_at: string}>, rules: list<array{channel_uuid: string, channel: string, role: string, added_at: string}>, added: list<array{channel_uuid: string, rule_uuid: string, kind: string, added_at: string}>}} Settings, authored messages, the pins the user made and (1.19) the links the user pinned
@@ -898,7 +901,7 @@ final readonly class ChatPersonalData
         // 1.36 (audit UB-3): the previous texts of edited messages (edit history) lose the token too, in the same unit.
         $this->scrubRevisions(ChatMessageRevision::class, $publicId, $token, $replace);
         // 2.51 (spec 028): so do the texts a hold keeps.
-        $this->scrubRevisions(ChatMessageHeld::class, $publicId, $token, $replace);
+        $this->scrubRevisions(ChatMessageHeld::class, $publicId, $token, $replace, 'r.kind <> \'' . ChatMessageHeld::PREVIEW . '\'');
 
         $skipped = array_keys(array_filter($rows, static fn (bool $rewritten): bool => !$rewritten));
         $delete  = $this->entityManager->createQueryBuilder()->delete(ChatMessageMention::class, 'n')
@@ -920,8 +923,9 @@ final readonly class ChatPersonalData
      * @param string $publicId The erased user's public id
      * @param string $token The token pattern of that user
      * @param string $replace The replacement (the label, escaped for preg_replace)
+     * @param string $only 2.51: a DQL condition on the rows `r` (a kept link preview is not a text)
      */
-    private function scrubRevisions(string $class, string $publicId, string $token, string $replace): void
+    private function scrubRevisions(string $class, string $publicId, string $token, string $replace, string $only = '1 = 1'): void
     {
         if (preg_match('/^[A-Za-z0-9_-]{1,64}$/', $publicId) !== 1) {
             return;
@@ -930,7 +934,7 @@ final readonly class ChatPersonalData
         do {
             /** @var list<array{id: int|string, body: string}> $rows */
             $rows = $this->entityManager->createQueryBuilder()->select('r.id', 'r.body')->from($class, 'r')
-                ->where('r.body LIKE :needle ESCAPE \'!\' AND r.id > :after')
+                ->where('r.body LIKE :needle ESCAPE \'!\' AND r.id > :after AND ' . $only)
                 ->setParameter('needle', '%](' . strtr($publicId, ['!' => '!!', '_' => '!_', '%' => '!%']) . ')%')
                 ->setParameter('after', $after)
                 ->orderBy('r.id', 'ASC')->setMaxResults(self::ERASE_BATCH)

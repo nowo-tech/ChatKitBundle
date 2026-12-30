@@ -18,6 +18,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
+use Nowo\ChatKitBundle\Enum\ChatRefusalReason;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectDiscardResult;
 use Nowo\ChatKitBundle\Model\Import\ChatImportChannel;
@@ -66,18 +67,22 @@ final class ChatHoldImportTest extends ImportTestCase
 
         $this->hold()->authors = [(string) ChatUserReferences::key($bob)];
         $result                = $host->discard($uuid);
-        self::assertSame([ChatImportedDirectDiscardResult::DISCARDING, 0, false], [$result->state, $result->messages, $result->isDone()]);
+        self::assertSame([ChatImportedDirectDiscardResult::DISCARDING, 0, false, ChatRefusalReason::Held], [$result->state, $result->messages, $result->isDone(), $result->reason]);
         self::assertFalse(($host->get($uuid) ?? self::fail('gone'))->discarding, 'nothing changed: the purge did not begin');
         self::assertCount(2, $this->messagesOf($view->channelKey));
         self::assertSame([], $changes->events);
 
         // The hold ends, the discard begins; one placed in between stops the rest.
         $this->hold()->authors = [];
-        self::assertSame(ChatImportedDirectDiscardResult::DISCARDING, $host->discard($uuid, maxBatches: 1)->state);
+        $unfinished            = $host->discard($uuid, maxBatches: 1);
+        self::assertSame([ChatImportedDirectDiscardResult::DISCARDING, null], [$unfinished->state, $unfinished->reason], 'only out of batches: call again');
         $this->hold()->conversations = [$this->row($view->channelKey)->getConversation()->getUuid()];
-        self::assertSame(ChatImportedDirectDiscardResult::DISCARDING, $host->discard($uuid)->state);
+        $stopped                     = $host->discard($uuid);
+        self::assertSame([ChatImportedDirectDiscardResult::DISCARDING, ChatRefusalReason::Held], [$stopped->state, $stopped->reason]);
         $this->hold()->conversations = [];
-        self::assertSame(ChatImportedDirectDiscardResult::DISCARDED, $host->discard($uuid)->state);
+        $done                        = $host->discard($uuid);
+        self::assertSame([ChatImportedDirectDiscardResult::DISCARDED, null], [$done->state, $done->reason]);
+        self::assertNull($host->discard($uuid)->reason, 'gone');
     }
 
     public function testAHistorySnapshotFollowsTheHoldOfItsChannel(): void
@@ -151,6 +156,8 @@ final class ChatHoldImportTest extends ImportTestCase
         $this->hold()->deleted = true;
         $this->get(ChatService::class)->delete($ana, $message);
         self::assertSame('zebracorn', $this->get(ChatMessagingInterface::class)->heldBody($message->getUuid()));
+        $counts = $this->get(ChatHeldContentInterface::class)->countsForGuest($guest);
+        self::assertSame([1, 0], [$counts?->messages, $counts?->files]);
 
         $this->get(ChatPersonalData::class)->eraseGuest($guest);
         self::assertNull($this->get(ChatMessagingInterface::class)->heldBody($message->getUuid()));
