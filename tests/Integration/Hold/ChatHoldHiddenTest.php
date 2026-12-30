@@ -7,7 +7,6 @@ namespace Nowo\ChatKitBundle\Tests\Integration\Hold;
 use DateTimeImmutable;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
-use LogicException;
 use Nowo\ChatKitBundle\Attachment\ChatAttachmentCleanup;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Channel\ChatChannelTrash;
@@ -24,7 +23,6 @@ use Nowo\ChatKitBundle\Hold\ChatHeldShelf;
 use Nowo\ChatKitBundle\Hold\ChatHoldAwarePurge;
 use Nowo\ChatKitBundle\Hold\ChatPurgeHolds;
 use Nowo\ChatKitBundle\Model\ChatChannel;
-use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Repository\ChatConversationLinkRepository;
 use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
@@ -33,6 +31,7 @@ use Nowo\ChatKitBundle\Repository\ChatMessageRepository;
 use Nowo\ChatKitBundle\Repository\ChatReadMarkRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatIdempotency;
+use Nowo\ChatKitBundle\Service\ChatNotFoundException;
 use Nowo\ChatKitBundle\Service\ChatService;
 use Nowo\ChatKitBundle\Service\ChatThreads;
 use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingRealtime;
@@ -40,13 +39,19 @@ use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Nowo\ChatKitBundle\Tests\Support\HoldTestCase;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
+use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 
 use function array_column;
 use function array_map;
+use function method_exists;
 use function preg_replace;
 use function str_contains;
+use function strtolower;
 use function strval;
+use function substr;
+
+use const PHP_INT_MAX;
 
 /**
  * 2.51 (spec 028, D16): what the host is told of hidden messages, which conversations count as hidden, and what is left of
@@ -98,6 +103,16 @@ final class ChatHoldHiddenTest extends HoldTestCase
             // A legacy column that ignores case.
             $connection->executeStatement('ALTER TABLE nowo_chat_conversation MODIFY channel_key VARCHAR(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci NULL');
         }
+        if ($connection->getDatabasePlatform() instanceof SQLitePlatform) {
+            // The same on SQLite, whose LIKE ignores case already: the exact check in PHP is all that is left.
+            $native = $connection->getNativeConnection();
+            $fold   = static fn (?string $text, int $from, int $length = PHP_INT_MAX): ?string => $text === null ? null : strtolower(substr($text, $from - 1, $length));
+            self::assertIsObject($native);
+            $create = [$native, method_exists($native, 'createFunction') ? 'createFunction' : 'sqliteCreateFunction'];
+            self::assertIsCallable($create);
+            $create('SUBSTR', $fold);
+            self::assertSame('chat', $connection->fetchOne("SELECT SUBSTR('Chat-Kit', 1, 4)"));
+        }
         $ana    = $this->user('Ana');
         $places = [];
         foreach (['Chat-Kit.Held:ops', 'chat-kit.held:dev', 'Chat-Kit.Held:0190a7c2-5b1e-7c3d-9f00-1a2b3c4d5e6f', 'Chat-Kit.Held:0190a7c2-5b1e-7c3d-9f00-000000000000'] as $i => $key) {
@@ -143,10 +158,34 @@ final class ChatHoldHiddenTest extends HoldTestCase
         try {
             $service->openChannel($ana, new ChatChannel('Chat-Kit.Held:new', 'New'));
             self::fail('a new channel took the prefix');
-        } catch (LogicException $refused) {
-            self::assertStringContainsString(ChatChannelKey::SHELF, $refused->getMessage());
+        } catch (ChatNotFoundException $refused) {
+            self::assertSame(['channel', 'Chat-Kit.Held:new'], [$refused->what, $refused->uuid]);
         }
         self::assertSame([], $asked->events);
+    }
+
+    /**
+     * The comparison of the prefix in SQL, on its own: a channel whose key only looks like one of a hidden conversation is
+     * under the retention as any other (LIKE ignores case on SQLite).
+     */
+    public function testTheRetentionTakesAChannelWithALookAlikeKey(): void
+    {
+        $ana   = $this->user('Ana');
+        $place = ChatConversation::channel('project:x');
+        $this->em->persist($place);
+        $member = new ChatParticipant($place, $this->em->find(TestUser::class, $ana->getId()) ?? self::fail('Ana'));
+        $this->em->persist($member);
+        $this->em->persist(new ChatMessage($place, $member->getUser(), 'old', 'old'));
+        $this->em->persist(new ChatConversationLink($place, $member->getUser(), 'https://example.test/x', 'example.test', 'title', new DateTimeImmutable('2000-01-01')));
+        $this->em->persist(new ChatReadMark($member, 1, new DateTimeImmutable('2000-01-01')));
+        $this->em->flush();
+        $connection = $this->em->getConnection();
+        $connection->executeStatement('UPDATE nowo_chat_message SET created_at = ?', ['2000-01-01 00:00:00']);
+        $connection->executeStatement('UPDATE nowo_chat_conversation SET channel_key = ?', ['Chat-Kit.Held:0190a7c2-5b1e-7c3d-9f00-1a2b3c4d5e6f']);
+        $this->em->clear();
+
+        self::assertStringContainsString('Deleted 1 chat message(s) and 1 pinned link(s)', $this->purge());
+        self::assertSame([0, 0, 1], [$this->rowsOf('nowo_chat_message'), $this->rowsOf('nowo_chat_read_mark'), $this->rowsOf('nowo_chat_conversation')]);
     }
 
     /**
@@ -218,10 +257,11 @@ final class ChatHoldHiddenTest extends HoldTestCase
     }
 
     /**
-     * Without its hold service the application keeps nothing hidden: the next run deletes it, whatever the retention is by
-     * then, and leaves what is not hidden to the retention.
+     * The service is gone, by mistake or not, and the application keeps messages for longer than when they were hidden:
+     * a run deletes nothing. Only with `--without-holds` it deletes what is hidden, whatever the retention is by then, and
+     * the kept texts; the option is refused while there is a service.
      */
-    public function testWhatIsHiddenGoesWhenTheHoldServiceIsRemoved(): void
+    public function testARunWithoutTheServiceDeletesNothingUntilTheHostEndsItsHolds(): void
     {
         [$ana, $luis] = [$this->user('Ana'), $this->user('Luis')];
         $chat         = $this->direct($ana, $luis);
@@ -244,25 +284,40 @@ final class ChatHoldHiddenTest extends HoldTestCase
         $recent  = $this->say($luis, $chat, 'recent');
         $this->expire($expired);
         $this->hold()->asked = [];
+        $rows                = [$this->rowsOf('nowo_chat_message'), $this->rowsOf('nowo_chat_conversation'), $this->rowsOf('nowo_chat_conversation_link'), $this->rowsOf('nowo_chat_read_mark')];
 
-        self::assertStringContainsString('Deleted 2 chat message(s) and 1 pinned link(s)', $this->purgeWithoutAService());
+        self::assertStringContainsString('Nothing was deleted', $this->purgeWithoutAService(Command::FAILURE));
+        self::assertTrue($this->isHidden($hidden->getUuid()));
+        self::assertSame(['held', 'deleted by Ana'], [$this->fileState($file), $this->heldBody($gone->getUuid())]);
 
+        // With the service the option is refused.
+        $tester = new CommandTester($this->get(ChatPurgeCommand::class));
+        self::assertSame(Command::INVALID, $tester->execute(['--without-holds' => true]));
+        self::assertStringContainsString('Nothing was deleted: --without-holds is only for an application without a hold service', (string) preg_replace('/\s+/', ' ', $tester->getDisplay()));
+        self::assertStringContainsString('error Chat purge aborted: --without-holds was given, but a hold service is configured.', $this->log());
+        self::assertSame($rows, [$this->rowsOf('nowo_chat_message'), $this->rowsOf('nowo_chat_conversation'), $this->rowsOf('nowo_chat_conversation_link'), $this->rowsOf('nowo_chat_read_mark')]);
+        self::assertSame([], $this->hold()->asked);
+
+        self::assertStringContainsString('Deleted 2 chat message(s) and 1 pinned link(s)', $this->purgeWithoutAService(Command::SUCCESS, ['--without-holds' => true]));
         self::assertSame([null, null, 'deleted'], [$this->message($hidden->getUuid()), $this->message($expired->getUuid()), $this->fileState($file)]);
         self::assertNotNull($this->message($recent->getUuid()));
-        self::assertSame('deleted by Ana', $this->heldBody($gone->getUuid()), 'a kept text goes with its message');
+        self::assertNull($this->heldBody($gone->getUuid()));
         self::assertSame([1, 0, 0], [$this->rowsOf('nowo_chat_conversation'), $this->rowsOf('nowo_chat_conversation_link'), $this->rowsOf('nowo_chat_read_mark')], 'and the hidden conversation is gone');
         self::assertSame([], $this->hold()->asked);
-        self::assertStringContainsString('Deleted 0 chat message(s)', $this->purgeWithoutAService());
+        self::assertStringContainsString('Deleted 0 chat message(s)', $this->purgeWithoutAService(Command::SUCCESS));
     }
 
-    private function purgeWithoutAService(): string
+    /**
+     * @param array<string, mixed> $options
+     */
+    private function purgeWithoutAService(int $expected, array $options = []): string
     {
         $kept    = $this->get(ChatMessageHeldRepository::class);
         $rows    = $this->get(ChatMessageRepository::class);
         $holds   = new ChatHoldAwarePurge($this->em, new ChatKitTransactionRunner($this->em), new ChatPurgeHolds($this->em, $kept), $this->get(ChatConversationRepository::class), $rows, $kept, $this->get(ChatHeldShelf::class), attachments: $this->get(ChatAttachmentCleanup::class));
         $command = new ChatPurgeCommand($rows, links: $this->get(ChatConversationLinkRepository::class), readMarks: $this->get(ChatReadMarkRepository::class), holds: $holds);
         $tester  = new CommandTester($command);
-        self::assertSame(0, $tester->execute([]), $tester->getDisplay());
+        self::assertSame($expected, $tester->execute($options), $tester->getDisplay());
         $this->em->clear();
 
         return (string) preg_replace('/\s+/', ' ', $tester->getDisplay());

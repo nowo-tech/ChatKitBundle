@@ -11,6 +11,7 @@ declare(strict_types=1);
  *     legal_hold.php count <email>                          prints how many live messages the person has (hidden or not)
  *     legal_hold.php place <email> <start timestamp>        places a hold on the person
  *     legal_hold.php purge <start timestamp> [pause ms]     one run of nowo:chat:purge
+ *     legal_hold.php unheld <start timestamp> [option]      the same in an application without a hold service
  *     legal_hold.php delete <email> <start> [pause ms]      the person deletes their oldest message; prints its uuid
  *     legal_hold.php edit <email> <start> [pause ms]        the person edits their oldest message; prints its uuid
  *     legal_hold.php erase <email> <start timestamp>        erases the person
@@ -70,7 +71,7 @@ $kernel = new TestKernel(['profiles' => ['default' => [
     'retention_days' => 365,
     'channels'       => ['enabled' => true, 'key_prefix' => 'chatkit:', 'policy' => TestChannelPolicy::class, 'group_source' => TestGroupSource::class],
     'import'         => ['enabled' => true, 'policy' => TestImportPolicy::class, 'replace_policy' => TestReplacePolicy::class, 'merge_batch' => 2],
-]]], purgeHolds: true);
+]]], purgeHolds: ($argv[1] ?? '') !== 'unheld');
 $kernel->boot();
 $container = $kernel->getContainer();
 $em        = $container->get(TestKernel::ENTITY_MANAGER_ALIAS);
@@ -79,9 +80,9 @@ $connection = $em->getConnection();
 $services   = $container->get('test.service_container');
 assert($services instanceof ContainerInterface);
 $messaging = $services->get(ChatMessagingInterface::class);
-$hold      = $services->get(TestPurgeHold::class);
+$command   = $argv[1] ?? '';
+$hold      = $command === 'unheld' ? new TestPurgeHold() : $services->get(TestPurgeHold::class);
 assert($messaging instanceof ChatMessagingInterface && $hold instanceof TestPurgeHold);
-$command = $argv[1] ?? '';
 
 $user = static function (string $email) use ($em): TestUser {
     $user = $em->getRepository(TestUser::class)->findOneBy(['email' => $email]);
@@ -240,4 +241,4 @@ $purge = $services->get(ChatPurgeCommand::class);
 assert($purge instanceof ChatPurgeCommand);
 $tester = new CommandTester($purge);
 time_sleep_until(max((float) ($argv[2] ?? 0), microtime(true) + 0.01));
-echo $tester->execute([]), ' ', trim((string) preg_replace('/\s+/', ' ', $tester->getDisplay()));
+echo $tester->execute($command === 'unheld' && isset($argv[3]) ? [$argv[3] => true] : []), ' ', trim((string) preg_replace('/\s+/', ' ', $tester->getDisplay()));

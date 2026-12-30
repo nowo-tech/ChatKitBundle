@@ -52,6 +52,33 @@ final class ChatHoldProcessRaceTest extends TestCase
     }
 
     /**
+     * Without the hold service two runs at once both refuse. With `--without-holds` they share the work, and an ordinary
+     * run beside one either refuses or finds nothing left.
+     */
+    public function testTwoRunsWithoutAServiceRefuseOrShareTheWork(): void
+    {
+        $this->call(['setup', '300']);
+        $this->call(['place', 'ana@example.test']);
+        self::assertStringStartsWith('0 ', $this->call(['purge', '0']));
+
+        $start = (string) (microtime(true) + 1.5);
+        foreach ([$this->start(['unheld', $start]), $this->start(['unheld', $start])] as $refused) {
+            self::assertStringStartsWith('1 ', $this->finish($refused));
+        }
+        self::assertSame('300', $this->call(['count', 'ana@example.test']));
+
+        $start    = (string) (microtime(true) + 1.5);
+        $ending   = [$this->start(['unheld', $start, '--without-holds']), $this->start(['unheld', $start, '--without-holds'])];
+        $ordinary = $this->start(['unheld', $start]);
+        foreach ($ending as $process) {
+            self::assertStringStartsWith('0 ', $this->finish($process));
+        }
+        self::assertMatchesRegularExpression('/^[01] /', $this->finish($ordinary));
+        self::assertSame('0', $this->call(['count', 'ana@example.test']));
+        self::assertStringStartsWith('0 ', $this->call(['unheld', '0']));
+    }
+
+    /**
      * The delete came first: a tombstone with its kept text, hidden by the purge. The purge came first: the delete finds
      * the message hidden and is refused, and the text is whole.
      */
