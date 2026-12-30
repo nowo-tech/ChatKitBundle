@@ -364,17 +364,48 @@ class ChatAttachmentRepository extends ServiceEntityRepository
     }
 
     /**
-     * 2.51: the hold ended: the `held` files of these messages are `deleted`, in the caller's unit of work.
+     * 2.51 (spec 028): what a deletion does to the files of these messages that a hold does not keep (blocked, not
+     * scanned, failed): deleted, as without a hold.
      *
      * @param list<int> $messageIds
      *
-     * @return int Rows marked
+     * @return int Files deleted
      */
-    public function releaseHeld(array $messageIds, DateTimeImmutable $now): int
+    public function deleteUnheld(array $messageIds, DateTimeImmutable $now): int
     {
-        return $messageIds === [] ? 0 : $this->update(
-            'UPDATE ' . $this->table() . ' SET state = ?, deleted_at = ? WHERE message_id IN (?) AND state = ?',
-            [ChatAttachmentState::Deleted->value, $now, $messageIds, ChatAttachmentState::Held->value],
+        return $this->update(
+            'UPDATE ' . $this->table() . ' SET state = ?, state_token = NULL, lease_until = NULL, deleted_at = ? WHERE message_id IN (?) AND state NOT IN (?)',
+            [ChatAttachmentState::Deleted->value, $now, $messageIds, [ChatAttachmentState::Held->value, ChatAttachmentState::Deleted->value]],
+            [ParameterType::STRING, Types::DATETIME_IMMUTABLE, ArrayParameterType::INTEGER, ArrayParameterType::STRING],
+        );
+    }
+
+    /**
+     * 2.51 (spec 028): the kept files of these messages go with them to another conversation.
+     *
+     * @param list<int> $messageIds
+     */
+    public function moveWithMessages(array $messageIds, int $conversationId): void
+    {
+        $this->update(
+            'UPDATE ' . $this->table() . ' SET conversation_id = ? WHERE message_id IN (?) AND state = ?',
+            [$conversationId, $messageIds, ChatAttachmentState::Held->value],
+            [ParameterType::INTEGER, ArrayParameterType::INTEGER, ParameterType::STRING],
+        );
+    }
+
+    /**
+     * 2.51 (spec 028): these kept files, whose hold ended, are deleted.
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return int Files deleted
+     */
+    public function releaseFiles(array $ids, DateTimeImmutable $now): int
+    {
+        return $ids === [] ? 0 : $this->update(
+            'UPDATE ' . $this->table() . ' SET state = ?, deleted_at = ? WHERE id IN (?) AND state = ?',
+            [ChatAttachmentState::Deleted->value, $now, $ids, ChatAttachmentState::Held->value],
             [ParameterType::STRING, Types::DATETIME_IMMUTABLE, ArrayParameterType::INTEGER, ParameterType::STRING],
         );
     }

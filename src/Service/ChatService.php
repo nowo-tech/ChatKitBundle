@@ -72,6 +72,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function is_int;
 use function is_string;
 use function ksort;
 
@@ -496,7 +497,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // The conversation's row first, as every unit of work that writes its rows (one lock order: audit QD-L2).
             $this->conversations->lockActivity($message->getConversation());
             // 1.36: the text another edit committed meanwhile is the previous text (read under the lock).
-            $this->entityManager->refresh($message);
+            $this->lockMessage($message);
             $result = [$message, [], null, false];
             if ($body !== $message->getBody() && !$message->isDeleted()) {
                 // 2.51 (spec 028): under a hold no previous text is lost (hidden: only the host reads it).
@@ -561,7 +562,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $this->conversations->lockActivity($message->getConversation());
             // 1.36 (audit UB-4): read again under the lock; a delete another request committed first is not repeated (a
             // reply would leave its root's count twice).
-            $this->entityManager->refresh($message);
+            $this->lockMessage($message);
             if ($message->isDeleted()) {
                 if ($after instanceof Closure) {
                     $after([$message]);
@@ -585,11 +586,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // 1.36: a deleted message keeps no text (its previous ones go too), and a deleted reply leaves the count.
             $this->revisions?->deleteFor([(int) $message->getId()]);
             // 2.7 (spec 259): its files are deleted in the same unit (their objects go after the commit).
-            $files = !$kept && $this->attachmentCleanup?->forMessages([(int) $message->getId()], $now) === true;
-            if ($kept) {
-                $this->attachmentCleanup?->hold((int) $message->getId());
-            }
-            $root = $message->getThreadRoot();
+            $files = ($kept ? $this->attachmentCleanup?->hold([(int) $message->getId()], $now) : $this->attachmentCleanup?->forMessages([(int) $message->getId()], $now)) === true;
+            $root  = $message->getThreadRoot();
             if ($root instanceof ChatMessage) {
                 $this->entityManager->flush();
                 $this->messageRepository?->countReply($root, -1, null);
@@ -618,6 +616,21 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $this->notifier->pinsChanged($message->getConversation());
         }
         $this->events?->dispatch(new ChatMessageDeletedEvent($message, $by, $message->isModerated()));
+    }
+
+    /**
+     * 2.51: an edit or a delete locks the message row (with its thread root, whose count a delete changes) right after the
+     * conversation's, and reads it again under that lock, whatever the unit read before.
+     *
+     * @throws ChatNotFoundException When the retention purge hid the message meanwhile (a hold keeps it)
+     */
+    private function lockMessage(ChatMessage $message): void
+    {
+        $this->messageRepository?->lockIds(array_values(array_filter([$message->getThreadRoot()?->getId(), $message->getId()], is_int(...))));
+        $this->entityManager->refresh($message, LockMode::PESSIMISTIC_READ);
+        if ($message->getConversation()->isShelf()) {
+            throw new ChatNotFoundException('row', (string) $message->getId());
+        }
     }
 
     /**
@@ -1109,7 +1122,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         $message = $this->write(function () use ($message, $body, $html, $expectedRevision): ChatMessage {
             $message = ChatKitWrites::attach($this->entityManager, $message);
             $this->conversations->lockActivity($message->getConversation());
-            $this->entityManager->refresh($message);
+            $this->lockMessage($message);
             if (!$message->isBotCard()) {
                 throw new InvalidArgumentException('not_bot_card');
             }
@@ -1121,7 +1134,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             }
             if ($body !== $message->getBody()) {
                 // 2.51 (spec 028): a card may quote what people wrote: under a hold the replaced one is put aside too.
-                $this->held?->beforeEdit($message, null, $this->clock->now());
+                $this->held?->beforeCard($message, $this->clock->now());
             }
             $message->replaceCard($body, $html);
 

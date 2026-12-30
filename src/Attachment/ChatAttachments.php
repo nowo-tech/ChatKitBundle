@@ -291,6 +291,10 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
             if ($conversation instanceof ChatConversation) {
                 $this->conversations->lockActivity(ChatKitWrites::attach($this->entityManager, $conversation));
             }
+            if ($message instanceof ChatMessage) {
+                // 2.51: then the message, then its files (docs/CONCURRENCY.md).
+                $this->entityManager->getRepository(ChatMessage::class)->lockIds([(int) $message->getId()]);
+            }
             $locked = $this->rows->findRow($row['uuid'], true);
             // A draft that a send attached meanwhile is no longer a draft: only its message's deleter removes it.
             if ($locked === null || $locked['message_id'] !== $row['message_id']) {
@@ -301,7 +305,7 @@ final readonly class ChatAttachments implements ChatAttachmentsInterface
                 // 2.51 (spec 028): under a hold the file goes for everybody, and its row and objects stay.
                 $message = ChatKitWrites::attach($this->entityManager, $message);
                 if ($this->held?->keeps($message) === true) {
-                    return $this->rows->hold([(int) $message->getId()], $locked['id']) > 0;
+                    return $this->rows->hold([(int) $message->getId()], $locked['id']) > 0 || $this->rows->markDeleted($locked['id'], $now);
                 }
             }
 

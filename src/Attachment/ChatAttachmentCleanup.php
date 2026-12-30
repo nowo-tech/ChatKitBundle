@@ -60,23 +60,32 @@ final readonly class ChatAttachmentCleanup
     }
 
     /**
-     * 2.51 (spec 028), inside the unit of work that deletes the message under a hold: its files are `held`.
+     * 2.51 (spec 028): puts the clean files of these messages aside for a hold; any other (blocked, not scanned) is
+     * deleted, as without one.
+     *
+     * @param list<int> $messageIds
+     * @param int|null $conversationId The hidden conversation the messages went to; null: they stay where they are
+     *
+     * @return bool Whether a file was deleted (call afterCommit() then)
      */
-    public function hold(int $messageId): void
+    public function hold(array $messageIds, DateTimeImmutable $now, ?int $conversationId = null): bool
     {
-        $this->rows->hold([$messageId]);
+        $this->rows->hold($messageIds);
+        if ($conversationId !== null) {
+            $this->rows->moveWithMessages($messageIds, $conversationId);
+        }
+
+        return $this->rows->deleteUnheld($messageIds, $now) > 0;
     }
 
     /**
-     * 2.51, inside the unit of work, once the hold ended: the `held` files of these messages are `deleted`.
+     * 2.51 (spec 028): deletes these kept files, whose hold ended.
      *
-     * @param list<int> $messageIds
-     *
-     * @return bool Whether any row changed (call {@see self::afterCommit()} then)
+     * @param list<int> $ids Row ids of the files
      */
-    public function releaseHeld(array $messageIds, DateTimeImmutable $now): bool
+    public function releaseFiles(array $ids, DateTimeImmutable $now): bool
     {
-        return $this->rows->releaseHeld($messageIds, $now) > 0;
+        return $this->rows->releaseFiles($ids, $now) > 0;
     }
 
     /**
