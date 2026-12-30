@@ -236,9 +236,10 @@ The feature specifications under `specs/010-*` to `specs/027-*` hold the detaile
 - **FR-IMPORT-001** — Import facade (2.25, `specs/011-import-api/`): `ChatImportInterface` imports external chat history chunk by chunk into ChatKit-owned channels, idempotent by external id, under the host's `ChatImportPolicyInterface` and a run lease; no HTTP route and no notification. Guest authors (`ChatGuestAuthor`) name people without an account and are exported and erased through `ChatPersonalData`.
 - **FR-IMPORT-002** — `merge` and `replace` imports into a channel that holds native messages (2.45): resumable steps through `ChatImportChannelAdvanceInterface`; `replace` needs `ChatHistoryReplacePolicyInterface` (deny by default) and keeps the previous history as a snapshot (`ChatChannelHistoryInterface`).
 - **FR-IMPORT-003** — `nowo:chat:import:sweep` (2.50) finishes abandoned import runs and discards their unsealed channels.
-- **FR-SORT-001** — Timeline position (2.45): `ChatSortKeys` stamps `sort_key` on every new message under the conversation row lock; `nowo:chat:sort-key:backfill` fills older messages and keeps their order.
+- **FR-SORT-001** — Timeline position (2.45): `ChatSortKeys` stamps `sort_key` on every new message under the conversation row lock; `nowo:chat:sort-key-backfill` fills older messages and keeps their order.
 - **FR-SIDEBAR-002** — Sidebar and empty state (2.26): `ChatSidebarBuiltIns` offers only the built-in actions the viewer may use, with an optional empty state and a select list filter; `new_group` is accepted in the configuration and not offered.
 - **FR-WEBCTX-001** — Web context (2.27): with a host web context, the dock shows the unread count of the other contexts and a notice for a conversation opened outside the current one.
+- **CK-MCP-ORIGIN** — Message origin (2.20): a host may pass a short slug (`ChatMessageOrigin`: `mcp`, `api`, `import`, …; null means a person typed it) through `ChatServiceWithOriginInterface`, `ChatMessagingWithOriginInterface` and `ChatMessageActionsWithOriginInterface`; it is stored on the message and on its latest edit and shown as a badge. It is a label and is never read for an authorisation decision.
 
 ## Key entities
 
