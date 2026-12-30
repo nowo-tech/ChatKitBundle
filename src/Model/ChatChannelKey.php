@@ -7,6 +7,7 @@ namespace Nowo\ChatKitBundle\Model;
 use LogicException;
 
 use function preg_match;
+use function str_starts_with;
 use function strlen;
 
 /**
@@ -20,6 +21,12 @@ final class ChatChannelKey
 {
     /** Longest key, in bytes (the `channel_key` column length). */
     public const int MAX_LENGTH = 120;
+
+    /**
+     * 2.51 (spec 028): prefix of the key of a hidden conversation that holds what the retention passed over (followed by
+     * the uuid of the conversation it was written in). Never a usable key, so nothing opens, lists or searches one.
+     */
+    public const string SHELF = 'chat-kit.held:';
 
     /** No control (Cc), format (Cf), surrogate (Cs), private-use (Co), line (Zl) or paragraph (Zp) separator. */
     private const string FORBIDDEN = '/[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Zl}\p{Zp}]/u';
@@ -38,6 +45,7 @@ final class ChatChannelKey
     {
         return $key !== ''
             && strlen($key) <= self::MAX_LENGTH
+            && !str_starts_with($key, self::SHELF)
             && preg_match('//u', $key) === 1
             && preg_match(self::FORBIDDEN, $key) === 0
             && preg_match(self::PADDED, $key) === 0;

@@ -16,6 +16,7 @@ use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -73,7 +74,20 @@ class ChatMessageRepository extends ServiceEntityRepository
     {
         $message = $this->findOneBy(['uuid' => $uuid]);
 
-        return $message instanceof ChatMessage && $message->getUuid() === $uuid ? $message : null;
+        return $message instanceof ChatMessage && $message->getUuid() === $uuid && !$message->getConversation()->isShelf() ? $message : null;
+    }
+
+    /**
+     * 2.51: locks these messages until the end of the caller's unit of work, in id order. The order of every unit that
+     * locks both: the conversations first, then their messages.
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return list<int> The ids whose row exists (and is now locked)
+     */
+    public function lockIds(array $ids): array
+    {
+        return $ids === [] ? [] : ChatKitRowLock::ids($this->getEntityManager()->getConnection(), $this->getClassMetadata()->getTableName(), $ids);
     }
 
     /**
@@ -641,7 +655,9 @@ class ChatMessageRepository extends ServiceEntityRepository
         foreach ($rootIds as $id) {
             /** @var array{n: int|string, latest: string|null} $left */
             $left = $this->createQueryBuilder('m')->select('COUNT(m.id) AS n', 'MAX(m.createdAt) AS latest')
-                ->where('IDENTITY(m.threadRoot) = :id AND m.deletedAt IS NULL')->setParameter('id', $id)
+                ->innerJoin('m.threadRoot', 'tr')
+                // Only the root's own conversation: a hidden reply (spec 028) never counts.
+                ->where('IDENTITY(m.threadRoot) = :id AND m.deletedAt IS NULL AND m.conversation = tr.conversation')->setParameter('id', $id)
                 ->getQuery()->getSingleResult(AbstractQuery::HYDRATE_ARRAY);
             ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->createQueryBuilder('m')->update()
                 ->set('m.threadReplyCount', ':n')->set('m.threadLastReplyAt', ':latest')->where('m.id = :id')

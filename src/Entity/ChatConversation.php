@@ -193,6 +193,25 @@ class ChatConversation
     }
 
     /**
+     * 2.51 (spec 028): the hidden conversation for the expired rows a hold keeps of another conversation. No reader of
+     * conversations finds it and nobody has access to it; the host reads it with ChatHeldContentInterface.
+     *
+     * @param string $uuid Uuid of the conversation the rows were written in
+     * @param DateTimeImmutable|null $createdAt Creation time; null for now
+     *
+     * @return self The new, unpersisted conversation
+     *
+     * @internal
+     */
+    public static function shelf(string $uuid, ?DateTimeImmutable $createdAt = null): self
+    {
+        $conversation             = new self(ConversationKind::Channel, $createdAt);
+        $conversation->channelKey = ChatChannelKey::SHELF . $uuid;
+
+        return $conversation;
+    }
+
+    /**
      * Creates the user's support thread, open.
      *
      * @param ChatUserInterface $owner The user asking for support
@@ -278,6 +297,16 @@ class ChatConversation
     public function isChannel(): bool
     {
         return $this->kind === ConversationKind::Channel;
+    }
+
+    /**
+     * 2.51 (spec 028): whether this is the hidden conversation of the expired rows a hold keeps.
+     *
+     * @return bool True for a hidden one
+     */
+    public function isShelf(): bool
+    {
+        return str_starts_with((string) $this->channelKey, ChatChannelKey::SHELF);
     }
 
     /**
