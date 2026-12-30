@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Contract\ChatImportedDirectChannelsInterface;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatAttachment;
 use Nowo\ChatKitBundle\Entity\ChatChannel;
+use Nowo\ChatKitBundle\Entity\ChatGuestAuthor;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
 use Nowo\ChatKitBundle\Enum\ChatAttachmentState;
@@ -23,6 +24,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Enum\ChatImportNativeMode;
 use Nowo\ChatKitBundle\Enum\ChatRefusalReason;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
+use Nowo\ChatKitBundle\Event\ChatGuestErasedEvent;
 use Nowo\ChatKitBundle\Import\ChatImportException;
 use Nowo\ChatKitBundle\Import\ChatImportHistory;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectDiscardResult;
@@ -285,6 +287,33 @@ final class ChatHoldImportTest extends ImportTestCase
 
         $this->get(ChatPersonalData::class)->eraseGuest($guest);
         self::assertNull($this->get(ChatHeldContentInterface::class)->heldBody($message->getUuid()));
+    }
+
+    /**
+     * The hidden messages of a guest are in no export and in no event, and an erasure reaches them.
+     */
+    public function testNothingTellsTheHiddenMessagesOfAGuest(): void
+    {
+        $ana  = $this->user('Ana');
+        $run  = $this->begin($ana);
+        $view = $this->upsert($run, members: [new ChatImportMember($ana, ChatChannelRole::Admin)]);
+        $this->importer()->upsertGuests($run, [new ChatImportGuest('U9', 'Guest')]);
+        $this->importer()->importMessages($run, $view->channelKey, [self::text('1', 'U9', 'expired', 1), self::text('2', 'U9', 'recent', 2)]);
+        $this->importer()->sealChannel($run, $view->channelKey);
+        [$expired, $recent] = array_values(array_filter($this->messagesOf($view->channelKey), static fn (ChatMessage $row): bool => $row->getGuestAuthor() instanceof ChatGuestAuthor));
+        $guest              = $expired->getGuestAuthor()?->getUuid() ?? self::fail('no guest');
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_message SET created_at = ? WHERE id = ?', ['2000-01-01 00:00:00', $expired->getId()]);
+        $this->hold()->conversations = [$expired->getConversation()->getUuid()];
+        self::assertSame(0, (new CommandTester($this->get(ChatPurgeCommand::class)))->execute([]));
+        $this->em->clear();
+        self::assertSame(1, $this->get(ChatHeldContentInterface::class)->countsForGuest($guest)?->messages);
+
+        $privacy = $this->get(ChatPersonalData::class);
+        self::assertSame(['recent'], array_column($privacy->exportGuest($guest)['messages'] ?? [], 'text'));
+        $heard = $this->record(ChatGuestErasedEvent::class);
+        self::assertTrue($privacy->eraseGuest($guest));
+        self::assertSame([[(int) $recent->getId()]], array_map(static fn (ChatGuestErasedEvent $event): array => $event->messageIds, $heard->events));
+        self::assertSame('', $this->em->find(ChatMessage::class, $expired->getId())?->getBody());
     }
 
     private function hold(): TestPurgeHold

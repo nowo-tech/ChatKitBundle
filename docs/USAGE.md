@@ -4059,13 +4059,18 @@ decided it.
   only, and the run goes on. An answer that is not a list of strings counts as an exception. A deadlock, a lock wait
   timeout or a lost connection reported by DBAL is not an answer: the unit of work ends with that exception and nothing is
   deleted. If your service reads another server, catch its connection errors and throw an exception of your own.
+- **Watch for a service that fails.** An expired message is hidden or deleted only by a run that got an answer about it.
+  While your service fails, the expired messages stay where they are and people can go on reading them. Set an alert on
+  the warning *the hold service failed; everything asked about is kept.* and run `nowo:chat:purge` again once it answers.
 - **Alias one service.** The container does not build when a service implements the interface and nothing is aliased to
   it, or when the alias points at a missing or a wrong service. An implementation you do not use must not be a service:
   exclude its class. The *Chat purge started.* log line says `holds`.
 - **When a hold takes effect.** A hold committed before a unit of work starts is honoured by it. One committed while the
   unit runs applies from the next unit on (at most 500 messages later).
 - **An erasure does not ask you.** `ChatPersonalData::erase()` and `eraseGuest()` also delete the person's kept texts and
-  files, hidden messages included. Decide before you call them.
+  files, hidden messages included. Decide before you call them. `ChatMentionsErasedEvent`, `ChatGuestErasedEvent` and the
+  `ChatMentionErasure` you get back name no hidden message, so that nothing puts one back into an index of yours. A hidden
+  text that cannot be scanned for mentions is reported by a warning in the log, without its id.
 - **Erasing the owner of a support ticket deletes the whole ticket**, with the messages and kept texts of everybody who
   wrote in it, held or not.
 
@@ -4081,8 +4086,10 @@ decided it.
 - A card holds a type and an id. ChatKit keeps those, not what your provider rendered. A preview's image is the URL your
   fetcher gave.
 - A bot card counts for nobody and belongs to no author: hold its conversation.
-- Removing your service while something is kept leaves it stored until the message itself is purged or erased. End the
-  holds and run `nowo:chat:purge` first. Hidden messages stay hidden, and the next run deletes them.
+- Removing your service ends every hold. Hidden messages, links and read times stay hidden, and the next
+  `nowo:chat:purge` run deletes them, whatever the retention is by then. The kept text of a message that a person deleted or
+  edited stays stored until the message itself is purged or erased: to clear it sooner, end the holds and run
+  `nowo:chat:purge` before you remove the service.
 
 ## JSON API
 

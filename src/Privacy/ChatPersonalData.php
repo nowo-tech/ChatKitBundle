@@ -39,6 +39,7 @@ use Nowo\ChatKitBundle\Entity\ChatUserSettings;
 use Nowo\ChatKitBundle\Event\ChatGuestErasedEvent;
 use Nowo\ChatKitBundle\Event\ChatLinkRemovedEvent;
 use Nowo\ChatKitBundle\Event\ChatMentionsErasedEvent;
+use Nowo\ChatKitBundle\Hold\ChatHeldShelf;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use Nowo\ChatKitBundle\Model\ErasedChatUser;
 use Nowo\ChatKitBundle\Model\ErasedChatUserReference;
@@ -64,6 +65,7 @@ use function array_chunk;
 use function array_column;
 use function array_count_values;
 use function array_filter;
+use function array_flip;
 use function array_key_exists;
 use function array_key_last;
 use function array_keys;
@@ -484,7 +486,7 @@ final readonly class ChatPersonalData
         });
         ChatKitManagedRows::forgetGone($this->entityManager, [ChatMessageLink::class, ChatMessageUnfurl::class, ChatMessageRevision::class, ChatMessageHeld::class]);
         ChatKitManagedRows::refreshManaged($this->entityManager, ChatMessage::class);
-        $this->events?->dispatch(new ChatGuestErasedEvent($guestUuid, $ids));
+        $this->events?->dispatch(new ChatGuestErasedEvent($guestUuid, $this->visible($ids)));
 
         return true;
     }
@@ -964,7 +966,35 @@ final readonly class ChatPersonalData
         }
         $delete->getQuery()->execute();
 
-        return new ChatMentionErasure($publicId, array_keys(array_filter($rows)), $skipped);
+        // 2.51 (spec 028): what is hidden is rewritten too, but nobody is told of it: a host refreshes its copies by id.
+        $visible = array_flip($this->visible(array_keys($rows)));
+        $left    = array_values(array_filter($skipped, static fn (int $id): bool => isset($visible[$id])));
+        if (count($left) < count($skipped)) {
+            $this->logger?->warning('Chat mention erasure: {count} hidden message(s) could not be scanned and still name the person.', ['count' => count($skipped) - count($left)]);
+        }
+
+        return new ChatMentionErasure($publicId, array_values(array_filter(array_keys(array_filter($rows)), static fn (int $id): bool => isset($visible[$id]))), $left);
+    }
+
+    /**
+     * 2.51 (spec 028): these messages but for the hidden ones (expired, kept by a hold), which no event names.
+     *
+     * @param list<int> $ids
+     *
+     * @return list<int>
+     */
+    private function visible(array $ids): array
+    {
+        $hidden = [];
+        foreach (array_chunk($ids, self::EXPORT_BATCH) as $chunk) {
+            foreach ($this->entityManager->createQueryBuilder()->select('m.id')->from(ChatMessage::class, 'm')
+                ->where('m.id IN (:ids) AND IDENTITY(m.conversation) IN (' . ChatHeldShelf::DQL . ')')->setParameter('ids', $chunk)->setParameter('shelves', ChatHeldShelf::LIKE)
+                ->getQuery()->getSingleColumnResult() as $id) {
+                $hidden[(int) $id] = true;
+            }
+        }
+
+        return array_values(array_filter($ids, static fn (int $id): bool => !isset($hidden[$id])));
     }
 
     /**

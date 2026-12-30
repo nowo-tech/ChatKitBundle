@@ -16,6 +16,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessage;
 use Nowo\ChatKitBundle\Enum\ChatChannelRole;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
 use Nowo\ChatKitBundle\Enum\ChatPreviewLevel;
+use Nowo\ChatKitBundle\Event\ChatMentionsErasedEvent;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Notification\ChatNotificationPreviews;
 use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
@@ -167,6 +168,15 @@ final class ChatHoldReadersTest extends HoldTestCase
         $this->purge();
         foreach ($this->read($ana, $luis, $places, $old, $live) as $reader => $answer) {
             $after['again ' . $reader] = $answer;
+        }
+
+        // Then the host erases a person: what it is told, what open pages get, and every reader after it.
+        $told                = $this->record(ChatMentionsErasedEvent::class);
+        $realtime->published = [];
+        $privacy             = $this->get(ChatPersonalData::class);
+        $after['erased']     = $this->stable([$privacy->eraseMentions($luis), $privacy->erase($luis), $told->events, $realtime->published]);
+        foreach ($this->read($ana, $luis, $places, $old, $live) as $reader => $answer) {
+            $after['erased ' . $reader] = $answer;
         }
 
         return array_combine(array_map(fn (string $reader): string => strtr($reader, $this->names), array_keys($after)), $after);
