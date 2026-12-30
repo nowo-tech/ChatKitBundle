@@ -149,7 +149,7 @@ final class ChatDockExtension extends AbstractExtension implements GlobalsInterf
      * @param ChatSidebarBuiltIns|null $builtIns 2.26: the built-in actions offered to the viewer
      * @param ChatWebContext|null $webContext 2.26.1: the host's web context narrows the creatable scopes (ZNM-I2)
      */
-    public function __construct(
+    public function __construct(// @phpstan-ignore constructor.unusedParameter (the 1.x page_layout argument, kept until 3.0)
         private readonly Security $security,
         private readonly UrlGeneratorInterface $urls,
         private readonly CsrfTokenManagerInterface $csrf,

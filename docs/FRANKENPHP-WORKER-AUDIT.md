@@ -24,6 +24,7 @@
 - [2.6.0 additions: typed cards and host slots (2026-11-26)](#260-additions-typed-cards-and-host-slots-2026-11-26)
 - [2.7.0 additions: attachments (2026-11-26)](#270-additions-attachments-2026-11-26)
 - [2.20.0 additions: after-commit side effects (2026-12-15)](#2200-additions-after-commit-side-effects-2026-12-15)
+- [Justified findings](#justified-findings)
 - [Rules for future code](#rules-for-future-code)
 - [2.28.0 additions: contacts and direct conversations (2026-12-21)](#2280-additions-contacts-and-direct-conversations-2026-12-21)
 - [2.29.0 additions: generic card lines (2026-12-21)](#2290-additions-generic-card-lines-2026-12-21)
@@ -234,6 +235,26 @@ one kernel with a block every other round: access follows the rows on every requ
 
 `ChatAfterCommitKernelTest::testANewRequestStartsWithNothingHeld` leaves a transaction open with a held effect and
 starts the next request on the same kernel: nothing crosses.
+
+## Justified findings
+
+Inline `@phpstan-ignore` comments for a rule of `nowo-tech/phpstan-frankenphp` (REQ-CS-006 rule 4). This is the complete
+list, 21 comments (4 in `src/`, 17 in `tests/`); `phpstan.neon.dist` ignores nothing. Every comment gives its reason in
+parentheses.
+
+| Place | Comments | Identifier | Why the rule cannot be met |
+|-------|----------|------------|----------------------------|
+| `src/Doctrine/ChatKitEntityManager.php`, `flush()` | 1 | `frankenphp.worker.noFlushWithoutClosedManagerRecovery` | This is the manager's own `flush()`. The recovery is in the same class: `live()` replaces a closed private manager on the next call, and the transaction runner resets the manager after a failed write |
+| `src/Service/ChatMentions.php`, `sync()` | 1 | `frankenphp.worker.noFlushWithoutClosedManagerRecovery` | Runs only inside the unit of work of `ChatService`. The transaction runner recovers the manager when the unit fails; a second recovery inside the unit would hide the failure from it |
+| `src/Import/ChatImportHistory.php`, the two writes of an import unit | 2 | `frankenphp.worker.noFlushWithoutClosedManagerRecovery` | The import facade runs every unit through `ChatKitWrites::runRecovering()`, which recovers the manager |
+| `tests/Integration/Doctrine/StringReferenceLookAlikeWritesTest.php` | 1 | `frankenphp.worker.noFlushInHandWrittenTransaction` | The test plays a host application that flushes inside its own transaction. Test only |
+| `tests/Integration/Doctrine/PrivateEntityManagerPartsTest.php` | 1 | `frankenphp.worker.noRollbackAfterNestedBegin` | The test plays the host application's own transaction around ChatKit. Test only |
+| `tests/Integration/BundleBootTest.php`, `tests/Support/Deprecation/DeprecationRecorder.php` | 2 | `frankenphp.worker.noSetErrorExceptionHandler` | Collecting the deprecations raised by a call needs an error handler. It is restored right after. Test only |
+| `tests/Database/Support/LoadDatabaseTestCase.php` (2), `tests/Database/HostStiUserAcrossManagersDatabaseTest.php` (1), `tests/Database/SchemaForeignKeysDatabaseTest.php` (1) | 4 | `frankenphp.worker.noMutableStaticProperty` | The flag "the schema exists" has to outlive the test object, so that the schema is created once per test process. Test only |
+| `tests/Integration/Import/ChatImporterTargetRaceTest.php`, `ChatImporterFinishedRunRaceTest.php`, `ChatImportHistoryRaceTest.php`, `tests/Integration/Channel/ChatImportedDirectRaceTest.php`, `ChatChannelTrashProcessRaceTest.php`, `tests/Integration/Service/ChatChannelRaceTest.php` | 6 | `frankenphp.classic.noUnlimitedIoTimeout` | A race needs real second PHP processes, and `proc_open()` has no timeout argument. Each child ends with its database lock wait. Test only |
+| `tests/Database/ConcurrentWritersTest.php` | 1 | `frankenphp.classic.noUnlimitedIoTimeout` | The same: real second PHP processes. The CI job has a timeout. Test only |
+| `tests/Database/Support/SecondConnection.php` | 1 | `frankenphp.classic.noUnlimitedIoTimeout` | The same: a real second PHP process. `stream_set_timeout()` bounds every read. Test only |
+| `tests/Support/race/import_history.php` | 1 | `frankenphp.classic.noExitOrDie` | The process has to die with its transaction open, like a killed worker. Test only |
 
 ## Rules for future code
 

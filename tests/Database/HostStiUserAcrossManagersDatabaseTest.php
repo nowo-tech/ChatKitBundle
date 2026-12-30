@@ -68,6 +68,6 @@ final class HostStiUserAcrossManagersDatabaseTest extends LoadDatabaseTestCase
             $kernel->shutdown();
         }
         // The next load test creates its own schema (and its ballast table) again.
-        self::$schema = false; // @phpstan-ignore frankenphp.worker.noMutableStaticProperty
+        self::$schema = false; // @phpstan-ignore frankenphp.worker.noMutableStaticProperty (test only, one schema per test process)
     }
 }

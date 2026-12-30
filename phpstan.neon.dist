@@ -28,12 +28,6 @@ parameters:
         flagFlushInHandWrittenTransaction: true
         flagUnboundedRecursion: true
         flagFlushWithoutClosedManagerRecovery: true
-    ignoreErrors:
-        # 2.0: the 1.x `page_layout` constructor arguments stay in the signatures, ignored, until 3.0 (removing a
-        # positional argument nobody announced would be a break).
-        -
-            identifier: constructor.unusedParameter
-            paths:
-                - src/Controller/ChatPageController.php
-                - src/Controller/ChatSearchController.php
-                - src/Twig/ChatDockExtension.php
+    # REQ-CS-006: no silenced findings here. A justified one is an inline @phpstan-ignore with its reason, listed in
+    # docs/FRANKENPHP-WORKER-AUDIT.md (Justified findings).
+    ignoreErrors: []

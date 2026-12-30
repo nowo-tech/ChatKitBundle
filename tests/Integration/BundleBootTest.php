@@ -106,7 +106,7 @@ final class BundleBootTest extends TestCase
         (new Filesystem())->remove(sys_get_temp_dir() . '/nowo-chat-kit-bundle');
         $deprecations = [];
         // Restored right after the boot (a test, never a worker).
-        // @phpstan-ignore frankenphp.worker.noSetErrorExceptionHandler
+        // @phpstan-ignore frankenphp.worker.noSetErrorExceptionHandler (test only, restored right after the boot)
         set_error_handler(static function (int $level, string $message) use (&$deprecations): bool {
             $deprecations[] = $message;
 

@@ -34,7 +34,7 @@ final class SecondConnection
     public function __construct(string $url)
     {
         // Test-only helper process; every read below is bounded by stream_set_timeout().
-        // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout
+        // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout (test helper process, its reads have a stream timeout)
         $process = proc_open([PHP_BINARY, __DIR__ . '/second-connection.php', $url], [0 => ['pipe', 'r'], 1 => ['pipe', 'w']], $pipes);
         if (!is_resource($process)) {
             throw new RuntimeException('Could not start the second database session.');
