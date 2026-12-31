@@ -124,13 +124,16 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
     /**
      * Whether anything a hold kept is still stored: a hidden conversation, a kept text or a `held` file. Three existence
      * reads, each by an index and none in an empty table: `uniq_nowo_chat_conversation_channel`, the primary key of the
-     * kept texts and `idx_nowo_chat_attachment_pending`.
+     * kept texts and `idx_nowo_chat_attachment_pending`. When they find nothing, the hidden conversations are looked for
+     * once more without the range, whatever the sort order of the column: one pass over the conversations, so this is for
+     * one call per run of `nowo:chat:purge` ({@see self::tracesIn()} reads by id).
      */
     public function traces(): bool
     {
         return $this->hiddenConversation()
             || $this->exists('SELECT h.id FROM ' . $this->getClassMetadata()->getTableName() . ' h ORDER BY h.id')
-            || $this->exists('SELECT a.id FROM ' . $this->tableOf(ChatAttachment::class) . ' a WHERE a.state = ? AND a.message_id IS NOT NULL', [ChatAttachmentState::Held->value]);
+            || $this->exists('SELECT a.id FROM ' . $this->tableOf(ChatAttachment::class) . ' a WHERE a.state = ? AND a.message_id IS NOT NULL', [ChatAttachmentState::Held->value])
+            || $this->hiddenConversation(false);
     }
 
     /**
@@ -152,14 +155,15 @@ class ChatMessageHeldRepository extends ServiceEntityRepository
 
     /**
      * Whether there is a hidden conversation. LIKE cannot use the index on every platform and collation, so the read is
-     * bounded by a range first (the uuid after the prefix has only digits and a to f); PHP compares the key exactly.
+     * bounded by a range (the uuid after the prefix has only digits and a to f, which sort before g in the usual
+     * collations); PHP compares the key exactly.
      */
-    private function hiddenConversation(): bool
+    private function hiddenConversation(bool $range = true): bool
     {
         $connection = $this->connection();
         $rows       = $connection->iterateColumn(
-            'SELECT c.channel_key FROM ' . $this->tableOf(ChatConversation::class) . ' c WHERE c.channel_key >= ? AND c.channel_key < ? AND c.channel_key LIKE ?',
-            [ChatChannelKey::SHELF, ChatChannelKey::SHELF . 'g', ChatHeldShelf::LIKE],
+            'SELECT c.channel_key FROM ' . $this->tableOf(ChatConversation::class) . ' c WHERE ' . ($range ? 'c.channel_key >= ? AND c.channel_key < ? AND ' : '') . 'c.channel_key LIKE ?',
+            $range ? [ChatChannelKey::SHELF, ChatChannelKey::SHELF . 'g', ChatHeldShelf::LIKE] : [ChatHeldShelf::LIKE],
         );
         foreach ($rows as $key) {
             if (ChatChannelKey::isShelf((string) $key)) {

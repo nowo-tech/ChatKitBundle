@@ -111,7 +111,7 @@ final class ChatPurgeCommand extends Command
             if (!$active && !$ended && $this->holds?->traces() === true) {
                 // Fail closed, before the trash: a hold service that is missing counts as one that fails.
                 $this->logger->error('Chat purge aborted: no hold service is configured, but data that a hold kept is still stored. Nothing was deleted.', ['holds' => false]);
-                (new SymfonyStyle($input, $output))->error(['Nothing was deleted: data that a legal hold kept is still stored, but no hold service is configured.', 'If the service is missing by mistake, alias ChatPurgeHoldInterface to it again. If your holds have ended, run this command once with --without-holds: it also deletes what they kept.']);
+                (new SymfonyStyle($input, $output))->error(['Nothing was deleted: data that a legal hold kept is still stored, but no hold service is configured.', 'If the service is missing by mistake, alias ChatPurgeHoldInterface to it again. If your holds have ended, run this command once with --without-holds: it also deletes what they kept. If you never had a hold, read UPGRADING first.']);
 
                 return Command::FAILURE;
             }

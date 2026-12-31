@@ -85,7 +85,7 @@ final readonly class ChatPurgeHolds
     }
 
     /**
-     * Whether anything a hold kept is still stored (three existence reads; the host is not asked).
+     * Whether anything a hold kept is still stored (for one call per run of the purge; the host is not asked).
      */
     public function traces(): bool
     {
@@ -243,7 +243,7 @@ final readonly class ChatPurgeHolds
     public function keepsWhole(int $conversationId, array $authorKeys): bool
     {
         if (!$this->active()) {
-            if (!$this->traces() || !$this->kept->tracesIn($this->wholeOf($conversationId))) {
+            if (!$this->kept->tracesIn($this->wholeOf($conversationId))) {
                 return false;
             }
             $this->logger?->error('ChatKit: no hold service is configured, but a hold kept something of this conversation; it is not deleted.', ['conversations' => array_values($this->uuidsOf([$conversationId]))]);

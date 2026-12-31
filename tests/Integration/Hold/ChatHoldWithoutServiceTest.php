@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Nowo\ChatKitBundle\Tests\Integration\Hold;
 
 use DateTimeImmutable;
+use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
 use Doctrine\DBAL\Platforms\SQLitePlatform;
 use Nowo\ChatKitBundle\Attachment\ChatAttachments;
 use Nowo\ChatKitBundle\Channel\ChatChannelTrash;
@@ -21,6 +22,7 @@ use Nowo\ChatKitBundle\Enum\ChatRefusalReason;
 use Nowo\ChatKitBundle\Hold\ChatHeldMessages;
 use Nowo\ChatKitBundle\Hold\ChatHeldShelf;
 use Nowo\ChatKitBundle\Hold\ChatPurgeHolds;
+use Nowo\ChatKitBundle\Model\ChatChannelKey;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectDiscardResult;
 use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
 use Nowo\ChatKitBundle\Tests\Support\Doctrine\QueryCounter;
@@ -35,9 +37,13 @@ use function array_filter;
 use function array_map;
 use function array_values;
 use function implode;
+use function method_exists;
 use function preg_replace;
 use function str_contains;
+use function str_ends_with;
+use function str_replace;
 use function str_starts_with;
+use function strcmp;
 use function substr_count;
 
 /**
@@ -80,6 +86,7 @@ final class ChatHoldWithoutServiceTest extends HoldTestCase
         self::assertSame(Command::FAILURE, $code);
         self::assertStringContainsString('Nothing was deleted', $printed);
         self::assertStringContainsString('--without-holds', $printed);
+        self::assertStringContainsString('If you never had a hold, read UPGRADING first.', $printed);
         self::assertMatchesRegularExpression('/^error Chat purge aborted: no hold service is configured/m', $this->log());
         self::assertSame($before, $this->stored());
         self::assertSame('clean', $this->fileState($file));
@@ -108,7 +115,8 @@ final class ChatHoldWithoutServiceTest extends HoldTestCase
     }
 
     /**
-     * Without a trace nothing changes: the statements of a host that never had a hold, and three existence reads.
+     * Without a trace nothing changes: the statements of a host that never had a hold, and three existence reads by
+     * an index, then one of the conversations' keys.
      */
     public function testWithoutATraceTheRunIsTheOneWithoutTheFeature(): void
     {
@@ -128,14 +136,15 @@ final class ChatHoldWithoutServiceTest extends HoldTestCase
         self::assertStringContainsString('Deleted 1 channel(s) from the trash. Kept: 0.', $printed);
         self::assertSame([null, null], [$this->message($expired->getUuid()), $this->em->find(ChatChannel::class, $channel->getId())]);
         self::assertNotNull($this->message($recent->getUuid()));
-        self::assertCount(3, $this->existenceReads($counter->queries()), 'three for the whole run');
+        self::assertCount(4, $this->existenceReads($counter->queries()), 'for the whole run');
         self::assertStringNotContainsString('error', $this->log());
         $first = array_values(array_filter($counter->queries(), static fn (string $sql): bool => str_contains($sql, 'nowo_chat_')))[0];
         self::assertStringContainsString('channel_key >=', $first, 'asked before anything else');
     }
 
     /**
-     * Each of the three reads goes by an index, or stops at the first row of an empty table.
+     * Each of the first three reads goes by an index, or stops at the first row of an empty table. The last one, only when
+     * they found nothing, reads the keys of the conversations once.
      */
     public function testTheExistenceReadsUseAnIndex(): void
     {
@@ -150,10 +159,61 @@ final class ChatHoldWithoutServiceTest extends HoldTestCase
         $counter->clear();
         self::assertFalse($this->get(ChatPurgeHolds::class)->traces());
         $plans = array_map(static fn (string $sql): string => implode(' ', array_map(static fn (array $row): string => (string) $row['detail'], $connection->fetchAllAssociative('EXPLAIN QUERY PLAN ' . $sql, array_fill(0, substr_count($sql, '?'), 'x')))), $this->existenceReads($counter->queries()));
-        self::assertCount(3, $plans);
+        self::assertCount(4, $plans);
         self::assertMatchesRegularExpression('/^SEARCH c USING COVERING INDEX uniq_nowo_chat_conversation_channel \(channel_key>\? AND channel_key<\?\)$/', $plans[0]);
         self::assertStringNotContainsString('TEMP B-TREE', $plans[1]);
         self::assertStringContainsString('SEARCH a USING INDEX idx_nowo_chat_attachment_pending (state=?)', $plans[2]);
+        self::assertSame('SCAN c USING COVERING INDEX uniq_nowo_chat_conversation_channel', $plans[3]);
+    }
+
+    /**
+     * A column whose sort order puts this uuid after the end of the range: the key is found all the same, by its bytes.
+     */
+    public function testNoSortOrderHidesAHiddenConversation(): void
+    {
+        [$ana, $luis] = [$this->user('Ana'), $this->user('Luis')];
+        $hidden       = $this->leave('a hidden conversation', $ana, $luis);
+        $connection   = $this->em->getConnection();
+        $platform     = $connection->getDatabasePlatform();
+        $key          = ChatChannelKey::SHELF . 'aa90a7c2-5b1e-7c3d-9f00-1a2b3c4d5e6f';
+        self::assertSame(1, $connection->executeStatement('UPDATE nowo_chat_conversation SET channel_key = ? WHERE channel_key LIKE ?', [$key, ChatHeldShelf::LIKE]));
+        // Danish and Norwegian sort "aa" after "z".
+        if ($platform instanceof SQLitePlatform) {
+            $native = $connection->getNativeConnection();
+            self::assertIsObject($native);
+            $create = [$native, method_exists($native, 'createCollation') ? 'createCollation' : 'sqliteCreateCollation'];
+            self::assertIsCallable($create);
+            $create('danish', static fn (string $a, string $b): int => strcmp(str_replace('aa', '~', $a), str_replace('aa', '~', $b)));
+            $connection->executeStatement('ALTER TABLE nowo_chat_conversation RENAME COLUMN channel_key TO plain_key');
+            $connection->executeStatement('ALTER TABLE nowo_chat_conversation ADD COLUMN channel_key VARCHAR(120) DEFAULT NULL COLLATE danish');
+            $connection->executeStatement('UPDATE nowo_chat_conversation SET channel_key = plain_key');
+        } elseif ($platform instanceof AbstractMySQLPlatform) {
+            $connection->executeStatement('ALTER TABLE nowo_chat_conversation MODIFY channel_key VARCHAR(120) CHARACTER SET utf8mb4 COLLATE utf8mb4_danish_ci NULL');
+        } else {
+            $connection->executeStatement('ALTER TABLE nowo_chat_conversation ALTER COLUMN channel_key TYPE VARCHAR(120) COLLATE "da-x-icu"');
+        }
+        self::assertSame(0, (int) $connection->fetchOne('SELECT COUNT(*) FROM nowo_chat_conversation WHERE channel_key >= ? AND channel_key < ?', [ChatChannelKey::SHELF, ChatChannelKey::SHELF . 'g']), 'the range alone misses it');
+
+        self::assertSame(Command::FAILURE, $this->purgeRun()[0]);
+        self::assertNotNull($this->message($hidden->getUuid()));
+
+        self::assertSame(Command::SUCCESS, $this->purgeRun(['--without-holds' => true])[0]);
+        self::assertNull($this->message($hidden->getUuid()));
+        self::assertSame(Command::SUCCESS, $this->purgeRun()[0]);
+    }
+
+    /**
+     * Whole deletions read their own conversation only: they never go through the conversations' keys.
+     */
+    public function testAWholeDeletionLooksAtItsOwnConversationOnly(): void
+    {
+        $ana  = $this->user('Ana');
+        $chat = $this->direct($ana, $this->user('Luis'));
+        $this->say($ana, $chat, 'nothing kept');
+        $counter = $this->get(QueryCounter::class);
+        $counter->clear();
+        self::assertTrue($this->get(ChatMessagingInterface::class)->deleteConversation($chat->getUuid()));
+        self::assertSame([], array_values(array_filter($counter->queries(), static fn (string $sql): bool => str_contains($sql, 'channel_key >=') || str_contains($sql, 'channel_key LIKE'))));
     }
 
     /**
@@ -379,6 +439,6 @@ final class ChatHoldWithoutServiceTest extends HoldTestCase
      */
     private function existenceReads(array $queries): array
     {
-        return array_values(array_filter($queries, static fn (string $sql): bool => str_contains($sql, 'channel_key >=') || str_contains($sql, 'nowo_chat_message_held h ORDER BY') || str_contains($sql, 'a.state = ? AND a.message_id IS NOT NULL')));
+        return array_values(array_filter($queries, static fn (string $sql): bool => str_contains($sql, 'channel_key >=') || str_ends_with($sql, 'c WHERE c.channel_key LIKE ?') || str_contains($sql, 'nowo_chat_message_held h ORDER BY') || str_contains($sql, 'a.state = ? AND a.message_id IS NOT NULL')));
     }
 }
