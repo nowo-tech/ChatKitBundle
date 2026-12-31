@@ -15,6 +15,7 @@ use Nowo\ChatKitBundle\Card\ChatCardUpdates;
 use Nowo\ChatKitBundle\Channel\ChatChannelRowMap;
 use Nowo\ChatKitBundle\Channel\ChatChannels;
 use Nowo\ChatKitBundle\Channel\ChatChannelSettingsLinks;
+use Nowo\ChatKitBundle\Channel\ChatChannelTrash;
 use Nowo\ChatKitBundle\Channel\ChatImportedDirectChannels;
 use Nowo\ChatKitBundle\Channel\NullChannelProvider;
 use Nowo\ChatKitBundle\ClientApi\ChatClientApiController;
@@ -50,6 +51,7 @@ use Nowo\ChatKitBundle\Contract\ChatDesktopPresenceInterface;
 use Nowo\ChatKitBundle\Contract\ChatDigestSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatForwardPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatGuestAuthorsInterface;
+use Nowo\ChatKitBundle\Contract\ChatHeldContentInterface;
 use Nowo\ChatKitBundle\Contract\ChatHistoryPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportChannelAdvanceInterface;
 use Nowo\ChatKitBundle\Contract\ChatImportedDirectChannelsInterface;
@@ -63,6 +65,7 @@ use Nowo\ChatKitBundle\Contract\ChatMessagingInterface;
 use Nowo\ChatKitBundle\Contract\ChatMessagingWithOriginInterface;
 use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewPolicyInterface;
 use Nowo\ChatKitBundle\Contract\ChatNotificationPreviewsInterface;
+use Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface;
 use Nowo\ChatKitBundle\Contract\ChatPushSenderInterface;
 use Nowo\ChatKitBundle\Contract\ChatQueryInterface;
 use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
@@ -82,6 +85,8 @@ use Nowo\ChatKitBundle\Doctrine\TablePrefixListener;
 use Nowo\ChatKitBundle\Doctrine\UserReferenceListener;
 use Nowo\ChatKitBundle\Forward\AllowAllChatForwardPolicy;
 use Nowo\ChatKitBundle\History\NoChatHistoryReaders;
+use Nowo\ChatKitBundle\Hold\ChatHeldContent;
+use Nowo\ChatKitBundle\Hold\ChatPurgeHolds;
 use Nowo\ChatKitBundle\Http\ChatApiExceptionListener;
 use Nowo\ChatKitBundle\Http\ChatConflictResponseFormatter;
 use Nowo\ChatKitBundle\Import\ChatGuestAuthors;
@@ -115,6 +120,7 @@ use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Security\ChatUuidAccess;
 use Nowo\ChatKitBundle\Security\SecurityChatUserResolver;
 use Nowo\ChatKitBundle\Service\ChatChannelConversations;
+use Nowo\ChatKitBundle\Service\ChatConversationPurger;
 use Nowo\ChatKitBundle\Service\ChatMentionInbox;
 use Nowo\ChatKitBundle\Service\ChatMentions;
 use Nowo\ChatKitBundle\Service\ChatMenuOptions;
@@ -575,6 +581,15 @@ return static function (ContainerConfigurator $container): void {
         ->arg('$pageSize', param('nowo_chat_kit.search.page_size'))
         ->arg('$retentionDays', param('nowo_chat_kit.retention_days'))
         ->arg('$retention', service(RetentionPolicyProviderInterface::class))
+        ->arg('$logger', service('logger')->nullOnInvalid());
+    // 2.51 (spec 028): the host's optional hold service; without the alias nothing is ever held.
+    $services->get(ChatPurgeHolds::class)
+        ->arg('$host', service(ChatPurgeHoldInterface::class)->nullOnInvalid())
+        ->arg('$logger', service('logger')->nullOnInvalid());
+    $services->alias(ChatHeldContentInterface::class, ChatHeldContent::class)->public();
+    $services->get(ChatConversationPurger::class)
+        ->arg('$logger', service('logger')->nullOnInvalid());
+    $services->get(ChatChannelTrash::class)
         ->arg('$logger', service('logger')->nullOnInvalid());
     $services->get(ChatPurgeCommand::class)
         ->arg('$retentionDays', param('nowo_chat_kit.retention_days'))

@@ -37,7 +37,7 @@ export default defineConfig({
       name: 'chromium',
       use: { ...devices['Desktop Chrome'] },
       testMatch: /.*\.spec\.ts/,
-      testIgnore: /(screenshots|phone|context-menu-touch|message-menu-phone|message-menu-136-phone)\.spec\.ts/,
+      testIgnore: /(screenshots|legal-hold|phone|context-menu-touch|message-menu-phone|message-menu-136-phone)\.spec\.ts/,
     },
     // 1.23: the phone layout at 390 × 844 in Chromium and WebKit (host mobile UX audit, MUX-02 / 08 / 25 / 91).
     {
@@ -55,6 +55,17 @@ export default defineConfig({
       name: 'context-menu-touch',
       use: { ...devices['Pixel 7'] },
       testMatch: /context-menu-touch\.spec\.ts/,
+    },
+    // 2.51 (spec 028): with the demo's legal hold on (`make test-e2e-hold`), on both screen sizes.
+    {
+      name: 'legal-hold-desktop',
+      use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 720 } },
+      testMatch: /legal-hold\.spec\.ts/,
+    },
+    {
+      name: 'legal-hold-phone',
+      use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } },
+      testMatch: /legal-hold\.spec\.ts/,
     },
     {
       name: 'screenshots',

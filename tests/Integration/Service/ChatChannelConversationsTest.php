@@ -14,6 +14,7 @@ use Nowo\ChatKitBundle\Repository\ChatConversationRepository;
 use Nowo\ChatKitBundle\Security\ChatAccess;
 use Nowo\ChatKitBundle\Service\ChatChannelConversations;
 use Nowo\ChatKitBundle\Service\ChatService;
+use Nowo\ChatKitBundle\Tests\Support\Chat\RecordingLogger;
 use Nowo\ChatKitBundle\Tests\Support\Chat\TestChannelProvider;
 use Nowo\ChatKitBundle\Tests\Support\DatabaseTestCase;
 use Psr\Log\AbstractLogger;
@@ -22,6 +23,9 @@ use Stringable;
 use Symfony\Component\EventDispatcher\EventDispatcherInterface;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
+
+use function array_map;
+use function range;
 
 /**
  * 2.18.1: ChatChannelConversations creates the missing rows of the channels a user may use — each key once, never for
@@ -87,6 +91,33 @@ final class ChatChannelConversationsTest extends DatabaseTestCase
         $asked->exchangeArray([]);
         (new ChatChannelConversations($this->get(ChatConversationRepository::class), $this->get(ChatAccess::class), $this->get(ChatService::class), 0))->ensure($ana, $offer);
         self::assertSame([], $asked->getArrayCopy());
+    }
+
+    /**
+     * 2.51: a new channel cannot have a key with ChatKit's prefix. The list tries none: no event, no warning, no attempt
+     * taken from the others. One that has its conversation already stays as it is.
+     */
+    public function testAReservedKeyIsNeverTried(): void
+    {
+        $ana = $this->user('Ana');
+        $old = ChatConversation::channel('project:x');
+        $this->em->persist($old);
+        $this->em->flush();
+        $this->em->getConnection()->executeStatement('UPDATE nowo_chat_conversation SET channel_key = ?', ['chat-kit.held:old']);
+        $reserved                                      = ['chat-kit.held:old', ...array_map(static fn (int $i): string => 'Chat-Kit.Held:ops-' . $i, range(1, 40))];
+        $this->get(TestChannelProvider::class)->others = $reserved;
+        $logger                                        = new RecordingLogger();
+        /** @var ArrayObject<int, string> $asked */
+        $asked = new ArrayObject();
+        $this->get(EventDispatcherInterface::class)->addListener(ChatChannelOpeningEvent::class, static function (ChatChannelOpeningEvent $event) use ($asked): void {
+            $asked->append($event->channel->key);
+        });
+        $ensure = new ChatChannelConversations($this->get(ChatConversationRepository::class), $this->get(ChatAccess::class), $this->get(ChatService::class), 1, null, $logger);
+
+        $ensure->ensure($ana, [...array_map(static fn (string $key): ChatChannel => new ChatChannel($key, 'Other'), $reserved), new ChatChannel(TestChannelProvider::KEY, 'Acme')]);
+
+        self::assertSame(['chat-kit.held:old', TestChannelProvider::KEY], $this->keys());
+        self::assertSame([[TestChannelProvider::KEY], []], [$asked->getArrayCopy(), $logger->lines]);
     }
 
     public function testCreateOnListOffWritesNothing(): void

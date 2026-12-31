@@ -47,6 +47,7 @@ whom).
 | Messenger messages `DeliverChatPushMessage`, `SendChatDigestMessage` (ids only) | Push / Digest dispatchers | Async workers |
 | Configuration (`nowo_chat_kit`), Flex recipe | DI extension | Deployer |
 | CLI `nowo:chat:purge` | `ChatPurgeCommand` | Operator |
+| 2.51 kept content (`ChatHeldContentInterface`) | PHP only: no route, client API or agent tool; no access check | Host code |
 | 1.37 message search: `q`, `conversation`, `from`, `after`, `before`, `link`, `cursor` (≤ 200 characters of text, rate limited) | `ChatSearchController` (`/chat/search`, `/chat/api/search`), `ChatMessageSearchProvider` (SearchKit) | Signed-in users; rows filtered in SQL to what each may read, re-checked per row; forbidden and unknown values answer the same; plain-text excerpts (escaped on the page, text in JSON and the palette) |
 | CLI `nowo:chat:search-index` (DDL) | `ChatSearchIndexCommand` | Operator |
 | Browser storage (`nowo-chat*` keys), BroadcastChannel | TypeScript dock | Same browser, same origin |
@@ -166,6 +167,18 @@ dependencies current. Security fixes are released as patch versions of the suppo
 
 ## Host responsibilities (residual risks)
 
+- **2.51 legal hold.** `ChatPurgeHoldInterface` decides what ChatKit's purges and deletes keep. ChatKit never shows a
+  user that a hold exists: a held delete gives the same tombstone, events, counters and error codes as any other. Your own
+  screens and answers must not tell either, nor may your own SQL: expired messages that are kept sit in conversations
+  whose `channel_key` starts with `chat-kit.held:`. `ChatHeldContentInterface` returns content its author deleted or
+  that expired, without any access check: call it only from your legal export, behind your own
+  permission and audit log. Kept texts are stored in clear in `nowo_chat_message_held`, and kept files in your attachment
+  storage, so limit who reads both. ChatKit logs ids and counts only. `ChatPersonalData::export()` never says that something
+  is kept; `countsForAuthor()` and `countsForGuest()` say it to you only, so do not merge them into the export by habit.
+  A hold service that is not wired to the port fails the container build instead of holding nothing. One that is missing
+  altogether stops `nowo:chat:purge` while anything a hold kept is stored; before that nothing tells ChatKit that there was a
+  hold, so set an alert on `"holds": false` in its log. Never schedule `--without-holds`: it deletes what was kept.
+
 - **2.25 import facade.** `ChatImportInterface` is host code only (no route, no MCP tool) and asks your
   `ChatImportPolicyInterface::mayImport()` on every call: answer from current data (never cache). The import trusts the
   external ids, display names and times you pass (it validates their format, cuts names and bodies, sanitises the
@@ -274,6 +287,9 @@ dependencies current. Security fixes are released as patch versions of the suppo
 - **Browser:** a Content-Security-Policy on pages with the dock is recommended (the bundle needs no inline script; its
   assets load from the `nowo_chat_kit` package).
 - **Retention:** schedule `nowo:chat:purge` (cron / Scheduler).
+- **Legal hold (2.51):** the host's `ChatPurgeHoldInterface` may keep data past the retention and past a person's own
+  delete; `ChatPersonalData::export()` does not list it (`ChatHeldContentInterface::countsForAuthor()` tells the host how much there
+  is), `erase()` deletes it. Tell your data subjects what your law asks.
 - **Read times (1.35, personal data):** message info stores when a person's read receipt reached a message
   (`nowo_chat_read_mark`). It does so only with `message_menu.message_info.enabled` and `read_times`, only for people
   who keep the reciprocal **Share read times** preference on, and only in conversations up to `per_person_max_members`

@@ -16,6 +16,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelCapacity;
 use Nowo\ChatKitBundle\Enum\ChatChannelChange;
 use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Enum\ChatChannelVisibility;
+use Nowo\ChatKitBundle\Enum\ChatRefusalReason;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Import\ChatImportRules;
 use Nowo\ChatKitBundle\Model\ChatImportedDirectChannelView;
@@ -170,9 +171,13 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
         $shadows = $this->channels->shadowIdsOf($id);
         if (!$row->isPurging()) {
             $before = $row->isHidden() ? [] : $this->owned->members($row);
-            $counts = $this->write(function () use (&$row, $id, $shadows): ?array {
+            $counts = $this->write(function () use (&$row, $id, $shadows): array|false|null {
                 return $this->beginDiscard($row, $id, $shadows);
             });
+            if ($counts === false) {
+                // Nothing changed: a hold keeps it.
+                return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::DISCARDING, 0, ChatRefusalReason::Held);
+            }
             if ($counts === null) {
                 return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::GONE);
             }
@@ -193,7 +198,7 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
             $messages += $step['messages'];
             $budget -= $step['batches'];
             if (!$step['done']) {
-                return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::DISCARDING, $messages);
+                return new ChatImportedDirectDiscardResult($channelUuid, ChatImportedDirectDiscardResult::DISCARDING, $messages, isset($step['held']) ? ChatRefusalReason::Held : null);
             }
         }
 
@@ -316,10 +321,10 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
      *
      * @throws ChatImportedDirectException `channel_busy`
      *
-     * @return array{messages: int, members: int, attachments: int}|array{}|null The counts; [] when a concurrent call
-     *                                                                           began it first; null when it is gone
+     * @return array{messages: int, members: int, attachments: int}|array{}|false|null The counts; [] when a concurrent call
+     *                                                                                 began it first; null when it is gone; false when a hold keeps it
      */
-    private function beginDiscard(ChannelRow &$row, int $id, array $shadows): ?array
+    private function beginDiscard(ChannelRow &$row, int $id, array $shadows): array|false|null
     {
         if (!in_array($id, $this->channels->lockIds([$id, ...$shadows]), true)) {
             return null;
@@ -333,6 +338,13 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
         $this->conversations->lockActivity($conversation);
         if ($row->isImporting() || $this->runChannels->hasOpenRun($row)) {
             throw new ChatImportedDirectException(ChatImportedDirectException::CHANNEL_BUSY);
+        }
+        foreach ([$id, ...$shadows] as $channelId) {
+            $channel = $channelId === $id ? $row : $this->channels->find($channelId);
+            if ($channel instanceof ChannelRow && $this->trash->isHeld($channel)) {
+                // 2.51 (spec 028): asked before the purge begins, so a kept conversation stays as it is.
+                return false;
+            }
         }
         $counts = [
             'messages'    => $this->countMessages((int) $conversation->getId()),
@@ -433,8 +445,8 @@ final readonly class ChatImportedDirectChannels implements ChatImportedDirectCha
     private function countAttachments(int $conversationId): int
     {
         return (int) $this->entityManager->createQueryBuilder()->select('COUNT(a.id)')->from(ChatAttachment::class, 'a')
-            ->where('IDENTITY(a.conversation) = :c AND a.state <> :deleted')->setParameter('c', $conversationId)
-            ->setParameter('deleted', ChatAttachmentState::Deleted->value)->getQuery()->getSingleScalarResult();
+            ->where('IDENTITY(a.conversation) = :c AND a.state NOT IN (:gone)')->setParameter('c', $conversationId)
+            ->setParameter('gone', ChatAttachmentState::GONE)->getQuery()->getSingleScalarResult();
     }
 
     /**

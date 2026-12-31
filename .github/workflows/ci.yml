@@ -494,7 +494,7 @@ jobs:
         run: env ${{ matrix.env }} vendor/bin/phpunit --no-coverage ${{ matrix.args }}
 
   database:
-    name: Channel race and look-alike keys (${{ matrix.name }})
+    name: Channel race and look-alike keys (${{ matrix.db.name }}${{ matrix.part.suffix }})
     runs-on: ubuntu-latest
     needs: changes
     # Never skipped at job level: a skipped matrix job reports its un-expanded name and the required contexts would never appear.
@@ -502,7 +502,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
+        # 2.51: two jobs per server. One job took 9 to 11 min on MySQL (every test builds its schema), so a slow runner went
+        # past the limit once the hold tests came. A test runs when its name matches the filter of a part.
+        part:
+          - { suffix: '', filter: 'ChatChannelRaces?Test|ChatChannelTrash|ChatChannelLookalikeTest|ChatUserReferenceLookalikeTest|ThreadBroadcast|ChatSortKeys|ChatTimelineOrder|ChatHistoryApi|ChatChannelModeratorPrivate|ChatForeignKeyEnforcement|ForeignKeyIndexOrder|ChatHold|ChatHeld' }
+          - { suffix: ', import', filter: 'ChatImporter|ChatImportHistory|ChatImportedDirect' }
+        db:
           - { name: 'MySQL 8.4, DBAL 4', url: 'mysql://root:ci-not-secret@127.0.0.1:3306/race?serverVersion=8.4.0&charset=utf8mb4', generation: '', dbal: '' }
           - { name: 'Postgres 17 identity, DBAL 4', url: 'postgresql://postgres:ci-not-secret@127.0.0.1:5432/race?serverVersion=17&charset=utf8', generation: 'identity', dbal: '' }
           - { name: 'Postgres 17 sequence, DBAL 4', url: 'postgresql://postgres:ci-not-secret@127.0.0.1:5432/race?serverVersion=17&charset=utf8', generation: 'sequence', dbal: '' }
@@ -586,8 +591,8 @@ jobs:
         run: composer install --prefer-dist --no-progress --no-interaction
 
       - name: Use DBAL 3
-        if: env.HEAVY == 'true' && (matrix.dbal != '')
-        run: composer require --dev --no-interaction --no-progress --with-all-dependencies "doctrine/dbal:${{ matrix.dbal }}"
+        if: env.HEAVY == 'true' && (matrix.db.dbal != '')
+        run: composer require --dev --no-interaction --no-progress --with-all-dependencies "doctrine/dbal:${{ matrix.db.dbal }}"
 
       - name: Run the race and look-alike key tests
         if: env.HEAVY == 'true'
@@ -595,9 +600,19 @@ jobs:
         # children (ChatImportHistoryRaceTest) end their lock waits after 15 s and are killed after 90 s, naming the call.
         timeout-minutes: 20
         env:
-          CHAT_KIT_RACE_DATABASE_URL: ${{ matrix.url }}
-          CHAT_KIT_RACE_ID_GENERATION: ${{ matrix.generation }}
-        run: vendor/bin/phpunit --no-coverage --fail-on-skipped --filter 'ChatChannelRaces?Test|ChatChannelTrash|ChatChannelLookalikeTest|ChatUserReferenceLookalikeTest|ChatImporter|ThreadBroadcast|ChatImportHistory|ChatSortKeys|ChatTimelineOrder|ChatHistoryApi|ChatImportedDirect|ChatChannelModeratorPrivate|ChatForeignKeyEnforcement|ForeignKeyIndexOrder'
+          CHAT_KIT_RACE_DATABASE_URL: ${{ matrix.db.url }}
+          CHAT_KIT_RACE_ID_GENERATION: ${{ matrix.db.generation }}
+        run: vendor/bin/phpunit --no-coverage --fail-on-skipped --log-junit junit.xml --log-events-text events.txt --filter '${{ matrix.part.filter }}'
+
+      - name: Which tests ran, slowest first
+        if: ${{ !cancelled() && env.HEAVY == 'true' }}
+        # A step stopped by its limit leaves no junit.xml: the last events name the test that was running.
+        run: |
+          if [ -s junit.xml ]; then
+            php -r '$t = []; foreach (simplexml_load_file("junit.xml")->xpath("//testcase") as $c) { $t[$c["class"] . "::" . $c["name"]] = (float) $c["time"]; } arsort($t); foreach ($t as $n => $s) { printf("%7.2f s  %s\n", $s, $n); }'
+          else
+            tail -n 40 events.txt
+          fi
 
   # 1.30 (Beacon spec 239): two-session lock wait and deadlock tests for ticket numbers and new messages on real
   # servers (tests/Database). None may be skipped. 1.37: also message search (MessageSearchDatabaseTest: the full-text
@@ -775,8 +790,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # Same boot as demo-smoke.yml: release-verify lets the container's entrypoint install vendor/ first (a direct
-      # `up` would race it with a second composer install), then `up` builds the assets and seeds the demo.
+      # Same boot as demo-smoke.yml: release-verify starts from a clean checkout and checks HTTP 200, then `up` builds
+      # the assets and seeds the demo.
       - name: Boot the demo
         run: |
           make -C demo release-verify
@@ -784,6 +799,10 @@ jobs:
 
       - name: Run the resync spec
         run: make -C demo/symfony8 test-e2e-resync
+
+      # 2.51 (spec 028): what a legal hold keeps shows nowhere, on desktop and phone width.
+      - name: Run the legal hold spec
+        run: make -C demo/symfony8 test-e2e-hold
 
       - name: Demo logs on failure
         if: failure()

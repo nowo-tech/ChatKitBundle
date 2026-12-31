@@ -17,6 +17,7 @@ use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatImportChannel;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
@@ -33,6 +34,7 @@ use Nowo\ChatKitBundle\Enum\ChatChannelOrigin;
 use Nowo\ChatKitBundle\Event\ChatChannelChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatChannelDeniedEvent;
 use Nowo\ChatKitBundle\Event\ChatConversationDeletedEvent;
+use Nowo\ChatKitBundle\Hold\ChatPurgeHolds;
 use Nowo\ChatKitBundle\Import\ChatImportException;
 use Nowo\ChatKitBundle\Import\ChatImportHistory;
 use Nowo\ChatKitBundle\Model\ChatUserInterface;
@@ -47,6 +49,7 @@ use Nowo\ChatKitBundle\Security\ChatChannelVoter;
 use Nowo\ChatKitBundle\Transaction\ChatKitTransactionRunner;
 use Nowo\ChatKitBundle\Transaction\ChatKitWrites;
 use Nowo\TransactionContract\TransactionRunnerInterface;
+use Psr\Log\LoggerInterface;
 use Symfony\Component\Clock\Clock;
 use Symfony\Component\Clock\ClockInterface;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
@@ -117,6 +120,8 @@ final readonly class ChatChannelTrash
      * @param TransactionRunnerInterface|null $transactions The write units
      * @param ChatChannelRuleRepository|null $rules The channel's rules, read again under the lock (a role changed by another request)
      * @param ChatImportHistory|null $history 2.45: history snapshots (restore, purge holds); null: no snapshot is restorable
+     * @param ChatPurgeHolds|null $holds 2.51 (spec 028): a channel the host holds stays; null: nothing is held
+     * @param LoggerInterface|null $logger 2.51: says which channel a hold kept (ids only)
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -135,6 +140,8 @@ final readonly class ChatChannelTrash
         ?TransactionRunnerInterface $transactions = null,
         private ?ChatChannelRuleRepository $rules = null,
         private ?ChatImportHistory $history = null,
+        private ?ChatPurgeHolds $holds = null,
+        private ?LoggerInterface $logger = null,
     ) {
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
     }
@@ -421,22 +428,41 @@ final readonly class ChatChannelTrash
     /**
      * Purges the channels in the trash for `channels.trash_days` (oldest first), in bounded units of work.
      *
+     * 2.51 (spec 028): with a hold service, a channel the host holds (itself, one of its authors, or something kept of its
+     * messages) stays whole and hidden; it uses up neither the channels nor the batches of the run (`kept` counts them).
+     *
+     * Without one, a channel stays the same way while anything a hold kept of it is stored.
+     *
      * @param int $maxChannels The most channels examined in this run
      * @param int $maxBatches The most units of work in this run (one per chunk of messages, one per channel at the end)
+     * @param bool $withoutHolds 2.51: without a hold service, do not look for what a hold kept (`nowo:chat:purge` looked
+     *                           already, or the host said that its holds ended)
      *
-     * @return array{channels: int, messages: int}
+     * @return array{channels: int, messages: int, kept?: int} `kept` with a hold service, or when a channel stayed
      */
-    public function purge(int $maxChannels = 100, int $maxBatches = 100): array
+    public function purge(int $maxChannels = 100, int $maxBatches = 100, bool $withoutHolds = false): array
     {
         $cutoff   = $this->clock->now()->modify(sprintf('-%d days', $this->owned->trashDays()));
         $channels = 0;
         $messages = 0;
         $batches  = 0;
-        foreach ($this->channels->idsTrashedBefore($cutoff, max(1, $maxChannels)) as $id) {
-            $ids = [];
+        $kept     = 0;
+        $active   = $this->holds?->active() === true;
+        $ask      = $active || !$withoutHolds;
+        foreach ($ask ? $this->trashedChannelsAfter($cutoff) : $this->channels->idsTrashedBefore($cutoff, max(1, $maxChannels)) as $id) {
+            if ($ask && $channels >= max(1, $maxChannels)) {
+                break;
+            }
+            $ids     = [];
+            $authors = $ask ? $this->authorsOf($id) : null;
             while ($batches < $maxBatches) {
+                $unit = $this->purgeUnit($id, $cutoff, $authors);
+                if ($unit === false) {
+                    ++$kept;
+
+                    break;
+                }
                 ++$batches;
-                $unit = $this->purgeUnit($id, $cutoff);
                 if ($unit === null) {
                     break; // Gone, restored, or no longer past the cutoff.
                 }
@@ -454,7 +480,64 @@ final readonly class ChatChannelTrash
             }
         }
 
-        return ['channels' => $channels, 'messages' => $messages];
+        return ['channels' => $channels, 'messages' => $messages] + ($active || $kept > 0 ? ['kept' => $kept] : []);
+    }
+
+    /**
+     * 2.51: the ids of the channels the purge may delete, by id, read a page at a time (a kept one never hides the next).
+     *
+     * @return iterable<int>
+     */
+    private function trashedChannelsAfter(DateTimeImmutable $cutoff): iterable
+    {
+        $after = 0;
+        do {
+            $page = $this->channels->idsTrashedBefore($cutoff, self::PURGE_CHUNK, $after);
+            foreach ($page as $id) {
+                $after = $id;
+
+                yield $id;
+            }
+        } while (count($page) === self::PURGE_CHUNK);
+    }
+
+    /**
+     * 2.51: who wrote in the channel, once per run and channel (nobody writes in a channel in the trash). Each unit
+     * asks the host about all of them again, those whose messages are deleted already included.
+     *
+     * @return list<string>
+     */
+    private function authorsOf(int $channelId): array
+    {
+        if ($this->holds?->active() !== true) {
+            return [];
+        }
+        $channel = $this->channels->find($channelId);
+
+        return $channel instanceof ChannelRow ? $this->holds->authorsOf((int) $channel->getConversation()->getId()) : [];
+    }
+
+    /**
+     * 2.51 (spec 028), under the channel's lock, before anything of the channel changes: whether the host holds it (or,
+     * without a hold service, whether something a hold kept of it is stored).
+     *
+     * @param list<string>|null $authors {@see self::authorsOf()}; null: read now, under the lock (a channel people still write in)
+     *
+     * @internal ChatImportedDirectChannels asks it before a discard begins
+     */
+    public function isHeld(ChannelRow $channel, ?array $authors = null): bool
+    {
+        if (!$this->holds instanceof ChatPurgeHolds) {
+            return false;
+        }
+        $conversation = $channel->getConversation();
+        $this->conversations->lockActivity($conversation);
+        if (!$this->holds->keepsWhole((int) $conversation->getId(), $authors ?? $this->holds->authorsOf((int) $conversation->getId()))) {
+            return false;
+        }
+        $this->logger?->info('ChatKit: a channel was kept by a hold; nothing was deleted.', ['channel' => $channel->getUuid()]);
+
+        return true;
     }
 
     /**
@@ -466,15 +549,21 @@ final readonly class ChatChannelTrash
      * @param int $channelId The channel's row id
      * @param int $maxBatches The most units of work
      *
-     * @return array{done: bool, messages: int, batches: int} Whether nothing is left of it, the messages deleted and the units used
+     * @return array{done: bool, messages: int, batches: int, held?: true} Whether nothing is left of it, the messages deleted, the units used and
+     *                                                                     (2.51) whether a hold stopped it
      */
     public function purgeStarted(int $channelId, int $maxBatches): array
     {
         $ids     = [];
         $batches = 0;
+        $authors = $this->authorsOf($channelId);
         while ($batches < $maxBatches) {
             ++$batches;
-            $unit = $this->purgeUnit($channelId, $this->clock->now());
+            $unit = $this->purgeUnit($channelId, $this->clock->now(), $authors);
+            if ($unit === false) {
+                // 2.51: a hold arrived after the purge began: nothing more of it is deleted while it lasts.
+                return ['done' => false, 'messages' => count($ids), 'batches' => $batches, 'held' => true];
+            }
             if ($unit === null) {
                 return ['done' => true, 'messages' => count($ids), 'batches' => $batches]; // Gone already.
             }
@@ -501,12 +590,14 @@ final readonly class ChatChannelTrash
      * One unit of work of the purge: the channel row locked (then its conversation), a chunk of its messages deleted;
      * with none left, the channel and everything that hangs on it.
      *
-     * @return array{messageIds: list<int>, done: array{uuid: string, conversationId: int, conversationUuid: string, key: string, scope: string}|null}|null Null when there is nothing to purge (gone, restored, or not past the cutoff)
+     * @param list<string>|null $authors {@see self::authorsOf()}; null: do not ask
+     *
+     * @return array{messageIds: list<int>, done: array{uuid: string, conversationId: int, conversationUuid: string, key: string, scope: string}|null}|false|null Null when there is nothing to purge (gone, restored, or not past the cutoff); false (2.51) when a hold keeps it
      */
-    private function purgeUnit(int $id, DateTimeImmutable $cutoff): ?array
+    private function purgeUnit(int $id, DateTimeImmutable $cutoff, ?array $authors): array|false|null
     {
-        /** @var array{messageIds: list<int>, done: array{uuid: string, conversationId: int, conversationUuid: string, key: string, scope: string}|null}|null $unit */
-        $unit = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($id, $cutoff): ?array {
+        /** @var array{messageIds: list<int>, done: array{uuid: string, conversationId: int, conversationUuid: string, key: string, scope: string}|null}|false|null $unit */
+        $unit = ChatKitWrites::runRecovering($this->transactions, $this->entityManager, function () use ($id, $cutoff, $authors): array|false|null {
             if ($this->channels->lockIds([$id]) === []) {
                 return null;
             }
@@ -525,20 +616,27 @@ final readonly class ChatChannelTrash
                 // past its purge time).
                 return null;
             }
+            if ($authors !== null && $this->isHeld($channel, $authors)) {
+                // 2.51 (spec 028): before startPurge(), so a kept channel is never half purged.
+                return false;
+            }
             // From the first unit on the channel is never restorable: part of it may be gone already.
             $channel->startPurge($this->clock->now());
             $this->entityManager->flush();
             $conversation   = $channel->getConversation();
             $conversationId = (int) $conversation->getId();
             $this->conversations->lockActivity($conversation);
-            $ids = $this->chunk($conversationId);
+            $hidden = $this->conversations->shelfOf($conversation);
+            // 2.51 (spec 028): first what a hold that ended kept of it: a hidden reply goes before a root that is not hidden.
+            $ids = ($hidden === null ? [] : $this->chunk($hidden)) ?: $this->chunk($conversationId);
             if ($ids !== []) {
+                $this->entityManager->getRepository(ChatMessage::class)->lockIds($ids);
                 $this->deleteMessages($ids);
 
                 return ['messageIds' => $ids, 'done' => null];
             }
             $done = ['uuid' => $channel->getUuid(), 'conversationId' => $conversationId, 'conversationUuid' => $conversation->getUuid(), 'key' => $channel->getKey(), 'scope' => $channel->getScopeKey()];
-            $this->deleteChannel($channel, $conversationId);
+            $this->deleteChannel($channel, $conversationId, $hidden);
 
             return ['messageIds' => [], 'done' => $done];
         });
@@ -580,6 +678,7 @@ final readonly class ChatChannelTrash
         foreach ([[ChatMessageMention::class, 'message'], [ChatReaction::class, 'message'], [ChatSavedMessage::class, 'message'], [ChatMessageLink::class, 'message'], [ChatMessageUnfurl::class, 'message'], [ChatMessageRevision::class, 'message'], [ChatThreadRead::class, 'root']] as [$entity, $field]) {
             $qb()->delete($entity, 'x')->where('IDENTITY(x.' . $field . ') IN (:ids)')->setParameter('ids', $ids)->getQuery()->execute();
         }
+        $this->entityManager->getRepository(ChatMessageHeld::class)->deleteFor($ids);
         // Forwards of these messages (here or in other conversations) keep their neutral "Forwarded" marker.
         $qb()->update(ChatMessage::class, 'f')->set('f.forwardedFrom', ':none')
             ->where('IDENTITY(f.forwardedFrom) IN (:ids)')->setParameter('none', null)->setParameter('ids', $ids)->getQuery()->execute();
@@ -589,7 +688,7 @@ final readonly class ChatChannelTrash
     /**
      * Inside the last unit: everything else of the channel, children before parents (no database cascade is relied on).
      */
-    private function deleteChannel(ChannelRow $channel, int $conversationId): void
+    private function deleteChannel(ChannelRow $channel, int $conversationId, ?int $hidden): void
     {
         $qb        = $this->entityManager->createQueryBuilder(...);
         $channelId = (int) $channel->getId();
@@ -597,17 +696,19 @@ final readonly class ChatChannelTrash
         $this->attachments?->forConversation($conversationId, $this->clock->now());
         $qb()->update(ChatMessage::class, 'f')->set('f.forwardedFromConversation', ':none')
             ->where('IDENTITY(f.forwardedFromConversation) = :c')->setParameter('none', null)->setParameter('c', $conversationId)->getQuery()->execute();
-        $participants = $qb()->select('p.id')->from(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $conversationId)->getQuery()->getSingleColumnResult();
-        for ($offset = 0; $offset < count($participants); $offset += self::PURGE_CHUNK) {
-            $qb()->delete(ChatReadMark::class, 'rm')->where('IDENTITY(rm.participant) IN (:ids)')->setParameter('ids', array_slice($participants, $offset, self::PURGE_CHUNK))->getQuery()->execute();
+        foreach ($hidden === null ? [$conversationId] : [$conversationId, $hidden] as $place) {
+            $participants = $qb()->select('p.id')->from(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $place)->getQuery()->getSingleColumnResult();
+            for ($offset = 0; $offset < count($participants); $offset += self::PURGE_CHUNK) {
+                $qb()->delete(ChatReadMark::class, 'rm')->where('IDENTITY(rm.participant) IN (:ids)')->setParameter('ids', array_slice($participants, $offset, self::PURGE_CHUNK))->getQuery()->execute();
+            }
+            $qb()->delete(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $place)->getQuery()->execute();
+            $qb()->delete(ChatConversationLink::class, 'l')->where('IDENTITY(l.conversation) = :c')->setParameter('c', $place)->getQuery()->execute();
         }
-        $qb()->delete(ChatParticipant::class, 'p')->where('IDENTITY(p.conversation) = :c')->setParameter('c', $conversationId)->getQuery()->execute();
-        $qb()->delete(ChatConversationLink::class, 'l')->where('IDENTITY(l.conversation) = :c')->setParameter('c', $conversationId)->getQuery()->execute();
         $this->refs->deleteChannel($channelId, $conversationId);
         $qb()->delete(ChatImportChannel::class, 'ic')->where('IDENTITY(ic.channel) = :ch')->setParameter('ch', $channelId)->getQuery()->execute();
         $qb()->delete(ChatChannelRule::class, 'r')->where('IDENTITY(r.channel) = :ch')->setParameter('ch', $channelId)->getQuery()->execute();
         $qb()->delete(ChannelRow::class, 'ch')->where('ch.id = :ch')->setParameter('ch', $channelId)->getQuery()->execute();
-        $qb()->delete(ChatConversation::class, 'c')->where('c.id = :c')->setParameter('c', $conversationId)->getQuery()->execute();
+        $qb()->delete(ChatConversation::class, 'c')->where('c.id IN (:c)')->setParameter('c', $hidden === null ? [$conversationId] : [$conversationId, $hidden])->getQuery()->execute();
     }
 
     /**
@@ -708,8 +809,8 @@ final readonly class ChatChannelTrash
     private function countAttachments(ChatConversation $conversation): int
     {
         return (int) $this->entityManager->createQueryBuilder()->select('COUNT(a.id)')->from(ChatAttachment::class, 'a')
-            ->where('IDENTITY(a.conversation) = :c AND a.state <> :deleted')->setParameter('c', (int) $conversation->getId())
-            ->setParameter('deleted', ChatAttachmentState::Deleted->value)->getQuery()->getSingleScalarResult();
+            ->where('IDENTITY(a.conversation) = :c AND a.state NOT IN (:gone)')->setParameter('c', (int) $conversation->getId())
+            ->setParameter('gone', ChatAttachmentState::GONE)->getQuery()->getSingleScalarResult();
     }
 
     /**

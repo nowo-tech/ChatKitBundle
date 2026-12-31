@@ -210,6 +210,46 @@ NULL` and the `(conversation_id, thread_broadcast, id)` index) merged in PHP or 
 `ConcurrentWritersTest::testBroadcastRepliesOfTwoPeopleInOneThread` and
 `testBroadcastRepliesOfDifferentPeopleInDifferentConversations` race two workers on MySQL, MariaDB and PostgreSQL.
 
+2.51 legal hold (spec 028): with a host hold service, each unit of the retention purge locks its conversations first (by
+id), reads the messages again under the locks, asks the host once and then deletes. The trash asks under the channel's
+and the conversation's locks, before `startPurge()`; `deleteConversation()` under the conversation's lock; a delete, an
+edit and the removal of a file under the locks they already took. Two purge runs share the work, and none deletes what
+the host names: the second reads the rows again under the lock. A purge and a delete of the same message serialise on the
+conversation: the tombstone with its kept text, or the purged message, never a text lost in between. A hold committed
+before a unit starts is honoured; one committed while the unit runs applies from the next unit on (at most one page of
+500 messages, or one chunk of the trash). A failed question keeps its batch. Replacing a bot card asks under the
+conversation's lock it already took. With a hold service, dropping link previews (*Remove preview*, the unfurl worker
+after an edit) is one unit under that lock: keep, then drop; without one it is the single statement of 2.50. A preview a
+worker stores while its message is being deleted is dropped with it and may not be kept.
+
+2.51 lock order, for every unit of work that locks more than one kind of row: **the channel, the conversations by id, the
+messages by id, then what hangs on them (files by id), and an import's run last.** An edit, a delete, a bot card update
+and the removal of a sent file lock the message (a delete: its thread root too) right after the conversation and read it
+again under that lock, with and without a hold service. The purge locks its page's conversations, with the one each
+belongs to and its hidden one, and then the messages with their replies. `ChatPersonalData::erase()` reads the ids it is
+going to change before its unit and then takes the same locks: the person's tickets and the ones assigned to them or
+resolved by them, then every message they wrote, pinned, deleted or are mentioned in. The host's questions are asked while
+these locks are held, without a time limit of ChatKit's.
+
+Locks by id (`ChatKitRowLock::ids()`) go in pages of 500, in id order, and name the primary key on MySQL and MariaDB: with
+a long list the optimizer may read the whole table or index, and a locking read locks every row it reads. Kept texts are looked up
+by a plain read and deleted by primary key, and only when there are any: on MySQL and MariaDB a delete that finds nothing
+locks the gap where it looked, and makes the inserts of other units wait.
+
+Without a hold service `nowo:chat:purge` looks once, before its first unit and without a lock, for anything a hold kept, and
+refuses if there is any. `deleteConversation()`, `purgeChannel()`, the discard of an imported direct conversation and
+`ChatChannelTrash::purge()` look under the locks of the conversation. A run that finds nothing goes on as without the
+feature: what another container with the service hides after that look had expired, and the run would have deleted it a
+moment earlier. Two runs with `--without-holds` share the work as two runs with a service do, and an ordinary run beside
+them refuses or finds nothing left.
+
+Two purge runs never make two hidden conversations for the same one: both lock the conversation first, and its key is
+unique.
+
+2.51 import: the unit of `upsertChannel()` and `finish()` locks the run's row last and reads its state and lease owner
+there. A call whose lease was taken over, or whose run was finished meanwhile, rolls back with `run_busy` or
+`run_finished`.
+
 2.4 client API: its only write is the read mark (`POST <prefix>/chat/v1/conversations/{uuid}/read`). It goes through
 `ChatService::markRead()`, the same unit as the web UI. The participant row is locked (`PESSIMISTIC_WRITE`) and the
 cursor only moves forward, so two devices never lose an update or move it back. A lock conflict answers `409` with
@@ -304,6 +344,12 @@ ignored.
   mutes and unmutes through the client API (the caller's row only, idempotent). `tests/Database/ClientApiMuteLockTest`
   holds the conversation lock from a second session: the client API mute answers `409 CONFLICT_001` and writes nothing
   (audit ZEY-I3).
+
+- 2.51: `tests/Integration/Hold/ChatHoldProcessRaceTest` (two processes on the database matrix): two purges at once never
+  delete a kept row, a purge racing a delete loses no kept text, and a hold placed between two units stops the rest. An
+  erasure racing a delete or an edit leaves no text, an erasure racing a purge ends in no deadlock (the person's own
+  ticket included), and two restores at once keep a text once.
+  `ChatImporterSweepTest` covers a call that outlived its lease.
 
 - 2.7: `tests/Database/AttachmentRacesTest` (two sessions, MySQL 8.4, MariaDB 11.4, PostgreSQL 16, DBAL 3 and 4): a
   verdict after the file was removed is discarded, a second worker never scans a file twice, a late verdict after a

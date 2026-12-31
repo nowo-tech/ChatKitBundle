@@ -309,22 +309,26 @@ class ChatChannelRepository extends ServiceEntityRepository
      *
      * @param DateTimeImmutable $cutoff Deleted before this
      * @param int $limit At most this many
+     * @param int|null $afterId 2.51: the next ones by id after this one instead (a cursor that passes over kept channels)
      *
      * @return list<int>
      */
-    public function idsTrashedBefore(DateTimeImmutable $cutoff, int $limit): array
+    public function idsTrashedBefore(DateTimeImmutable $cutoff, int $limit, ?int $afterId = null): array
     {
-        return array_values(array_map(intval(...), $this->createQueryBuilder('ch')
+        $qb = $this->createQueryBuilder('ch')
             ->select('ch.id')
             ->where('ch.deletedAt IS NOT NULL')
             // A purge begun earlier is finished even when `channels.trash_days` was raised since.
             ->andWhere('(ch.deletedAt <= :cutoff OR ch.purgeStartedAt IS NOT NULL)')
             ->setParameter('cutoff', $cutoff)
-            ->orderBy('ch.deletedAt', 'ASC')
-            ->addOrderBy('ch.id', 'ASC')
-            ->setMaxResults($limit)
-            ->getQuery()
-            ->getSingleColumnResult()));
+            ->setMaxResults($limit);
+        if ($afterId === null) {
+            $qb->orderBy('ch.deletedAt', 'ASC');
+        } else {
+            $qb->andWhere('ch.id > :after')->setParameter('after', $afterId);
+        }
+
+        return array_values(array_map(intval(...), $qb->addOrderBy('ch.id', 'ASC')->getQuery()->getSingleColumnResult()));
     }
 
     /**

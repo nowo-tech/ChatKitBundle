@@ -1,11 +1,12 @@
 # Prefer Compose V2 plugin (GitHub Actions / modern Docker Desktop); fall back to docker-compose V1 (REQ-MAKE-010).
 COMPOSE_BIN := $(shell docker compose version >/dev/null 2>&1 && echo "docker compose" || echo "docker-compose")
 dc = $(SHELL) -c '$(COMPOSE_BIN) $(1)'
-# Wait until the entrypoint (its own composer install / cache:clear) is done and FrankenPHP runs, so the Makefile's
-# composer never overlaps it on the shared var/cache. Scripts (cache:clear) are skipped: the entrypoint clears the cache.
-WAIT_SERVER := i=0; until $(COMPOSE_BIN) exec -T php pgrep -x frankenphp >/dev/null 2>&1; do i=$$((i+1)); [ $$i -gt 180 ] && { echo "FrankenPHP did not start in time"; exit 1; }; sleep 2; done
+# Wait until the server answers a request (any status), at most 6 minutes: the entrypoint starts it after its own composer
+# install, so the Makefile's composer never runs at the same time on the shared vendor/ and var/cache. Scripts
+# (cache:clear) are skipped for the same reason.
+WAIT_SERVER := end=$$(( $$(date +%s) + 360 )); until $(COMPOSE_BIN) exec -T php curl -s -o /dev/null --max-time 15 http://127.0.0.1/ >/dev/null 2>&1; do [ $$(date +%s) -ge $$end ] && { echo "The server did not answer in time"; exit 1; }; sleep 2; done
 
-.PHONY: help up down build install shell logs test test-coverage cache-clear update-bundle ensure-up restart setup setup-db verify assets-install assets test-e2e test-e2e-resync test-e2e-context-menu demo-screenshots
+.PHONY: help up down build install shell logs test test-coverage cache-clear update-bundle ensure-up restart setup setup-db verify assets-install assets test-e2e test-e2e-resync test-e2e-hold test-e2e-context-menu demo-screenshots
 
 BUNDLE_ROOT := $(abspath $(dir $(lastword $(MAKEFILE_LIST)))/../..)
 export DOCKER_CONFIG := $(BUNDLE_ROOT)/.docker
@@ -30,6 +31,7 @@ help:
 	@echo "  make update-bundle  Refresh bundle autoload, assets, and cache"
 	@echo "  make test-e2e       Playwright e2e (REQ-DEMO-013)"
 	@echo "  make test-e2e-resync  Playwright realtime resync spec only (CI on pull requests)"
+	@echo "  make test-e2e-hold  Playwright legal hold spec, with the demo's hold on (CI on pull requests)"
 	@echo "  make demo-screenshots  Refresh docs/images/demo/*.webp"
 
 # REQ-DEMO-005: canonical up — no build here (use `make build`); Waiting…, Installing…, Demo started at: from PORT
@@ -67,6 +69,7 @@ ensure-up:
 	fi
 
 install: ensure-up
+	@$(WAIT_SERVER)
 	@$(call dc,exec -T -e COMPOSER_MEMORY_LIMIT=-1 php composer install --no-interaction --no-scripts)
 	@$(MAKE) assets-install
 	@$(MAKE) assets
@@ -175,6 +178,27 @@ test-e2e-resync: ensure-up
 		-e CI -e DEMO_BASE_URL=http://127.0.0.1:$$PORT \
 		$(PLAYWRIGHT_IMAGE) \
 		bash -lc 'npm ci --no-fund --no-audit && npx playwright test tests/resync.spec.ts tests/echo-before-post.spec.ts tests/dialog-centring.spec.ts tests/message-search.spec.ts --project=chromium'
+
+# 2.51 (spec 028): the legal hold spec, desktop and phone width. The container is recreated with the hold on, then with it
+# off again, and a last purge clears what was kept.
+test-e2e-hold: ensure-up
+	@mkdir -p e2e/node_modules
+	@DEMO_LEGAL_HOLD=1 $(COMPOSE_BIN) up -d php
+	@$(WAIT_SERVER)
+	@PORT=$$(grep "^PORT=" .env 2>/dev/null | cut -d= -f2 | tr -d '\r'); \
+	[ -z "$$PORT" ] && PORT=$$(grep "^PORT=" .env.example 2>/dev/null | cut -d= -f2 | tr -d '\r'); \
+	$(COMPOSE_BIN) exec -T php php bin/console app:demo:legal-hold prepare --no-interaction \
+	&& docker run --rm --network host \
+		-v "$(CURDIR)/e2e:/e2e" -w /e2e \
+		-e CI -e DEMO_BASE_URL=http://127.0.0.1:$$PORT \
+		$(PLAYWRIGHT_IMAGE) \
+		bash -lc 'npm ci --no-fund --no-audit && npx playwright test --project=legal-hold-desktop --project=legal-hold-phone' \
+	&& $(COMPOSE_BIN) exec -T php php bin/console app:demo:legal-hold verify --no-interaction; \
+	result=$$?; \
+	DEMO_LEGAL_HOLD=0 $(COMPOSE_BIN) up -d php; \
+	exit $$result
+	@$(WAIT_SERVER)
+	@$(call dc,exec -T php php bin/console nowo:chat:purge --no-interaction)
 
 demo-screenshots: ensure-up
 	@mkdir -p ../../docs/images/demo e2e/node_modules

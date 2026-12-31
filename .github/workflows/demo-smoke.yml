@@ -33,6 +33,7 @@ jobs:
         run: |
           make -C demo/symfony8 up
           make -C demo/symfony8 test-e2e
+          make -C demo/symfony8 test-e2e-hold
 
       - name: Stop demo
         if: always()

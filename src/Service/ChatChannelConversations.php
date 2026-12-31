@@ -17,6 +17,7 @@ use Nowo\TransactionContract\TransientStorageFailure;
 use Psr\Log\LoggerInterface;
 use Throwable;
 
+use function array_filter;
 use function array_keys;
 use function array_map;
 use function substr;
@@ -101,6 +102,8 @@ final readonly class ChatChannelConversations
             // The SQL IN runs on the column collation: only a row whose key is exactly the channel's counts (house rule LQ).
             unset($missing['k' . $conversation->getChannelKey()]);
         }
+        // 2.51: a channel that exists may have a key with ChatKit's prefix; a new one cannot, so nothing is tried.
+        $missing = array_filter($missing, static fn (ChatChannel $channel): bool => !ChatChannelKey::isReserved($channel->key));
         // 2.19 (audit ZKC-L1/L2): only real creations count toward the cap, so a channel that is always refused cannot
         // starve the others; a key refused earlier in this request is not asked again (no repeated opening events), and
         // the attempts stay bounded.

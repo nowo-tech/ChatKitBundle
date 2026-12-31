@@ -48,10 +48,12 @@ final readonly class TablePrefixListener
         // 1.36: idempotency keys, edit history and thread read state (alphabetical, as the schema lists them).
         'idempotency' => 'nowo_chat_idempotency',
         // 2.25 (spec 011): import runs, their channels and the external id mappings.
-        'import'           => 'nowo_chat_import',
-        'import_channel'   => 'nowo_chat_import_channel',
-        'import_ref'       => 'nowo_chat_import_ref',
-        'message'          => 'nowo_chat_message',
+        'import'         => 'nowo_chat_import',
+        'import_channel' => 'nowo_chat_import_channel',
+        'import_ref'     => 'nowo_chat_import_ref',
+        'message'        => 'nowo_chat_message',
+        // 2.51 (spec 028): texts a hold keeps.
+        'message_held'     => 'nowo_chat_message_held',
         'message_link'     => 'nowo_chat_message_link',
         'message_mention'  => 'nowo_chat_message_mention',
         'message_revision' => 'nowo_chat_message_revision',

@@ -14,6 +14,8 @@ use Nowo\ChatKitBundle\Port\ChatChannelPort;
 use Nowo\ChatKitBundle\Tests\Support\Entity\TestUser;
 use Symfony\Component\HttpFoundation\Request;
 
+use function in_array;
+
 /**
  * One channel, `project:acme` ("Acme"), for everyone except names starting with "Stranger".
  *
@@ -30,6 +32,9 @@ final class TestChannelProvider implements ChatChannelPort, ChatChannelWritePoli
 
     /** The member count of the last canMentionAll() call. */
     public ?int $lastMemberCount = null;
+
+    /** @var list<string> More keys the host knows (2.51) */
+    public array $others = [];
 
     public function __construct(
         private readonly EntityManagerInterface $entityManager,
@@ -48,7 +53,7 @@ final class TestChannelProvider implements ChatChannelPort, ChatChannelWritePoli
         return match ($key) {
             self::KEY         => new ChatChannel(self::KEY, 'Acme'),
             self::ARCHIVE_KEY => new ChatChannel(self::ARCHIVE_KEY, 'Archive', true, "Old\u{202E} work\n", '📦'),
-            default           => null,
+            default           => in_array($key, $this->others, true) ? new ChatChannel($key, 'Other') : null,
         };
     }
 
@@ -60,7 +65,7 @@ final class TestChannelProvider implements ChatChannelPort, ChatChannelWritePoli
 
     public function canUse(ChatUserInterface $user, ChatChannel $channel): bool
     {
-        return ($channel->key === self::KEY || $channel->key === self::ARCHIVE_KEY) && !str_starts_with($user->getChatDisplayName(), 'Stranger');
+        return ($channel->key === self::KEY || $channel->key === self::ARCHIVE_KEY || in_array($channel->key, $this->others, true)) && !str_starts_with($user->getChatDisplayName(), 'Stranger');
     }
 
     public function members(ChatChannel $channel): array

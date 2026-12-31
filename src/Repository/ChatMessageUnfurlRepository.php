@@ -85,9 +85,12 @@ class ChatMessageUnfurlRepository extends ServiceEntityRepository
      */
     public function insert(int $messageId, string $url, string $state, array $card, DateTimeImmutable $now): bool
     {
+        // 2.51: an id from a sequence is asked first (PostgreSQL with `SEQUENCE` ids: the column has no default).
+        $metadata = $this->getClassMetadata();
+        $id       = $metadata->idGenerator->isPostInsertGenerator() ? [] : [$metadata->getSingleIdentifierColumnName() => (int) $metadata->idGenerator->generateId($this->getEntityManager(), null)];
         try {
             // A savepoint inside an open transaction: a key another worker took first never aborts the caller's unit.
-            ChatKitSavepoint::write($this->getEntityManager(), fn (): int|string => $this->getEntityManager()->getConnection()->insert($this->table(), [
+            ChatKitSavepoint::write($this->getEntityManager(), fn (): int|string => $this->getEntityManager()->getConnection()->insert($this->table(), $id + [
                 'message_id'   => $messageId,
                 'url'          => $url,
                 'url_hash'     => self::hashOf($url),

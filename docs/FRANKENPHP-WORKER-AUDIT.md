@@ -33,6 +33,7 @@
 - [2.32.0 additions: client message tools (2026-12-22)](#2320-additions-client-message-tools-2026-12-22)
 - [2.33.0 additions: client forward (2026-12-22)](#2330-additions-client-forward-2026-12-22)
 - [2.42.0 additions: thread broadcast (2026-12-24)](#2420-additions-thread-broadcast-2026-12-24)
+- [Unreleased additions: legal hold (2026-12-30)](#unreleased-additions-legal-hold-2026-12-30)
 
 ## Execution model assumed
 
@@ -346,3 +347,16 @@ resetter, thirty rounds: the picker of one context or person never shows another
 
 `ChatThreadBroadcastApiTest` serves several people in turn on one kernel (`disableReboot()`): each reader's context and
 `canBroadcast` are their own.
+
+## Unreleased additions: legal hold (2026-12-30)
+
+| Service | State | Verdict |
+| --- | --- | --- |
+| `ChatPurgeHolds` | readonly; every question reaches the host, no answer is kept; whether a hold left something is read again every time | Safe |
+| `ChatHoldAwarePurge` | readonly; cursors, pages and counts are locals of one run | Safe |
+| `ChatHeldMessages`, `ChatHeldPreviews`, `ChatHeldContent`, `ChatHeldShelf` | readonly; nothing kept | Safe |
+| `PurgeHoldPass` | build time only | Safe |
+| `ChatChannelTrash`, `ChatConversationPurger` (`$holds`) | the authors of a channel are a local of one run; the question is asked again in every unit | Safe |
+
+`ChatHoldPurgeTest` and `ChatHeldMessagesTest` change the host's answer between runs on one kernel, without a reset: each
+run follows the current answer.

@@ -37,6 +37,7 @@ use Nowo\ChatKitBundle\Event\ChatSupportStatusChangedEvent;
 use Nowo\ChatKitBundle\Event\ChatThreadReplyEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketReopenedEvent;
 use Nowo\ChatKitBundle\Event\SupportTicketStatusChangedEvent;
+use Nowo\ChatKitBundle\Hold\ChatHeldMessages;
 use Nowo\ChatKitBundle\Link\ChatLinks;
 use Nowo\ChatKitBundle\Model\ChatBotIdentity;
 use Nowo\ChatKitBundle\Model\ChatChannel;
@@ -71,6 +72,7 @@ use function array_values;
 use function assert;
 use function count;
 use function in_array;
+use function is_int;
 use function is_string;
 use function ksort;
 
@@ -116,6 +118,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param ChatChannelRepository|null $channelRows 2.40 (spec 025): a channel deleted while a write waited takes nothing
      * @param bool $skinTones 2.50 (CK-REACTION-TONES): `reaction_skin_tones` (an accepted emoji with one skin tone)
      * @param ChatAccessPolicyInterface|null $access 2.50 (audit ZRW-L2): an imported root's author follows only when reachable or a participant
+     * @param ChatHeldMessages|null $held 2.51 (spec 028): keeps, hidden, what a person deletes or edits under a hold; null: nothing is held
      */
     public function __construct(
         private EntityManagerInterface $entityManager,
@@ -144,6 +147,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         private ?ChatChannelRepository $channelRows = null,
         private bool $skinTones = false,
         private ?ChatAccessPolicyInterface $access = null,
+        private ?ChatHeldMessages $held = null,
     ) {
         // 1.30: the container passes the runner bound to TransactionRunnerInterface; direct construction gets the default.
         $this->transactions = $transactions ?? new ChatKitTransactionRunner($entityManager);
@@ -219,6 +223,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param ChatChannel $channel The application channel
      *
      * @throws ChatChannelDeniedException When a listener refuses to create it; nothing is written
+     * @throws ChatNotFoundException 2.51: when a channel without a conversation has a reserved key (ChatChannelKey::isReserved())
      * @throws LogicException When the channel key breaks the ChatChannelKey format rule; nothing is written
      *
      * @return ChatConversation The channel conversation
@@ -248,6 +253,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      * @param string $origin The opening event's origin (ChatChannelOpeningEvent::ORIGIN_*; the lists pass `list`)
      *
      * @throws ChatChannelDeniedException When a listener refuses to create it; nothing is written
+     * @throws ChatNotFoundException 2.51: when a channel without a conversation has a reserved key (ChatChannelKey::isReserved())
      * @throws LogicException When the channel key breaks the ChatChannelKey format rule; nothing is written
      * @throws UniqueConstraintViolationException When another creation won and its row cannot be read here (a caller's own transaction on a repeatable read)
      * @throws TransientStorageFailure When the storage failed transiently (the connection is repaired; retry later)
@@ -256,9 +262,17 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
      */
     public function channelConversation(ChatUserInterface $actor, ChatChannel $channel, string $origin = ChatChannelOpeningEvent::ORIGIN_OPEN): ChatConversation
     {
+        $conversation = $this->conversations->findChannel($channel->key);
+        if ($conversation instanceof ChatConversation) {
+            return $conversation;
+        }
+        if (ChatChannelKey::isReserved($channel->key)) {
+            // 2.51 (spec 028): nobody can create one, so it is as unknown as any other key.
+            throw new ChatNotFoundException('channel', $channel->key);
+        }
         ChatChannelKey::assertValid($channel->key);
 
-        return $this->conversations->findChannel($channel->key) ?? $this->createChannel($actor, $channel, $origin);
+        return $this->createChannel($actor, $channel, $origin);
     }
 
     /**
@@ -493,9 +507,11 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // The conversation's row first, as every unit of work that writes its rows (one lock order: audit QD-L2).
             $this->conversations->lockActivity($message->getConversation());
             // 1.36: the text another edit committed meanwhile is the previous text (read under the lock).
-            $this->entityManager->refresh($message);
+            $this->lockMessage($message);
             $result = [$message, [], null, false];
             if ($body !== $message->getBody() && !$message->isDeleted()) {
+                // 2.51 (spec 028): under a hold no previous text is lost (hidden: only the host reads it).
+                $this->held?->beforeEdit($message, $history instanceof ChatMessageRevisionRepository ? $this->menuOptions?->maxRevisions() ?? 20 : null, $now);
                 $revision = $history?->record($message, $message->getBody(), $now, $this->menuOptions?->maxRevisions() ?? 20);
                 $message->edit($body, $html, $now, $origin);
                 $message->mentionAll($group);
@@ -556,7 +572,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $this->conversations->lockActivity($message->getConversation());
             // 1.36 (audit UB-4): read again under the lock; a delete another request committed first is not repeated (a
             // reply would leave its root's count twice).
-            $this->entityManager->refresh($message);
+            $this->lockMessage($message);
             if ($message->isDeleted()) {
                 if ($after instanceof Closure) {
                     $after([$message]);
@@ -567,6 +583,8 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // 2.38.1: the deletion time is read under the lock, after every reply this unit waited for: a reply that
             // committed first is never newer than its root's deletion (the time read before the wait could be older).
             $now = $this->clock->now();
+            // 2.51 (spec 028): under a hold the texts are put aside first; everything below stays the same for every reader.
+            $kept = $this->held?->beforeDelete($message, $now) === true;
             $message->delete($by, $now);
             $message->pin(null, null);
             foreach ($this->reactionRepository->findBy(['message' => $message]) as $reaction) {
@@ -578,7 +596,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             // 1.36: a deleted message keeps no text (its previous ones go too), and a deleted reply leaves the count.
             $this->revisions?->deleteFor([(int) $message->getId()]);
             // 2.7 (spec 259): its files are deleted in the same unit (their objects go after the commit).
-            $files = $this->attachmentCleanup?->forMessages([(int) $message->getId()], $now) === true;
+            $files = ($kept ? $this->attachmentCleanup?->hold([(int) $message->getId()], $now) : $this->attachmentCleanup?->forMessages([(int) $message->getId()], $now)) === true;
             $root  = $message->getThreadRoot();
             if ($root instanceof ChatMessage) {
                 $this->entityManager->flush();
@@ -608,6 +626,21 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             $this->notifier->pinsChanged($message->getConversation());
         }
         $this->events?->dispatch(new ChatMessageDeletedEvent($message, $by, $message->isModerated()));
+    }
+
+    /**
+     * 2.51: an edit or a delete locks the message row (with its thread root, whose count a delete changes) right after the
+     * conversation's, and reads it again under that lock, whatever the unit read before.
+     *
+     * @throws ChatNotFoundException When the retention purge hid the message meanwhile (a hold keeps it)
+     */
+    private function lockMessage(ChatMessage $message): void
+    {
+        $this->messageRepository?->lockIds(array_values(array_filter([$message->getThreadRoot()?->getId(), $message->getId()], is_int(...))));
+        $this->entityManager->refresh($message, LockMode::PESSIMISTIC_READ);
+        if ($message->getConversation()->isShelf()) {
+            throw new ChatNotFoundException('row', (string) $message->getId());
+        }
     }
 
     /**
@@ -1083,7 +1116,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
     /**
      * 2.16 (Beacon spec 275): replaces the cards of a bot card message in place, under the conversation's row lock (the
      * message read again there), and sends `message_updated` after the commit. Not an edit (no edit time, no previous
-     * text).
+     * text). 2.51: under a hold the replaced card is kept, hidden (ChatHeldContentInterface::previousTexts()).
      *
      * @param ChatMessage $message A bot card message
      * @param string $body The new card tokens
@@ -1099,7 +1132,7 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
         $message = $this->write(function () use ($message, $body, $html, $expectedRevision): ChatMessage {
             $message = ChatKitWrites::attach($this->entityManager, $message);
             $this->conversations->lockActivity($message->getConversation());
-            $this->entityManager->refresh($message);
+            $this->lockMessage($message);
             if (!$message->isBotCard()) {
                 throw new InvalidArgumentException('not_bot_card');
             }
@@ -1108,6 +1141,10 @@ final readonly class ChatService implements ChatServiceWithOriginInterface
             }
             if ($expectedRevision !== null && $expectedRevision !== $message->getCardRevision()) {
                 throw new InvalidArgumentException('card_conflict');
+            }
+            if ($body !== $message->getBody()) {
+                // 2.51 (spec 028): a card may quote what people wrote: under a hold the replaced one is put aside too.
+                $this->held?->beforeCard($message, $this->clock->now());
             }
             $message->replaceCard($body, $html);
 

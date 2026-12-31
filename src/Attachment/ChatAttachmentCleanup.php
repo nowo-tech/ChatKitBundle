@@ -60,6 +60,35 @@ final readonly class ChatAttachmentCleanup
     }
 
     /**
+     * 2.51 (spec 028): puts the clean files of these messages aside for a hold; any other (blocked, not scanned) is
+     * deleted, as without one.
+     *
+     * @param list<int> $messageIds
+     * @param int|null $conversationId The hidden conversation the messages went to; null: they stay where they are
+     *
+     * @return bool Whether a file was deleted (call afterCommit() then)
+     */
+    public function hold(array $messageIds, DateTimeImmutable $now, ?int $conversationId = null): bool
+    {
+        $this->rows->hold($messageIds);
+        if ($conversationId !== null) {
+            $this->rows->moveWithMessages($messageIds, $conversationId);
+        }
+
+        return $this->rows->deleteUnheld($messageIds, $now) > 0;
+    }
+
+    /**
+     * 2.51 (spec 028): deletes these kept files, whose hold ended.
+     *
+     * @param list<int> $ids Row ids of the files
+     */
+    public function releaseFiles(array $ids, DateTimeImmutable $now): bool
+    {
+        return $this->rows->releaseFiles($ids, $now) > 0;
+    }
+
+    /**
      * Inside the unit of work: every file of the conversation (drafts included) is `deleted`.
      */
     public function forConversation(int $conversationId, DateTimeImmutable $now): bool
@@ -78,7 +107,7 @@ final readonly class ChatAttachmentCleanup
     }
 
     /**
-     * GDPR export: the person's uploads (any state but deleted), oldest first. The bytes come from StorageKit's own
+     * GDPR export: the person's uploads (any state but deleted; 2.51: nor held), oldest first. The bytes come from StorageKit's own
      * export (`StoredFilesPersonalDataInterface`); `storage_uuid` joins the two.
      *
      * @return list<array{uuid: string, name: string, media_type: string, size_bytes: int, conversation_uuid: string, message_uuid: string|null, state: string, storage_uuid: string, created_at: string}>

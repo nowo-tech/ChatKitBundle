@@ -10,10 +10,13 @@ use Doctrine\Bundle\DoctrineBundle\Repository\ServiceEntityRepository;
 use Doctrine\DBAL\ArrayParameterType;
 use Doctrine\DBAL\ParameterType;
 use Doctrine\DBAL\Platforms\AbstractMySQLPlatform;
+use Doctrine\DBAL\Types\Types;
+use Doctrine\ORM\AbstractQuery;
 use Doctrine\ORM\Query;
 use Doctrine\ORM\QueryBuilder;
 use Doctrine\Persistence\ManagerRegistry;
 use Nowo\ChatKitBundle\Doctrine\ChatKitManagedRows;
+use Nowo\ChatKitBundle\Doctrine\ChatKitRowLock;
 use Nowo\ChatKitBundle\Doctrine\ChatKitSavepoint;
 use Nowo\ChatKitBundle\Doctrine\ChatUserReferences;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
@@ -71,7 +74,20 @@ class ChatMessageRepository extends ServiceEntityRepository
     {
         $message = $this->findOneBy(['uuid' => $uuid]);
 
-        return $message instanceof ChatMessage && $message->getUuid() === $uuid ? $message : null;
+        return $message instanceof ChatMessage && $message->getUuid() === $uuid && !$message->getConversation()->isShelf() ? $message : null;
+    }
+
+    /**
+     * 2.51: locks these messages until the end of the caller's unit of work, in id order. The order of every unit that
+     * locks both: the conversations first, then their messages.
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return list<int> The ids whose row exists (and is now locked)
+     */
+    public function lockIds(array $ids): array
+    {
+        return $ids === [] ? [] : ChatKitRowLock::ids($this->getEntityManager()->getConnection(), $this->getClassMetadata()->getTableName(), $ids);
     }
 
     /**
@@ -455,6 +471,21 @@ class ChatMessageRepository extends ServiceEntityRepository
         if ($beforeDelete instanceof Closure) {
             $beforeDelete(array_values(array_map(intval(...), $ids)));
         }
+
+        return $this->deleteRows(array_values(array_map(intval(...), $ids)));
+    }
+
+    /**
+     * 2.51: deletes these messages with the rows that hang on them (the statements of the retention purge).
+     *
+     * @param list<int> $ids Message ids; the replies of a root among them (or deleted before)
+     *
+     * @return int The number of messages deleted
+     *
+     * @internal
+     */
+    public function deleteRows(array $ids): int
+    {
         ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->getEntityManager()->createQueryBuilder()
             ->delete(ChatMessageRevision::class, 'rv')
             ->where('IDENTITY(rv.message) IN (:ids)')
@@ -610,6 +641,31 @@ class ChatMessageRepository extends ServiceEntityRepository
                 ->getQuery()
                 ->execute());
         }
+    }
+
+    /**
+     * 2.51: sets the reply count and the last reply of these roots from the replies they still have.
+     *
+     * @param list<int> $rootIds Root ids
+     *
+     * @internal
+     */
+    public function recountReplies(array $rootIds): void
+    {
+        foreach ($rootIds as $id) {
+            /** @var array{n: int|string, latest: string|null} $left */
+            $left = $this->createQueryBuilder('m')->select('COUNT(m.id) AS n', 'MAX(m.createdAt) AS latest')
+                ->innerJoin('m.threadRoot', 'tr')
+                // Only the root's own conversation: a hidden reply (spec 028) never counts.
+                ->where('IDENTITY(m.threadRoot) = :id AND m.deletedAt IS NULL AND m.conversation = tr.conversation')->setParameter('id', $id)
+                ->getQuery()->getSingleResult(AbstractQuery::HYDRATE_ARRAY);
+            ChatKitSavepoint::write($this->getEntityManager(), fn (): mixed => $this->createQueryBuilder('m')->update()
+                ->set('m.threadReplyCount', ':n')->set('m.threadLastReplyAt', ':latest')->where('m.id = :id')
+                ->setParameter('n', (int) $left['n'])
+                ->setParameter('latest', $left['latest'] === null ? null : new DateTimeImmutable($left['latest']), Types::DATETIME_IMMUTABLE)
+                ->setParameter('id', $id)->getQuery()->execute());
+        }
+        ChatKitManagedRows::refresh($this->getEntityManager(), ChatMessage::class, $rootIds);
     }
 
     /**

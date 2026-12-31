@@ -19,6 +19,7 @@
     - [Unread in other contexts and the switch offer (2.27)](#unread-in-other-contexts-and-the-switch-offer-227)
   - [`ChatDigestSenderInterface` (optional)](#chatdigestsenderinterface-optional)
   - [`RetentionPolicyProviderInterface` (optional)](#retentionpolicyproviderinterface-optional)
+  - [`ChatPurgeHoldInterface` (optional, 2.51)](#chatpurgeholdinterface-optional-251)
   - [`ChatKitConfigProviderInterface` (optional, 2.14)](#chatkitconfigproviderinterface-optional-214)
 - [Standard Symfony host](#standard-symfony-host)
 - [Using it from a DDD / hexagonal application](#using-it-from-a-ddd--hexagonal-application)
@@ -112,6 +113,14 @@
 - [High load](#high-load)
 - [Timeouts](#timeouts)
 - [Privacy](#privacy)
+- [Legal hold](#legal-hold)
+  - [What a hold keeps](#what-a-hold-keeps)
+  - [When ChatKit refuses](#when-chatkit-refuses)
+  - [Ending your holds](#ending-your-holds)
+  - [Reading what is kept](#reading-what-is-kept)
+  - [Answering a personal data request](#answering-a-personal-data-request)
+  - [Rules for your implementation](#rules-for-your-implementation)
+  - [Limits](#limits-1)
 - [JSON API](#json-api)
   - [Pagination and limits](#pagination-and-limits)
 - [Naming conventions](#naming-conventions)
@@ -510,6 +519,10 @@ $retention  = new RuntimeSettingRetentionPolicyProvider(new RuntimeSettingResolv
 A DDD host that owns its resolver must call `$resolver->clearRuntimeCache()` at every unit-of-work boundary (request,
 message, command, loop iteration): otherwise a long-running process keeps serving the first value it read.
 
+### `ChatPurgeHoldInterface` (optional, 2.51)
+
+What the host keeps from ChatKit's purges and deletes. See [Legal hold](#legal-hold).
+
 ### `ChatKitConfigProviderInterface` (optional, 2.14)
 
 ```php
@@ -724,6 +737,7 @@ these public methods, which run in one transaction on ChatKit's runner and flush
 | Task | Method |
 | --- | --- |
 | Delete a conversation for good (e.g. purge deleted rooms after N days) | `ChatMessagingInterface::deleteConversation(string $conversationUuid): bool` |
+| Read the text a legal hold keeps of a deleted message (2.51, host code only) | `ChatHeldContentInterface::heldBody(string $messageUuid): ?string`, see [Legal hold](#legal-hold) |
 | The same, by application channel key | `ChatMessagingInterface::purgeChannel(string $channelKey): bool` |
 | List / count a user's mentions | `ChatMentionInboxInterface::mentions(...)`, `countMentions(...)` |
 | List, count and check access by ids (2.2) | `ChatQueryInterface`, `ChatAccessInterface`, `ChatSupportInboxInterface` ([Host query ports](#host-query-ports)) |
@@ -3863,7 +3877,9 @@ The bundle makes no outbound HTTP call or subprocess itself:
 
 - `nowo:chat:purge` — retention (messages, their reactions and link index rows; 1.19: pinned links not changed within
   `retention_days`).
-- `ChatPersonalData::export($user)` — own messages and settings (not other people's messages).
+  2.51: a [legal hold](#legal-hold) of the host keeps what it names.
+- `ChatPersonalData::export($user)` — own messages and settings (not other people's messages). 2.51: what a hold keeps of
+  a deleted message is not in it, and it does not say so ([the host can ask](#answering-a-personal-data-request)).
 - `ChatPersonalData::erase($user)` — authored messages become tombstones without author or text; reactions, read cursors,
   settings, mention rows and the user's own support threads are deleted; @mentions of the user in other people's
   messages become a plain `@…` (no name, no public id, HTML rendered again, `message_updated` to open clients); the
@@ -3914,6 +3930,197 @@ The bundle makes no outbound HTTP call or subprocess itself:
 ChatKit has no eraser of its own in UserKit's personal-data chain (`nowo_user_kit.personal_data.eraser`): register a
 host eraser that calls `erase()` (or `eraseMentions()`) with the user, before the eraser that anonymizes the display
 name. Wire them into your GDPR export / erasure flow.
+
+## Legal hold
+
+2.51 (spec 028). A host application that has to preserve some conversations or some people's messages implements one port
+and aliases it. Nothing is held without it, and there is no option to set.
+
+```php
+use Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface;
+
+final readonly class ChatLegalHold implements ChatPurgeHoldInterface
+{
+    public function __construct(private HoldRepository $holds)
+    {
+    }
+
+    public function heldConversations(array $conversations): array
+    {
+        // Each: ['conversation' => uuid, 'scope' => scope key or '', 'channel' => channel uuid or null].
+        return $this->holds->conversationsAmong(array_column($conversations, 'conversation'));
+    }
+
+    public function heldAuthors(array $authorKeys): array
+    {
+        return $this->holds->authorsAmong($authorKeys); // user references, as strings
+    }
+
+    public function keepsDeletedBody(string $conversationUuid, string $authorKey): bool
+    {
+        return $this->holds->conversationsAmong([$conversationUuid]) !== [] || $this->holds->authorsAmong([$authorKey]) !== [];
+    }
+}
+```
+
+```yaml
+services:
+    Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface: '@App\Chat\ChatLegalHold'
+```
+
+### What a hold keeps
+
+| What would delete it | Held conversation | Held author |
+| --- | --- | --- |
+| Retention (`nowo:chat:purge`) | Its messages with their reactions, mentions, links, previous texts and files; its pinned links and read times | Their messages, wherever they are, with the same rows |
+| Channel trash | The whole channel, still hidden | The whole channel, still hidden, if they wrote in it |
+| `deleteConversation()`, `purgeChannel()` | `false`, one log line, nothing deleted | The same |
+| Discard of an imported direct conversation | `discarding` with the reason `ChatRefusalReason::Held`, nothing (more) deleted | The same |
+| A person deletes a message (`keepsDeletedBody()`) | The usual tombstone for everybody; text, previous texts and files stay stored | The same |
+| A person edits a message (`keepsDeletedBody()`) | The replaced text stays stored when `message_menu.edit_history` does not keep it | The same |
+| The host replaces a bot card (`ChatBotCardsInterface::update()`) | The card tokens it had stay stored | Asked with the author key `''`: a card has no author |
+| A link preview (unfurl) is dropped: *Remove preview*, an edit that removes its link, or a delete | It stays stored | The same, for the author of the message |
+
+- **An expired message that is kept is hidden from everybody.** From the first purge run that passes it over, the
+  conversation answers like one whose expired messages were deleted: pages and cursors, threads and reply counts, pins,
+  links, files, search, mentions, saved messages, unread counts, link previews, the client API, realtime and exports. A
+  permalink says "not found", and a forward loses its source as when the source is deleted. Only
+  [your code](#reading-what-is-kept) reads it.
+- A hidden message never comes back, also when you raise the retention later. When its hold ends, the next run deletes it.
+- What other people hung on it for themselves (saved, followed thread) goes, as when the message is deleted. An expired
+  thread root takes its whole thread with it: a held reply keeps the root's text, and the replies nobody holds are deleted.
+- A message with something kept is not deleted by the retention until that is cleared.
+- A purge of a channel that began before the hold stops: nothing more of it is deleted while the hold lasts. What was
+  deleted before is gone, and the channel can no longer be restored.
+- When `keepsDeletedBody()` answers `false` for something kept, the next `nowo:chat:purge` run deletes it, up to
+  `--max-batches` units per run.
+- The command prints ` Kept: N.`: expired messages, channels in the trash and messages with a kept text or file, each
+  message once. The log has them apart (`kept`, `kept_channels`, `kept_texts`, `released`).
+
+### When ChatKit refuses
+
+A refusal lasts as long as the hold. **Do not retry in a loop**: call again once you ended the hold, or once a day.
+
+- `ChatImportedDirectChannelsInterface::discard()` answers a `ChatImportedDirectDiscardResult`. Its `reason` is
+  `ChatRefusalReason::Held` when a hold stopped the call, before it began or half way. It is `null` in every other case, so
+  `discarding` without a reason still means "call again to go on".
+- `deleteConversation()` and `purgeChannel()` answer a `bool`, which cannot carry a reason. `false` also means "not found"
+  and "a channel ChatKit owns". Ask your own hold service, or read the log line *a conversation was kept by a hold*.
+- Moving a channel to the trash is never refused. `ChatChannelTrash::purge()` counts the held ones in `kept`.
+- A hold service that fails counts as a hold here too. So does one that is missing, for a conversation or channel of which
+  a hold kept something: see [Ending your holds](#ending-your-holds).
+
+```php
+$result = $imported->discard($channelUuid);
+if ($result->reason === ChatRefusalReason::Held) {
+    return; // not before the hold ends
+}
+```
+
+### Ending your holds
+
+While your service is there, end a hold in it: the next `nowo:chat:purge` run deletes what it kept. That is all you need,
+and you can leave the service in place.
+
+A service can also be missing by mistake: registered in one environment only, excluded from the container, or lost in a
+rollback. ChatKit cannot tell that from the end of your holds, so **a missing service counts as one that fails while
+anything a hold kept is stored** (a hidden conversation, a kept text or a held file):
+
+- `nowo:chat:purge` deletes nothing at all, the channel trash and expired files included. It logs the error *Chat purge
+  aborted: no hold service is configured…*, says what to do and exits with 1.
+- `deleteConversation()`, `purgeChannel()`, `discard()` and `ChatChannelTrash::purge()` refuse a conversation or channel of
+  which something was kept, as when the service fails, and log an error. The others go as always.
+
+To give up the feature, remove the service and run **once**:
+
+```bash
+php bin/console nowo:chat:purge --without-holds
+```
+
+It says that your holds have ended. The run then also deletes the kept texts and files and everything that is hidden,
+whatever your retention is by then. If `--max-batches` ends it early it says so: run it again the same way. Do not put the
+option in your schedule. With a service configured it is refused: nothing is deleted and the exit code is 2.
+
+### Reading what is kept
+
+For your own legal export, from host code only. These methods check no permission; ChatKit has no route, client API field
+or agent tool for them.
+
+- `ChatHeldContentInterface::expiredMessages($conversationUuid, $limit = 100, $after = null)` — the hidden messages of a
+  conversation in the order they were stored: `uuid`, `kind`, `author`, `guest`, `text`, `sentAt`, `editedAt`,
+  `deletedAt`, `threadRoot` and `reactions`. For the next page pass the last `uuid` as `$after`.
+- `ChatHeldContentInterface::expiredLinks($conversationUuid)` — its expired pinned links.
+- `ChatHeldContentInterface::heldBody($messageUuid): ?string` — the text of a deleted message.
+- `ChatHeldContentInterface::previousTexts($messageUuid)` — `text` and `editedAt`, oldest first.
+- `ChatHeldContentInterface::files($messageUuid)` — `uuid`, `name`, `mediaType`, `sizeBytes`, `sha256` and `storageKey`, the
+  key of the bytes in your storage.
+- `ChatHeldContentInterface::linkPreviews($messageUuid)` — `url`, `title`, `description`, `siteName`, `image` and
+  `removedAt`.
+
+Messages that are not expired and not deleted are where they always are: read them with `ChatQueryInterface`.
+
+For a bot card message `previousTexts()` gives the card tokens it had (`#[…](alert:42)`). What the card said is in your
+own card provider: preserve it there.
+
+### Answering a personal data request
+
+`ChatPersonalData::export()` never says that something is kept, so you can hand it over as it is. Ask apart, for yourself:
+
+- `ChatHeldContentInterface::countsForAuthor($authorKey): ChatHeldCounts` — `messages` and `files` of that person that are
+  stored but hidden, the expired ones included. `$authorKey` is `ChatUserReferences::key($user)`.
+- `ChatHeldContentInterface::countsForGuest($guestUuid): ?ChatHeldCounts` — the same for an imported guest; `null` when
+  there is none.
+
+They count rows and do not ask your hold service, so a failing service never gives a false zero. What a hold that ended
+kept counts until `nowo:chat:purge` clears it. Do not add the counts to what the person receives before your legal team
+decided it.
+
+### Rules for your implementation
+
+- **Answer from current data.** ChatKit asks in every unit of work and keeps no answer, also in worker mode.
+- **Only read.** The question is asked inside ChatKit's unit of work, in a savepoint when it is on the same connection.
+- **Answer fast.** Up to 500 messages and their conversations are locked while ChatKit waits for you, and ChatKit sets no
+  time limit. A slow answer makes people wait who write there. Give your own reads a timeout.
+- **Exceptions keep everything.** The batch, or the text a person is deleting, stays, one warning is logged with ids
+  only, and the run goes on. An answer that is not a list of strings counts as an exception. A deadlock, a lock wait
+  timeout or a lost connection reported by DBAL is not an answer: the unit of work ends with that exception and nothing is
+  deleted. If your service reads another server, catch its connection errors and throw an exception of your own.
+- **Watch for a service that fails.** An expired message is hidden or deleted only by a run that got an answer about it.
+  While your service fails, the expired messages stay where they are and people can go on reading them. Set an alert on
+  the warning *the hold service failed; everything asked about is kept.* and run `nowo:chat:purge` again once it answers.
+- **Alias one service.** The container does not build when a service implements the interface and nothing is aliased to
+  it, or when the alias points at a missing or a wrong service. An implementation you do not use must not be a service:
+  exclude its class. The *Chat purge started.* log line says `holds`.
+- **When a hold takes effect.** A hold committed before a unit of work starts is honoured by it. One committed while the
+  unit runs applies from the next unit on (at most 500 messages later).
+- **An erasure does not ask you.** `ChatPersonalData::erase()` and `eraseGuest()` also delete the person's kept texts and
+  files, hidden messages included. Decide before you call them. `ChatMentionsErasedEvent`, `ChatGuestErasedEvent` and the
+  `ChatMentionErasure` you get back name no hidden message, so that nothing puts one back into an index of yours. A hidden
+  text that cannot be scanned for mentions is reported by a warning in the log, without its id.
+- **Erasing the owner of a support ticket deletes the whole ticket**, with the messages and kept texts of everybody who
+  wrote in it, held or not.
+- **Events of a real deletion name every message.** When a conversation or channel is deleted for good after its hold ended,
+  `ChatConversationDeletedEvent` lists the ids of the messages that were hidden too, and `purged` counts them, so that you
+  can clean your index.
+
+### Limits
+
+- Content deleted before the hold started cannot be brought back.
+- A person erased before the hold was created is no longer the author of their messages. Only a hold on the conversation
+  protects what is left of them.
+- The same goes for an account whose row you delete: the foreign key empties the author of its messages, so a hold on the
+  person no longer protects them from the retention. Keep the account row while the hold lasts, or hold the conversations.
+- A preview that a worker stores at the moment its message is deleted may not be kept.
+- Files the scanner blocked are not kept: their bytes go as always.
+- Discarding an import that is not sealed yet also deletes what a hold kept of it, without asking you. Nobody saw those
+  messages in ChatKit, and the source of the import still has them.
+- A card holds a type and an id. ChatKit keeps those, not what your provider rendered. A preview's image is the URL your
+  fetcher gave.
+- A bot card counts for nobody and belongs to no author: hold its conversation.
+- **A hold that has kept nothing yet leaves no trace.** If your service goes missing then, ChatKit cannot know that there
+  was a hold: `nowo:chat:purge` runs as without one and deletes the expired messages. Set an alert on `"holds": false` in the
+  *Chat purge started.* log line.
+- Without your service a message that a person deletes or edits is not kept, whatever was kept before.
 
 ## JSON API
 

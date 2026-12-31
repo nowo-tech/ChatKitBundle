@@ -201,15 +201,15 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             throw new ChatImportException(ChatImportException::INVALID_TIMESTAMP);
         }
 
-        return $this->leased($runUuid, function (ChatImport $run) use ($channel): ChatImportChannelView {
+        return $this->leased($runUuid, function (ChatImport $run, string $token) use ($channel): ChatImportChannelView {
             $heldNow    = false;
-            $runChannel = $this->retrying(function () use ($run, $channel, &$heldNow): ChatImportChannel {
+            $runChannel = $this->retrying(function () use ($run, $token, $channel, &$heldNow): ChatImportChannel {
                 // Audit ZPE-L1: the rows are found before the transaction; the unit starts with their locks.
                 [$target, $ref, $mapped, $kept] = $this->resolve($run, $channel);
                 $heldNow                        = false;
 
-                return $this->write(function () use ($run, $channel, $target, $ref, $mapped, $kept, &$heldNow): ChatImportChannel {
-                    return $this->upsertUnit($run, $channel, $target, $ref, $mapped, $kept, $heldNow);
+                return $this->write(function () use ($run, $token, $channel, $target, $ref, $mapped, $kept, &$heldNow): ChatImportChannel {
+                    return $this->upsertUnit($run, $token, $channel, $target, $ref, $mapped, $kept, $heldNow);
                 });
             });
             $this->rowMap->reset();
@@ -316,7 +316,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
      */
     public function finish(string $runUuid): ChatImportReport
     {
-        return $this->leased($runUuid, function (ChatImport $run): ChatImportReport {
+        return $this->leased($runUuid, function (ChatImport $run, string $token): ChatImportReport {
             $rows   = $this->runChannels->findByRun($run);
             $totals = [];
             $sealed = 0;
@@ -329,7 +329,8 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                     $totals = $this->total($totals, $row);
                 }
             }
-            $this->write(function () use ($run, $totals): void {
+            $this->write(function () use ($run, $token, $totals): void {
+                $this->assertLeased($run, $token);
                 ChatKitWrites::attach($this->entityManager, $run)->finish($totals, $this->clock->now());
             });
             $this->events?->dispatch(new ChatImportFinishedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $run->getStartedByReference(), $sealed, $totals));
@@ -357,7 +358,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             $runChannel   = $this->importing($run, $channelKey);
             $conversation = $this->retrying(fn (): ?string => $this->write(fn (): ?string => $this->discardUnit($runChannel)));
             if ($conversation !== null) {
-                $this->purger->purgeConversation($conversation);
+                $this->purger->purgeDiscarded($conversation);
             }
             $this->rowMap->reset();
             if ($runChannel->getPhase() === ChatImportChannel::RESTORING) {
@@ -397,6 +398,8 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
             return ['state' => 'skipped', 'discarded' => 0, 'pending' => 0];
         }
         try {
+            // 2.51 (audit ZRW-v-L1): a storage failure in another run of the sweep replaced ChatKit's manager.
+            $run = ChatKitWrites::attach($this->entityManager, $run);
             $this->entityManager->refresh($run);
             if ($run->isFinished() || !$stillDue($run)) {
                 return ['state' => 'skipped', 'discarded' => 0, 'pending' => 0];
@@ -414,7 +417,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 }
                 $conversation = $this->retrying(fn (): ?string => $this->write(fn (): ?string => $this->discardUnit($runChannel)));
                 if ($conversation !== null) {
-                    $this->purger->purgeConversation($conversation);
+                    $this->purger->purgeDiscarded($conversation);
                 }
                 $this->rowMap->reset();
                 if ($runChannel->getPhase() === ChatImportChannel::RESTORING) {
@@ -440,9 +443,15 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 return ['state' => 'pending', 'discarded' => $discarded, 'pending' => $pending];
             }
             $totals['swept'] = 1;
-            $this->write(function () use ($run, $totals): void {
-                ChatKitWrites::attach($this->entityManager, $run)->finish($totals, $this->clock->now());
-            });
+            try {
+                $this->write(function () use ($run, $token, $totals): void {
+                    $this->assertLeased($run, $token);
+                    ChatKitWrites::attach($this->entityManager, $run)->finish($totals, $this->clock->now());
+                });
+            } catch (ChatImportException) {
+                // Lost between the renewal and the unit: as above, a later sweep asks again.
+                return ['state' => 'pending', 'discarded' => $discarded, 'pending' => 0];
+            }
             $this->events?->dispatch(new ChatImportFinishedEvent($run->getUuid(), $run->getScopeKey(), $run->getSource(), $run->getStartedByReference(), $sealed, $totals, true, $discarded, $reason));
 
             return ['state' => 'swept', 'discarded' => $discarded, 'pending' => 0];
@@ -573,7 +582,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
      *
      * @template T
      *
-     * @param Closure(ChatImport): T $work
+     * @param Closure(ChatImport, string): T $work With the lease's token
      *
      * @throws ChatImportException
      *
@@ -591,7 +600,8 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         $until   = $now->modify('+' . $this->leaseSeconds . ' seconds');
         $claimed = $this->runs->claimLease($run, $token, $now, $until);
         try {
-            // 2.50: the run's row is read again under the lease.
+            // 2.50: the run's row is read again under the lease (2.51: attached again, a host policy may have detached it).
+            $run = ChatKitWrites::attach($this->entityManager, $run);
             $this->entityManager->refresh($run);
             if ($run->isFinished()) {
                 throw new ChatImportException(ChatImportException::RUN_FINISHED);
@@ -600,9 +610,22 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
                 throw new ChatImportException(ChatImportException::RUN_BUSY, $this->leaseSeconds);
             }
 
-            return $work($run);
+            return $work($run, $token);
         } finally {
             $this->runs->releaseLease($run, $token);
+        }
+    }
+
+    /**
+     * Inside a unit: locks the run's row and checks that the run still runs under this call's lease.
+     *
+     * @throws ChatImportException `run_finished`, or `run_busy` when another call took the lease
+     */
+    private function assertLeased(ChatImport $run, string $token): void
+    {
+        $state = $this->runs->lockLeased($run, $token);
+        if ($state !== null) {
+            throw $state === ChatImport::RUNNING ? new ChatImportException(ChatImportException::RUN_BUSY, $this->leaseSeconds) : new ChatImportException(ChatImportException::RUN_FINISHED);
         }
     }
 
@@ -692,7 +715,7 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
      *
      * @throws ChatImportException
      */
-    private function upsertUnit(ChatImport $run, ChannelInput $input, ?ChatChannel $target, ?ChatImportRef $ref, ?ChatChannel $mapped, bool $kept, bool &$heldNow = false): ChatImportChannel
+    private function upsertUnit(ChatImport $run, string $token, ChannelInput $input, ?ChatChannel $target, ?ChatImportRef $ref, ?ChatChannel $mapped, bool $kept, bool &$heldNow = false): ChatImportChannel
     {
         // Audit ZPE-L1: the first statements are the locks (channel rows in id order, then the conversation written
         // into), so every read below sees what committed while the unit waited (MySQL / MariaDB REPEATABLE READ take
@@ -712,6 +735,9 @@ final readonly class ChatImporter implements ChatImportInterface, ChatImportChan
         if ($main instanceof ChatChannel) {
             $this->conversations->lockActivity($main->getConversation());
         }
+        // Audit ZRW-v-L2: the run's row last (the order of the units that count on it): a call that outlived its lease
+        // writes nothing into a run that another call or the sweep took or finished meanwhile.
+        $this->assertLeased($run, $token);
         ksort($rows);
         foreach ($rows as $row) {
             $this->entityManager->refresh($row);

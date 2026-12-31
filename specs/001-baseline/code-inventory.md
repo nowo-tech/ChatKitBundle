@@ -54,9 +54,9 @@
 | Sources added 2.16–2.20 (REQ audit remediation 2026-12-17) | 75 |
 | Contacts and direct conversations (2.28) | 4 |
 | Generic card lines (2.29) | 1 |
-| Sources added 2.21 to 2.50 | 92 |
+| Sources added 2.21 to 2.51 | 105 |
 | Vitest suite and test fixtures | 60 |
-| **Total** | **662** |
+| **Total** | **675** |
 
 ## Bundle, configuration & DI
 
@@ -737,7 +737,7 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | --- | --- | --- |
 | `src/Contract/ChatCardPreviewLineInterface.php` | 2.29: optional generic line of a secret card type | FR-CPV-002..006 (014-card-previews) |
 
-## Sources added 2.21 to 2.50
+## Sources added 2.21 to 2.51
 
 | Source path | Spec section | Requirement ID(s) |
 | --- | --- | --- |
@@ -773,24 +773,36 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/Contract/ChatChannelVisibilityPolicyInterface.php` | 2.22 | FR-CHANNEL-003 |
 | `src/Contract/ChatClientFeaturePolicyInterface.php` | 2.38 | FR-CFP-001, FR-CFP-003 (023-client-feature-policy) |
 | `src/Contract/ChatGuestAuthorsInterface.php` | 2.25 | FR-IMPORT-001 |
+| `src/Contract/ChatHeldContentInterface.php` | 2.51 | FR-008 (028-legal-hold) |
 | `src/Contract/ChatHistoryReplacePolicyInterface.php` | 2.45 | FR-IMPORT-002 |
 | `src/Contract/ChatImportChannelAdvanceInterface.php` | 2.45 | FR-IMPORT-002 |
 | `src/Contract/ChatImportInterface.php` | 2.25 | FR-IMPORT-001 |
 | `src/Contract/ChatImportPolicyInterface.php` | 2.25 | FR-IMPORT-001 |
 | `src/Contract/ChatImportedDirectChannelsInterface.php` | 2.47 | FR-CHANNEL-005 |
 | `src/Contract/ChatMessageActionsWithBroadcastInterface.php` | 2.42 | FR-002 (027-thread-broadcast) |
+| `src/Contract/ChatPurgeHoldInterface.php` | 2.51 | FR-001 (028-legal-hold) |
 | `src/DependencyInjection/Compiler/UnavailableBuiltInActionsPass.php` | 2.26 | FR-SIDEBAR-002 |
 | `src/Doctrine/ChatMessageSortKeyListener.php` | 2.45 | FR-SORT-001 |
 | `src/Entity/ChatGuestAuthor.php` | 2.25 | FR-IMPORT-001 |
 | `src/Entity/ChatImport.php` | 2.25 | FR-IMPORT-001 |
 | `src/Entity/ChatImportChannel.php` | 2.25 | FR-IMPORT-001 |
 | `src/Entity/ChatImportRef.php` | 2.25 | FR-IMPORT-001 |
+| `src/Entity/ChatMessageHeld.php` | 2.51 | FR-005 (028-legal-hold) |
 | `src/Enum/ChatChannelKind.php` | 2.47 | FR-CHANNEL-005 |
 | `src/Enum/ChatImportNativeMode.php` | 2.45 | FR-IMPORT-002 |
 | `src/Event/ChatGuestErasedEvent.php` | 2.25 | FR-IMPORT-001 |
 | `src/Event/ChatImportFinishedEvent.php` | 2.25 | FR-IMPORT-001 |
 | `src/Event/ChatImportedEvent.php` | 2.25 | FR-IMPORT-001 |
 | `src/History/ChatSortKeys.php` | 2.45 | FR-SORT-001 |
+| `src/Hold/ChatHeldContent.php` | 2.51 | FR-008 (028-legal-hold) |
+| `src/Hold/ChatHeldPreviews.php` | 2.51 | FR-013 (028-legal-hold) |
+| `src/Enum/ChatRefusalReason.php` | 2.51 | FR-014 (028-legal-hold) |
+| `src/Model/ChatHeldCounts.php` | 2.51 | FR-015 (028-legal-hold) |
+| `src/DependencyInjection/Compiler/PurgeHoldPass.php` | 2.51 | FR-016 (028-legal-hold) |
+| `src/Hold/ChatHeldMessages.php` | 2.51 | FR-005..007 (028-legal-hold) |
+| `src/Hold/ChatHeldShelf.php` | 2.51 | FR-017 (028-legal-hold) |
+| `src/Hold/ChatHoldAwarePurge.php` | 2.51 | FR-002, FR-009 (028-legal-hold) |
+| `src/Hold/ChatPurgeHolds.php` | 2.51 | FR-001, FR-010 (028-legal-hold) |
 | `src/Import/ChatGuestAuthors.php` | 2.25 | FR-IMPORT-001 |
 | `src/Import/ChatImportChunkWriter.php` | 2.25 | FR-IMPORT-001 |
 | `src/Import/ChatImportException.php` | 2.25 | FR-IMPORT-001 |
@@ -825,6 +837,7 @@ The 54 files below were added by releases 1.34–2.2 without an inventory row. T
 | `src/Repository/ChatImportChannelRepository.php` | 2.25 | FR-IMPORT-001 |
 | `src/Repository/ChatImportRefRepository.php` | 2.25 | FR-IMPORT-001 |
 | `src/Repository/ChatImportRepository.php` | 2.25 | FR-IMPORT-001 |
+| `src/Repository/ChatMessageHeldRepository.php` | 2.51 | FR-005 (028-legal-hold) |
 | `src/Resources/assets/README.md` | Front end notes | FR-BUILD-001 |
 | `src/Resources/assets/src/confirm-dialog.ts` | 2.39 | FR-IIC-014 (024-import-into-channel) |
 | `src/Resources/assets/src/empty-state.ts` | 2.26 | FR-SIDEBAR-002 |

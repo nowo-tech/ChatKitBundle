@@ -13,6 +13,7 @@ use Nowo\ChatKitBundle\Entity\ChatMessageUnfurl;
 use Nowo\ChatKitBundle\Event\ChatMessageDeletedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageEditedEvent;
 use Nowo\ChatKitBundle\Event\ChatMessageSentEvent;
+use Nowo\ChatKitBundle\Hold\ChatHeldPreviews;
 use Nowo\ChatKitBundle\Link\ChatLinkUrls;
 use Nowo\ChatKitBundle\Model\ChatLinkUnfurl;
 use Nowo\ChatKitBundle\Model\ChatLinkUnfurlRequest;
@@ -91,6 +92,7 @@ final readonly class ChatLinkUnfurls
      * @param ClockInterface $clock Fetch times
      * @param LoggerInterface|null $logger Logs fetcher failures (class names only, never the URL)
      * @param ChatKitConfigProviderInterface|null $runtimeSettings 2.15: `unfurls.max_per_message` asked on every use; null keeps $maxPerMessage
+     * @param ChatHeldPreviews|null $held 2.51 (spec 028): puts aside the previews a hold keeps before they are dropped; null: nothing is held
      */
     public function __construct(
         private ChatMessageRepository $messages,
@@ -106,6 +108,7 @@ final readonly class ChatLinkUnfurls
         private ClockInterface $clock = new Clock(),
         private ?LoggerInterface $logger = null,
         private ?ChatKitConfigProviderInterface $runtimeSettings = null,
+        private ?ChatHeldPreviews $held = null,
     ) {
     }
 
@@ -164,7 +167,8 @@ final readonly class ChatLinkUnfurls
         }
         $links = $this->links($message);
         // @igor-ignore - a delete of unfurl rows (database), not a change of the service's state.
-        $changed  = $this->rows->removeStale($messageId, $links) > 0;
+        $drop     = fn (): int => $this->rows->removeStale($messageId, $links);
+        $changed  = ($this->held instanceof ChatHeldPreviews ? $this->held->drop($message, $links, $this->clock->now(), $drop) : $drop()) > 0;
         $written  = 0;
         $inserted = false;
         foreach ($links as $url) {
@@ -317,7 +321,8 @@ final readonly class ChatLinkUnfurls
         foreach ([ChatMessageUnfurl::MESSAGE_MARKER, ...$this->links($message)] as $url) {
             $this->rows->insert($id, $url, ChatMessageUnfurl::REMOVED, [], $now);
         }
-        if ($this->rows->markRemoved($id) > 0) {
+        $drop = fn (): int => $this->rows->markRemoved($id);
+        if (($this->held instanceof ChatHeldPreviews ? $this->held->drop($message, null, $now, $drop) : $drop()) > 0) {
             $this->notifier?->messageUpdated($message);
         }
     }
@@ -375,7 +380,7 @@ final readonly class ChatLinkUnfurls
     /** A text message of a person, not deleted. */
     private function unfurlable(ChatMessage $message): bool
     {
-        return !$message->isDeleted() && $message->getKind() === ChatMessage::KIND_TEXT && !$message->isBot();
+        return !$message->isDeleted() && $message->getKind() === ChatMessage::KIND_TEXT && !$message->isBot() && !$message->getConversation()->isShelf();
     }
 
     /** The conversation whose uuid is exactly `$uuid`, when the person may read it now. */

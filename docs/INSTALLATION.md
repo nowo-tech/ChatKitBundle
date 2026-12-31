@@ -179,7 +179,8 @@ php bin/console nowo:chat:purge --no-interaction
 
 It deletes messages older than `retention_days` (minimum 30) in bounded batches. With a
 `RetentionPolicyProviderInterface` (1.31) the window is read from your application on every run; `retention_days` is the
-fallback.
+fallback. Watch its exit code: with a [legal hold](USAGE.md#ending-your-holds) (2.51) whose service is missing it deletes
+nothing and exits with 1.
 
 ## FrankenPHP
 

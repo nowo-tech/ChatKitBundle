@@ -24,11 +24,15 @@ use Nowo\ChatKitBundle\Model\ChatUserInterface;
 use function array_chunk;
 use function array_filter;
 use function array_keys;
+use function array_map;
 use function array_slice;
+use function array_values;
 use function count;
 use function implode;
 use function in_array;
+use function strlen;
 use function strtr;
+use function substr;
 
 /**
  * Queries for conversations: lookups by uuid / direct key / channel / support owner, the dock list, the support inbox and counters.
@@ -86,6 +90,68 @@ class ChatConversationRepository extends ServiceEntityRepository
     }
 
     /**
+     * 2.51: the exclusive lock of lockActivity() on several conversations in one statement, in id order.
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return list<int> The ids whose row exists (and is now locked)
+     */
+    public function lockIds(array $ids): array
+    {
+        return $ids === [] ? [] : ChatKitRowLock::ids($this->getEntityManager()->getConnection(), $this->getClassMetadata()->getTableName(), $ids);
+    }
+
+    /**
+     * 2.51 (spec 028): the hidden conversations that hold the expired rows a hold keeps of these conversations.
+     *
+     * @param list<string> $uuids Conversation uuids
+     *
+     * @return array<string, int> conversation uuid => row id of its hidden one; those without one are left out
+     */
+    public function shelvesOf(array $uuids): array
+    {
+        $shelves = [];
+        foreach ($uuids === [] ? [] : $this->createQueryBuilder('c')->select('c.id', 'c.channelKey AS place')->where('c.channelKey IN (:keys)')
+            ->setParameter('keys', array_map(static fn (string $uuid): string => ChatChannelKey::SHELF . $uuid, $uuids))
+            ->getQuery()->getArrayResult() as $row) {
+            if (ChatChannelKey::isShelf((string) $row['place'])) {
+                $shelves[substr((string) $row['place'], strlen(ChatChannelKey::SHELF))] = (int) $row['id'];
+            }
+        }
+
+        return $shelves;
+    }
+
+    /**
+     * 2.51 (spec 028): which of these conversations are hidden ones, by their exact key (a folding legacy column may
+     * match more).
+     *
+     * @param list<int> $ids Row ids
+     *
+     * @return list<int>
+     */
+    public function shelvesAmong(array $ids): array
+    {
+        $shelves = [];
+        foreach ($ids === [] ? [] : $this->createQueryBuilder('c')->select('c.id', 'c.channelKey AS place')->where('c.id IN (:ids)')->setParameter('ids', $ids)
+            ->getQuery()->getArrayResult() as $row) {
+            if (ChatChannelKey::isShelf((string) $row['place'])) {
+                $shelves[] = (int) $row['id'];
+            }
+        }
+
+        return $shelves;
+    }
+
+    /**
+     * 2.51 (spec 028): row id of the hidden conversation of this one; null when it has none (nearly always).
+     */
+    public function shelfOf(ChatConversation $conversation): ?int
+    {
+        return $this->shelvesOf([$conversation->getUuid()])[$conversation->getUuid()] ?? null;
+    }
+
+    /**
      * Finds a conversation by its public uuid.
      *
      * @param string $uuid Public conversation id
@@ -94,7 +160,9 @@ class ChatConversationRepository extends ServiceEntityRepository
      */
     public function findOneByUuid(string $uuid): ?ChatConversation
     {
-        return $this->findOneBy(['uuid' => $uuid]);
+        $conversation = $this->findOneBy(['uuid' => $uuid]);
+
+        return $conversation?->isShelf() === true ? null : $conversation;
     }
 
     /**
@@ -111,7 +179,9 @@ class ChatConversationRepository extends ServiceEntityRepository
         }
         $byUuid = [];
         foreach ($this->findBy(['uuid' => $uuids]) as $conversation) {
-            $byUuid[$conversation->getUuid()] = $conversation;
+            if (!$conversation->isShelf()) {
+                $byUuid[$conversation->getUuid()] = $conversation;
+            }
         }
 
         return $byUuid;
@@ -600,7 +670,7 @@ class ChatConversationRepository extends ServiceEntityRepository
                 ->getQuery()
                 ->getResult();
             foreach ($rows as $row) {
-                if (count($kept) < $limit && ChatUserReferences::same($row->getUser(), $user)) {
+                if (count($kept) < $limit && ChatUserReferences::same($row->getUser(), $user) && !$row->getConversation()->isShelf()) {
                     $kept[] = $row->getConversation();
                 }
             }

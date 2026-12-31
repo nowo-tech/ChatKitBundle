@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatIdempotencyKey;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageMention;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
@@ -61,6 +62,7 @@ final class ChatKitManagedRows
         ChatSavedMessage::class,
         ChatMessageLink::class,
         ChatMessageRevision::class,
+        ChatMessageHeld::class,
         ChatThreadRead::class,
         ChatIdempotencyKey::class,
         ChatQuickReply::class,
@@ -79,6 +81,7 @@ final class ChatKitManagedRows
         ChatSavedMessage::class,
         ChatMessageLink::class,
         ChatMessageRevision::class,
+        ChatMessageHeld::class,
         ChatThreadRead::class,
     ];
 

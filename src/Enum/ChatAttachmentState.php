@@ -28,4 +28,14 @@ enum ChatAttachmentState: string
 
     /** Removed (draft removed, message deleted or purged, person erased): its objects go after the commit. */
     case Deleted = 'deleted';
+
+    /**
+     * 2.51 (spec 028): removed for everybody, as a deleted one, but its row and its objects stay while the host's hold
+     * lasts (ChatPurgeHoldInterface); `nowo:chat:purge` deletes it afterwards. Host code reads it
+     * (ChatHeldContentInterface::files()).
+     */
+    case Held = 'held';
+
+    /** The states of a file that is gone for every reader and in every count (2.51). */
+    public const array GONE = [self::Deleted->value, self::Held->value];
 }

@@ -10,6 +10,7 @@ use Nowo\ChatKitBundle\Contract\ChatServiceInterface;
 use Nowo\ChatKitBundle\Entity\ChatConversation;
 use Nowo\ChatKitBundle\Entity\ChatConversationLink;
 use Nowo\ChatKitBundle\Entity\ChatMessage;
+use Nowo\ChatKitBundle\Entity\ChatMessageHeld;
 use Nowo\ChatKitBundle\Entity\ChatMessageLink;
 use Nowo\ChatKitBundle\Entity\ChatMessageRevision;
 use Nowo\ChatKitBundle\Entity\ChatReadMark;
@@ -45,6 +46,7 @@ final class ChatConversationPurgeTest extends DatabaseTestCase
         'nowo_chat_saved_message',
         'nowo_chat_message_link',
         'nowo_chat_message_revision',
+        'nowo_chat_message_held',
         'nowo_chat_thread_read',
         'nowo_chat_read_mark',
         'nowo_chat_participant',
@@ -54,6 +56,15 @@ final class ChatConversationPurgeTest extends DatabaseTestCase
 
     /** @var list<ChatConversationDeletedEvent> */
     private array $deleted = [];
+
+    /**
+     * 2.51: with a hold service that holds nothing. Without one the kept text would keep the conversation (see
+     * ChatHoldWithoutServiceTest).
+     */
+    protected function purgeHolds(): bool
+    {
+        return true;
+    }
 
     protected function setUp(): void
     {
@@ -168,6 +179,7 @@ final class ChatConversationPurgeTest extends DatabaseTestCase
         $this->em->persist(new ChatSavedMessage($root, $luis));
         $this->em->persist(new ChatMessageLink($root, 'https://example.test', 'example.test', null, 'web', null, new DateTimeImmutable()));
         $this->em->persist(new ChatMessageRevision($root, 'first text', new DateTimeImmutable()));
+        $this->em->persist(new ChatMessageHeld($root, ChatMessageHeld::PREVIOUS, 'kept text', null, null, new DateTimeImmutable()));
         $this->em->persist(new ChatThreadRead($root, $luis, new DateTimeImmutable()));
         $this->em->persist(new ChatConversationLink($direct, $ana, 'https://example.test/doc', 'example.test', 'Doc'));
         $participant = $this->get(ChatParticipantRepository::class)->findOneFor($direct, $luis) ?? self::fail('participant');
@@ -175,7 +187,7 @@ final class ChatConversationPurgeTest extends DatabaseTestCase
         $this->em->flush();
         $ids = [(int) $root->getId(), (int) $reply->getId()];
         sort($ids);
-        foreach (['nowo_chat_message_mention', 'nowo_chat_reaction', 'nowo_chat_saved_message', 'nowo_chat_message_link', 'nowo_chat_message_revision', 'nowo_chat_thread_read', 'nowo_chat_read_mark', 'nowo_chat_conversation_link'] as $table) {
+        foreach (['nowo_chat_message_mention', 'nowo_chat_reaction', 'nowo_chat_saved_message', 'nowo_chat_message_link', 'nowo_chat_message_revision', 'nowo_chat_message_held', 'nowo_chat_thread_read', 'nowo_chat_read_mark', 'nowo_chat_conversation_link'] as $table) {
             self::assertGreaterThan(0, $this->rowsOf($table, (int) $direct->getId(), $ids), $table . ' is seeded');
         }
         self::assertSame(1, (int) $this->em->getConnection()->fetchOne('SELECT COUNT(*) FROM nowo_chat_reaction'));

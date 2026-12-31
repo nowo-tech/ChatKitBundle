@@ -13,6 +13,8 @@ use Nowo\ChatKitBundle\Entity\ChatImport;
 use Nowo\ChatKitBundle\Entity\ChatImportRef;
 
 use function array_chunk;
+use function array_flip;
+use function array_intersect_key;
 use function array_keys;
 use function array_map;
 use function array_values;
@@ -328,6 +330,27 @@ class ChatImportRefRepository extends ServiceEntityRepository
             ->where('r.kind = :kind AND r.containerId = :container')
             ->setParameter('kind', $kind)
             ->setParameter('container', $containerId)
+            ->getQuery()
+            ->execute();
+    }
+
+    /**
+     * 2.51: forgets the mapping of these source ids in a conversation (their message is gone).
+     *
+     * @param list<string> $externalIds
+     *
+     * @return int Rows deleted
+     */
+    public function deleteMessages(string $scopeKey, int $conversationId, array $externalIds): int
+    {
+        $stale = array_intersect_key($this->targets($scopeKey, ChatImportRef::MESSAGE, $conversationId, $externalIds), array_flip($externalIds));
+
+        return $stale === [] ? 0 : (int) $this->createQueryBuilder('r')->delete()
+            ->where('r.scopeKey = :scope AND r.kind = :kind AND r.containerId = :container AND r.targetId IN (:targets)')
+            ->setParameter('scope', $scopeKey)
+            ->setParameter('kind', ChatImportRef::MESSAGE)
+            ->setParameter('container', $conversationId)
+            ->setParameter('targets', array_values($stale))
             ->getQuery()
             ->execute();
     }
