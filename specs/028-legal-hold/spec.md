@@ -207,7 +207,7 @@ Every class is readonly. No answer of the host is kept, neither between units no
 - `tests/Integration/Hold/ChatHoldReadersTest.php`: FR-012 and FR-017, every reader, deleted against held.
 - `tests/Integration/Hold/ChatHeldShelfTest.php`: FR-017, FR-018, the host's reads, whole deletions and erasures.
 - `tests/Integration/Hold/ChatHoldRulesTest.php`: D18, D19, D21, D22 and the checks made again under the locks.
-- `tests/Integration/Hold/ChatHoldWithoutServiceTest.php`: D25 to D27, every kind of trace alone, and the indexes of the
-  existence reads.
+- `tests/Integration/Hold/ChatHoldWithoutServiceTest.php`: D25 to D27, every kind of trace alone, the indexes of the
+  existence reads, and a key that the sort order of its column hides from the range.
 - `tests/Integration/Hold/ChatHoldProcessRaceTest.php` (server databases only): two purges, purge and delete, a hold
   placed between two units, an erasure against a delete, an edit and a purge, two restores.

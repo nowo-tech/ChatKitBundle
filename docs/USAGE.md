@@ -4112,6 +4112,8 @@ decided it.
   person no longer protects them from the retention. Keep the account row while the hold lasts, or hold the conversations.
 - A preview that a worker stores at the moment its message is deleted may not be kept.
 - Files the scanner blocked are not kept: their bytes go as always.
+- Discarding an import that is not sealed yet also deletes what a hold kept of it, without asking you. Nobody saw those
+  messages in ChatKit, and the source of the import still has them.
 - A card holds a type and an id. ChatKit keeps those, not what your provider rendered. A preview's image is the URL your
   fetcher gave.
 - A bot card counts for nobody and belongs to no author: hold its conversation.

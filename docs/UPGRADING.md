@@ -284,8 +284,9 @@ Run it once with `--without-holds` to say that your holds have ended. See
   `channels.key_prefix` refuses it. **A channel you have with such a key keeps working**, and no purge takes it for a hidden
   conversation, unless a uuid follows the prefix ([above](#before-you-upgrade-a-reserved-channel-key)).
 - Each `nowo:chat:purge` run first looks whether a hold kept anything, in case its service is missing: three existence
-  reads by an index. `deleteConversation()`, `purgeChannel()` and the discard of an imported direct conversation make the
-  same three. A missing `nowo_chat_message_held` table counts as empty there.
+  reads by an index and, when they find nothing, one pass over the keys of the conversations, which no sort order of the
+  column can mislead. `deleteConversation()`, `purgeChannel()` and the discard of an imported direct conversation make three
+  reads of their own conversation only. A missing `nowo_chat_message_held` table counts as empty there.
 
 ### Imported direct conversations: why a discard stopped
 
