@@ -33,6 +33,7 @@ Default URL: **http://localhost:8147** (`PORT` in `demo/symfony8/.env.example`).
 | `make -C demo/symfony8 down` | Stop containers |
 | `make -C demo/symfony8 test` | Sync the bundle, seed, run the demo PHPUnit tests |
 | `make -C demo/symfony8 test-e2e` | Playwright happy path (dock send, full page) — needs `up` + `setup-db` |
+| `make -C demo/symfony8 test-e2e-hold` | Playwright legal hold spec on desktop and phone width; turns the demo's hold on (`DEMO_LEGAL_HOLD=1`, off by default) and off again |
 | `make -C demo/symfony8 demo-screenshots` | Regenerate `docs/images/demo/overview.webp` and `page.webp` (README images; run on a freshly seeded database so e2e messages do not show) |
 | `make demo-smoke` | From the bundle root: boot the demo and assert HTTP 200 (REQ-TEST-011) |
 | `make update-deps` | Refresh bundle **and** demo Composer dependencies (from the bundle root) |

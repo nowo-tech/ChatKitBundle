@@ -19,3 +19,4 @@
   service (D23 to D25)
 - [x] T016 A missing service is not the end of the holds: the purge refuses, `--without-holds`, refused whole deletions,
   `not_found` for reserved keys (D25 to D27)
+- [x] T017 The agent's writes compared with the web and the client API; the browser test of the demo under a hold

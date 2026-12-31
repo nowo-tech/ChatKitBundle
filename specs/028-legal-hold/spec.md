@@ -209,5 +209,9 @@ Every class is readonly. No answer of the host is kept, neither between units no
 - `tests/Integration/Hold/ChatHoldRulesTest.php`: D18, D19, D21, D22 and the checks made again under the locks.
 - `tests/Integration/Hold/ChatHoldWithoutServiceTest.php`: D25 to D27, every kind of trace alone, the indexes of the
   existence reads, and a key that the sort order of its column hides from the range.
+- `tests/Integration/Hold/ChatHoldOriginsTest.php`: edits and deletes of an author and of a moderator from the web, the
+  client API and an agent (`mcp`).
+- `demo/symfony8/e2e/tests/legal-hold.spec.ts` (`make test-e2e-hold`, CI): what is kept shows nowhere in the browser, on
+  desktop and phone width.
 - `tests/Integration/Hold/ChatHoldProcessRaceTest.php` (server databases only): two purges, purge and delete, a hold
   placed between two units, an erasure against a delete, an edit and a purge, two restores.

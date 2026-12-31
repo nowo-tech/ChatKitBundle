@@ -790,8 +790,8 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      # Same boot as demo-smoke.yml: release-verify lets the container's entrypoint install vendor/ first (a direct
-      # `up` would race it with a second composer install), then `up` builds the assets and seeds the demo.
+      # Same boot as demo-smoke.yml: release-verify starts from a clean checkout and checks HTTP 200, then `up` builds
+      # the assets and seeds the demo.
       - name: Boot the demo
         run: |
           make -C demo release-verify
@@ -799,6 +799,10 @@ jobs:
 
       - name: Run the resync spec
         run: make -C demo/symfony8 test-e2e-resync
+
+      # 2.51 (spec 028): what a legal hold keeps shows nowhere, on desktop and phone width.
+      - name: Run the legal hold spec
+        run: make -C demo/symfony8 test-e2e-hold
 
       - name: Demo logs on failure
         if: failure()

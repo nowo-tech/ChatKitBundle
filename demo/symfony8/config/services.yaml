@@ -1,4 +1,6 @@
 parameters:
+    # The demo's legal hold is off unless the environment turns it on.
+    env(DEMO_LEGAL_HOLD): '0'
 
 services:
     _defaults:
@@ -15,3 +17,5 @@ services:
     Nowo\ChatKitBundle\Contract\ChatChannelSourceInterface: '@App\Chat\DemoChannelProvider'
     # ChatKit 1.16: profile pictures (Alice and Bob; Carol's is broken on purpose to show the fallback).
     Nowo\ChatKitBundle\Contract\ChatAvatarUrlResolverInterface: '@App\Chat\DemoAvatarUrlResolver'
+    # ChatKit 2.51: a legal hold over the whole demo, only with DEMO_LEGAL_HOLD=1.
+    Nowo\ChatKitBundle\Contract\ChatPurgeHoldInterface: '@App\Chat\DemoPurgeHold'

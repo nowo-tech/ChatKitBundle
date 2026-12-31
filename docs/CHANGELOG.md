@@ -547,6 +547,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - `tests/Integration/Hold`: every rule of the hold on SQLite and, in CI, on the database matrix, with a two-process
   race test (purges, deletes, edits, erasures and restores against each other).
 - `ChatHoldReadersTest` plays one story twice, with the expired messages deleted and held, and compares every reader.
+- `ChatHoldOriginsTest` compares the edits and deletes of an agent (`mcp`) with those from the web and the client API.
+- Demo: a legal hold, off by default (`DEMO_LEGAL_HOLD=1`), and a browser test under it on desktop and phone width
+  (`make -C demo/symfony8 test-e2e-hold`, also in CI): another person sees the deleted messages as deleted everywhere,
+  and no page or JSON has the texts that are kept.
+- Demo: `make up`, `ensure-up` and `install` wait until the server answers, at most 6 minutes, before they install the
+  dependencies.
 - CI: the database job runs its tests in two parallel parts per database and prints which tests ran, slowest first.
 
 ## [2.50.0] - 2026-12-30
