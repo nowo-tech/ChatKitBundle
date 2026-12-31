@@ -20,6 +20,7 @@ use Nowo\ChatKitBundle\Event\ChatMentionsErasedEvent;
 use Nowo\ChatKitBundle\Model\ChatClientPrincipal;
 use Nowo\ChatKitBundle\Notification\ChatNotificationPreviews;
 use Nowo\ChatKitBundle\Privacy\ChatPersonalData;
+use Nowo\ChatKitBundle\Realtime\ChatRecipients;
 use Nowo\ChatKitBundle\Search\ChatMessageSearch;
 use Nowo\ChatKitBundle\Service\ChatMessageActions;
 use Nowo\ChatKitBundle\Service\ChatService;
@@ -175,6 +176,8 @@ final class ChatHoldReadersTest extends HoldTestCase
         $realtime->published = [];
         $privacy             = $this->get(ChatPersonalData::class);
         $after['erased']     = $this->stable([$privacy->eraseMentions($luis), $privacy->erase($luis), $told->events, $realtime->published]);
+        // The recipients of a conversation are cached for 30 real seconds: a slow play would read them again, a fast one not.
+        array_map($this->get(ChatRecipients::class)->forget(...), array_values($places));
         foreach ($this->read($ana, $luis, $places, $old, $live) as $reader => $answer) {
             $after['erased ' . $reader] = $answer;
         }
