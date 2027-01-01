@@ -14,8 +14,10 @@ import { resolve } from 'node:path';
  *      report is several times cheaper than with the 2.50.0 rule (main check), and so is the CDP style recalc time;
  *   2. the fill layout is the same box for box at 390, 768 and 1440 px (the content area keeps the demo's own CSS):
  *      under the UiKit content area, the UiKit bridge wrapper, a bridge wrapper in a host's own `<main>`, a parent
- *      marked `nowo-chat-page-host`, and the shapes only the fallback selectors keep (a bridge wrapper in a
- *      `div.container` or a `<section>`, a host `div` or `<article>` as parent: 630 px tall, not the 384 px minimum).
+ *      marked `nowo-chat-page-host`, a bridge wrapper in a `div.container` or a `<section>`, a host `div` or
+ *      `<article>` as parent, and a wrapper with only `nowo-ui-host-page--page` (630 px tall, not the 384 px minimum);
+ *      a `data-nowo-ui-bundle` wrapper without host-page classes is the same too. A bare `.nowo-ui-host-page` wrapper
+ *      is the one documented difference: 2.50.1 makes the element around it a flex column, 2.50.0 did not.
  * FILL_HAS_OUT=<dir> writes the numbers (JSON) and screenshots there.
  */
 test.describe.configure({ timeout: 180_000 });
@@ -224,10 +226,18 @@ test('typing over the full-height page restyles far less than with the 2.50.0 ru
 
 type Shape =
   | 'uikit-content' | 'bridge' | 'host-main' | 'other-parent'
-  | 'bridge-in-container' | 'bridge-in-section' | 'host-div' | 'host-article';
+  | 'bridge-in-container' | 'bridge-in-section' | 'host-div' | 'host-article'
+  | 'bundle-attr-no-id' | 'page-modifier-only' | 'bare-host-page';
 
-/** Shapes with a 630 px tall container, which only the fallback selectors of 2.50.1 keep filled. */
-const TALL: Shape[] = ['bridge-in-container', 'bridge-in-section', 'host-div', 'host-article'];
+/** Shapes with a 630 px tall container that the page fills, in 2.50.0 and 2.50.1 alike. */
+const TALL: Shape[] = ['bridge-in-container', 'bridge-in-section', 'host-div', 'host-article', 'page-modifier-only'];
+
+/**
+ * Wrappers UiKit does not print for the chat page, in a 630 px container: a `data-nowo-ui-bundle` div without host-page
+ * classes (the element around it matches in neither version) and a bare `.nowo-ui-host-page` without a `--<type>`
+ * class, the one documented difference: 2.50.1 makes the element around it a flex column, 2.50.0 did not.
+ */
+const EDGE: Shape[] = ['bundle-attr-no-id', 'bare-host-page'];
 
 /**
  * Moves the page into the wrappers of one host layout (the demo renders it straight in the UiKit content area).
@@ -263,6 +273,9 @@ async function shape(page: Page, kind: Shape): Promise<void> {
       case 'bridge-in-container': wrapper = bridge(); around = tall('div', 'container'); break;
       case 'bridge-in-section': wrapper = bridge(); around = tall('section'); break;
       case 'host-div': wrapper = tall('div'); break;
+      case 'bundle-attr-no-id': wrapper = document.createElement('div'); wrapper.dataset.nowoUiBundle = 'NowoChatKitBundle'; around = tall('div'); break;
+      case 'page-modifier-only': wrapper = document.createElement('div'); wrapper.className = 'nowo-ui-host-page--page'; around = tall('div'); break;
+      case 'bare-host-page': wrapper = document.createElement('div'); wrapper.className = 'nowo-ui-host-page'; around = tall('div'); break;
       default: wrapper = tall('article'); break;
     }
     wrapper.id = 'shape-wrapper';
@@ -312,7 +325,7 @@ test('the full-height layout is unchanged box for box at 390, 768 and 1440 px', 
   const report: Record<string, unknown> = {};
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const kind of ['uikit-content', 'bridge', 'host-main', 'other-parent', ...TALL] as Shape[]) {
+    for (const kind of ['uikit-content', 'bridge', 'host-main', 'other-parent', ...TALL, ...EDGE] as Shape[]) {
       await shape(page, kind);
       await useRule(page, 'after');
       await settle(page);
@@ -324,8 +337,16 @@ test('the full-height layout is unchanged box for box at 390, 768 and 1440 px', 
       if (out !== null) await page.screenshot({ path: resolve(out, `fill-${width}-${kind}-before.png`) });
       await useRule(page, 'after');
       await settle(page);
-      expect(after, `${kind} at ${width}px`).toEqual(before);
       expect(await boxes(page), `${kind} at ${width}px (again)`).toEqual(after);
+      if (kind === 'bare-host-page') {
+        // The documented difference: only the element around the bare wrapper changes (flex column in 2.50.1).
+        const display = (b: Record<string, unknown>): string => (b.grandparent as { display: string }).display;
+        expect([display(before), display(after)], `${kind} at ${width}px: the grandparent`).toEqual(['block', 'flex']);
+        expect(after.parent, `${kind} at ${width}px: the wrapper's own rule`).toMatchObject({ display: 'flex', direction: 'column' });
+        report[`${width}-${kind}`] = { before, after };
+        continue;
+      }
+      expect(after, `${kind} at ${width}px`).toEqual(before);
       expect((after.parent as { display: string }).display, `${kind} at ${width}px: the parent is a flex column`).toBe('flex');
       if (TALL.includes(kind)) {
         const h = (after.page as { h: number }).h;

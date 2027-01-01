@@ -485,21 +485,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   The `web_ui.page.full_height` rule (since 1.21) tested `[class*="nowo-ui-host-page--"]` inside a `:has()` with a
   bare subject. So every class change anywhere in the page re-ran the rule, and each layout read restyled much more
   than the changed element. A host measured 80–90 ms per key in an editor on a large page, and 2–5 ms with the rule
-  removed. The rule now finds the UiKit bridge wrapper by `.nowo-ui-host-page` or `data-nowo-ui-bundle`. It matches
-  the same elements as 2.50.0, with the same declarations and specificity. A new optional class,
-  `nowo-chat-page-host`, marks a host's own container explicitly; it applies only while that element holds the fill
-  page, and nothing needs it.
+  removed. The rule now finds the UiKit bridge wrapper by its classes `.nowo-ui-host-page` or
+  `.nowo-ui-host-page--page`, with the same declarations and specificity. It matches the same parents as 2.50.0, and
+  the same grandparents for every wrapper UiKit prints. Two differences remain, both for wrappers UiKit does not
+  print for the chat page: the element around a wrapper with only the bare `nowo-ui-host-page` class now becomes a
+  flex column, and the element around a wrapper whose only host-page class is a `nowo-ui-host-page--<type>` other
+  than `--page` no longer does. A new optional class, `nowo-chat-page-host`, gives the rule a higher specificity on
+  an element that holds the fill page (or the bridge wrapper around it); nothing needs it.
 
 ### Tests
 
-- Vitest (`has-selectors.test.ts`): the shipped stylesheet has no attribute substring or prefix test inside `:has()`,
-  and no unanchored `:has()` subject unless every argument is made of classes, ids, attribute presence tests and
-  combinators.
+- Vitest (`has-selectors.test.ts`): the shipped stylesheet has no attribute substring or prefix test and no `class` or
+  `style` attribute test inside `:has()`, and no unanchored `:has()` subject unless every argument is made of
+  classes, ids, attribute presence tests and combinators.
 - Playwright (demo, `fill-page-has-2501.spec.ts`): with a 5 000-character editor in a dialog over a page of about
   4 000 elements, a class change with a layout read and the style recalc of a typing run cost several times less than
   with the 2.50.0 rule. The fill layout is the same, box for box, at 390, 768 and 1440 px, under the UiKit content
   area, the bridge wrapper, a bridge wrapper in a host `<main>`, a `div.container` or a `<section>`, a host `div` or
-  `<article>`, and a parent with `nowo-chat-page-host`.
+  `<article>`, a wrapper with only `nowo-ui-host-page--page` or only `data-nowo-ui-bundle`, and a parent with
+  `nowo-chat-page-host`; a bare `.nowo-ui-host-page` wrapper shows the one documented difference.
 
 ## [2.50.0] - 2026-12-30
 

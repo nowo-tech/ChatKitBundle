@@ -2401,18 +2401,16 @@
    around the host-page wrapper become flex columns; it needs a bounded height from the host.
    2.50.1: no `[class*=…]` inside `:has()` any more. That attribute test made every class change anywhere in the page
    re-run the rule, so each layout read restyled much more than the changed element (about 80 ms per key in a host's
-   editor). The bridge wrapper is now found by its slot class or its `data-nowo-ui-bundle` attribute, which a class
-   change elsewhere never touches (the bridge prints both on the chat page; the UiKit layouts print that attribute only
-   on their `<main id="nowo-ui-content">`, which is left out). The same parents and grandparents as in 2.50.0 match,
-   with the same specificity. The anchored selectors name the usual containers. `nowo-chat-page-host` is an optional
-   mark for a host's own container: it applies only while that element holds a fill page (or the bridge wrapper around
-   one), and nothing needs it. */
+   editor). The bridge wrapper is now found by its classes, `.nowo-ui-host-page` or `.nowo-ui-host-page--page` (the
+   UiKit bridge prints both on the chat page). Same declarations and specificity as 2.50.0, and the same parents; the
+   grandparent set differs from 2.50.0 only for wrappers UiKit does not print for this page: a wrapper with the bare
+   `nowo-ui-host-page` class and no `--<type>` class now counts, and one whose only host-page class is a
+   `nowo-ui-host-page--<type>` other than `--page` no longer does. `nowo-chat-page-host` is optional: on an element
+   that holds a fill page (or the bridge wrapper around one) it gives this rule a higher specificity there. */
 .nowo-chat-page-host:has(> .nowo-chat-page.nowo-chat-page--fill),
-.nowo-chat-page-host:has(> :is(.nowo-ui-host-page, [data-nowo-ui-bundle]:where(:not(#nowo-ui-content))) > .nowo-chat-page.nowo-chat-page--fill),
-:where(.nowo-ui-content, .nowo-ui-host-page, main):has(> .nowo-chat-page.nowo-chat-page--fill),
-:where(.nowo-ui-content, main):has(> :is(.nowo-ui-host-page, [data-nowo-ui-bundle]:where(:not(#nowo-ui-content))) > .nowo-chat-page.nowo-chat-page--fill),
+.nowo-chat-page-host:has(> :is(.nowo-ui-host-page, .nowo-ui-host-page--page) > .nowo-chat-page.nowo-chat-page--fill),
 :has(> .nowo-chat-page.nowo-chat-page--fill),
-:has(> :is(.nowo-ui-host-page, [data-nowo-ui-bundle]:where(:not(#nowo-ui-content))) > .nowo-chat-page.nowo-chat-page--fill) {
+:has(> :is(.nowo-ui-host-page, .nowo-ui-host-page--page) > .nowo-chat-page.nowo-chat-page--fill) {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;

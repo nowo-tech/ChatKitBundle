@@ -6,7 +6,8 @@ import { describe, expect, it } from 'vitest';
  * subject was bare. An attribute substring test makes every change of that attribute anywhere in the page re-run the
  * `:has()`, and with a bare subject each layout read then restyled much more than the changed element (a host measured
  * 80–90 ms per key). Rules for the shipped stylesheets:
- *   1. no attribute substring or prefix test (`*=`, `^=`, `$=`, `~=`, `|=`) inside `:has()`;
+ *   1. no attribute substring or prefix test (`*=`, `^=`, `$=`, `~=`, `|=`) inside `:has()`, and no test of the
+ *      `class` or `style` attribute there at all (`[class]` re-runs the `:has()` on every class change too);
  *   2. a `:has()` subject without an anchor of its own (a class, an id, a specific type, `:root`, `&`) is allowed only
  *      when every `:has()` argument is built from classes, ids, attribute presence tests, combinators and
  *      `:is()` / `:where()` / `:not()` of those. `html`, `body`, `div`, `span` and `*` are no anchor.
@@ -157,9 +158,10 @@ function unanchoredHas(css: string): string[] {
   });
 }
 
-/** The selectors with an attribute substring or prefix test inside a `:has()`. */
-function attributeSubstringInHas(css: string): string[] {
-  return complexSelectors(css).filter((complex) => hasArguments(complex).some((arg) => /\[[^\]]*[*^$~|]=/.test(arg)));
+/** The selectors with an attribute substring or prefix test, or any `class` / `style` attribute test, in a `:has()`. */
+function attributeTestsInHas(css: string): string[] {
+  return complexSelectors(css).filter((complex) => hasArguments(complex)
+    .some((arg) => /\[[^\]]*[*^$~|]=/.test(arg) || /\[\s*(class|style)\s*([*^$~|]?=|\])/i.test(arg)));
 }
 
 describe('expensive :has() selectors (2.50.1, CK-UNANCHORED-HAS)', () => {
@@ -190,7 +192,7 @@ describe('expensive :has() selectors (2.50.1, CK-UNANCHORED-HAS)', () => {
       main:has(> [class*="x--"] > .a), .b:has([c^=d]), .e:has(.f [ g$=h ]), .i:has(:is([j~=k])), .l:has([m|=n]) { x: 1 }
       .o:has([p]), .q[r*=s]:has(.t), .u:has([v="w"]), .x:has(> .y) { x: 1 }
     `;
-    expect(attributeSubstringInHas(css)).toEqual([
+    expect(attributeTestsInHas(css)).toEqual([
       'main:has(> [class*="x--"] > .a)',
       '.b:has([c^=d])',
       '.e:has(.f [ g$=h ])',
@@ -199,10 +201,26 @@ describe('expensive :has() selectors (2.50.1, CK-UNANCHORED-HAS)', () => {
     ]);
   });
 
+  it('flags any class or style attribute test inside :has(), presence tests included', () => {
+    const css = `
+      :has(> [class] > .a), .b:has([ CLASS ]), .c:has([style]), .d:has(:not([style="x"])), .e:has([class=f]) { x: 1 }
+      .g:has([data-class]), .h:has([classname]), .i[class]:has(.j), .k:has([data-style]) { x: 1 }
+    `;
+    expect(attributeTestsInHas(css)).toEqual([
+      ':has(> [class] > .a)',
+      '.b:has([ CLASS ])',
+      '.c:has([style])',
+      '.d:has(:not([style="x"]))',
+      '.e:has([class=f])',
+    ]);
+    // The bare :has() subject with a [class] presence argument is caught by this rule, not by the subject rule.
+    expect(unanchoredHas(':has(> [class] > .a) { x: 1 }')).toEqual([]);
+  });
+
   it('still flags the 2.50.0 full-height rule', () => {
     const css = `:has(> [class*="nowo-ui-host-page--"] > .nowo-chat-page.nowo-chat-page--fill),
       :has(> .nowo-chat-page.nowo-chat-page--fill) { display: flex; }`;
-    expect(attributeSubstringInHas(css)).toEqual([
+    expect(attributeTestsInHas(css)).toEqual([
       ':has(> [class*="nowo-ui-host-page--"] > .nowo-chat-page.nowo-chat-page--fill)',
     ]);
   });
@@ -210,6 +228,6 @@ describe('expensive :has() selectors (2.50.1, CK-UNANCHORED-HAS)', () => {
   it.each(SHIPPED)('%s has none', (path) => {
     const css = readFileSync(path, 'utf8');
     expect(unanchoredHas(css)).toEqual([]);
-    expect(attributeSubstringInHas(css)).toEqual([]);
+    expect(attributeTestsInHas(css)).toEqual([]);
   });
 });
