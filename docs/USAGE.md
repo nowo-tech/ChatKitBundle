@@ -1045,7 +1045,9 @@ To make the page fill your content area instead of using a height based on the v
 `web_ui.page.full_height: true` (1.21). The page gets the class `nowo-chat-page--fill`; the stylesheet then turns its
 parent and, under the UiKit bridge, the element around the host-page wrapper into flex columns, and keeps a minimum of
 24rem. Your content area has to end up with a bounded height (a child of a flex column with a fixed height, for example),
-or the page stays at that minimum. `--nowo-chat-page-height` does not apply on such a page.
+or the page stays at that minimum. `--nowo-chat-page-height` does not apply on such a page. 2.50.1: the optional class
+`nowo-chat-page-host` on an element that holds the fill page (or the bridge wrapper around it) gives that rule a
+higher specificity there; nothing needs it.
 
 ### Sidebar sections (1.25)
 

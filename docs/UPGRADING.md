@@ -4,7 +4,8 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## Table of contents
 
-- [To 2.50.0 (unreleased)](#to-2500-unreleased)
+- [To 2.50.1 (unreleased)](#to-2501-unreleased)
+- [To 2.50.0](#to-2500)
   - [Schema](#schema)
   - [Configuration](#configuration)
   - [Import: author-only authors (spec 263 T013)](#import-author-only-authors-spec-263-t013)
@@ -176,7 +177,22 @@ This guide lists the changes integrators must apply when upgrading between versi
 - [1.1.0 (2026-10-16)](#110-2026-10-16)
 - [1.0.0 (2026-10-16)](#100-2026-10-16)
 
-## To 2.50.0 (unreleased)
+## To 2.50.1 (unreleased)
+
+From **2.50.0**. A patch release; no schema, configuration or template change, and nothing to do for existing hosts.
+Only `css/nowo-chat.css` changes:
+
+- **Full-height page (`web_ui.page.full_height: true`).** The rule that turns the page's parent (and, under the UiKit
+  bridge, the element around the host-page wrapper) into a flex column no longer tests `[class*="nowo-ui-host-page--"]`;
+  it finds the bridge wrapper by its classes `.nowo-ui-host-page` or `.nowo-ui-host-page--page`. Same declarations and
+  specificity; the same parents, and the same grandparents for every wrapper UiKit prints. Only for wrappers UiKit
+  does not print for the chat page: the element around a wrapper with just the bare `nowo-ui-host-page` class now
+  becomes a flex column, and the element around a wrapper whose only host-page class is a `nowo-ui-host-page--<type>`
+  other than `--page` no longer does (add `nowo-ui-host-page` to such a wrapper).
+- **Optional host class `nowo-chat-page-host`.** On an element that holds the fill page (or the bridge wrapper around
+  it), it gives the rule a higher specificity, e.g. to win over a host rule on that element. No host needs it.
+
+## To 2.50.0
 
 This is a minor release from **2.49.x**. It has a **schema change**: one nullable column.
 
