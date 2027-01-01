@@ -5,7 +5,7 @@ This guide lists the changes integrators must apply when upgrading between versi
 ## Table of contents
 
 - [To 2.50.1 (unreleased)](#to-2501-unreleased)
-- [To 2.50.0 (unreleased)](#to-2500-unreleased)
+- [To 2.50.0](#to-2500)
   - [Schema](#schema)
   - [Configuration](#configuration)
   - [Import: author-only authors (spec 263 T013)](#import-author-only-authors-spec-263-t013)
@@ -179,23 +179,17 @@ This guide lists the changes integrators must apply when upgrading between versi
 
 ## To 2.50.1 (unreleased)
 
-From **2.50.0**. A patch release; no schema, configuration or template change. Only `css/nowo-chat.css` changes.
+From **2.50.0**. A patch release; no schema, configuration or template change, and nothing to do for existing hosts.
+Only `css/nowo-chat.css` changes:
 
 - **Full-height page (`web_ui.page.full_height: true`).** The rule that turns the page's parent (and, under the UiKit
-  bridge, the element around the host-page wrapper) into a flex column now matches only these containers:
-  - the parent: `.nowo-ui-content` (UiKit layouts), `.nowo-ui-host-page` or `.nowo-ui-host-page--page` (the UiKit
-    bridge wrapper), or a `<main>`;
-  - the grandparent, when the parent is that bridge wrapper: `.nowo-ui-content` or a `<main>`.
+  bridge, the element around the host-page wrapper) into a flex column no longer tests `[class*="nowo-ui-host-page--"]`;
+  it finds the bridge wrapper by `.nowo-ui-host-page` or `data-nowo-ui-bundle` instead. It matches the same elements
+  as 2.50.0, with the same declarations and specificity, and no longer slows down typing and live updates.
+- **Optional host class `nowo-chat-page-host`.** Put it on your own container to mark it explicitly. It applies only
+  while that element holds the fill page (or the bridge wrapper around it). No host needs it.
 
-  The layouts of UiKit (`layout/admin.html.twig`, the bridge in a host `<main>`) need nothing. If your layout puts the
-  chat page in another element (a host layout of your own, or a `web_ui.templates.page` override that wraps the page),
-  add the class `nowo-chat-page-host` to that element, and to its parent if it is a bridge wrapper inside something
-  other than `<main>`. Check: on `/chat/`, the page's parent computes `display: flex`. Host CSS that made the parent a
-  flex column by hand can stay.
-- **Status form in the dock.** If your form theme wraps each widget, the emoji and text wrappers are only sized when
-  they are a `div` or a `span`. For any other element, size it in your own CSS.
-
-## To 2.50.0 (unreleased)
+## To 2.50.0
 
 This is a minor release from **2.49.x**. It has a **schema change**: one nullable column.
 

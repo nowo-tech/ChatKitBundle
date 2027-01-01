@@ -1044,9 +1044,10 @@ from the dock templates, `_templates.html.twig`). Keep the content element with 
 To make the page fill your content area instead of using a height based on the viewport, set
 `web_ui.page.full_height: true` (1.21). The page gets the class `nowo-chat-page--fill`; the stylesheet then turns its
 parent and, under the UiKit bridge, the element around the host-page wrapper into flex columns, and keeps a minimum of
-24rem. 2.50.1: those containers are `.nowo-ui-content`, the bridge wrapper (`.nowo-ui-host-page` /
-`.nowo-ui-host-page--page`) and `<main>`; give any other one the class `nowo-chat-page-host`. Your content area has to end up with a bounded height (a child of a flex column with a fixed height, for example),
-or the page stays at that minimum. `--nowo-chat-page-height` does not apply on such a page.
+24rem. Your content area has to end up with a bounded height (a child of a flex column with a fixed height, for example),
+or the page stays at that minimum. `--nowo-chat-page-height` does not apply on such a page. 2.50.1: you may add the
+class `nowo-chat-page-host` to your own container to mark it explicitly. It applies only while that element holds the
+fill page (or the bridge wrapper around it), and nothing needs it.
 
 ### Sidebar sections (1.25)
 

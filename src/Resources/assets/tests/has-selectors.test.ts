@@ -2,16 +2,21 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /**
- * 2.50.1 (CK-UNANCHORED-HAS): a selector whose subject is only `:has(…)` (`*:has`, `:not(…):has`, `:is(:has(…))`) is
- * tested on every element of the page after every DOM change, so each forced layout read restyles the whole document
- * (the 1.21 full-height rule cost a host 80–90 ms per key). Every `:has()` subject of the shipped stylesheets must carry
- * a type or a class of its own (directly or in each argument of an `:is()` / `:where()`), and no `:has()` argument tests
- * the `class` attribute (`[class*=…]`): that makes every class change anywhere in the page re-run the `:has()`, which was
- * most of the 1.21 rule's cost.
+ * 2.50.1 (CK-UNANCHORED-HAS): the 1.21 full-height rule had `[class*="nowo-ui-host-page--"]` inside a `:has()` whose
+ * subject was bare. An attribute substring test makes every change of that attribute anywhere in the page re-run the
+ * `:has()`, and with a bare subject each layout read then restyled much more than the changed element (a host measured
+ * 80–90 ms per key). Rules for the shipped stylesheets:
+ *   1. no attribute substring or prefix test (`*=`, `^=`, `$=`, `~=`, `|=`) inside `:has()`;
+ *   2. a `:has()` subject without an anchor of its own (a class, an id, a specific type, `:root`, `&`) is allowed only
+ *      when every `:has()` argument is built from classes, ids, attribute presence tests, combinators and
+ *      `:is()` / `:where()` / `:not()` of those. `html`, `body`, `div`, `span` and `*` are no anchor.
  */
 
 /** Stylesheets the bundle ships (Vitest runs from the bundle root). */
 const SHIPPED = ['src/Resources/public/css/nowo-chat.css'];
+
+/** Types that match too much of a page to anchor a `:has()` subject. */
+const BROAD_TYPES = new Set(['html', 'body', 'div', 'span']);
 
 /** Splits `text` at `separator` outside parentheses, brackets and strings. */
 function splitTopLevel(text: string, separator: (ch: string) => boolean): string[] {
@@ -45,72 +50,36 @@ function subjectCompound(complex: string): string {
   return parts.filter((p) => p !== '').pop() ?? '';
 }
 
-/**
- * Whether a compound selector carries a type, class or id of its own: functional pseudo-classes are removed first,
- * except an `:is()` / `:where()` whose every argument is anchored itself.
- */
-function isAnchored(compound: string): boolean {
-  let rest = '';
-  let anchoredByList = false;
+interface Pseudo {
+  name: string;
+  arg: string;
+  start: number;
+  end: number;
+}
+
+/** The outermost functional pseudo-classes of a selector, in order. */
+function functionalPseudos(selector: string): Pseudo[] {
+  const found: Pseudo[] = [];
   let i = 0;
-  while (i < compound.length) {
-    const fn = /^::?([a-zA-Z-]+)\(/.exec(compound.slice(i));
-    if (fn) {
-      let depth = 0;
-      let j = i + fn[0].length - 1;
-      for (; j < compound.length; j++) {
-        if (compound[j] === '(') depth++;
-        else if (compound[j] === ')' && --depth === 0) break;
-      }
-      const inner = compound.slice(i + fn[0].length, j);
-      if (fn[1] === 'is' || fn[1] === 'where') {
-        const args = splitTopLevel(inner, (ch) => ch === ',');
-        if (args.every((arg) => isAnchored(subjectCompound(arg)))) anchoredByList = true;
-      }
-      i = j + 1;
+  while (i < selector.length) {
+    const fn = /^:([a-zA-Z-]+)\(/.exec(selector.slice(i));
+    if (fn === null) {
+      i++;
       continue;
     }
-    rest += compound[i];
-    i++;
-  }
-  // Attribute selectors and plain pseudo-classes do not anchor; `*` is no type.
-  rest = rest.replace(/\[[^\]]*\]/g, '').replace(/::?[a-zA-Z-]+/g, '');
-  return anchoredByList || /(^|[^\\])[.#][a-zA-Z_-]|^[a-zA-Z][a-zA-Z0-9-]*/.test(rest);
-}
-
-/** Every selector list (style rules only, at any `@media` / `@supports` / `@container` / `@layer` depth). */
-function selectorLists(css: string): string[] {
-  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
-  const lists: string[] = [];
-  let prelude = '';
-  for (const ch of source) {
-    if (ch === '{') {
-      const head = prelude.trim();
-      // An at-rule prelude (@media, @supports…) is no selector; a style rule's body only holds declarations.
-      if (!head.startsWith('@')) lists.push(head);
-      prelude = '';
-    } else if (ch === '}' || ch === ';') {
-      prelude = '';
-    } else {
-      prelude += ch;
+    let depth = 0;
+    let j = i + fn[0].length - 1;
+    for (; j < selector.length; j++) {
+      if (selector[j] === '(') depth++;
+      else if (selector[j] === ')' && --depth === 0) break;
     }
-  }
-  return lists;
-}
-
-/** The unanchored `:has()` subjects of a stylesheet (one entry per complex selector). */
-function unanchoredHas(css: string): string[] {
-  const found: string[] = [];
-  for (const list of selectorLists(css)) {
-    for (const complex of splitTopLevel(list, (ch) => ch === ',')) {
-      const subject = subjectCompound(complex);
-      if (subject.includes(':has(') && !isAnchored(subject)) found.push(complex.trim());
-    }
+    found.push({ name: fn[1] ?? '', arg: selector.slice(i + fn[0].length, j), start: i, end: j + 1 });
+    i = j + 1;
   }
   return found;
 }
 
-/** The `:has()` arguments of a selector (outermost ones, with what they nest). */
+/** The `:has()` arguments of a selector, also inside `:is()` / `:where()` / `:not()` (outermost `:has()` only). */
 function hasArguments(selector: string): string[] {
   const args: string[] = [];
   let from = selector.indexOf(':has(');
@@ -127,54 +96,120 @@ function hasArguments(selector: string): string[] {
   return args;
 }
 
-/** The selectors whose `:has()` argument tests the `class` attribute. */
-function classAttributeInHas(css: string): string[] {
-  const found: string[] = [];
-  for (const list of selectorLists(css)) {
-    for (const complex of splitTopLevel(list, (ch) => ch === ',')) {
-      if (hasArguments(complex).some((arg) => /\[\s*class\s*([~|^$*]?=|\])/i.test(arg))) found.push(complex.trim());
+/**
+ * Whether a compound carries an anchor of its own: a class, an id, a type other than a broad one, `:root` or `&`
+ * (directly, or in every argument of an `:is()` / `:where()`).
+ */
+function isAnchored(compound: string): boolean {
+  let rest = compound;
+  let anchoredByList = false;
+  for (const p of functionalPseudos(compound).reverse()) {
+    if ((p.name === 'is' || p.name === 'where')
+      && splitTopLevel(p.arg, (ch) => ch === ',').every((arg) => isAnchored(subjectCompound(arg)))) {
+      anchoredByList = true;
     }
+    rest = rest.slice(0, p.start) + rest.slice(p.end);
   }
-  return found;
+  if (anchoredByList || rest.includes('&') || /:root\b/.test(rest)) return true;
+  // Attribute selectors and plain pseudo-classes do not anchor; `*` is no type.
+  rest = rest.replace(/\[[^\]]*\]/g, '').replace(/::?[a-zA-Z-]+/g, '');
+  if (/(^|[^\\])[.#][a-zA-Z_-]/.test(rest)) return true;
+  const type = /^[a-zA-Z][a-zA-Z0-9-]*/.exec(rest)?.[0].toLowerCase();
+  return type !== undefined && !BROAD_TYPES.has(type);
 }
 
-describe('unanchored :has() subjects (2.50.1, CK-UNANCHORED-HAS)', () => {
-  it('flags a bare or pseudo-only :has() subject and accepts an anchored one', () => {
+/** Whether a `:has()` argument is built from classes, ids, attribute presence tests and combinators only. */
+function isSimpleArgument(arg: string): boolean {
+  const flat = arg.replace(/:(is|where|not)\(/g, '(').replace(/[()]/g, ' ');
+  return /^(\s|[>+~,]|[.#][\w-]+|\[\s*[\w-]+\s*\])*$/.test(flat);
+}
+
+/** Every selector list (style rules only, at any `@media` / `@supports` / `@container` / `@layer` depth). */
+function selectorLists(css: string): string[] {
+  const source = css.replace(/\/\*[\s\S]*?\*\//g, '');
+  const lists: string[] = [];
+  let prelude = '';
+  for (const ch of source) {
+    if (ch === '{') {
+      const head = prelude.trim();
+      // An at-rule prelude (@media, @supports…) is no selector.
+      if (!head.startsWith('@')) lists.push(head);
+      prelude = '';
+    } else if (ch === '}' || ch === ';') {
+      prelude = '';
+    } else {
+      prelude += ch;
+    }
+  }
+  return lists;
+}
+
+/** Each complex selector of a stylesheet. */
+function complexSelectors(css: string): string[] {
+  return selectorLists(css).flatMap((list) => splitTopLevel(list, (ch) => ch === ',').map((c) => c.trim()));
+}
+
+/** The selectors whose `:has()` subject has no anchor while one of its arguments is not simple. */
+function unanchoredHas(css: string): string[] {
+  return complexSelectors(css).filter((complex) => {
+    const subject = subjectCompound(complex);
+    return subject.includes(':has(') && !isAnchored(subject) && !hasArguments(subject).every(isSimpleArgument);
+  });
+}
+
+/** The selectors with an attribute substring or prefix test inside a `:has()`. */
+function attributeSubstringInHas(css: string): string[] {
+  return complexSelectors(css).filter((complex) => hasArguments(complex).some((arg) => /\[[^\]]*[*^$~|]=/.test(arg)));
+}
+
+describe('expensive :has() selectors (2.50.1, CK-UNANCHORED-HAS)', () => {
+  it('flags an unanchored :has() subject with a non-simple argument', () => {
     const css = `
-      :has(> .a) { x: 1 }
-      * :has(.a), .b > :not(.c):has(.c) { x: 1 }
-      :is(:has(.a)), :where(.a, :has(.b)):has(.c) { x: 1 }
-      @media (min-width: 1px) { @supports (display: grid) { [data-x]:has(.a) { x: 1 } } }
-      /* .ignored:has(.a) { } */
-      .a:has(> .b), main:has(> .b), :where(main, .c):has(.d), :is(.a .b):has(.c), .a :has(.b) p { x: 1 }
-      .d > li:has(.e), .f:not(.g):has(.h), p:has(> .i) { x: 1 }
+      :has(> .a:hover), * :has(div), .b > :not(.c):has(.c:checked) { x: 1 }
+      div:has(> .a:focus), body:has(:checked), :is(:has(p)), :where(.a, :has(.b)):has(span) { x: 1 }
+      @media (min-width: 1px) { @supports (display: grid) { [data-x]:has(.a:empty) { x: 1 } } }
+      /* .ignored:has(p) { } */
+      :has(> .a.b), :has(> :is(.c, [d]:where(:not(#e))) > .f), .g > :not(.h):has(.h) { x: 1 }
+      .a:has(> p:hover), main:has(> b), :where(main, .c):has(p), :root:has(dialog[open]), &:has(> p) { x: 1 }
+      .d > li:has(:checked), .f:not(.g):has(p), section:has(> .i) { x: 1 }
     `;
     expect(unanchoredHas(css)).toEqual([
-      ':has(> .a)',
-      '* :has(.a)',
-      '.b > :not(.c):has(.c)',
-      ':is(:has(.a))',
-      ':where(.a, :has(.b)):has(.c)',
-      '[data-x]:has(.a)',
+      ':has(> .a:hover)',
+      '* :has(div)',
+      '.b > :not(.c):has(.c:checked)',
+      'div:has(> .a:focus)',
+      'body:has(:checked)',
+      ':is(:has(p))',
+      ':where(.a, :has(.b)):has(span)',
+      '[data-x]:has(.a:empty)',
     ]);
   });
 
-  it('flags a class attribute test inside :has()', () => {
+  it('flags an attribute substring or prefix test inside :has()', () => {
     const css = `
-      main:has(> [class*="x--"] > .a), .b:has([class]), .c:has(.d [ class^=e ]), .f:has(:is([class~=g])) { x: 1 }
-      .h:has([data-class*=i]), .j[class*=k]:has(.l), .m:has(> .n) { x: 1 }
+      main:has(> [class*="x--"] > .a), .b:has([c^=d]), .e:has(.f [ g$=h ]), .i:has(:is([j~=k])), .l:has([m|=n]) { x: 1 }
+      .o:has([p]), .q[r*=s]:has(.t), .u:has([v="w"]), .x:has(> .y) { x: 1 }
     `;
-    expect(classAttributeInHas(css)).toEqual([
+    expect(attributeSubstringInHas(css)).toEqual([
       'main:has(> [class*="x--"] > .a)',
-      '.b:has([class])',
-      '.c:has(.d [ class^=e ])',
-      '.f:has(:is([class~=g]))',
+      '.b:has([c^=d])',
+      '.e:has(.f [ g$=h ])',
+      '.i:has(:is([j~=k]))',
+      '.l:has([m|=n])',
+    ]);
+  });
+
+  it('still flags the 2.50.0 full-height rule', () => {
+    const css = `:has(> [class*="nowo-ui-host-page--"] > .nowo-chat-page.nowo-chat-page--fill),
+      :has(> .nowo-chat-page.nowo-chat-page--fill) { display: flex; }`;
+    expect(attributeSubstringInHas(css)).toEqual([
+      ':has(> [class*="nowo-ui-host-page--"] > .nowo-chat-page.nowo-chat-page--fill)',
     ]);
   });
 
   it.each(SHIPPED)('%s has none', (path) => {
     const css = readFileSync(path, 'utf8');
     expect(unanchoredHas(css)).toEqual([]);
-    expect(classAttributeInHas(css)).toEqual([]);
+    expect(attributeSubstringInHas(css)).toEqual([]);
   });
 });

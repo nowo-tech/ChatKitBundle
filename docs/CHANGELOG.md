@@ -482,25 +482,24 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - **Typing and live updates slowed down on pages that load `nowo-chat.css` (CK-UNANCHORED-HAS, Beacon AI Flow #790).**
-  The `web_ui.page.full_height` rule (since 1.21) found the page's parent with a bare `:has()` subject and a
-  `[class*="nowo-ui-host-page--"]` test inside it. So every class change anywhere in the page re-ran the rule, and each
-  layout read restyled much more than the changed element. A host measured 80–90 ms per key in an editor on a large
-  page, and 2–5 ms with the rule removed. The rule now has the same declarations and specificity, but it applies only
-  to the UiKit content area (`.nowo-ui-content`), the UiKit host-page wrapper (`.nowo-ui-host-page`, or
-  `.nowo-ui-host-page--page` when the slot class is renamed) and `<main>`, and it no longer tests the `class`
-  attribute. Under any other parent, add the new class `nowo-chat-page-host` to that element (see UPGRADING). The two
-  wrapper rules of the status form (`.nowo-chat-status-form__row > …`) now require a `div` or `span` subject for the
-  same reason.
+  The `web_ui.page.full_height` rule (since 1.21) tested `[class*="nowo-ui-host-page--"]` inside a `:has()` with a
+  bare subject. So every class change anywhere in the page re-ran the rule, and each layout read restyled much more
+  than the changed element. A host measured 80–90 ms per key in an editor on a large page, and 2–5 ms with the rule
+  removed. The rule now finds the UiKit bridge wrapper by `.nowo-ui-host-page` or `data-nowo-ui-bundle`. It matches
+  the same elements as 2.50.0, with the same declarations and specificity. A new optional class,
+  `nowo-chat-page-host`, marks a host's own container explicitly; it applies only while that element holds the fill
+  page, and nothing needs it.
 
 ### Tests
 
-- Vitest: the shipped stylesheet has no `:has()` subject without a type or a class (`has-selectors.test.ts`).
-- Vitest: no `:has()` argument of the shipped stylesheet tests the `class` attribute.
-- Playwright (demo, `fill-page-has-2501.spec.ts`): typing into a 5 000-character editor in a dialog over a page of
-  about 4 000 elements stays within one frame per key (p95 ≤ 16 ms), and a class change with a layout read costs far
-  less than with the 2.50.0 rule. The fill layout is the same, box for box, at 390, 768 and 1440 px, under the UiKit
-  content area, the bridge wrapper (with its slot class kept or renamed), a bridge wrapper in a host `<main>`, and a
-  parent with `nowo-chat-page-host`.
+- Vitest (`has-selectors.test.ts`): the shipped stylesheet has no attribute substring or prefix test inside `:has()`,
+  and no unanchored `:has()` subject unless every argument is made of classes, ids, attribute presence tests and
+  combinators.
+- Playwright (demo, `fill-page-has-2501.spec.ts`): with a 5 000-character editor in a dialog over a page of about
+  4 000 elements, a class change with a layout read and the style recalc of a typing run cost several times less than
+  with the 2.50.0 rule. The fill layout is the same, box for box, at 390, 768 and 1440 px, under the UiKit content
+  area, the bridge wrapper, a bridge wrapper in a host `<main>`, a `div.container` or a `<section>`, a host `div` or
+  `<article>`, and a parent with `nowo-chat-page-host`.
 
 ## [2.50.0] - 2026-12-30
 

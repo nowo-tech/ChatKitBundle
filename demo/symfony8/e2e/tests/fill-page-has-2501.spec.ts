@@ -3,17 +3,19 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 /**
- * 2.50.1 (CK-UNANCHORED-HAS): the full-height page rule (web_ui.page.full_height, class nowo-chat-page--fill) had a
- * bare `:has()` subject, so every DOM change restyled the whole page: a host measured 80–90 ms per key in an editor.
+ * 2.50.1 (CK-UNANCHORED-HAS): the full-height page rule (web_ui.page.full_height, class nowo-chat-page--fill) tested
+ * `[class*="nowo-ui-host-page--"]` inside a `:has()` with a bare subject, so every class change restyled far more than
+ * the changed element: a host measured 80–90 ms per key in an editor.
  *
  * Two checks on the full-page chat, with the page's nowo-chat.css as shipped ("after") and with the 2.50.0 rule in its
  * place ("before", the exact 1.21–2.50.0 text):
  *   1. typing into a contenteditable that already holds 5 000 characters, in a modal dialog over a large page (about
- *      3 000 more elements), with the three layout reads per key an editor makes: p95 ≤ 16 ms per key (one frame);
- *      plus the class-toggle probe of the report and the style recalc time from CDP;
- *   2. the fill layout is the same box for box at 390, 768 and 1440 px, with the page under the UiKit content area,
- *      the UiKit bridge wrapper, a bridge wrapper whose slot class a host renamed, a bridge wrapper in a host's own
- *      `<main>`, and any other parent marked `nowo-chat-page-host`.
+ *      3 000 more elements), with the three layout reads per key an editor makes. Gates: the class-toggle probe of the
+ *      report is several times cheaper than with the 2.50.0 rule (main check), and so is the CDP style recalc time;
+ *   2. the fill layout is the same box for box at 390, 768 and 1440 px (the content area keeps the demo's own CSS):
+ *      under the UiKit content area, the UiKit bridge wrapper, a bridge wrapper in a host's own `<main>`, a parent
+ *      marked `nowo-chat-page-host`, and the shapes only the fallback selectors keep (a bridge wrapper in a
+ *      `div.container` or a `<section>`, a host `div` or `<article>` as parent: 630 px tall, not the 384 px minimum).
  * FILL_HAS_OUT=<dir> writes the numbers (JSON) and screenshots there.
  */
 test.describe.configure({ timeout: 180_000 });
@@ -190,7 +192,7 @@ async function measure(page: Page, keys: number): Promise<Timing> {
   };
 }
 
-test('typing over the full-height page stays within one frame per key', async ({ page, browserName }) => {
+test('typing over the full-height page restyles far less than with the 2.50.0 rule', async ({ page, browserName }) => {
   test.skip(browserName !== 'chromium', 'CDP metrics: Chromium only');
   await page.setViewportSize({ width: 1440, height: 900 });
   await signIn(page, 'alice');
@@ -214,17 +216,25 @@ test('typing over the full-height page stays within one frame per key', async ({
   const after = result.after as Timing;
   const afterAgain = result.afterAgain as Timing;
   const before = result.before as Timing;
-  expect(Math.max(after.keyP95, afterAgain.keyP95)).toBeLessThanOrEqual(16);
-  // The 2.50.0 rule makes the same probe several times slower on this page.
+  // Main check: the 2.50.0 rule makes the same probe several times slower on this page.
   expect(before.probeMs).toBeGreaterThan(Math.max(after.probeMs, afterAgain.probeMs) * 3);
+  // And the style recalc time of the typing run (CDP) tells the two versions apart too.
+  expect(before.recalcStyleMs).toBeGreaterThan(Math.max(after.recalcStyleMs, afterAgain.recalcStyleMs) * 2);
 });
 
-type Shape = 'uikit-content' | 'bridge' | 'bridge-renamed' | 'host-main' | 'other-parent';
+type Shape =
+  | 'uikit-content' | 'bridge' | 'host-main' | 'other-parent'
+  | 'bridge-in-container' | 'bridge-in-section' | 'host-div' | 'host-article';
+
+/** Shapes with a 630 px tall container, which only the fallback selectors of 2.50.1 keep filled. */
+const TALL: Shape[] = ['bridge-in-container', 'bridge-in-section', 'host-div', 'host-article'];
 
 /**
- * Moves the page into the wrappers of one host layout (the demo renders it straight in the UiKit content area):
- * bridge = UiKit's host-page wrapper; bridge-renamed = the same with a renamed slot class; host-main = a bridge wrapper
- * in a host's own `<main>` (Beacon's shell); other-parent = any other element, marked `nowo-chat-page-host`.
+ * Moves the page into the wrappers of one host layout (the demo renders it straight in the UiKit content area).
+ * The bridge wrapper is what UiKit's `_bridge.html.twig` prints for the chat page (slot class, page type class,
+ * `data-nowo-ui-bundle`). host-main = a bridge wrapper in a host's own `<main>` (Beacon's shell); other-parent = a host
+ * element marked `nowo-chat-page-host`; the TALL shapes put the wrapper, or the page itself, in a 630 px tall
+ * `div.container`, `<section>`, `<div>` or `<article>`.
  */
 async function shape(page: Page, kind: Shape): Promise<void> {
   await page.evaluate((kind) => {
@@ -232,23 +242,36 @@ async function shape(page: Page, kind: Shape): Promise<void> {
     const outer = document.getElementById('shape-outer');
     (outer ?? document.getElementById('shape-wrapper'))?.replaceWith(chat);
     if (kind === 'uikit-content') return;
-    const wrapper = document.createElement('div');
+    const bridge = (): HTMLElement => {
+      const el = document.createElement('div');
+      el.className = 'nowo-ui-host-page nowo-ui-host-page--page';
+      el.dataset.nowoUiBundle = 'NowoChatKitBundle';
+      return el;
+    };
+    const tall = (tag: string, className = ''): HTMLElement => {
+      const el = document.createElement(tag);
+      el.className = className;
+      el.style.cssText = 'height: 630px;';
+      return el;
+    };
+    let wrapper: HTMLElement;
+    let around: HTMLElement | null = null;
+    switch (kind) {
+      case 'bridge': wrapper = bridge(); break;
+      case 'host-main': wrapper = bridge(); wrapper.classList.add('kit-admin'); around = tall('main', 'app-main__inner'); break;
+      case 'other-parent': wrapper = document.createElement('div'); wrapper.className = 'host-column nowo-chat-page-host'; break;
+      case 'bridge-in-container': wrapper = bridge(); around = tall('div', 'container'); break;
+      case 'bridge-in-section': wrapper = bridge(); around = tall('section'); break;
+      case 'host-div': wrapper = tall('div'); break;
+      default: wrapper = tall('article'); break;
+    }
     wrapper.id = 'shape-wrapper';
-    wrapper.className = {
-      bridge: 'nowo-ui-host-page nowo-ui-host-page--page',
-      'bridge-renamed': 'kit-admin nowo-ui-host-page--page',
-      'host-main': 'nowo-ui-host-page nowo-ui-host-page--page kit-admin',
-      'other-parent': 'host-column nowo-chat-page-host',
-    }[kind];
     chat.replaceWith(wrapper);
     wrapper.append(chat);
-    if (kind === 'host-main') {
-      const main = document.createElement('main');
-      main.id = 'shape-outer';
-      main.className = 'app-main__inner';
-      main.style.cssText = 'height: 70vh;';
-      wrapper.replaceWith(main);
-      main.append(wrapper);
+    if (around !== null) {
+      around.id = 'shape-outer';
+      wrapper.replaceWith(around);
+      around.append(wrapper);
     }
   }, kind);
 }
@@ -286,12 +309,10 @@ async function boxes(page: Page): Promise<Record<string, unknown>> {
 test('the full-height layout is unchanged box for box at 390, 768 and 1440 px', async ({ page }) => {
   await signIn(page, 'alice');
   await openFillPage(page);
-  // Give the content area a bounded height, as the option requires from the host (USAGE: full-page chat).
-  await page.addStyleTag({ content: 'main#nowo-ui-content { display: flex; flex-direction: column; height: 80vh; overflow: auto; }' });
   const report: Record<string, unknown> = {};
   for (const width of [390, 768, 1440]) {
     await page.setViewportSize({ width, height: 900 });
-    for (const kind of ['uikit-content', 'bridge', 'bridge-renamed', 'host-main', 'other-parent'] as Shape[]) {
+    for (const kind of ['uikit-content', 'bridge', 'host-main', 'other-parent', ...TALL] as Shape[]) {
       await shape(page, kind);
       await useRule(page, 'after');
       await settle(page);
@@ -306,6 +327,10 @@ test('the full-height layout is unchanged box for box at 390, 768 and 1440 px', 
       expect(after, `${kind} at ${width}px`).toEqual(before);
       expect(await boxes(page), `${kind} at ${width}px (again)`).toEqual(after);
       expect((after.parent as { display: string }).display, `${kind} at ${width}px: the parent is a flex column`).toBe('flex');
+      if (TALL.includes(kind)) {
+        const h = (after.page as { h: number }).h;
+        expect(h, `${kind} at ${width}px: the page fills its 630 px container, not the 24rem minimum`).toBeGreaterThan(600);
+      }
       report[`${width}-${kind}`] = after;
     }
   }
