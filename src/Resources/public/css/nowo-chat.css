@@ -2398,9 +2398,15 @@
 }
 /* 1.21 (web_ui.page.full_height): the page fills what is left of the host content area under the page header, with the
    same height before and after the dock takes it over. The page's parent and, under the UiKit bridge, the content area
-   around the host-page wrapper become flex columns; it needs a bounded height from the host. */
-:has(> [class*="nowo-ui-host-page--"] > .nowo-chat-page.nowo-chat-page--fill),
-:has(> .nowo-chat-page.nowo-chat-page--fill) {
+   around the host-page wrapper become flex columns; it needs a bounded height from the host.
+   2.50.1: no bare `:has()` subject and no `[class*=…]` inside `:has()`. A bare subject is tested on every element,
+   and an attribute test on `class` makes every class change anywhere re-run the `:has()`: together, each layout read
+   restyled the page (about 80 ms per key in a host's editor). Containers covered: the UiKit content area
+   (`.nowo-ui-content`), the UiKit bridge wrapper (`.nowo-ui-host-page`, or `nowo-ui-host-page--page` when a host
+   renamed the slot class) and a host `<main>`; any other parent or grandparent takes `nowo-chat-page-host`. */
+.nowo-chat-page-host,
+:where(.nowo-ui-content, .nowo-ui-host-page, .nowo-ui-host-page--page, main):has(> .nowo-chat-page.nowo-chat-page--fill),
+:where(.nowo-ui-content, main):has(> :is(.nowo-ui-host-page, .nowo-ui-host-page--page) > .nowo-chat-page.nowo-chat-page--fill) {
   display: flex;
   flex: 1 1 0;
   flex-direction: column;
@@ -3855,13 +3861,15 @@ a.nowo-chat-ref:focus-visible {
   align-self: stretch;
 }
 
-/* Hosts whose form theme wraps each widget: the wrappers size like the fields. */
-.nowo-chat-status-form__row > :not(.nowo-chat-status-form__emoji):has(.nowo-chat-status-form__emoji) {
+/* Hosts whose form theme wraps each widget: the wrappers size like the fields. 2.50.1: the wrapper subject is
+   anchored on `div` / `span` (what form themes wrap a widget in): a pseudo-class-only `:has()` subject is tested on
+   every element of the page after every DOM change. */
+.nowo-chat-status-form__row > :where(div, span):not(.nowo-chat-status-form__emoji):has(.nowo-chat-status-form__emoji) {
   flex: none;
   width: 3.25rem;
 }
 
-.nowo-chat-status-form__row > :not(.nowo-chat-status-form__text):has(.nowo-chat-status-form__text) {
+.nowo-chat-status-form__row > :where(div, span):not(.nowo-chat-status-form__text):has(.nowo-chat-status-form__text) {
   flex: 1 1 9rem;
   min-width: 0;
 }

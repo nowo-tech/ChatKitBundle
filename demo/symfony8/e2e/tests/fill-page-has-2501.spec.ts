@@ -1,0 +1,316 @@
+import { test, expect, type Page } from '@playwright/test';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+
+/**
+ * 2.50.1 (CK-UNANCHORED-HAS): the full-height page rule (web_ui.page.full_height, class nowo-chat-page--fill) had a
+ * bare `:has()` subject, so every DOM change restyled the whole page: a host measured 80–90 ms per key in an editor.
+ *
+ * Two checks on the full-page chat, with the page's nowo-chat.css as shipped ("after") and with the 2.50.0 rule in its
+ * place ("before", the exact 1.21–2.50.0 text):
+ *   1. typing into a contenteditable that already holds 5 000 characters, in a modal dialog over a large page (about
+ *      3 000 more elements), with the three layout reads per key an editor makes: p95 ≤ 16 ms per key (one frame);
+ *      plus the class-toggle probe of the report and the style recalc time from CDP;
+ *   2. the fill layout is the same box for box at 390, 768 and 1440 px, with the page under the UiKit content area,
+ *      the UiKit bridge wrapper, a bridge wrapper whose slot class a host renamed, a bridge wrapper in a host's own
+ *      `<main>`, and any other parent marked `nowo-chat-page-host`.
+ * FILL_HAS_OUT=<dir> writes the numbers (JSON) and screenshots there.
+ */
+test.describe.configure({ timeout: 180_000 });
+
+const out = process.env.FILL_HAS_OUT ? resolve(process.env.FILL_HAS_OUT) : null;
+
+/** The 2.50.0 rule, verbatim. */
+const LEGACY_RULE = `:has(> [class*="nowo-ui-host-page--"] > .nowo-chat-page.nowo-chat-page--fill),
+:has(> .nowo-chat-page.nowo-chat-page--fill) {
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  min-height: 0;
+}`;
+
+async function signIn(page: Page, username: string): Promise<void> {
+  await page.goto('/en/login');
+  await page.getByLabel('Username').fill(username);
+  await page.getByLabel('Password').fill('password');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByTestId('demo-platform')).toContainText(username);
+}
+
+/** The full-page chat with the class web_ui.page.full_height prints (the demo keeps the option off). */
+async function openFillPage(page: Page): Promise<void> {
+  await page.goto('/chat/');
+  await expect(page.getByTestId('chat-page')).toBeVisible();
+  await page.evaluate(() => document.querySelector('[data-testid="chat-page"]')?.classList.add('nowo-chat-page--fill'));
+}
+
+/**
+ * "after": the shipped sheet; "before": the 2.50.0 rule instead of the shipped fill rule (which is deleted, so the page
+ * is exactly 2.50.0 for this rule).
+ */
+async function useRule(page: Page, mode: 'before' | 'after'): Promise<void> {
+  await page.evaluate(
+    ({ mode, legacy }) => {
+      const w = window as unknown as { __fillRules?: { sheet: CSSStyleSheet; index: number; text: string }[] };
+      if (w.__fillRules === undefined) {
+        w.__fillRules = [];
+        for (const sheet of [...document.styleSheets]) {
+          if (!(sheet.href ?? '').includes('nowo-chat.css')) continue;
+          [...sheet.cssRules].forEach((rule, index) => {
+            if (rule instanceof CSSStyleRule && rule.selectorText.includes('.nowo-chat-page-host')) {
+              w.__fillRules?.push({ sheet, index, text: rule.cssText });
+            }
+          });
+        }
+      }
+      if (w.__fillRules.length !== 1) throw new Error(`expected one shipped fill rule, found ${w.__fillRules.length}`);
+      const [{ sheet, index, text }] = w.__fillRules;
+      const present = sheet.cssRules[index] instanceof CSSStyleRule && (sheet.cssRules[index] as CSSStyleRule).cssText === text;
+      document.getElementById('legacy-fill-rule')?.remove();
+      if (mode === 'before') {
+        if (present) sheet.deleteRule(index);
+        const style = document.createElement('style');
+        style.id = 'legacy-fill-rule';
+        style.textContent = legacy;
+        document.head.append(style);
+      } else if (!present) {
+        sheet.insertRule(text, index);
+      }
+    },
+    { mode, legacy: LEGACY_RULE },
+  );
+}
+
+interface Timing {
+  probeMs: number;
+  keyP50: number;
+  keyP95: number;
+  keyMax: number;
+  recalcStyleMs: number;
+  longTasks: number;
+}
+
+/** Adds the bulk content and the editor dialog once. */
+async function mountEditor(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    const bulk = document.createElement('section');
+    bulk.id = 'perf-bulk';
+    for (let i = 0; i < 1000; i++) {
+      const row = document.createElement('div');
+      row.className = `bulk-row bulk-row--${i % 7}`;
+      row.innerHTML = `<span class="bulk-a">Row ${i}</span><span class="bulk-b">value</span>`;
+      bulk.append(row);
+    }
+    document.querySelector('[data-testid="chat-page"]')?.after(bulk);
+    const dialog = document.createElement('dialog');
+    dialog.id = 'perf-dialog';
+    const editor = document.createElement('div');
+    editor.id = 'perf-editor';
+    editor.contentEditable = 'true';
+    editor.style.cssText = 'width: 40rem; max-height: 60vh; overflow: auto; white-space: pre-wrap;';
+    const para = document.createElement('p');
+    para.textContent = 'Lorem ipsum dolor sit amet, consectetur adipiscing elit. '.repeat(88).slice(0, 5000);
+    editor.append(para);
+    dialog.append(editor);
+    document.body.append(dialog);
+    dialog.showModal();
+  });
+}
+
+async function measure(page: Page, keys: number): Promise<Timing> {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const probeMs = await page.evaluate(() => {
+    const el = document.body.lastElementChild as HTMLElement;
+    const run = (): number => {
+      const t = performance.now();
+      for (let i = 0; i < 200; i++) {
+        el.classList.toggle('x');
+        el.appendChild(document.createTextNode(''));
+        void el.offsetWidth;
+      }
+      return (performance.now() - t) / 200;
+    };
+    run();
+    return run();
+  });
+  await page.evaluate(() => {
+    const editor = document.getElementById('perf-editor') as HTMLElement;
+    const w = window as unknown as { __keys: number[]; __long: number; __obs?: PerformanceObserver };
+    w.__keys = [];
+    w.__long = 0;
+    w.__obs?.disconnect();
+    w.__obs = new PerformanceObserver((list) => {
+      w.__long += list.getEntries().length;
+    });
+    w.__obs.observe({ type: 'longtask' });
+    let start = 0;
+    editor.onkeydown = () => {
+      start = performance.now();
+    };
+    editor.oninput = () => {
+      // What an editor does per key: a class change, then three layout reads (scroll to the caret, the caret, a handle).
+      editor.classList.toggle('is-typing');
+      const sel = getSelection();
+      void editor.getBoundingClientRect();
+      void (sel && sel.rangeCount > 0 ? sel.getRangeAt(0).getClientRects() : null);
+      void editor.offsetWidth;
+      w.__keys.push(performance.now() - start);
+    };
+    editor.focus();
+    const range = document.createRange();
+    range.selectNodeContents(editor);
+    range.collapse(false);
+    getSelection()?.removeAllRanges();
+    getSelection()?.addRange(range);
+  });
+  const metric = async (): Promise<number> => {
+    const { metrics } = await cdp.send('Performance.getMetrics');
+    return (metrics.find((m) => m.name === 'RecalcStyleDuration')?.value ?? 0) * 1000;
+  };
+  const recalcBefore = await metric();
+  await page.keyboard.type('x'.repeat(keys));
+  const recalcAfter = await metric();
+  const { times, long } = await page.evaluate(() => {
+    const w = window as unknown as { __keys: number[]; __long: number };
+    return { times: w.__keys, long: w.__long };
+  });
+  await cdp.detach();
+  expect(times.length).toBe(keys);
+  const sorted = [...times].sort((a, b) => a - b);
+  const pick = (p: number): number => sorted[Math.min(sorted.length - 1, Math.ceil(p * sorted.length) - 1)];
+  const round = (n: number): number => Math.round(n * 100) / 100;
+  return {
+    probeMs: Math.round(probeMs * 1000) / 1000,
+    keyP50: round(pick(0.5)),
+    keyP95: round(pick(0.95)),
+    keyMax: round(sorted[sorted.length - 1]),
+    recalcStyleMs: round(recalcAfter - recalcBefore),
+    longTasks: long,
+  };
+}
+
+test('typing over the full-height page stays within one frame per key', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'CDP metrics: Chromium only');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await signIn(page, 'alice');
+  await openFillPage(page);
+  await mountEditor(page);
+  const elements = await page.evaluate(() => document.getElementsByTagName('*').length);
+  const result: Record<string, Timing | number> = { elements };
+  // Warm-up, then after / before / after so neither side gets the cold run.
+  await useRule(page, 'after');
+  await measure(page, 20);
+  result.after = await measure(page, 150);
+  await useRule(page, 'before');
+  result.before = await measure(page, 150);
+  await useRule(page, 'after');
+  result.afterAgain = await measure(page, 150);
+  console.log(`fill-page-has: ${JSON.stringify(result)}`);
+  if (out !== null) {
+    mkdirSync(out, { recursive: true });
+    writeFileSync(resolve(out, `timing-${Date.now()}.json`), JSON.stringify(result, null, 2));
+  }
+  const after = result.after as Timing;
+  const afterAgain = result.afterAgain as Timing;
+  const before = result.before as Timing;
+  expect(Math.max(after.keyP95, afterAgain.keyP95)).toBeLessThanOrEqual(16);
+  // The 2.50.0 rule makes the same probe several times slower on this page.
+  expect(before.probeMs).toBeGreaterThan(Math.max(after.probeMs, afterAgain.probeMs) * 3);
+});
+
+type Shape = 'uikit-content' | 'bridge' | 'bridge-renamed' | 'host-main' | 'other-parent';
+
+/**
+ * Moves the page into the wrappers of one host layout (the demo renders it straight in the UiKit content area):
+ * bridge = UiKit's host-page wrapper; bridge-renamed = the same with a renamed slot class; host-main = a bridge wrapper
+ * in a host's own `<main>` (Beacon's shell); other-parent = any other element, marked `nowo-chat-page-host`.
+ */
+async function shape(page: Page, kind: Shape): Promise<void> {
+  await page.evaluate((kind) => {
+    const chat = document.querySelector('[data-testid="chat-page"]') as HTMLElement;
+    const outer = document.getElementById('shape-outer');
+    (outer ?? document.getElementById('shape-wrapper'))?.replaceWith(chat);
+    if (kind === 'uikit-content') return;
+    const wrapper = document.createElement('div');
+    wrapper.id = 'shape-wrapper';
+    wrapper.className = {
+      bridge: 'nowo-ui-host-page nowo-ui-host-page--page',
+      'bridge-renamed': 'kit-admin nowo-ui-host-page--page',
+      'host-main': 'nowo-ui-host-page nowo-ui-host-page--page kit-admin',
+      'other-parent': 'host-column nowo-chat-page-host',
+    }[kind];
+    chat.replaceWith(wrapper);
+    wrapper.append(chat);
+    if (kind === 'host-main') {
+      const main = document.createElement('main');
+      main.id = 'shape-outer';
+      main.className = 'app-main__inner';
+      main.style.cssText = 'height: 70vh;';
+      wrapper.replaceWith(main);
+      main.append(wrapper);
+    }
+  }, kind);
+}
+
+/** Waits until no animation or transition runs and two frames have passed. */
+async function settle(page: Page): Promise<void> {
+  await page.waitForFunction(() => document.getAnimations().every((a) => a.playState !== 'running'), null, { timeout: 10_000 });
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done(null)))));
+}
+
+async function boxes(page: Page): Promise<Record<string, unknown>> {
+  return page.evaluate(() => {
+    const chat = document.querySelector('[data-testid="chat-page"]') as HTMLElement;
+    const parts: Record<string, Element | null> = {
+      page: chat,
+      parent: chat.parentElement,
+      grandparent: chat.parentElement?.parentElement ?? null,
+      list: chat.querySelector('.nowo-chat-pagemode__list'),
+      thread: chat.querySelector('.nowo-chat-pagemode__thread'),
+    };
+    const result: Record<string, unknown> = {};
+    for (const [name, el] of Object.entries(parts)) {
+      if (el === null) continue;
+      const r = el.getBoundingClientRect();
+      const cs = getComputedStyle(el);
+      result[name] = {
+        x: r.x, y: r.y, w: r.width, h: r.height,
+        display: cs.display, flex: cs.flex, direction: cs.flexDirection, minHeight: cs.minHeight,
+      };
+    }
+    return result;
+  });
+}
+
+test('the full-height layout is unchanged box for box at 390, 768 and 1440 px', async ({ page }) => {
+  await signIn(page, 'alice');
+  await openFillPage(page);
+  // Give the content area a bounded height, as the option requires from the host (USAGE: full-page chat).
+  await page.addStyleTag({ content: 'main#nowo-ui-content { display: flex; flex-direction: column; height: 80vh; overflow: auto; }' });
+  const report: Record<string, unknown> = {};
+  for (const width of [390, 768, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const kind of ['uikit-content', 'bridge', 'bridge-renamed', 'host-main', 'other-parent'] as Shape[]) {
+      await shape(page, kind);
+      await useRule(page, 'after');
+      await settle(page);
+      const after = await boxes(page);
+      if (out !== null) await page.screenshot({ path: resolve(out, `fill-${width}-${kind}-after.png`) });
+      await useRule(page, 'before');
+      await settle(page);
+      const before = await boxes(page);
+      if (out !== null) await page.screenshot({ path: resolve(out, `fill-${width}-${kind}-before.png`) });
+      await useRule(page, 'after');
+      await settle(page);
+      expect(after, `${kind} at ${width}px`).toEqual(before);
+      expect(await boxes(page), `${kind} at ${width}px (again)`).toEqual(after);
+      expect((after.parent as { display: string }).display, `${kind} at ${width}px: the parent is a flex column`).toBe('flex');
+      report[`${width}-${kind}`] = after;
+    }
+  }
+  if (out !== null) {
+    mkdirSync(out, { recursive: true });
+    writeFileSync(resolve(out, 'layout.json'), JSON.stringify(report, null, 2));
+  }
+});
